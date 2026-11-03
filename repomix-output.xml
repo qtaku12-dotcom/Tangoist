@@ -115,452 +115,6 @@ This section contains the contents of the repository's files.
 }
 </file>
 
-<file path="src/components/AddModal.tsx">
-import React, { useState } from 'react';
-import {
-  FolderPlus,
-  PlusCircle,
-  FileSpreadsheet,
-  Volume2,
-  Check,
-  AlertCircle,
-  Settings,
-  Sparkles,
-} from 'lucide-react';
-import type { Deck, Flashcard, AppSettings } from '../types';
-import { createNewFSRSCard } from '../services/fsrsService';
-import { playTTS } from '../services/ttsService';
-
-interface AddModalProps {
-  decks: Deck[];
-  settings: AppSettings;
-  defaultDeckId?: string;
-  onAddCard: (card: Omit<Flashcard, 'id' | 'createdAt'>) => void;
-  onAddCardsBatch: (cards: Omit<Flashcard, 'id' | 'createdAt'>[]) => void;
-  onCreateDeck: (name: string, description: string) => void;
-  onOpenSettings: () => void;
-}
-
-type AddTab = 'single-card' | 'batch-import' | 'new-folder';
-
-export const AddModal: React.FC<AddModalProps> = ({
-  decks,
-  settings,
-  defaultDeckId,
-  onAddCard,
-  onAddCardsBatch,
-  onCreateDeck,
-  onOpenSettings,
-}) => {
-  const [activeTab, setActiveTab] = useState<AddTab>('single-card');
-
-  // Single card form state
-  const [targetDeckId, setTargetDeckId] = useState<string>(
-    defaultDeckId || (decks.length > 0 ? decks[0].id : '')
-  );
-  const [term, setTerm] = useState('');
-  const [definition, setDefinition] = useState('');
-  const [phonetic, setPhonetic] = useState('');
-  const [keepAdding, setKeepAdding] = useState(true);
-  const [singleSuccessMsg, setSingleSuccessMsg] = useState(false);
-  const [isTestingAudio, setIsTestingAudio] = useState(false);
-
-  // New deck form state
-  const [newDeckName, setNewDeckName] = useState('');
-  const [newDeckDesc, setNewDeckDesc] = useState('');
-  const [deckSuccessMsg, setDeckSuccessMsg] = useState(false);
-
-  // Batch import state
-  const [batchText, setBatchText] = useState('');
-  const [batchDeckId, setBatchDeckId] = useState<string>(
-    defaultDeckId || (decks.length > 0 ? decks[0].id : '')
-  );
-  const [batchSuccessMsg, setBatchSuccessMsg] = useState<string | null>(null);
-
-  // Test current term audio
-  const handleTestAudio = async () => {
-    if (!term.trim()) return;
-    setIsTestingAudio(true);
-    try {
-      await playTTS(term.trim(), settings);
-    } finally {
-      setIsTestingAudio(false);
-    }
-  };
-
-  // Submit Single Card
-  const handleSingleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!term.trim() || !definition.trim() || !targetDeckId) return;
-
-    onAddCard({
-      deckId: targetDeckId,
-      term: term.trim(),
-      definition: definition.trim(),
-      phonetic: phonetic.trim() ? phonetic.trim() : undefined,
-      fsrs: createNewFSRSCard(),
-    });
-
-    setSingleSuccessMsg(true);
-    setTimeout(() => setSingleSuccessMsg(false), 2000);
-
-    if (keepAdding) {
-      setTerm('');
-      setDefinition('');
-      setPhonetic('');
-    }
-  };
-
-  // Submit New Deck
-  const handleDeckSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newDeckName.trim()) return;
-
-    onCreateDeck(newDeckName.trim(), newDeckDesc.trim());
-    setNewDeckName('');
-    setNewDeckDesc('');
-    setDeckSuccessMsg(true);
-    setTimeout(() => {
-      setDeckSuccessMsg(false);
-      setActiveTab('single-card');
-    }, 1200);
-  };
-
-  // Submit Batch Import
-  const handleBatchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!batchText.trim() || !batchDeckId) return;
-
-    const lines = batchText.split('\n');
-    const newCards: Omit<Flashcard, 'id' | 'createdAt'>[] = [];
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-
-      // Detect separator: Tab, Comma, or Colon
-      let parts: string[] = [];
-      if (trimmed.includes('\t')) {
-        parts = trimmed.split('\t');
-      } else if (trimmed.includes(',')) {
-        parts = trimmed.split(',');
-      } else if (trimmed.includes(' - ')) {
-        parts = trimmed.split(' - ');
-      } else if (trimmed.includes(':')) {
-        parts = trimmed.split(':');
-      }
-
-      if (parts.length >= 2) {
-        const cardTerm = parts[0].trim();
-        const cardDef = parts.slice(1).join(' ').trim();
-        if (cardTerm && cardDef) {
-          newCards.push({
-            deckId: batchDeckId,
-            term: cardTerm,
-            definition: cardDef,
-            fsrs: createNewFSRSCard(),
-          });
-        }
-      }
-    }
-
-    if (newCards.length === 0) {
-      alert('有効な単語データが見つかりませんでした。「単語 [タブまたはカンマ] 意味」の形式で入力してください。');
-      return;
-    }
-
-    onAddCardsBatch(newCards);
-    setBatchText('');
-    setBatchSuccessMsg(`${newCards.length}枚のカードを追加しました！`);
-    setTimeout(() => setBatchSuccessMsg(null), 3000);
-  };
-
-  return (
-    <div className="space-y-4 pb-24 pt-2">
-      {/* Title */}
-      <div>
-        <h2 className="text-xl font-bold text-white tracking-tight">コンテンツ追加・作成</h2>
-        <p className="text-xs text-slate-400">カードの追加、フォルダ作成、一括インポート</p>
-      </div>
-
-      {/* Tabs */}
-      <div className="flex bg-slate-900 border border-slate-800 rounded-xl p-1 text-xs">
-        <button
-          onClick={() => setActiveTab('single-card')}
-          className={`flex-1 py-2 rounded-lg font-medium transition ${
-            activeTab === 'single-card'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          カード追加
-        </button>
-        <button
-          onClick={() => setActiveTab('batch-import')}
-          className={`flex-1 py-2 rounded-lg font-medium transition ${
-            activeTab === 'batch-import'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          一括インポート
-        </button>
-        <button
-          onClick={() => setActiveTab('new-folder')}
-          className={`flex-1 py-2 rounded-lg font-medium transition ${
-            activeTab === 'new-folder'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          フォルダ作成
-        </button>
-      </div>
-
-      {/* 1. Single Card Form */}
-      {activeTab === 'single-card' && (
-        <form onSubmit={handleSingleSubmit} className="space-y-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
-            {/* Target Deck Select */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                追加先のフォルダ
-              </label>
-              {decks.length === 0 ? (
-                <div className="text-xs text-amber-400">
-                  フォルダがありません。先にフォルダを作成してください。
-                </div>
-              ) : (
-                <select
-                  value={targetDeckId}
-                  onChange={(e) => setTargetDeckId(e.target.value)}
-                  className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-indigo-500"
-                >
-                  {decks.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-
-            {/* Term Input */}
-            <div>
-              <div className="flex justify-between items-center mb-1.5">
-                <label className="text-xs font-semibold text-slate-300">
-                  英単語・用語 (Term) <span className="text-rose-400">*</span>
-                </label>
-                {term.trim() && (
-                  <button
-                    type="button"
-                    onClick={handleTestAudio}
-                    className="flex items-center space-x-1 text-[11px] text-indigo-400 hover:text-indigo-300"
-                  >
-                    <Volume2 className="w-3.5 h-3.5" />
-                    <span>発音を試聴</span>
-                  </button>
-                )}
-              </div>
-              <input
-                type="text"
-                placeholder="例: ubiquitous"
-                value={term}
-                onChange={(e) => setTerm(e.target.value)}
-                required
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-
-            {/* Phonetic Input (Optional) */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                発音記号 (任意)
-              </label>
-              <input
-                type="text"
-                placeholder="例: /juːˈbɪkwɪtəs/"
-                value={phonetic}
-                onChange={(e) => setPhonetic(e.target.value)}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-xs font-mono text-indigo-300 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-
-            {/* Definition Input */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                定義・意味 (Definition) <span className="text-rose-400">*</span>
-              </label>
-              <textarea
-                placeholder="例: 至る所にある、同時にどこにでも存在する"
-                value={definition}
-                onChange={(e) => setDefinition(e.target.value)}
-                rows={2}
-                required
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-
-            {/* Continuous Adding checkbox */}
-            <label className="flex items-center space-x-2 text-xs text-slate-400 cursor-pointer pt-1">
-              <input
-                type="checkbox"
-                checked={keepAdding}
-                onChange={(e) => setKeepAdding(e.target.checked)}
-                className="rounded border-slate-700 text-indigo-600 focus:ring-indigo-500 bg-slate-800"
-              />
-              <span>追加後もフォームを維持して続けて入力する</span>
-            </label>
-          </div>
-
-          {singleSuccessMsg && (
-            <div className="p-3 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs rounded-xl flex items-center space-x-2">
-              <Check className="w-4 h-4" />
-              <span>カードを追加しました！</span>
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={!term.trim() || !definition.trim()}
-            className="w-full py-3 bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-600 hover:to-violet-700 disabled:opacity-50 text-white font-bold rounded-xl text-sm shadow-lg shadow-indigo-600/30 transition-all active:scale-98"
-          >
-            カードを登録する
-          </button>
-        </form>
-      )}
-
-      {/* 2. Batch Import Form */}
-      {activeTab === 'batch-import' && (
-        <form onSubmit={handleBatchSubmit} className="space-y-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                インポート先のフォルダ
-              </label>
-              <select
-                value={batchDeckId}
-                onChange={(e) => setBatchDeckId(e.target.value)}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-indigo-500"
-              >
-                {decks.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                テキスト一括入力 (Quizlet / TSV / CSV 形式)
-              </label>
-              <p className="text-[11px] text-slate-500 mb-2">
-                1行に1単語。「単語 [タブまたはカンマ] 意味」の形式で貼り付けます。
-              </p>
-              <textarea
-                value={batchText}
-                onChange={(e) => setBatchText(e.target.value)}
-                rows={8}
-                placeholder={`apple\tりんご\nbanana\tバナナ\norange\tオレンジ`}
-                className="w-full font-mono text-xs bg-slate-800 border border-slate-700 rounded-xl p-3 text-slate-200 placeholder-slate-600 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-          </div>
-
-          {batchSuccessMsg && (
-            <div className="p-3 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs rounded-xl flex items-center space-x-2">
-              <Check className="w-4 h-4" />
-              <span>{batchSuccessMsg}</span>
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={!batchText.trim()}
-            className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold rounded-xl text-sm shadow-md transition-all active:scale-98"
-          >
-            一括インポートを実行
-          </button>
-        </form>
-      )}
-
-      {/* 3. New Folder Form */}
-      {activeTab === 'new-folder' && (
-        <form onSubmit={handleDeckSubmit} className="space-y-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                フォルダ名 <span className="text-rose-400">*</span>
-              </label>
-              <input
-                type="text"
-                placeholder="例: TOEFL iBT 頻出語彙"
-                value={newDeckName}
-                onChange={(e) => setNewDeckName(e.target.value)}
-                required
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                フォルダの説明 (任意)
-              </label>
-              <input
-                type="text"
-                placeholder="例: アカデミック分野でよく使われる英単語"
-                value={newDeckDesc}
-                onChange={(e) => setNewDeckDesc(e.target.value)}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-          </div>
-
-          {deckSuccessMsg && (
-            <div className="p-3 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs rounded-xl flex items-center space-x-2">
-              <Check className="w-4 h-4" />
-              <span>フォルダを作成しました！</span>
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={!newDeckName.trim()}
-            className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold rounded-xl text-sm shadow-md transition-all active:scale-98"
-          >
-            フォルダを作成する
-          </button>
-        </form>
-      )}
-
-      {/* TTS Settings Shortcut Banner */}
-      <div className="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-4 flex items-center justify-between">
-        <div className="flex items-center space-x-3">
-          <div className="w-8 h-8 rounded-lg bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
-            <Volume2 className="w-4 h-4" />
-          </div>
-          <div>
-            <h4 className="text-xs font-bold text-white">TTS音声・BYOK設定</h4>
-            <p className="text-[11px] text-slate-400">
-              OpenAI / ElevenLabs / Google等の有料高音質TTSや無料ブラウザ音声を設定
-            </p>
-          </div>
-        </div>
-
-        <button
-          onClick={onOpenSettings}
-          className="p-2 text-slate-400 hover:text-white bg-slate-800 rounded-xl transition"
-          title="設定を開く"
-        >
-          <Settings className="w-4 h-4" />
-        </button>
-      </div>
-    </div>
-  );
-};
-</file>
-
 <file path="src/components/BottomNav.tsx">
 import React from 'react';
 import { Home, Library, Plus, Settings } from 'lucide-react';
@@ -645,510 +199,6 @@ export const BottomNav: React.FC<BottomNavProps> = ({
         </button>
       </div>
     </nav>
-  );
-};
-</file>
-
-<file path="src/components/FlashcardStudy.tsx">
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Rating, State } from 'ts-fsrs';
-import confetti from 'canvas-confetti';
-import {
-  Volume2,
-  RotateCw,
-  X,
-  Undo2,
-  CheckCircle2,
-  Sparkles,
-  HelpCircle,
-  VolumeX,
-} from 'lucide-react';
-import type { Flashcard, AppSettings, Deck, ReviewRating } from '../types';
-import { reviewCard, getNextIntervalPreviews, getStateBadge } from '../services/fsrsService';
-import { playTTS } from '../services/ttsService';
-
-interface FlashcardStudyProps {
-  cards: Flashcard[];
-  deck?: Deck;
-  settings: AppSettings;
-  onCardReviewed: (card: Flashcard, rating: ReviewRating) => void;
-  onClose: () => void;
-  onCardUpdated: (card: Flashcard) => void;
-}
-
-export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
-  cards,
-  deck,
-  settings,
-  onCardReviewed,
-  onClose,
-}) => {
-  const [studyQueue, setStudyQueue] = useState<Flashcard[]>([...cards]);
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [isFlipped, setIsFlipped] = useState(false);
-  const [isPlayingAudio, setIsPlayingAudio] = useState(false);
-  const [completedCount, setCompletedCount] = useState(0);
-  const [isComplete, setIsComplete] = useState(false);
-  const [history, setHistory] = useState<{ card: Flashcard; previousState: Flashcard }[]>([]);
-  const [ttsFeedback, setTtsFeedback] = useState<string | null>(null);
-
-  // Swipe / Drag gesture state
-  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
-  const [isDragging, setIsDragging] = useState(false);
-  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
-  const cardContainerRef = useRef<HTMLDivElement>(null);
-
-  const currentCard = studyQueue[currentIndex];
-
-  // Play audio for current term
-  const handlePlayAudio = useCallback(
-    async (textToSpeak?: string) => {
-      const text = textToSpeak || currentCard?.term;
-      if (!text) return;
-      setIsPlayingAudio(true);
-      setTtsFeedback(null);
-      try {
-        const res = await playTTS(text, settings);
-        if (res.usedFallback && res.errorMessage) {
-          setTtsFeedback(res.errorMessage);
-        }
-      } catch (err: any) {
-        console.error(err);
-      } finally {
-        setIsPlayingAudio(false);
-      }
-    },
-    [currentCard?.term, settings]
-  );
-
-  // Auto-play audio when a new card is shown
-  useEffect(() => {
-    if (currentCard && settings.autoPlayTTS && !isComplete) {
-      handlePlayAudio(currentCard.term);
-    }
-  }, [currentCard?.id, settings.autoPlayTTS, isComplete, handlePlayAudio]);
-
-  // Handle rating with FSRS
-  const handleRate = useCallback(
-    (rating: ReviewRating) => {
-      if (!currentCard) return;
-
-      const { card: updatedFSRSCard } = reviewCard(
-        currentCard.fsrs,
-        rating,
-        new Date(),
-        settings.requestRetention
-      );
-
-      const updatedCard: Flashcard = {
-        ...currentCard,
-        fsrs: updatedFSRSCard,
-      };
-
-      // Record in undo history
-      setHistory((prev) => [...prev, { card: updatedCard, previousState: currentCard }]);
-
-      onCardReviewed(updatedCard, rating);
-
-      // Reset card flip and drag offset
-      setIsFlipped(false);
-      setDragOffset({ x: 0, y: 0 });
-
-      // If Again was chosen, re-queue card at end of session (Quizlet / Anki learning step behavior)
-      if (rating === Rating.Again) {
-        setStudyQueue((prev) => [...prev, updatedCard]);
-      } else {
-        setCompletedCount((prev) => prev + 1);
-      }
-
-      const nextIndex = currentIndex + 1;
-      if (nextIndex >= studyQueue.length && rating !== Rating.Again) {
-        setIsComplete(true);
-        // Fire confetti celebration
-        try {
-          confetti({
-            particleCount: 80,
-            spread: 70,
-            origin: { y: 0.6 },
-          });
-        } catch {}
-      } else {
-        setCurrentIndex(nextIndex);
-      }
-    },
-    [currentCard, currentIndex, onCardReviewed, settings.requestRetention, studyQueue.length]
-  );
-
-  // Handle Undo
-  const handleUndo = useCallback(() => {
-    if (history.length === 0 || currentIndex === 0) return;
-    const last = history[history.length - 1];
-    setHistory((prev) => prev.slice(0, -1));
-    setCurrentIndex((prev) => prev - 1);
-    setIsFlipped(false);
-    setDragOffset({ x: 0, y: 0 });
-    setCompletedCount((prev) => Math.max(0, prev - 1));
-  }, [history, currentIndex]);
-
-  // Keyboard navigation shortcuts
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't trigger if user is typing in an input
-      if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
-
-      if (e.code === 'Space' || e.code === 'Enter') {
-        e.preventDefault();
-        setIsFlipped((prev) => !prev);
-      } else if (e.key === '1') {
-        e.preventDefault();
-        handleRate(Rating.Again);
-      } else if (e.key === '2') {
-        e.preventDefault();
-        handleRate(Rating.Hard);
-      } else if (e.key === '3') {
-        e.preventDefault();
-        handleRate(Rating.Good);
-      } else if (e.key === '4') {
-        e.preventDefault();
-        handleRate(Rating.Easy);
-      } else if (e.key === 'r' || e.key === 'R') {
-        e.preventDefault();
-        handlePlayAudio();
-      } else if ((e.key === 'z' || e.key === 'Z') && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        handleUndo();
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handlePlayAudio, handleRate, handleUndo, onClose]);
-
-  // Pointer / Touch gestures
-  const handlePointerDown = (e: React.PointerEvent) => {
-    dragStartRef.current = { x: e.clientX, y: e.clientY };
-    setIsDragging(true);
-    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-  };
-
-  const handlePointerMove = (e: React.PointerEvent) => {
-    if (!isDragging || !dragStartRef.current) return;
-    const dx = e.clientX - dragStartRef.current.x;
-    const dy = e.clientY - dragStartRef.current.y;
-    setDragOffset({ x: dx, y: dy * 0.3 }); // Dampen vertical movement
-  };
-
-  const handlePointerUp = (e: React.PointerEvent) => {
-    if (!isDragging) return;
-    setIsDragging(false);
-
-    const threshold = 120; // pixels to trigger swipe action
-    if (dragOffset.x > threshold) {
-      // Swiped right -> Good
-      handleRate(Rating.Good);
-    } else if (dragOffset.x < -threshold) {
-      // Swiped left -> Again
-      handleRate(Rating.Again);
-    } else if (Math.abs(dragOffset.x) < 8 && Math.abs(dragOffset.y) < 8) {
-      // Tap without moving -> Flip card
-      setIsFlipped((prev) => !prev);
-    } else {
-      // Reset position
-      setDragOffset({ x: 0, y: 0 });
-    }
-
-    dragStartRef.current = null;
-  };
-
-  const intervals = currentCard
-    ? getNextIntervalPreviews(currentCard.fsrs, new Date(), settings.requestRetention)
-    : null;
-
-  const cardStateBadge = currentCard ? getStateBadge(currentCard.fsrs.state) : null;
-
-  // Rotation and opacity calculations for drag animation
-  const rotationDeg = dragOffset.x * 0.08;
-  const swipeGoodOpacity = Math.min(1, Math.max(0, dragOffset.x / 100));
-  const swipeAgainOpacity = Math.min(1, Math.max(0, -dragOffset.x / 100));
-
-  if (isComplete || !currentCard) {
-    return (
-      <div className="fixed inset-0 z-50 bg-slate-950 flex flex-col items-center justify-center p-6 text-center animate-fade-in">
-        <div className="w-20 h-20 rounded-2xl bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 mb-6 shadow-xl shadow-indigo-500/10">
-          <Sparkles className="w-10 h-10 animate-bounce" />
-        </div>
-        <h2 className="text-2xl font-bold text-white mb-2">セッション完了！</h2>
-        <p className="text-slate-400 max-w-sm mb-8 text-sm leading-relaxed">
-          {deck ? `「${deck.name}」` : '今日のカード'}の学習がすべて終了しました。FSRSが次回復習日時を最適化しました。
-        </p>
-
-        <div className="w-full max-w-xs bg-slate-900 border border-slate-800 rounded-xl p-4 mb-8">
-          <div className="flex justify-between items-center text-sm py-1.5 border-b border-slate-800/80">
-            <span className="text-slate-400">学習枚数</span>
-            <span className="font-bold text-white">{completedCount} 枚</span>
-          </div>
-          <div className="flex justify-between items-center text-sm py-1.5">
-            <span className="text-slate-400">アルゴリズム</span>
-            <span className="font-semibold text-indigo-400">Anki FSRS v5/6</span>
-          </div>
-        </div>
-
-        <button
-          onClick={onClose}
-          className="w-full max-w-xs py-3 px-6 bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-600 hover:to-violet-700 text-white font-semibold rounded-xl shadow-lg shadow-indigo-500/30 transition-all active:scale-95"
-        >
-          ホームに戻る
-        </button>
-      </div>
-    );
-  }
-
-  const progressPercent = Math.round((currentIndex / studyQueue.length) * 100);
-
-  return (
-    <div className="fixed inset-0 z-50 bg-slate-950 flex flex-col justify-between select-none">
-      {/* Top Header / Progress Bar */}
-      <div className="px-4 pt-4 pb-2 max-w-2xl mx-auto w-full">
-        <div className="flex items-center justify-between mb-2">
-          <button
-            onClick={onClose}
-            className="p-2 -ml-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
-            aria-label="閉じる"
-          >
-            <X className="w-5 h-5" />
-          </button>
-
-          <div className="flex items-center space-x-2">
-            <span className="text-xs font-semibold text-slate-400">
-              {currentIndex + 1} / {studyQueue.length}
-            </span>
-            {cardStateBadge && (
-              <span
-                className={`text-[10px] px-2 py-0.5 rounded-full border font-medium ${cardStateBadge.color}`}
-              >
-                {cardStateBadge.label}
-              </span>
-            )}
-          </div>
-
-          <button
-            onClick={handleUndo}
-            disabled={history.length === 0}
-            className={`p-2 -mr-2 rounded-lg transition ${
-              history.length === 0
-                ? 'text-slate-600 cursor-not-allowed'
-                : 'text-slate-400 hover:text-white hover:bg-slate-800'
-            }`}
-            title="直前の操作を取り消す (Cmd+Z)"
-          >
-            <Undo2 className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Progress Bar */}
-        <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
-          <div
-            className="bg-gradient-to-r from-indigo-500 to-violet-500 h-full transition-all duration-300"
-            style={{ width: `${progressPercent}%` }}
-          />
-        </div>
-
-        {/* Fallback notification toast if any */}
-        {ttsFeedback && (
-          <div className="mt-2 text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2.5 py-1 rounded-md text-center">
-            {ttsFeedback}
-          </div>
-        )}
-      </div>
-
-      {/* Main 3D Flashcard Container with Swipe Gesture */}
-      <div
-        ref={cardContainerRef}
-        className="flex-1 flex items-center justify-center px-4 py-3 max-w-lg mx-auto w-full relative touch-none"
-      >
-        {/* Swipe Left Badge (Again) */}
-        <div
-          className="absolute left-8 top-12 z-20 pointer-events-none transform -rotate-12 bg-rose-500/90 text-white font-extrabold text-lg px-4 py-1.5 rounded-xl border-2 border-white shadow-xl transition-opacity"
-          style={{ opacity: swipeAgainOpacity }}
-        >
-          もう一度 (Again)
-        </div>
-
-        {/* Swipe Right Badge (Good) */}
-        <div
-          className="absolute right-8 top-12 z-20 pointer-events-none transform rotate-12 bg-emerald-500/90 text-white font-extrabold text-lg px-4 py-1.5 rounded-xl border-2 border-white shadow-xl transition-opacity"
-          style={{ opacity: swipeGoodOpacity }}
-        >
-          覚えた (Good)
-        </div>
-
-        {/* 3D Perspective Card Wrapper */}
-        <div
-          className="w-full h-[380px] sm:h-[420px] perspective-1000 cursor-pointer"
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-          style={{
-            transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) rotate(${rotationDeg}deg)`,
-            transition: isDragging ? 'none' : 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1)',
-          }}
-        >
-          {/* Card inner with 3D flip transform */}
-          <div
-            className={`w-full h-full relative transform-style-3d transition-transform duration-500 ${
-              isFlipped ? 'rotate-y-180' : ''
-            }`}
-          >
-            {/* FRONT SIDE (Term + Phonetic + Audio) */}
-            <div className="absolute inset-0 backface-hidden bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-slate-700/80 rounded-3xl p-6 flex flex-col justify-between shadow-2xl shadow-black/50">
-              <div className="flex justify-between items-center text-xs text-slate-400">
-                <span className="tracking-wide uppercase font-semibold text-indigo-400">用語 (Term)</span>
-                <span className="text-slate-500 text-[11px]">タップで反転</span>
-              </div>
-
-              {/* Center: Term & Pronunciation */}
-              <div className="flex flex-col items-center justify-center text-center my-auto px-2">
-                <h3 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight break-words mb-3">
-                  {currentCard.term}
-                </h3>
-
-                {currentCard.phonetic && (
-                  <p className="text-sm font-mono text-indigo-300/90 mb-4 bg-indigo-950/40 px-3 py-1 rounded-full border border-indigo-800/40">
-                    {currentCard.phonetic}
-                  </p>
-                )}
-
-                {/* Audio button */}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handlePlayAudio(currentCard.term);
-                  }}
-                  className={`flex items-center space-x-2 px-4 py-2 rounded-full border transition-all ${
-                    isPlayingAudio
-                      ? 'bg-indigo-600 text-white border-indigo-400 ring-4 ring-indigo-500/20 animate-pulse'
-                      : 'bg-slate-800/80 hover:bg-slate-700 text-slate-200 border-slate-700'
-                  }`}
-                  aria-label="発音を再生"
-                >
-                  <Volume2 className={`w-4 h-4 ${isPlayingAudio ? 'animate-bounce' : ''}`} />
-                  <span className="text-xs font-medium">発音を聴く</span>
-                </button>
-              </div>
-
-              {/* Bottom hint */}
-              <div className="text-center text-xs text-slate-500 flex items-center justify-center space-x-1">
-                <RotateCw className="w-3 h-3" />
-                <span>クリックまたはSpaceで答えを表示</span>
-              </div>
-            </div>
-
-            {/* BACK SIDE (Definition + Term + Audio) */}
-            <div className="absolute inset-0 backface-hidden rotate-y-180 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-indigo-500/40 rounded-3xl p-6 flex flex-col justify-between shadow-2xl shadow-indigo-950/30">
-              <div className="flex justify-between items-center text-xs text-slate-400">
-                <span className="tracking-wide uppercase font-semibold text-emerald-400">定義 (Definition)</span>
-                <span className="text-slate-500 text-[11px]">タップで戻る</span>
-              </div>
-
-              {/* Center: Definition & small term reminder */}
-              <div className="flex flex-col items-center justify-center text-center my-auto px-2">
-                <p className="text-xs text-indigo-400 font-semibold mb-1">
-                  {currentCard.term}
-                </p>
-                <h4 className="text-2xl sm:text-3xl font-bold text-white tracking-tight leading-snug break-words mb-4">
-                  {currentCard.definition}
-                </h4>
-
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handlePlayAudio(currentCard.term);
-                  }}
-                  className="p-2 rounded-full bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700 transition"
-                  aria-label="再発音"
-                >
-                  <Volume2 className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Bottom: Reps & Stability Info */}
-              <div className="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-800">
-                <span>復習回数: {currentCard.fsrs.reps}回</span>
-                <span>記憶定着度: {Math.round(currentCard.fsrs.stability * 10) / 10}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Bottom Rating Bar (FSRS 4-Grades with Live Intervals) */}
-      <div className="px-4 pb-6 pt-2 max-w-lg mx-auto w-full safe-area-bottom">
-        <div className="grid grid-cols-4 gap-2 mb-2">
-          {/* Again (1) */}
-          <button
-            onClick={() => handleRate(Rating.Again)}
-            className="flex flex-col items-center justify-center py-2.5 px-1 rounded-2xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-400 active:scale-95 transition-all group"
-          >
-            <span className="text-xs font-bold">もう一度</span>
-            <span className="text-[11px] font-mono text-rose-300/80">
-              {intervals ? intervals[Rating.Again].intervalStr : '1分'}
-            </span>
-            <span className="text-[9px] text-rose-400/50 mt-0.5 hidden sm:inline">[1]</span>
-          </button>
-
-          {/* Hard (2) */}
-          <button
-            onClick={() => handleRate(Rating.Hard)}
-            className="flex flex-col items-center justify-center py-2.5 px-1 rounded-2xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-400 active:scale-95 transition-all group"
-          >
-            <span className="text-xs font-bold">難しい</span>
-            <span className="text-[11px] font-mono text-amber-300/80">
-              {intervals ? intervals[Rating.Hard].intervalStr : '10分'}
-            </span>
-            <span className="text-[9px] text-amber-400/50 mt-0.5 hidden sm:inline">[2]</span>
-          </button>
-
-          {/* Good (3) */}
-          <button
-            onClick={() => handleRate(Rating.Good)}
-            className="flex flex-col items-center justify-center py-2.5 px-1 rounded-2xl bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 text-blue-400 active:scale-95 transition-all group"
-          >
-            <span className="text-xs font-bold">正解</span>
-            <span className="text-[11px] font-mono text-blue-300/80">
-              {intervals ? intervals[Rating.Good].intervalStr : '1日'}
-            </span>
-            <span className="text-[9px] text-blue-400/50 mt-0.5 hidden sm:inline">[3]</span>
-          </button>
-
-          {/* Easy (4) */}
-          <button
-            onClick={() => handleRate(Rating.Easy)}
-            className="flex flex-col items-center justify-center py-2.5 px-1 rounded-2xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 active:scale-95 transition-all group"
-          >
-            <span className="text-xs font-bold">簡単</span>
-            <span className="text-[11px] font-mono text-emerald-300/80">
-              {intervals ? intervals[Rating.Easy].intervalStr : '4日'}
-            </span>
-            <span className="text-[9px] text-emerald-400/50 mt-0.5 hidden sm:inline">[4]</span>
-          </button>
-        </div>
-
-        {/* Micro instructions / tips */}
-        <div className="flex items-center justify-center space-x-3 text-[10px] text-slate-500 text-center">
-          <span>👈 左スワイプ: もう一度</span>
-          <span>•</span>
-          <span>👉 右スワイプ: 正解</span>
-          <span className="hidden sm:inline">•</span>
-          <span className="hidden sm:inline">Space: 反転 / 1-4: 評価</span>
-        </div>
-      </div>
-    </div>
   );
 };
 </file>
@@ -1427,294 +477,6 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           <span>FSRS (Free Spaced Repetition Scheduler) について</span>
         </div>
         従来型Anki (SM-2) と比較して約20〜30%復習回数を削減しながら、目標記憶定着率 ({Math.round(settings.requestRetention * 100)}%) を高精度に維持する次世代の間隔反復アルゴリズムです。
-      </div>
-    </div>
-  );
-};
-</file>
-
-<file path="src/components/LibraryTab.tsx">
-import React, { useState } from 'react';
-import {
-  Folder,
-  BookOpen,
-  Search,
-  Play,
-  Plus,
-  Trash2,
-  Volume2,
-  ArrowLeft,
-  Calendar,
-  MoreVertical,
-  CheckCircle,
-} from 'lucide-react';
-import type { Deck, Flashcard, AppSettings } from '../types';
-import { isCardDue, getStateBadge } from '../services/fsrsService';
-import { playTTS } from '../services/ttsService';
-
-interface LibraryTabProps {
-  decks: Deck[];
-  cards: Flashcard[];
-  settings: AppSettings;
-  onStartStudy: (deckId: string) => void;
-  onAddCardToDeck: (deckId: string) => void;
-  onDeleteDeck: (deckId: string) => void;
-  onDeleteCard: (cardId: string) => void;
-  onCardUpdated: (card: Flashcard) => void;
-}
-
-export const LibraryTab: React.FC<LibraryTabProps> = ({
-  decks,
-  cards,
-  settings,
-  onStartStudy,
-  onAddCardToDeck,
-  onDeleteDeck,
-  onDeleteCard,
-}) => {
-  const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [playingCardId, setPlayingCardId] = useState<string | null>(null);
-
-  const selectedDeck = decks.find((d) => d.id === selectedDeckId);
-  const deckCards = selectedDeckId ? cards.filter((c) => c.deckId === selectedDeckId) : [];
-
-  // Filter cards by search query
-  const filteredCards = deckCards.filter(
-    (c) =>
-      c.term.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      c.definition.toLowerCase().includes(searchQuery.toLowerCase())
-  );
-
-  const handlePlayWord = async (text: string, cardId: string) => {
-    setPlayingCardId(cardId);
-    try {
-      await playTTS(text, settings);
-    } finally {
-      setPlayingCardId(null);
-    }
-  };
-
-  // If a specific folder is open, render Folder Detail View
-  if (selectedDeck) {
-    const dueCount = deckCards.filter((c) => isCardDue(c)).length;
-
-    return (
-      <div className="space-y-4 pb-24 pt-2">
-        {/* Back navigation & Folder Title */}
-        <div className="flex items-center justify-between">
-          <button
-            onClick={() => {
-              setSelectedDeckId(null);
-              setSearchQuery('');
-            }}
-            className="flex items-center space-x-1.5 text-xs text-indigo-400 hover:text-indigo-300 font-medium py-1 px-2 -ml-2 rounded-lg"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>ライブラリに戻る</span>
-          </button>
-
-          <button
-            onClick={() => {
-              if (confirm(`フォルダ「${selectedDeck.name}」とその中のすべてのカードを削除しますか？`)) {
-                onDeleteDeck(selectedDeck.id);
-                setSelectedDeckId(null);
-              }
-            }}
-            className="p-1.5 text-slate-500 hover:text-rose-400 rounded-lg transition"
-            title="フォルダを削除"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Folder Header Card */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-          <div className="flex items-start justify-between mb-3">
-            <div>
-              <h2 className="text-xl font-bold text-white tracking-tight">{selectedDeck.name}</h2>
-              <p className="text-xs text-slate-400 mt-1">{selectedDeck.description}</p>
-            </div>
-            <div className="w-10 h-10 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400 flex-shrink-0">
-              <BookOpen className="w-5 h-5" />
-            </div>
-          </div>
-
-          <div className="flex items-center space-x-3 text-xs text-slate-400 mb-4">
-            <span>全 {deckCards.length} 語</span>
-            <span>•</span>
-            <span className={dueCount > 0 ? 'text-rose-400 font-semibold' : 'text-emerald-400'}>
-              復習待ち {dueCount} 語
-            </span>
-          </div>
-
-          <div className="flex space-x-2">
-            <button
-              onClick={() => onStartStudy(selectedDeck.id)}
-              disabled={deckCards.length === 0}
-              className={`flex-1 py-2.5 px-4 rounded-xl flex items-center justify-center space-x-2 font-semibold text-sm transition-all ${
-                deckCards.length === 0
-                  ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                  : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/30 active:scale-98'
-              }`}
-            >
-              <Play className="w-4 h-4 fill-white" />
-              <span>このフォルダを学習</span>
-            </button>
-
-            <button
-              onClick={() => onAddCardToDeck(selectedDeck.id)}
-              className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-medium text-sm flex items-center space-x-1.5 transition"
-            >
-              <Plus className="w-4 h-4" />
-              <span>カード追加</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Search inside deck */}
-        <div className="relative">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
-          <input
-            type="text"
-            placeholder="このフォルダ内の単語・意味を検索..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-slate-900/90 border border-slate-800 rounded-xl pl-9 pr-4 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition"
-          />
-        </div>
-
-        {/* Card List */}
-        <div className="space-y-2">
-          {filteredCards.length === 0 ? (
-            <div className="text-center py-12 text-slate-500 text-xs">
-              カードが見つかりません
-            </div>
-          ) : (
-            filteredCards.map((card) => {
-              const stateBadge = getStateBadge(card.fsrs.state);
-              const due = new Date(card.fsrs.due);
-              const isDue = isCardDue(card);
-
-              return (
-                <div
-                  key={card.id}
-                  className="bg-slate-900/70 border border-slate-800/80 rounded-xl p-3.5 flex items-center justify-between hover:border-slate-700 transition"
-                >
-                  <div className="flex-1 min-w-0 pr-3">
-                    <div className="flex items-center space-x-2 mb-1">
-                      <span className="font-bold text-white text-sm">{card.term}</span>
-                      {card.phonetic && (
-                        <span className="text-[11px] font-mono text-indigo-400/90 bg-indigo-950/40 px-1.5 py-0.2 rounded border border-indigo-800/30">
-                          {card.phonetic}
-                        </span>
-                      )}
-                      <span className={`text-[9px] px-1.5 py-0.2 rounded-full border ${stateBadge.color}`}>
-                        {stateBadge.label}
-                      </span>
-                    </div>
-
-                    <p className="text-xs text-slate-300 truncate">{card.definition}</p>
-
-                    <div className="flex items-center space-x-2 mt-1.5 text-[10px] text-slate-500">
-                      <span>復習: {card.fsrs.reps}回</span>
-                      <span>•</span>
-                      <span className={isDue ? 'text-rose-400 font-semibold' : ''}>
-                        次回: {due.toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' })}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center space-x-1">
-                    <button
-                      onClick={() => handlePlayWord(card.term, card.id)}
-                      className={`p-2 rounded-lg transition ${
-                        playingCardId === card.id
-                          ? 'bg-indigo-600 text-white'
-                          : 'text-slate-400 hover:text-white hover:bg-slate-800'
-                      }`}
-                      aria-label="発音"
-                    >
-                      <Volume2 className="w-4 h-4" />
-                    </button>
-
-                    <button
-                      onClick={() => {
-                        if (confirm(`単語「${card.term}」を削除しますか？`)) {
-                          onDeleteCard(card.id);
-                        }
-                      }}
-                      className="p-2 text-slate-500 hover:text-rose-400 hover:bg-slate-800 rounded-lg transition"
-                      aria-label="カードを削除"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  // Decks Overview Grid
-  return (
-    <div className="space-y-4 pb-24 pt-2">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-xl font-bold text-white tracking-tight">単語カードライブラリ</h2>
-          <p className="text-xs text-slate-400">フォルダ別にカードを管理・学習できます</p>
-        </div>
-      </div>
-
-      {/* Decks Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {decks.map((deck) => {
-          const deckCardList = cards.filter((c) => c.deckId === deck.id);
-          const dueCount = deckCardList.filter((c) => isCardDue(c)).length;
-
-          return (
-            <div
-              key={deck.id}
-              onClick={() => setSelectedDeckId(deck.id)}
-              className="bg-slate-900 border border-slate-800 hover:border-indigo-500/50 rounded-2xl p-4 cursor-pointer transition-all hover:shadow-lg hover:shadow-indigo-500/5 group flex flex-col justify-between"
-            >
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <div className="w-10 h-10 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400 group-hover:scale-105 transition-transform">
-                    <Folder className="w-5 h-5" />
-                  </div>
-                  {dueCount > 0 ? (
-                    <span className="text-[11px] font-bold bg-rose-500/15 border border-rose-500/30 text-rose-400 px-2 py-0.5 rounded-full">
-                      復習 {dueCount}
-                    </span>
-                  ) : (
-                    <span className="text-[11px] text-slate-500 bg-slate-800 px-2 py-0.5 rounded-full">
-                      完了
-                    </span>
-                  )}
-                </div>
-
-                <h3 className="font-bold text-white text-sm group-hover:text-indigo-300 transition-colors">
-                  {deck.name}
-                </h3>
-                <p className="text-xs text-slate-400 line-clamp-2 mt-1 mb-3">
-                  {deck.description}
-                </p>
-              </div>
-
-              <div className="flex items-center justify-between pt-2 border-t border-slate-800/80 text-xs text-slate-500">
-                <span>{deckCardList.length} 語</span>
-                <span className="text-indigo-400 group-hover:translate-x-0.5 transition-transform flex items-center space-x-0.5">
-                  <span>詳細を開く</span>
-                  <span>→</span>
-                </span>
-              </div>
-            </div>
-          );
-        })}
       </div>
     </div>
   );
@@ -2251,119 +1013,6 @@ export function getStateBadge(state: State): { label: string; color: string } {
 }
 </file>
 
-<file path="src/services/storageService.ts">
-import type { Deck, Flashcard, AppSettings, ReviewHistory } from '../types';
-import { createNewFSRSCard } from './fsrsService';
-
-const DECKS_KEY = 'tangoist_decks';
-const CARDS_KEY = 'tangoist_cards';
-const SETTINGS_KEY = 'tangoist_settings';
-const LOGS_KEY = 'tangoist_review_logs';
-
-export const DEFAULT_SETTINGS: AppSettings = {
-  ttsProvider: 'web-speech',
-  openaiApiKey: '',
-  openaiVoice: 'alloy',
-  elevenlabsApiKey: '',
-  elevenlabsVoiceId: '21m00Tcm4TlvDq8ikWAM',
-  googleCloudApiKey: '',
-  speechRate: 1.0,
-  autoPlayTTS: true,
-  requestRetention: 0.9,
-  maximumInterval: 36500,
-  syncKey: '', // デフォルトの合言葉は空
-};
-
-// ...（SAMPLE_DECKS, SAMPLE_CARDS の定義はそのまま残してください）...
-const SAMPLE_DECKS: Deck[] = []; // (元のコードと同じ)
-const SAMPLE_CARDS: any[] = []; // (元のコードと同じ)
-
-export function getStoredDecks(): Deck[] {
-  if (typeof window === 'undefined') return SAMPLE_DECKS;
-  const raw = localStorage.getItem(DECKS_KEY);
-  return raw ? JSON.parse(raw) : SAMPLE_DECKS;
-}
-
-export function saveDecks(decks: Deck[]): void {
-  localStorage.setItem(DECKS_KEY, JSON.stringify(decks));
-}
-
-export function getStoredCards(): Flashcard[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(CARDS_KEY);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed.map((card: any) => ({
-      ...card,
-      fsrs: {
-        ...card.fsrs,
-        due: new Date(card.fsrs.due),
-        last_review: card.fsrs.last_review ? new Date(card.fsrs.last_review) : undefined,
-      },
-    }));
-  } catch {
-    return [];
-  }
-}
-
-export function saveCards(cards: Flashcard[]): void {
-  localStorage.setItem(CARDS_KEY, JSON.stringify(cards));
-}
-
-export function getStoredSettings(): AppSettings {
-  if (typeof window === 'undefined') return DEFAULT_SETTINGS;
-  const raw = localStorage.getItem(SETTINGS_KEY);
-  return raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : DEFAULT_SETTINGS;
-}
-
-export function saveSettings(settings: AppSettings): void {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-}
-
-export function getReviewLogs(): ReviewHistory[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(LOGS_KEY);
-  return raw ? JSON.parse(raw) : [];
-}
-
-export function logReview(log: Omit<ReviewHistory, 'id' | 'reviewedAt'>): void {
-  const logs = getReviewLogs();
-  logs.push({ ...log, id: `log-${Date.now()}`, reviewedAt: new Date().toISOString() });
-  if (logs.length > 10000) logs.splice(0, logs.length - 10000);
-  localStorage.setItem(LOGS_KEY, JSON.stringify(logs));
-}
-
-// --- クラウドDBデータ変換ヘルパー ---
-export function mapDBToDeck(row: any): Deck {
-  return {
-    id: row.id,
-    name: row.name,
-    description: row.description,
-    color: row.color,
-    icon: row.icon,
-    createdAt: row.created_at,
-  };
-}
-
-export function mapDBToCard(row: any): Flashcard {
-  return {
-    id: row.id,
-    deckId: row.deck_id,
-    term: row.term,
-    definition: row.definition,
-    phonetic: row.phonetic,
-    audioUrl: row.audio_url,
-    createdAt: row.created_at,
-    fsrs: {
-      ...row.fsrs,
-      due: new Date(row.fsrs.due),
-      last_review: row.fsrs.last_review ? new Date(row.fsrs.last_review) : undefined,
-    },
-  };
-}
-</file>
-
 <file path="src/services/supabase.ts">
 import { createClient } from '@supabase/supabase-js';
 
@@ -2496,219 +1145,6 @@ export async function playCardAudio(
     return { success: true, usedFallback: true, errorMessage: e.message };
   }
 }
-</file>
-
-<file path="src/types/index.ts">
-import type { Card as FSRSCard, Grade } from 'ts-fsrs';
-
-export type ReviewRating = Grade;
-
-export type TTSProvider = 'web-speech' | 'openai' | 'elevenlabs' | 'google-cloud';
-
-export interface Deck {
-  id: string;
-  name: string;
-  description: string;
-  color: string;
-  icon: string;
-  createdAt: string;
-}
-
-export interface Flashcard {
-  id: string;
-  deckId: string;
-  term: string;
-  definition: string;
-  phonetic?: string;
-  audioUrl?: string;
-  fsrs: FSRSCard;
-  createdAt: string;
-}
-
-export interface ReviewHistory {
-  id: string;
-  cardId: string;
-  deckId: string;
-  rating: ReviewRating;
-  reviewedAt: string;
-}
-
-export interface AppSettings {
-  ttsProvider: TTSProvider;
-  openaiApiKey: string;
-  openaiVoice: string;
-  elevenlabsApiKey: string;
-  elevenlabsVoiceId: string;
-  googleCloudApiKey: string;
-  speechRate: number;
-  autoPlayTTS: boolean;
-  requestRetention: number;
-  maximumInterval: number;
-  syncKey: string;
-}
-
-export type TabType = 'home' | 'library' | 'add' | 'settings';
-</file>
-
-<file path="src/App.tsx">
-import React, { useState, useEffect } from 'react';
-import { supabase } from './services/supabase';
-import type { Deck, Flashcard, AppSettings, TabType, ReviewRating } from './types';
-import { getStoredDecks, saveDecks, getStoredCards, saveCards, getStoredSettings, saveSettings, logReview, getReviewLogs, mapDBToDeck, mapDBToCard } from './services/storageService';
-import { isCardDue } from './services/fsrsService';
-import { Header } from './components/Header';
-import { BottomNav } from './components/BottomNav';
-import { HomeTab } from './components/HomeTab';
-import { LibraryTab } from './components/LibraryTab';
-import { AddModal } from './components/AddModal';
-import { SettingsTab } from './components/SettingsTab';
-import { FlashcardStudy } from './components/FlashcardStudy';
-
-export function App() {
-  const [decks, setDecks] = useState<Deck[]>(getStoredDecks());
-  const [cards, setCards] = useState<Flashcard[]>(getStoredCards());
-  const [settings, setSettings] = useState<AppSettings>(getStoredSettings());
-  const [currentTab, setCurrentTab] = useState<TabType>('home');
-  const [streakDays, setStreakDays] = useState(1);
-  const [activeStudyCards, setActiveStudyCards] = useState<Flashcard[] | null>(null);
-  const [activeStudyDeck, setActiveStudyDeck] = useState<Deck | undefined>(undefined);
-
-  // 【追加】合言葉に基づくクラウドデータの取得とマージ
-  const syncWithCloud = async (syncKey: string) => {
-    if (!syncKey) return;
-    try {
-      const [{ data: dbDecks }, { data: dbCards }] = await Promise.all([
-        supabase.from('decks').select('*').eq('sync_key', syncKey),
-        supabase.from('cards').select('*').eq('sync_key', syncKey)
-      ]);
-
-      if (dbDecks) {
-        const mappedDecks = dbDecks.map(mapDBToDeck);
-        setDecks(mappedDecks);
-        saveDecks(mappedDecks);
-      }
-      if (dbCards) {
-        const mappedCards = dbCards.map(mapDBToCard);
-        setCards(mappedCards);
-        saveCards(mappedCards);
-      }
-    } catch (e) {
-      console.error('同期エラー:', e);
-    }
-  };
-
-  // 起動時＆合言葉変更時に同期
-  useEffect(() => {
-    if (settings.syncKey) {
-      syncWithCloud(settings.syncKey);
-    }
-    // ストリーク計算
-    const logs = getReviewLogs();
-    if (logs.length > 0) {
-      const dates = new Set(logs.map((l) => new Date(l.reviewedAt).toISOString().slice(0, 10)));
-      setStreakDays(Math.max(1, dates.size));
-    }
-  }, [settings.syncKey]);
-
-  const handleUpdateSettings = (newSettings: AppSettings) => {
-    setSettings(newSettings);
-    saveSettings(newSettings);
-  };
-
-  // 状態の一括更新用
-  const handleUpdateSingleCard = (updatedCard: Flashcard) => {
-    const newCards = cards.map(c => c.id === updatedCard.id ? updatedCard : c);
-    setCards(newCards);
-    saveCards(newCards);
-    if (activeStudyCards) {
-      setActiveStudyCards(activeStudyCards.map(c => c.id === updatedCard.id ? updatedCard : c));
-    }
-  };
-
-  const handleStartStudy = (deckId?: string) => {
-    let candidateCards = deckId ? cards.filter((c) => c.deckId === deckId) : cards;
-    let selectedDeck = deckId ? decks.find((d) => d.id === deckId) : undefined;
-    let studyQueue = candidateCards.filter((c) => isCardDue(c));
-    
-    if (studyQueue.length === 0) studyQueue = candidateCards;
-    if (studyQueue.length === 0) return alert('学習対象の単語カードがありません。');
-    
-    setActiveStudyCards([...studyQueue].sort(() => Math.random() - 0.5));
-    setActiveStudyDeck(selectedDeck);
-  };
-
-  // 学習完了時の保存（ローカル ＋ クラウド）
-  const handleCardReviewed = async (updatedCard: Flashcard, rating: ReviewRating) => {
-    handleUpdateSingleCard(updatedCard);
-    logReview({ cardId: updatedCard.id, deckId: updatedCard.deckId, rating });
-
-    if (settings.syncKey) {
-      // SupabaseにFSRSの更新をPush
-      await supabase.from('cards').update({ fsrs: updatedCard.fsrs }).eq('id', updatedCard.id).eq('sync_key', settings.syncKey);
-      await supabase.from('review_logs').insert({ id: `log-${Date.now()}`, sync_key: settings.syncKey, card_id: updatedCard.id, deck_id: updatedCard.deckId, rating });
-    }
-  };
-
-  // カード単体追加
-  const handleAddCard = async (cardData: Omit<Flashcard, 'id' | 'createdAt'>) => {
-    const newCard: Flashcard = { ...cardData, id: `card-${Date.now()}`, createdAt: new Date().toISOString() };
-    const newCardsList = [...cards, newCard];
-    setCards(newCardsList);
-    saveCards(newCardsList);
-
-    if (settings.syncKey) {
-      await supabase.from('cards').insert({
-        id: newCard.id, sync_key: settings.syncKey, deck_id: newCard.deckId,
-        term: newCard.term, definition: newCard.definition, phonetic: newCard.phonetic,
-        fsrs: newCard.fsrs, created_at: newCard.createdAt
-      });
-    }
-  };
-
-  // デッキの追加
-  const handleCreateDeck = async (name: string, description: string) => {
-    const newDeck: Deck = { id: `deck-${Date.now()}`, name, description, color: 'indigo', icon: 'book', createdAt: new Date().toISOString() };
-    const newDecksList = [...decks, newDeck];
-    setDecks(newDecksList);
-    saveDecks(newDecksList);
-
-    if (settings.syncKey) {
-      await supabase.from('decks').insert({
-        id: newDeck.id, sync_key: settings.syncKey, name: newDeck.name, description: newDeck.description, created_at: newDeck.createdAt
-      });
-    }
-  };
-
-  // バッチ追加、削除系の処理も同様にクラウドへ反映させますが割愛。
-  // 基本的に状態更新時は `if(settings.syncKey) { supabase.xxx() }` を呼びます。
-
-  return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
-      <Header settings={settings} streakDays={streakDays} />
-      <main className="flex-1 max-w-xl mx-auto w-full px-4 pt-2">
-        {currentTab === 'home' && <HomeTab decks={decks} cards={cards} streakDays={streakDays} settings={settings} onStartStudy={handleStartStudy} onSelectTab={setCurrentTab} />}
-        {currentTab === 'library' && (
-          <LibraryTab decks={decks} cards={cards} settings={settings} onStartStudy={handleStartStudy}
-            onCardUpdated={handleUpdateSingleCard} /* 追加: 音声生成時のURL更新用 */
-            onAddCardToDeck={() => setCurrentTab('add')} onDeleteDeck={()=>{}} onDeleteCard={()=>{}} 
-          />
-        )}
-        {currentTab === 'add' && <AddModal decks={decks} settings={settings} onAddCard={handleAddCard} onAddCardsBatch={()=>{}} onCreateDeck={handleCreateDeck} onOpenSettings={() => setCurrentTab('settings')} />}
-        {currentTab === 'settings' && <SettingsTab settings={settings} onUpdateSettings={handleUpdateSettings} onDataReset={() => {}} />}
-      </main>
-      <BottomNav currentTab={currentTab} onTabChange={setCurrentTab} dueCount={cards.filter(c => isCardDue(c)).length} />
-      
-      {activeStudyCards && (
-        <FlashcardStudy cards={activeStudyCards} deck={activeStudyDeck} settings={settings}
-          onCardReviewed={handleCardReviewed}
-          onCardUpdated={handleUpdateSingleCard} /* 追加: 音声生成時のURL更新用 */
-          onClose={() => setActiveStudyCards(null)}
-        />
-      )}
-    </div>
-  );
-}
-export default App;
 </file>
 
 <file path="src/index.css">
@@ -2982,6 +1418,1584 @@ export default defineConfig({
     host: true, // Listen on all local IPs (ideal for opening on Android phone via local WiFi)
   },
 });
+</file>
+
+<file path="src/components/AddModal.tsx">
+import React, { useState } from 'react';
+import {
+  FolderPlus,
+  PlusCircle,
+  FileSpreadsheet,
+  Volume2,
+  Check,
+  AlertCircle,
+  Settings,
+  Sparkles,
+} from 'lucide-react';
+import type { Deck, Flashcard, AppSettings } from '../types';
+import { createNewFSRSCard } from '../services/fsrsService';
+import { playTTS } from '../services/ttsService';
+
+interface AddModalProps {
+  decks: Deck[];
+  settings: AppSettings;
+  defaultDeckId?: string;
+  onAddCard: (card: Omit<Flashcard, 'id' | 'createdAt'>) => void;
+  onAddCardsBatch: (cards: Omit<Flashcard, 'id' | 'createdAt'>[]) => void;
+  onCreateDeck: (name: string, description: string) => void;
+  onOpenSettings: () => void;
+}
+
+type AddTab = 'single-card' | 'batch-import' | 'new-folder';
+
+export const AddModal: React.FC<AddModalProps> = ({
+  decks,
+  settings,
+  defaultDeckId,
+  onAddCard,
+  onAddCardsBatch,
+  onCreateDeck,
+  onOpenSettings,
+}) => {
+  const [activeTab, setActiveTab] = useState<AddTab>('single-card');
+
+  // Single card form state
+  const [targetDeckId, setTargetDeckId] = useState<string>(
+    defaultDeckId || (decks.length > 0 ? decks[0].id : '')
+  );
+  const [term, setTerm] = useState('');
+  const [definition, setDefinition] = useState('');
+  const [keepAdding, setKeepAdding] = useState(true);
+  const [singleSuccessMsg, setSingleSuccessMsg] = useState(false);
+  const [isTestingAudio, setIsTestingAudio] = useState(false);
+
+  // New deck form state
+  const [newDeckName, setNewDeckName] = useState('');
+  const [newDeckDesc, setNewDeckDesc] = useState('');
+  const [deckSuccessMsg, setDeckSuccessMsg] = useState(false);
+
+  // Batch import state
+  const [batchText, setBatchText] = useState('');
+  const [batchDeckId, setBatchDeckId] = useState<string>(
+    defaultDeckId || (decks.length > 0 ? decks[0].id : '')
+  );
+  const [batchSuccessMsg, setBatchSuccessMsg] = useState<string | null>(null);
+
+  // Test current term audio
+  const handleTestAudio = async () => {
+    if (!term.trim()) return;
+    setIsTestingAudio(true);
+    try {
+      await playTTS(term.trim(), settings);
+    } finally {
+      setIsTestingAudio(false);
+    }
+  };
+
+  // Submit Single Card
+  const handleSingleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!term.trim() || !definition.trim() || !targetDeckId) return;
+
+    onAddCard({
+      deckId: targetDeckId,
+      term: term.trim(),
+      definition: definition.trim(),
+      fsrs: createNewFSRSCard(),
+    });
+
+    setSingleSuccessMsg(true);
+    setTimeout(() => setSingleSuccessMsg(false), 2000);
+
+    if (keepAdding) {
+      setTerm('');
+      setDefinition('');
+    }
+  };
+
+  // Submit New Deck
+  const handleDeckSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newDeckName.trim()) return;
+
+    onCreateDeck(newDeckName.trim(), newDeckDesc.trim());
+    setNewDeckName('');
+    setNewDeckDesc('');
+    setDeckSuccessMsg(true);
+    setTimeout(() => {
+      setDeckSuccessMsg(false);
+      setActiveTab('single-card');
+    }, 1200);
+  };
+
+  // Submit Batch Import
+  const handleBatchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!batchText.trim() || !batchDeckId) return;
+
+    const lines = batchText.split('\n');
+    const newCards: Omit<Flashcard, 'id' | 'createdAt'>[] = [];
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+
+      // Detect separator: Tab, Comma, or Colon
+      let parts: string[] = [];
+      if (trimmed.includes('\t')) {
+        parts = trimmed.split('\t');
+      } else if (trimmed.includes(',')) {
+        parts = trimmed.split(',');
+      } else if (trimmed.includes(' - ')) {
+        parts = trimmed.split(' - ');
+      } else if (trimmed.includes(':')) {
+        parts = trimmed.split(':');
+      }
+
+      if (parts.length >= 2) {
+        const cardTerm = parts[0].trim();
+        const cardDef = parts.slice(1).join(' ').trim();
+        if (cardTerm && cardDef) {
+          newCards.push({
+            deckId: batchDeckId,
+            term: cardTerm,
+            definition: cardDef,
+            fsrs: createNewFSRSCard(),
+          });
+        }
+      }
+    }
+
+    if (newCards.length === 0) {
+      alert('有効な単語データが見つかりませんでした。「単語 [タブまたはカンマ] 意味」の形式で入力してください。');
+      return;
+    }
+
+    onAddCardsBatch(newCards);
+    setBatchText('');
+    setBatchSuccessMsg(`${newCards.length}枚のカードを追加しました！`);
+    setTimeout(() => setBatchSuccessMsg(null), 3000);
+  };
+
+  return (
+    <div className="space-y-4 pb-24 pt-2">
+      {/* Title */}
+      <div>
+        <h2 className="text-xl font-bold text-white tracking-tight">コンテンツ追加・作成</h2>
+        <p className="text-xs text-slate-400">カードの追加、フォルダ作成、一括インポート</p>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex bg-slate-900 border border-slate-800 rounded-xl p-1 text-xs">
+        <button
+          onClick={() => setActiveTab('single-card')}
+          className={`flex-1 py-2 rounded-lg font-medium transition ${
+            activeTab === 'single-card'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          カード追加
+        </button>
+        <button
+          onClick={() => setActiveTab('batch-import')}
+          className={`flex-1 py-2 rounded-lg font-medium transition ${
+            activeTab === 'batch-import'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          一括インポート
+        </button>
+        <button
+          onClick={() => setActiveTab('new-folder')}
+          className={`flex-1 py-2 rounded-lg font-medium transition ${
+            activeTab === 'new-folder'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'text-slate-400 hover:text-white'
+          }`}
+        >
+          フォルダ作成
+        </button>
+      </div>
+
+      {/* 1. Single Card Form */}
+      {activeTab === 'single-card' && (
+        <form onSubmit={handleSingleSubmit} className="space-y-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+            {/* Target Deck Select */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                追加先のフォルダ
+              </label>
+              {decks.length === 0 ? (
+                <div className="text-xs text-amber-400">
+                  フォルダがありません。先にフォルダを作成してください。
+                </div>
+              ) : (
+                <select
+                  value={targetDeckId}
+                  onChange={(e) => setTargetDeckId(e.target.value)}
+                  className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                >
+                  {decks.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {/* Term Input */}
+            <div>
+              <div className="flex justify-between items-center mb-1.5">
+                <label className="text-xs font-semibold text-slate-300">
+                  英単語・用語 (Term) <span className="text-rose-400">*</span>
+                </label>
+                {term.trim() && (
+                  <button
+                    type="button"
+                    onClick={handleTestAudio}
+                    className="flex items-center space-x-1 text-[11px] text-indigo-400 hover:text-indigo-300"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                    <span>発音を試聴</span>
+                  </button>
+                )}
+              </div>
+              <input
+                type="text"
+                placeholder="例: ubiquitous"
+                value={term}
+                onChange={(e) => setTerm(e.target.value)}
+                required
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            {/* Definition Input */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                定義・意味 (Definition) <span className="text-rose-400">*</span>
+              </label>
+              <textarea
+                placeholder="例: 至る所にある、同時にどこにでも存在する"
+                value={definition}
+                onChange={(e) => setDefinition(e.target.value)}
+                rows={2}
+                required
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            {/* Continuous Adding checkbox */}
+            <label className="flex items-center space-x-2 text-xs text-slate-400 cursor-pointer pt-1">
+              <input
+                type="checkbox"
+                checked={keepAdding}
+                onChange={(e) => setKeepAdding(e.target.checked)}
+                className="rounded border-slate-700 text-indigo-600 focus:ring-indigo-500 bg-slate-800"
+              />
+              <span>追加後もフォームを維持して続けて入力する</span>
+            </label>
+          </div>
+
+          {singleSuccessMsg && (
+            <div className="p-3 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs rounded-xl flex items-center space-x-2">
+              <Check className="w-4 h-4" />
+              <span>カードを追加しました！</span>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={!term.trim() || !definition.trim()}
+            className="w-full py-3 bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-600 hover:to-violet-700 disabled:opacity-50 text-white font-bold rounded-xl text-sm shadow-lg shadow-indigo-600/30 transition-all active:scale-98"
+          >
+            カードを登録する
+          </button>
+        </form>
+      )}
+
+      {/* 2. Batch Import Form */}
+      {activeTab === 'batch-import' && (
+        <form onSubmit={handleBatchSubmit} className="space-y-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                インポート先のフォルダ
+              </label>
+              <select
+                value={batchDeckId}
+                onChange={(e) => setBatchDeckId(e.target.value)}
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+              >
+                {decks.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                テキスト一括入力 (Quizlet / TSV / CSV 形式)
+              </label>
+              <p className="text-[11px] text-slate-500 mb-2">
+                1行に1単語。「単語 [タブまたはカンマ] 意味」の形式で貼り付けます。
+              </p>
+              <textarea
+                value={batchText}
+                onChange={(e) => setBatchText(e.target.value)}
+                rows={8}
+                placeholder={`apple\tりんご\nbanana\tバナナ\norange\tオレンジ`}
+                className="w-full font-mono text-xs bg-slate-800 border border-slate-700 rounded-xl p-3 text-slate-200 placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+          </div>
+
+          {batchSuccessMsg && (
+            <div className="p-3 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs rounded-xl flex items-center space-x-2">
+              <Check className="w-4 h-4" />
+              <span>{batchSuccessMsg}</span>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={!batchText.trim()}
+            className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold rounded-xl text-sm shadow-md transition-all active:scale-98"
+          >
+            一括インポートを実行
+          </button>
+        </form>
+      )}
+
+      {/* 3. New Folder Form */}
+      {activeTab === 'new-folder' && (
+        <form onSubmit={handleDeckSubmit} className="space-y-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                フォルダ名 <span className="text-rose-400">*</span>
+              </label>
+              <input
+                type="text"
+                placeholder="例: TOEFL iBT 頻出語彙"
+                value={newDeckName}
+                onChange={(e) => setNewDeckName(e.target.value)}
+                required
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                フォルダの説明 (任意)
+              </label>
+              <input
+                type="text"
+                placeholder="例: アカデミック分野でよく使われる英単語"
+                value={newDeckDesc}
+                onChange={(e) => setNewDeckDesc(e.target.value)}
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+          </div>
+
+          {deckSuccessMsg && (
+            <div className="p-3 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs rounded-xl flex items-center space-x-2">
+              <Check className="w-4 h-4" />
+              <span>フォルダを作成しました！</span>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={!newDeckName.trim()}
+            className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold rounded-xl text-sm shadow-md transition-all active:scale-98"
+          >
+            フォルダを作成する
+          </button>
+        </form>
+      )}
+
+      {/* TTS Settings Shortcut Banner */}
+      <div className="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-4 flex items-center justify-between">
+        <div className="flex items-center space-x-3">
+          <div className="w-8 h-8 rounded-lg bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
+            <Volume2 className="w-4 h-4" />
+          </div>
+          <div>
+            <h4 className="text-xs font-bold text-white">TTS音声・BYOK設定</h4>
+            <p className="text-[11px] text-slate-400">
+              OpenAI / ElevenLabs / Google等の有料高音質TTSや無料ブラウザ音声を設定
+            </p>
+          </div>
+        </div>
+
+        <button
+          onClick={onOpenSettings}
+          className="p-2 text-slate-400 hover:text-white bg-slate-800 rounded-xl transition"
+          title="設定を開く"
+        >
+          <Settings className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  );
+};
+</file>
+
+<file path="src/components/FlashcardStudy.tsx">
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Rating, State } from 'ts-fsrs';
+import confetti from 'canvas-confetti';
+import {
+  Volume2,
+  RotateCw,
+  X,
+  Undo2,
+  CheckCircle2,
+  Sparkles,
+  HelpCircle,
+  VolumeX,
+} from 'lucide-react';
+import type { Flashcard, AppSettings, Deck, ReviewRating } from '../types';
+import { reviewCard, getNextIntervalPreviews, getStateBadge } from '../services/fsrsService';
+import { playTTS } from '../services/ttsService';
+
+interface FlashcardStudyProps {
+  cards: Flashcard[];
+  deck?: Deck;
+  settings: AppSettings;
+  onCardReviewed: (card: Flashcard, rating: ReviewRating) => void;
+  onClose: () => void;
+  onCardUpdated: (card: Flashcard) => void;
+}
+
+export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
+  cards,
+  deck,
+  settings,
+  onCardReviewed,
+  onClose,
+}) => {
+  const [studyQueue, setStudyQueue] = useState<Flashcard[]>([...cards]);
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [isFlipped, setIsFlipped] = useState(false);
+  const [isPlayingAudio, setIsPlayingAudio] = useState(false);
+  const [completedCount, setCompletedCount] = useState(0);
+  const [isComplete, setIsComplete] = useState(false);
+  const [history, setHistory] = useState<{ card: Flashcard; previousState: Flashcard }[]>([]);
+  const [ttsFeedback, setTtsFeedback] = useState<string | null>(null);
+
+  // Swipe / Drag gesture state
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const cardContainerRef = useRef<HTMLDivElement>(null);
+
+  const currentCard = studyQueue[currentIndex];
+
+  // Play audio for current term
+  const handlePlayAudio = useCallback(
+    async (textToSpeak?: string) => {
+      const text = textToSpeak || currentCard?.term;
+      if (!text) return;
+      setIsPlayingAudio(true);
+      setTtsFeedback(null);
+      try {
+        const res = await playTTS(text, settings);
+        if (res.usedFallback && res.errorMessage) {
+          setTtsFeedback(res.errorMessage);
+        }
+      } catch (err: any) {
+        console.error(err);
+      } finally {
+        setIsPlayingAudio(false);
+      }
+    },
+    [currentCard?.term, settings]
+  );
+
+  // Auto-play audio when a new card is shown
+  useEffect(() => {
+    if (currentCard && settings.autoPlayTTS && !isComplete) {
+      handlePlayAudio(currentCard.term);
+    }
+  }, [currentCard?.id, settings.autoPlayTTS, isComplete, handlePlayAudio]);
+
+  // Handle rating with FSRS
+  const handleRate = useCallback(
+    (rating: ReviewRating) => {
+      if (!currentCard) return;
+
+      const { card: updatedFSRSCard } = reviewCard(
+        currentCard.fsrs,
+        rating,
+        new Date(),
+        settings.requestRetention
+      );
+
+      const updatedCard: Flashcard = {
+        ...currentCard,
+        fsrs: updatedFSRSCard,
+      };
+
+      // Record in undo history
+      setHistory((prev) => [...prev, { card: updatedCard, previousState: currentCard }]);
+
+      onCardReviewed(updatedCard, rating);
+
+      // Reset card flip and drag offset
+      setIsFlipped(false);
+      setDragOffset({ x: 0, y: 0 });
+
+      // If Again was chosen, re-queue card at end of session (Quizlet / Anki learning step behavior)
+      if (rating === Rating.Again) {
+        setStudyQueue((prev) => [...prev, updatedCard]);
+      } else {
+        setCompletedCount((prev) => prev + 1);
+      }
+
+      const nextIndex = currentIndex + 1;
+      if (nextIndex >= studyQueue.length && rating !== Rating.Again) {
+        setIsComplete(true);
+        // Fire confetti celebration
+        try {
+          confetti({
+            particleCount: 80,
+            spread: 70,
+            origin: { y: 0.6 },
+          });
+        } catch {}
+      } else {
+        setCurrentIndex(nextIndex);
+      }
+    },
+    [currentCard, currentIndex, onCardReviewed, settings.requestRetention, studyQueue.length]
+  );
+
+  // Handle Undo
+  const handleUndo = useCallback(() => {
+    if (history.length === 0 || currentIndex === 0) return;
+    const last = history[history.length - 1];
+    setHistory((prev) => prev.slice(0, -1));
+    setCurrentIndex((prev) => prev - 1);
+    setIsFlipped(false);
+    setDragOffset({ x: 0, y: 0 });
+    setCompletedCount((prev) => Math.max(0, prev - 1));
+  }, [history, currentIndex]);
+
+  // Keyboard navigation shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Don't trigger if user is typing in an input
+      if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
+
+      if (e.code === 'Space' || e.code === 'Enter') {
+        e.preventDefault();
+        setIsFlipped((prev) => !prev);
+      } else if (e.key === '1') {
+        e.preventDefault();
+        handleRate(Rating.Again);
+      } else if (e.key === '2') {
+        e.preventDefault();
+        handleRate(Rating.Hard);
+      } else if (e.key === '3') {
+        e.preventDefault();
+        handleRate(Rating.Good);
+      } else if (e.key === '4') {
+        e.preventDefault();
+        handleRate(Rating.Easy);
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        handlePlayAudio();
+      } else if ((e.key === 'z' || e.key === 'Z') && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        handleUndo();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handlePlayAudio, handleRate, handleUndo, onClose]);
+
+  // Pointer / Touch gestures
+  const handlePointerDown = (e: React.PointerEvent) => {
+    dragStartRef.current = { x: e.clientX, y: e.clientY };
+    setIsDragging(true);
+    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (!isDragging || !dragStartRef.current) return;
+    const dx = e.clientX - dragStartRef.current.x;
+    const dy = e.clientY - dragStartRef.current.y;
+    setDragOffset({ x: dx, y: dy * 0.3 }); // Dampen vertical movement
+  };
+
+  const handlePointerUp = (e: React.PointerEvent) => {
+    if (!isDragging) return;
+    setIsDragging(false);
+
+    const threshold = 120; // pixels to trigger swipe action
+    if (dragOffset.x > threshold) {
+      // Swiped right -> Good
+      handleRate(Rating.Good);
+    } else if (dragOffset.x < -threshold) {
+      // Swiped left -> Again
+      handleRate(Rating.Again);
+    } else if (Math.abs(dragOffset.x) < 8 && Math.abs(dragOffset.y) < 8) {
+      // Tap without moving -> Flip card
+      setIsFlipped((prev) => !prev);
+    } else {
+      // Reset position
+      setDragOffset({ x: 0, y: 0 });
+    }
+
+    dragStartRef.current = null;
+  };
+
+  const intervals = currentCard
+    ? getNextIntervalPreviews(currentCard.fsrs, new Date(), settings.requestRetention)
+    : null;
+
+  const cardStateBadge = currentCard ? getStateBadge(currentCard.fsrs.state) : null;
+
+  // Rotation and opacity calculations for drag animation
+  const rotationDeg = dragOffset.x * 0.08;
+  const swipeGoodOpacity = Math.min(1, Math.max(0, dragOffset.x / 100));
+  const swipeAgainOpacity = Math.min(1, Math.max(0, -dragOffset.x / 100));
+
+  if (isComplete || !currentCard) {
+    return (
+      <div className="fixed inset-0 z-50 bg-slate-950 flex flex-col items-center justify-center p-6 text-center animate-fade-in">
+        <div className="w-20 h-20 rounded-2xl bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 mb-6 shadow-xl shadow-indigo-500/10">
+          <Sparkles className="w-10 h-10 animate-bounce" />
+        </div>
+        <h2 className="text-2xl font-bold text-white mb-2">セッション完了！</h2>
+        <p className="text-slate-400 max-w-sm mb-8 text-sm leading-relaxed">
+          {deck ? `「${deck.name}」` : '今日のカード'}の学習がすべて終了しました。FSRSが次回復習日時を最適化しました。
+        </p>
+
+        <div className="w-full max-w-xs bg-slate-900 border border-slate-800 rounded-xl p-4 mb-8">
+          <div className="flex justify-between items-center text-sm py-1.5 border-b border-slate-800/80">
+            <span className="text-slate-400">学習枚数</span>
+            <span className="font-bold text-white">{completedCount} 枚</span>
+          </div>
+          <div className="flex justify-between items-center text-sm py-1.5">
+            <span className="text-slate-400">アルゴリズム</span>
+            <span className="font-semibold text-indigo-400">Anki FSRS v5/6</span>
+          </div>
+        </div>
+
+        <button
+          onClick={onClose}
+          className="w-full max-w-xs py-3 px-6 bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-600 hover:to-violet-700 text-white font-semibold rounded-xl shadow-lg shadow-indigo-500/30 transition-all active:scale-95"
+        >
+          ホームに戻る
+        </button>
+      </div>
+    );
+  }
+
+  const progressPercent = Math.round((currentIndex / studyQueue.length) * 100);
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-950 flex flex-col justify-between select-none">
+      {/* Top Header / Progress Bar */}
+      <div className="px-4 pt-4 pb-2 max-w-2xl mx-auto w-full">
+        <div className="flex items-center justify-between mb-2">
+          <button
+            onClick={onClose}
+            className="p-2 -ml-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+            aria-label="閉じる"
+          >
+            <X className="w-5 h-5" />
+          </button>
+
+          <div className="flex items-center space-x-2">
+            <span className="text-xs font-semibold text-slate-400">
+              {currentIndex + 1} / {studyQueue.length}
+            </span>
+            {cardStateBadge && (
+              <span
+                className={`text-[10px] px-2 py-0.5 rounded-full border font-medium ${cardStateBadge.color}`}
+              >
+                {cardStateBadge.label}
+              </span>
+            )}
+          </div>
+
+          <button
+            onClick={handleUndo}
+            disabled={history.length === 0}
+            className={`p-2 -mr-2 rounded-lg transition ${
+              history.length === 0
+                ? 'text-slate-600 cursor-not-allowed'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800'
+            }`}
+            title="直前の操作を取り消す (Cmd+Z)"
+          >
+            <Undo2 className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Progress Bar */}
+        <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+          <div
+            className="bg-gradient-to-r from-indigo-500 to-violet-500 h-full transition-all duration-300"
+            style={{ width: `${progressPercent}%` }}
+          />
+        </div>
+
+        {/* Fallback notification toast if any */}
+        {ttsFeedback && (
+          <div className="mt-2 text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2.5 py-1 rounded-md text-center">
+            {ttsFeedback}
+          </div>
+        )}
+      </div>
+
+      {/* Main 3D Flashcard Container with Swipe Gesture */}
+      <div
+        ref={cardContainerRef}
+        className="flex-1 flex items-center justify-center px-4 py-3 max-w-lg mx-auto w-full relative touch-none"
+      >
+        {/* Swipe Left Badge (Again) */}
+        <div
+          className="absolute left-8 top-12 z-20 pointer-events-none transform -rotate-12 bg-rose-500/90 text-white font-extrabold text-lg px-4 py-1.5 rounded-xl border-2 border-white shadow-xl transition-opacity"
+          style={{ opacity: swipeAgainOpacity }}
+        >
+          もう一度 (Again)
+        </div>
+
+        {/* Swipe Right Badge (Good) */}
+        <div
+          className="absolute right-8 top-12 z-20 pointer-events-none transform rotate-12 bg-emerald-500/90 text-white font-extrabold text-lg px-4 py-1.5 rounded-xl border-2 border-white shadow-xl transition-opacity"
+          style={{ opacity: swipeGoodOpacity }}
+        >
+          覚えた (Good)
+        </div>
+
+        {/* 3D Perspective Card Wrapper */}
+        <div
+          className="w-full h-[380px] sm:h-[420px] perspective-1000 cursor-pointer"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          style={{
+            transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) rotate(${rotationDeg}deg)`,
+            transition: isDragging ? 'none' : 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1)',
+          }}
+        >
+          {/* Card inner with 3D flip transform */}
+          <div
+            className={`w-full h-full relative transform-style-3d transition-transform duration-500 ${
+              isFlipped ? 'rotate-y-180' : ''
+            }`}
+          >
+            {/* FRONT SIDE (Term + Phonetic + Audio) */}
+            <div className="absolute inset-0 backface-hidden bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-slate-700/80 rounded-3xl p-6 flex flex-col justify-between shadow-2xl shadow-black/50">
+              <div className="flex justify-between items-center text-xs text-slate-400">
+                <span className="tracking-wide uppercase font-semibold text-indigo-400">用語 (Term)</span>
+                <span className="text-slate-500 text-[11px]">タップで反転</span>
+              </div>
+
+              {/* Center: Term & Pronunciation */}
+              <div className="flex flex-col items-center justify-center text-center my-auto px-2">
+                <h3 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight break-words mb-3">
+                  {currentCard.term}
+                </h3>
+
+                {/* Audio button */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handlePlayAudio(currentCard.term);
+                  }}
+                  className={`flex items-center space-x-2 px-4 py-2 rounded-full border transition-all ${
+                    isPlayingAudio
+                      ? 'bg-indigo-600 text-white border-indigo-400 ring-4 ring-indigo-500/20 animate-pulse'
+                      : 'bg-slate-800/80 hover:bg-slate-700 text-slate-200 border-slate-700'
+                  }`}
+                  aria-label="発音を再生"
+                >
+                  <Volume2 className={`w-4 h-4 ${isPlayingAudio ? 'animate-bounce' : ''}`} />
+                  <span className="text-xs font-medium">発音を聴く</span>
+                </button>
+              </div>
+
+              {/* Bottom hint */}
+              <div className="text-center text-xs text-slate-500 flex items-center justify-center space-x-1">
+                <RotateCw className="w-3 h-3" />
+                <span>クリックまたはSpaceで答えを表示</span>
+              </div>
+            </div>
+
+            {/* BACK SIDE (Definition + Term + Audio) */}
+            <div className="absolute inset-0 backface-hidden rotate-y-180 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-indigo-500/40 rounded-3xl p-6 flex flex-col justify-between shadow-2xl shadow-indigo-950/30">
+              <div className="flex justify-between items-center text-xs text-slate-400">
+                <span className="tracking-wide uppercase font-semibold text-emerald-400">定義 (Definition)</span>
+                <span className="text-slate-500 text-[11px]">タップで戻る</span>
+              </div>
+
+              {/* Center: Definition & small term reminder */}
+              <div className="flex flex-col items-center justify-center text-center my-auto px-2">
+                <p className="text-xs text-indigo-400 font-semibold mb-1">
+                  {currentCard.term}
+                </p>
+                <h4 className="text-2xl sm:text-3xl font-bold text-white tracking-tight leading-snug break-words mb-4">
+                  {currentCard.definition}
+                </h4>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handlePlayAudio(currentCard.term);
+                  }}
+                  className="p-2 rounded-full bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700 transition"
+                  aria-label="再発音"
+                >
+                  <Volume2 className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Bottom: Reps & Stability Info */}
+              <div className="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-800">
+                <span>復習回数: {currentCard.fsrs.reps}回</span>
+                <span>記憶定着度: {Math.round(currentCard.fsrs.stability * 10) / 10}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Rating Bar (FSRS 4-Grades with Live Intervals) */}
+      <div className="px-4 pb-6 pt-2 max-w-lg mx-auto w-full safe-area-bottom">
+        <div className="grid grid-cols-4 gap-2 mb-2">
+          {/* Again (1) */}
+          <button
+            onClick={() => handleRate(Rating.Again)}
+            className="flex flex-col items-center justify-center py-2.5 px-1 rounded-2xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-400 active:scale-95 transition-all group"
+          >
+            <span className="text-xs font-bold">もう一度</span>
+            <span className="text-[11px] font-mono text-rose-300/80">
+              {intervals ? intervals[Rating.Again].intervalStr : '1分'}
+            </span>
+            <span className="text-[9px] text-rose-400/50 mt-0.5 hidden sm:inline">[1]</span>
+          </button>
+
+          {/* Hard (2) */}
+          <button
+            onClick={() => handleRate(Rating.Hard)}
+            className="flex flex-col items-center justify-center py-2.5 px-1 rounded-2xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-400 active:scale-95 transition-all group"
+          >
+            <span className="text-xs font-bold">難しい</span>
+            <span className="text-[11px] font-mono text-amber-300/80">
+              {intervals ? intervals[Rating.Hard].intervalStr : '10分'}
+            </span>
+            <span className="text-[9px] text-amber-400/50 mt-0.5 hidden sm:inline">[2]</span>
+          </button>
+
+          {/* Good (3) */}
+          <button
+            onClick={() => handleRate(Rating.Good)}
+            className="flex flex-col items-center justify-center py-2.5 px-1 rounded-2xl bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/30 text-blue-400 active:scale-95 transition-all group"
+          >
+            <span className="text-xs font-bold">正解</span>
+            <span className="text-[11px] font-mono text-blue-300/80">
+              {intervals ? intervals[Rating.Good].intervalStr : '1日'}
+            </span>
+            <span className="text-[9px] text-blue-400/50 mt-0.5 hidden sm:inline">[3]</span>
+          </button>
+
+          {/* Easy (4) */}
+          <button
+            onClick={() => handleRate(Rating.Easy)}
+            className="flex flex-col items-center justify-center py-2.5 px-1 rounded-2xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 active:scale-95 transition-all group"
+          >
+            <span className="text-xs font-bold">簡単</span>
+            <span className="text-[11px] font-mono text-emerald-300/80">
+              {intervals ? intervals[Rating.Easy].intervalStr : '4日'}
+            </span>
+            <span className="text-[9px] text-emerald-400/50 mt-0.5 hidden sm:inline">[4]</span>
+          </button>
+        </div>
+
+        {/* Micro instructions / tips */}
+        <div className="flex items-center justify-center space-x-3 text-[10px] text-slate-500 text-center">
+          <span>👈 左スワイプ: もう一度</span>
+          <span>•</span>
+          <span>👉 右スワイプ: 正解</span>
+          <span className="hidden sm:inline">•</span>
+          <span className="hidden sm:inline">Space: 反転 / 1-4: 評価</span>
+        </div>
+      </div>
+    </div>
+  );
+};
+</file>
+
+<file path="src/components/LibraryTab.tsx">
+import React, { useState } from 'react';
+import {
+  Folder,
+  BookOpen,
+  Search,
+  Play,
+  Plus,
+  Trash2,
+  Volume2,
+  ArrowLeft,
+  Calendar,
+  MoreVertical,
+  CheckCircle,
+} from 'lucide-react';
+import type { Deck, Flashcard, AppSettings } from '../types';
+import { isCardDue, getStateBadge } from '../services/fsrsService';
+import { playTTS } from '../services/ttsService';
+
+interface LibraryTabProps {
+  decks: Deck[];
+  cards: Flashcard[];
+  settings: AppSettings;
+  onStartStudy: (deckId: string) => void;
+  onAddCardToDeck: (deckId: string) => void;
+  onDeleteDeck: (deckId: string) => void;
+  onDeleteCard: (cardId: string) => void;
+  onCardUpdated: (card: Flashcard) => void;
+}
+
+export const LibraryTab: React.FC<LibraryTabProps> = ({
+  decks,
+  cards,
+  settings,
+  onStartStudy,
+  onAddCardToDeck,
+  onDeleteDeck,
+  onDeleteCard,
+}) => {
+  const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [playingCardId, setPlayingCardId] = useState<string | null>(null);
+
+  const selectedDeck = decks.find((d) => d.id === selectedDeckId);
+  const deckCards = selectedDeckId ? cards.filter((c) => c.deckId === selectedDeckId) : [];
+
+  // Filter cards by search query
+  const filteredCards = deckCards.filter(
+    (c) =>
+      c.term.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      c.definition.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
+  const handlePlayWord = async (text: string, cardId: string) => {
+    setPlayingCardId(cardId);
+    try {
+      await playTTS(text, settings);
+    } finally {
+      setPlayingCardId(null);
+    }
+  };
+
+  // If a specific folder is open, render Folder Detail View
+  if (selectedDeck) {
+    const dueCount = deckCards.filter((c) => isCardDue(c)).length;
+
+    return (
+      <div className="space-y-4 pb-24 pt-2">
+        {/* Back navigation & Folder Title */}
+        <div className="flex items-center justify-between">
+          <button
+            onClick={() => {
+              setSelectedDeckId(null);
+              setSearchQuery('');
+            }}
+            className="flex items-center space-x-1.5 text-xs text-indigo-400 hover:text-indigo-300 font-medium py-1 px-2 -ml-2 rounded-lg"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>ライブラリに戻る</span>
+          </button>
+
+          <button
+            onClick={() => {
+              if (confirm(`フォルダ「${selectedDeck.name}」とその中のすべてのカードを削除しますか？`)) {
+                onDeleteDeck(selectedDeck.id);
+                setSelectedDeckId(null);
+              }
+            }}
+            className="p-1.5 text-slate-500 hover:text-rose-400 rounded-lg transition"
+            title="フォルダを削除"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Folder Header Card */}
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+          <div className="flex items-start justify-between mb-3">
+            <div>
+              <h2 className="text-xl font-bold text-white tracking-tight">{selectedDeck.name}</h2>
+              <p className="text-xs text-slate-400 mt-1">{selectedDeck.description}</p>
+            </div>
+            <div className="w-10 h-10 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400 flex-shrink-0">
+              <BookOpen className="w-5 h-5" />
+            </div>
+          </div>
+
+          <div className="flex items-center space-x-3 text-xs text-slate-400 mb-4">
+            <span>全 {deckCards.length} 語</span>
+            <span>•</span>
+            <span className={dueCount > 0 ? 'text-rose-400 font-semibold' : 'text-emerald-400'}>
+              復習待ち {dueCount} 語
+            </span>
+          </div>
+
+          <div className="flex space-x-2">
+            <button
+              onClick={() => onStartStudy(selectedDeck.id)}
+              disabled={deckCards.length === 0}
+              className={`flex-1 py-2.5 px-4 rounded-xl flex items-center justify-center space-x-2 font-semibold text-sm transition-all ${
+                deckCards.length === 0
+                  ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                  : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/30 active:scale-98'
+              }`}
+            >
+              <Play className="w-4 h-4 fill-white" />
+              <span>このフォルダを学習</span>
+            </button>
+
+            <button
+              onClick={() => onAddCardToDeck(selectedDeck.id)}
+              className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-medium text-sm flex items-center space-x-1.5 transition"
+            >
+              <Plus className="w-4 h-4" />
+              <span>カード追加</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Search inside deck */}
+        <div className="relative">
+          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" />
+          <input
+            type="text"
+            placeholder="このフォルダ内の単語・意味を検索..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full bg-slate-900/90 border border-slate-800 rounded-xl pl-9 pr-4 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition"
+          />
+        </div>
+
+        {/* Card List */}
+        <div className="space-y-2">
+          {filteredCards.length === 0 ? (
+            <div className="text-center py-12 text-slate-500 text-xs">
+              カードが見つかりません
+            </div>
+          ) : (
+            filteredCards.map((card) => {
+              const stateBadge = getStateBadge(card.fsrs.state);
+              const due = new Date(card.fsrs.due);
+              const isDue = isCardDue(card);
+
+              return (
+                <div
+                  key={card.id}
+                  className="bg-slate-900/70 border border-slate-800/80 rounded-xl p-3.5 flex items-center justify-between hover:border-slate-700 transition"
+                >
+                  <div className="flex-1 min-w-0 pr-3">
+                    <div className="flex items-center space-x-2 mb-1">
+                      <span className="font-bold text-white text-sm">{card.term}</span>
+                      <span className={`text-[9px] px-1.5 py-0.2 rounded-full border ${stateBadge.color}`}>
+                        {stateBadge.label}
+                      </span>
+                    </div>
+
+                    <p className="text-xs text-slate-300 truncate">{card.definition}</p>
+
+                    <div className="flex items-center space-x-2 mt-1.5 text-[10px] text-slate-500">
+                      <span>復習: {card.fsrs.reps}回</span>
+                      <span>•</span>
+                      <span className={isDue ? 'text-rose-400 font-semibold' : ''}>
+                        次回: {due.toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' })}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center space-x-1">
+                    <button
+                      onClick={() => handlePlayWord(card.term, card.id)}
+                      className={`p-2 rounded-lg transition ${
+                        playingCardId === card.id
+                          ? 'bg-indigo-600 text-white'
+                          : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                      }`}
+                      aria-label="発音"
+                    >
+                      <Volume2 className="w-4 h-4" />
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        if (confirm(`単語「${card.term}」を削除しますか？`)) {
+                          onDeleteCard(card.id);
+                        }
+                      }}
+                      className="p-2 text-slate-500 hover:text-rose-400 hover:bg-slate-800 rounded-lg transition"
+                      aria-label="カードを削除"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Decks Overview Grid
+  return (
+    <div className="space-y-4 pb-24 pt-2">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-xl font-bold text-white tracking-tight">単語カードライブラリ</h2>
+          <p className="text-xs text-slate-400">フォルダ別にカードを管理・学習できます</p>
+        </div>
+      </div>
+
+      {/* Decks Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {decks.map((deck) => {
+          const deckCardList = cards.filter((c) => c.deckId === deck.id);
+          const dueCount = deckCardList.filter((c) => isCardDue(c)).length;
+
+          return (
+            <div
+              key={deck.id}
+              onClick={() => setSelectedDeckId(deck.id)}
+              className="bg-slate-900 border border-slate-800 hover:border-indigo-500/50 rounded-2xl p-4 cursor-pointer transition-all hover:shadow-lg hover:shadow-indigo-500/5 group flex flex-col justify-between"
+            >
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <div className="w-10 h-10 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400 group-hover:scale-105 transition-transform">
+                    <Folder className="w-5 h-5" />
+                  </div>
+                  {dueCount > 0 ? (
+                    <span className="text-[11px] font-bold bg-rose-500/15 border border-rose-500/30 text-rose-400 px-2 py-0.5 rounded-full">
+                      復習 {dueCount}
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-slate-500 bg-slate-800 px-2 py-0.5 rounded-full">
+                      完了
+                    </span>
+                  )}
+                </div>
+
+                <h3 className="font-bold text-white text-sm group-hover:text-indigo-300 transition-colors">
+                  {deck.name}
+                </h3>
+                <p className="text-xs text-slate-400 line-clamp-2 mt-1 mb-3">
+                  {deck.description}
+                </p>
+              </div>
+
+              <div className="flex items-center justify-between pt-2 border-t border-slate-800/80 text-xs text-slate-500">
+                <span>{deckCardList.length} 語</span>
+                <span className="text-indigo-400 group-hover:translate-x-0.5 transition-transform flex items-center space-x-0.5">
+                  <span>詳細を開く</span>
+                  <span>→</span>
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+</file>
+
+<file path="src/services/storageService.ts">
+import type { Deck, Flashcard, AppSettings, ReviewHistory } from '../types';
+import { createNewFSRSCard } from './fsrsService';
+
+const DECKS_KEY = 'tangoist_decks';
+const CARDS_KEY = 'tangoist_cards';
+const SETTINGS_KEY = 'tangoist_settings';
+const LOGS_KEY = 'tangoist_review_logs';
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  ttsProvider: 'web-speech',
+  openaiApiKey: '',
+  openaiVoice: 'alloy',
+  elevenlabsApiKey: '',
+  elevenlabsVoiceId: '21m00Tcm4TlvDq8ikWAM',
+  googleCloudApiKey: '',
+  speechRate: 1.0,
+  autoPlayTTS: true,
+  requestRetention: 0.9,
+  maximumInterval: 36500,
+  syncKey: '', // デフォルトの合言葉は空
+};
+
+// ...（SAMPLE_DECKS, SAMPLE_CARDS の定義はそのまま残してください）...
+const SAMPLE_DECKS: Deck[] = []; // (元のコードと同じ)
+const SAMPLE_CARDS: any[] = []; // (元のコードと同じ)
+
+export function getStoredDecks(): Deck[] {
+  if (typeof window === 'undefined') return SAMPLE_DECKS;
+  const raw = localStorage.getItem(DECKS_KEY);
+  return raw ? JSON.parse(raw) : SAMPLE_DECKS;
+}
+
+export function saveDecks(decks: Deck[]): void {
+  localStorage.setItem(DECKS_KEY, JSON.stringify(decks));
+}
+
+export function getStoredCards(): Flashcard[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(CARDS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed.map((card: any) => ({
+      ...card,
+      fsrs: {
+        ...card.fsrs,
+        due: new Date(card.fsrs.due),
+        last_review: card.fsrs.last_review ? new Date(card.fsrs.last_review) : undefined,
+      },
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveCards(cards: Flashcard[]): void {
+  localStorage.setItem(CARDS_KEY, JSON.stringify(cards));
+}
+
+export function getStoredSettings(): AppSettings {
+  if (typeof window === 'undefined') return DEFAULT_SETTINGS;
+  const raw = localStorage.getItem(SETTINGS_KEY);
+  return raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : DEFAULT_SETTINGS;
+}
+
+export function saveSettings(settings: AppSettings): void {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+}
+
+export function getReviewLogs(): ReviewHistory[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(LOGS_KEY);
+  return raw ? JSON.parse(raw) : [];
+}
+
+export function logReview(log: Omit<ReviewHistory, 'id' | 'reviewedAt'>): void {
+  const logs = getReviewLogs();
+  logs.push({ ...log, id: `log-${Date.now()}`, reviewedAt: new Date().toISOString() });
+  if (logs.length > 10000) logs.splice(0, logs.length - 10000);
+  localStorage.setItem(LOGS_KEY, JSON.stringify(logs));
+}
+
+// --- クラウドDBデータ変換ヘルパー ---
+export function mapDBToDeck(row: any): Deck {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    color: row.color,
+    icon: row.icon,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapDBToCard(row: any): Flashcard {
+  return {
+    id: row.id,
+    deckId: row.deck_id,
+    term: row.term,
+    definition: row.definition,
+    audioUrl: row.audio_url,
+    createdAt: row.created_at,
+    fsrs: {
+      ...row.fsrs,
+      due: new Date(row.fsrs.due),
+      last_review: row.fsrs.last_review ? new Date(row.fsrs.last_review) : undefined,
+    },
+  };
+}
+</file>
+
+<file path="src/types/index.ts">
+import type { Card as FSRSCard, Grade } from 'ts-fsrs';
+
+export type ReviewRating = Grade;
+
+export type TTSProvider = 'web-speech' | 'openai' | 'elevenlabs' | 'google-cloud';
+
+export interface Deck {
+  id: string;
+  name: string;
+  description: string;
+  color: string;
+  icon: string;
+  createdAt: string;
+}
+
+export interface Flashcard {
+  id: string;
+  deckId: string;
+  term: string;
+  definition: string;
+  audioUrl?: string;
+  fsrs: FSRSCard;
+  createdAt: string;
+}
+
+export interface ReviewHistory {
+  id: string;
+  cardId: string;
+  deckId: string;
+  rating: ReviewRating;
+  reviewedAt: string;
+}
+
+export interface AppSettings {
+  ttsProvider: TTSProvider;
+  openaiApiKey: string;
+  openaiVoice: string;
+  elevenlabsApiKey: string;
+  elevenlabsVoiceId: string;
+  googleCloudApiKey: string;
+  speechRate: number;
+  autoPlayTTS: boolean;
+  requestRetention: number;
+  maximumInterval: number;
+  syncKey: string;
+}
+
+export type TabType = 'home' | 'library' | 'add' | 'settings';
+</file>
+
+<file path="src/App.tsx">
+import React, { useState, useEffect } from 'react';
+import { supabase } from './services/supabase';
+import type { Deck, Flashcard, AppSettings, TabType, ReviewRating } from './types';
+import { getStoredDecks, saveDecks, getStoredCards, saveCards, getStoredSettings, saveSettings, logReview, getReviewLogs, mapDBToDeck, mapDBToCard } from './services/storageService';
+import { isCardDue } from './services/fsrsService';
+import { Header } from './components/Header';
+import { BottomNav } from './components/BottomNav';
+import { HomeTab } from './components/HomeTab';
+import { LibraryTab } from './components/LibraryTab';
+import { AddModal } from './components/AddModal';
+import { SettingsTab } from './components/SettingsTab';
+import { FlashcardStudy } from './components/FlashcardStudy';
+
+export function App() {
+  const [decks, setDecks] = useState<Deck[]>(getStoredDecks());
+  const [cards, setCards] = useState<Flashcard[]>(getStoredCards());
+  const [settings, setSettings] = useState<AppSettings>(getStoredSettings());
+  const [currentTab, setCurrentTab] = useState<TabType>('home');
+  const [streakDays, setStreakDays] = useState(1);
+  const [activeStudyCards, setActiveStudyCards] = useState<Flashcard[] | null>(null);
+  const [activeStudyDeck, setActiveStudyDeck] = useState<Deck | undefined>(undefined);
+
+  // 【追加】合言葉に基づくクラウドデータの取得とマージ
+  const syncWithCloud = async (syncKey: string) => {
+    if (!syncKey) return;
+    try {
+      const [{ data: dbDecks }, { data: dbCards }] = await Promise.all([
+        supabase.from('decks').select('*').eq('sync_key', syncKey),
+        supabase.from('cards').select('*').eq('sync_key', syncKey)
+      ]);
+
+      if (dbDecks) {
+        const mappedDecks = dbDecks.map(mapDBToDeck);
+        setDecks(mappedDecks);
+        saveDecks(mappedDecks);
+      }
+      if (dbCards) {
+        const mappedCards = dbCards.map(mapDBToCard);
+        setCards(mappedCards);
+        saveCards(mappedCards);
+      }
+    } catch (e) {
+      console.error('同期エラー:', e);
+    }
+  };
+
+  // 起動時＆合言葉変更時に同期
+  useEffect(() => {
+    if (settings.syncKey) {
+      syncWithCloud(settings.syncKey);
+    }
+    // ストリーク計算
+    const logs = getReviewLogs();
+    if (logs.length > 0) {
+      const dates = new Set(logs.map((l) => new Date(l.reviewedAt).toISOString().slice(0, 10)));
+      setStreakDays(Math.max(1, dates.size));
+    }
+  }, [settings.syncKey]);
+
+  const handleUpdateSettings = (newSettings: AppSettings) => {
+    setSettings(newSettings);
+    saveSettings(newSettings);
+  };
+
+  // 状態の一括更新用
+  const handleUpdateSingleCard = (updatedCard: Flashcard) => {
+    const newCards = cards.map(c => c.id === updatedCard.id ? updatedCard : c);
+    setCards(newCards);
+    saveCards(newCards);
+    if (activeStudyCards) {
+      setActiveStudyCards(activeStudyCards.map(c => c.id === updatedCard.id ? updatedCard : c));
+    }
+  };
+
+  const handleStartStudy = (deckId?: string) => {
+    let candidateCards = deckId ? cards.filter((c) => c.deckId === deckId) : cards;
+    let selectedDeck = deckId ? decks.find((d) => d.id === deckId) : undefined;
+    let studyQueue = candidateCards.filter((c) => isCardDue(c));
+    
+    if (studyQueue.length === 0) studyQueue = candidateCards;
+    if (studyQueue.length === 0) return alert('学習対象の単語カードがありません。');
+    
+    setActiveStudyCards([...studyQueue].sort(() => Math.random() - 0.5));
+    setActiveStudyDeck(selectedDeck);
+  };
+
+  // 学習完了時の保存（ローカル ＋ クラウド）
+  const handleCardReviewed = async (updatedCard: Flashcard, rating: ReviewRating) => {
+    handleUpdateSingleCard(updatedCard);
+    logReview({ cardId: updatedCard.id, deckId: updatedCard.deckId, rating });
+
+    if (settings.syncKey) {
+      // SupabaseにFSRSの更新をPush
+      await supabase.from('cards').update({ fsrs: updatedCard.fsrs }).eq('id', updatedCard.id).eq('sync_key', settings.syncKey);
+      await supabase.from('review_logs').insert({ id: `log-${Date.now()}`, sync_key: settings.syncKey, card_id: updatedCard.id, deck_id: updatedCard.deckId, rating });
+    }
+  };
+
+  // カード単体追加
+  const handleAddCard = async (cardData: Omit<Flashcard, 'id' | 'createdAt'>) => {
+    const newCard: Flashcard = { ...cardData, id: `card-${Date.now()}`, createdAt: new Date().toISOString() };
+    const newCardsList = [...cards, newCard];
+    setCards(newCardsList);
+    saveCards(newCardsList);
+
+    if (settings.syncKey) {
+      await supabase.from('cards').insert({
+        id: newCard.id, sync_key: settings.syncKey, deck_id: newCard.deckId,
+        term: newCard.term, definition: newCard.definition,
+        fsrs: newCard.fsrs, created_at: newCard.createdAt
+      });
+    }
+  };
+
+// カード一括追加
+const handleAddCardsBatch = async (batchData: Omit<Flashcard, 'id' | 'createdAt'>[]) => {
+  const now = Date.now();
+  // 同一ミリ秒でのID重複を防ぐため index を付与
+  const newCards: Flashcard[] = batchData.map((data, index) => ({
+    ...data,
+    id: `card-${now}-${index}`,
+    createdAt: new Date(now + index).toISOString(),
+  }));
+
+  // 1. ローカルState & LocalStorageを更新
+  const newCardsList = [...cards, ...newCards];
+  setCards(newCardsList);
+  saveCards(newCardsList);
+
+  // 2. 合言葉がある場合は Supabase へ一括挿入（バルクインサート）
+  if (settings.syncKey) {
+    const recordsToInsert = newCards.map((c) => ({
+      id: c.id,
+      sync_key: settings.syncKey,
+      deck_id: c.deckId,
+      term: c.term,
+      definition: c.definition,
+      fsrs: c.fsrs,
+      created_at: c.createdAt,
+    }));
+
+    const { error } = await supabase.from('cards').insert(recordsToInsert);
+    if (error) {
+      console.error('Supabase一括インポートエラー:', error);
+      alert('クラウドへの一括同期に失敗しました: ' + error.message);
+    }
+  }
+};
+
+
+  // デッキの追加
+  const handleCreateDeck = async (name: string, description: string) => {
+    const newDeck: Deck = { id: `deck-${Date.now()}`, name, description, color: 'indigo', icon: 'book', createdAt: new Date().toISOString() };
+    const newDecksList = [...decks, newDeck];
+    setDecks(newDecksList);
+    saveDecks(newDecksList);
+
+    if (settings.syncKey) {
+      await supabase.from('decks').insert({
+        id: newDeck.id, sync_key: settings.syncKey, name: newDeck.name, description: newDeck.description, created_at: newDeck.createdAt
+      });
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
+      <Header settings={settings} streakDays={streakDays} />
+      <main className="flex-1 max-w-xl mx-auto w-full px-4 pt-2">
+        {currentTab === 'home' && <HomeTab decks={decks} cards={cards} streakDays={streakDays} settings={settings} onStartStudy={handleStartStudy} onSelectTab={setCurrentTab} />}
+        {currentTab === 'library' && (
+          <LibraryTab decks={decks} cards={cards} settings={settings} onStartStudy={handleStartStudy}
+            onCardUpdated={handleUpdateSingleCard} /* 追加: 音声生成時のURL更新用 */
+            onAddCardToDeck={() => setCurrentTab('add')} onDeleteDeck={()=>{}} onDeleteCard={()=>{}} 
+          />
+        )}
+
+        {currentTab === 'add' && (
+          <AddModal
+            decks={decks}
+            settings={settings}
+            onAddCard={handleAddCard}
+            onAddCardsBatch={handleAddCardsBatch} // ← {()=>{}} から変更
+            onCreateDeck={handleCreateDeck}
+            onOpenSettings={() => setCurrentTab('settings')}
+          />
+         )}
+
+        {currentTab === 'settings' && <SettingsTab settings={settings} onUpdateSettings={handleUpdateSettings} onDataReset={() => {}} />}
+      </main>
+      <BottomNav currentTab={currentTab} onTabChange={setCurrentTab} dueCount={cards.filter(c => isCardDue(c)).length} />
+      
+      {activeStudyCards && (
+        <FlashcardStudy cards={activeStudyCards} deck={activeStudyDeck} settings={settings}
+          onCardReviewed={handleCardReviewed}
+          onCardUpdated={handleUpdateSingleCard} /* 追加: 音声生成時のURL更新用 */
+          onClose={() => setActiveStudyCards(null)}
+        />
+      )}
+    </div>
+  );
+}
+export default App;
 </file>
 
 </files>

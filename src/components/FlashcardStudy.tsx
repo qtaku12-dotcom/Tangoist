@@ -3,13 +3,9 @@ import { Rating, State } from 'ts-fsrs';
 import confetti from 'canvas-confetti';
 import {
   Volume2,
-  RotateCw,
   X,
   Undo2,
-  CheckCircle2,
   Sparkles,
-  HelpCircle,
-  VolumeX,
 } from 'lucide-react';
 import type { Flashcard, AppSettings, Deck, ReviewRating } from '../types';
 import { reviewCard, getNextIntervalPreviews, getStateBadge } from '../services/fsrsService';
@@ -93,16 +89,12 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         fsrs: updatedFSRSCard,
       };
 
-      // Record in undo history
       setHistory((prev) => [...prev, { card: updatedCard, previousState: currentCard }]);
-
       onCardReviewed(updatedCard, rating);
 
-      // Reset card flip and drag offset
       setIsFlipped(false);
       setDragOffset({ x: 0, y: 0 });
 
-      // If Again was chosen, re-queue card at end of session (Quizlet / Anki learning step behavior)
       if (rating === Rating.Again) {
         setStudyQueue((prev) => [...prev, updatedCard]);
       } else {
@@ -112,7 +104,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       const nextIndex = currentIndex + 1;
       if (nextIndex >= studyQueue.length && rating !== Rating.Again) {
         setIsComplete(true);
-        // Fire confetti celebration
         try {
           confetti({
             particleCount: 80,
@@ -130,7 +121,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   // Handle Undo
   const handleUndo = useCallback(() => {
     if (history.length === 0 || currentIndex === 0) return;
-    const last = history[history.length - 1];
     setHistory((prev) => prev.slice(0, -1));
     setCurrentIndex((prev) => prev - 1);
     setIsFlipped(false);
@@ -141,7 +131,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   // Keyboard navigation shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't trigger if user is typing in an input
       if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
 
       if (e.code === 'Space' || e.code === 'Enter') {
@@ -175,6 +164,17 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handlePlayAudio, handleRate, handleUndo, onClose]);
 
+  // 4択スワイプターゲット判定（左端: Again, 左: Hard, 右: Good, 右端: Easy）
+  const getSwipeRating = (dx: number): ReviewRating | null => {
+    if (dx <= -130) return Rating.Again; // 左端
+    if (dx < -40) return Rating.Hard;   // 左
+    if (dx >= 130) return Rating.Easy;  // 右端
+    if (dx > 40) return Rating.Good;    // 右
+    return null;
+  };
+
+  const activeSwipeRating = isDragging ? getSwipeRating(dragOffset.x) : null;
+
   // Pointer / Touch gestures
   const handlePointerDown = (e: React.PointerEvent) => {
     dragStartRef.current = { x: e.clientX, y: e.clientY };
@@ -186,25 +186,23 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     if (!isDragging || !dragStartRef.current) return;
     const dx = e.clientX - dragStartRef.current.x;
     const dy = e.clientY - dragStartRef.current.y;
-    setDragOffset({ x: dx, y: dy * 0.3 }); // Dampen vertical movement
+    setDragOffset({ x: dx, y: dy * 0.35 });
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
     if (!isDragging) return;
     setIsDragging(false);
 
-    const threshold = 120; // pixels to trigger swipe action
-    if (dragOffset.x > threshold) {
-      // Swiped right -> Good
-      handleRate(Rating.Good);
-    } else if (dragOffset.x < -threshold) {
-      // Swiped left -> Again
-      handleRate(Rating.Again);
-    } else if (Math.abs(dragOffset.x) < 8 && Math.abs(dragOffset.y) < 8) {
-      // Tap without moving -> Flip card
+    const dx = dragOffset.x;
+    const dy = dragOffset.y;
+    const rating = getSwipeRating(dx);
+
+    if (rating !== null) {
+      handleRate(rating);
+    } else if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+      // タップ判定: カード反転
       setIsFlipped((prev) => !prev);
     } else {
-      // Reset position
       setDragOffset({ x: 0, y: 0 });
     }
 
@@ -217,10 +215,46 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
   const cardStateBadge = currentCard ? getStateBadge(currentCard.fsrs.state) : null;
 
-  // Rotation and opacity calculations for drag animation
-  const rotationDeg = dragOffset.x * 0.08;
-  const swipeGoodOpacity = Math.min(1, Math.max(0, dragOffset.x / 100));
-  const swipeAgainOpacity = Math.min(1, Math.max(0, -dragOffset.x / 100));
+  // 傾き角度
+  const rotationDeg = dragOffset.x * 0.07;
+
+  // 4択に合わせたカード色とスタイルの動的クラス
+  const getCardStyle = () => {
+    switch (activeSwipeRating) {
+      case Rating.Again:
+        return {
+          bg: 'bg-rose-500 border-rose-600 shadow-rose-500/40 text-white',
+          label: 'もう一度 (Again)',
+          interval: intervals ? intervals[Rating.Again].intervalStr : '',
+        };
+      case Rating.Hard:
+        return {
+          bg: 'bg-amber-500 border-amber-600 shadow-amber-500/40 text-white',
+          label: '難しい (Hard)',
+          interval: intervals ? intervals[Rating.Hard].intervalStr : '',
+        };
+      case Rating.Good:
+        return {
+          bg: 'bg-blue-600 border-blue-700 shadow-blue-500/40 text-white',
+          label: '正解 (Good)',
+          interval: intervals ? intervals[Rating.Good].intervalStr : '',
+        };
+      case Rating.Easy:
+        return {
+          bg: 'bg-emerald-500 border-emerald-600 shadow-emerald-500/40 text-white',
+          label: '簡単 (Easy)',
+          interval: intervals ? intervals[Rating.Easy].intervalStr : '',
+        };
+      default:
+        return {
+          bg: 'bg-white border-slate-200/90 shadow-2xl shadow-black/20 text-slate-900',
+          label: null,
+          interval: null,
+        };
+    }
+  };
+
+  const currentStyle = getCardStyle();
 
   if (isComplete || !currentCard) {
     return (
@@ -304,7 +338,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           />
         </div>
 
-        {/* Fallback notification toast if any */}
         {ttsFeedback && (
           <div className="mt-2 text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2.5 py-1 rounded-md text-center">
             {ttsFeedback}
@@ -315,27 +348,11 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       {/* Main 3D Flashcard Container with Swipe Gesture */}
       <div
         ref={cardContainerRef}
-        className="flex-1 flex items-center justify-center px-4 py-3 max-w-lg mx-auto w-full relative touch-none"
+        className="flex-1 flex items-center justify-center px-4 py-2 max-w-xl mx-auto w-full relative touch-none"
       >
-        {/* Swipe Left Badge (Again) */}
-        <div
-          className="absolute left-8 top-12 z-20 pointer-events-none transform -rotate-12 bg-rose-500/90 text-white font-extrabold text-lg px-4 py-1.5 rounded-xl border-2 border-white shadow-xl transition-opacity"
-          style={{ opacity: swipeAgainOpacity }}
-        >
-          もう一度 (Again)
-        </div>
-
-        {/* Swipe Right Badge (Good) */}
-        <div
-          className="absolute right-8 top-12 z-20 pointer-events-none transform rotate-12 bg-emerald-500/90 text-white font-extrabold text-lg px-4 py-1.5 rounded-xl border-2 border-white shadow-xl transition-opacity"
-          style={{ opacity: swipeGoodOpacity }}
-        >
-          覚えた (Good)
-        </div>
-
         {/* 3D Perspective Card Wrapper */}
         <div
-          className="w-full h-[380px] sm:h-[420px] perspective-1000 cursor-pointer"
+          className="w-full h-[450px] sm:h-[510px] perspective-1000 cursor-pointer"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -351,16 +368,33 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
               isFlipped ? 'rotate-y-180' : ''
             }`}
           >
-            {/* FRONT SIDE (Term + Phonetic + Audio) */}
-            <div className="absolute inset-0 backface-hidden bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-slate-700/80 rounded-3xl p-6 flex flex-col justify-between shadow-2xl shadow-black/50">
-              <div className="flex justify-between items-center text-xs text-slate-400">
-                <span className="tracking-wide uppercase font-semibold text-indigo-400">用語 (Term)</span>
-                <span className="text-slate-500 text-[11px]">タップで反転</span>
+            {/* スワイプ中の4択リアルタイムインジケーター（表面・裏面問わず表示） */}
+            {currentStyle.label && (
+              <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-black/15 rounded-3xl backdrop-blur-[0.5px] pointer-events-none transition-all">
+                <div className="text-center px-4 py-3 rounded-2xl bg-black/30 border border-white/20 text-white shadow-2xl">
+                  <div className="text-2xl sm:text-3xl font-extrabold tracking-tight drop-shadow-md">
+                    {currentStyle.label}
+                  </div>
+                  {currentStyle.interval && (
+                    <div className="text-xs sm:text-sm font-semibold mt-1 text-white/90 font-mono">
+                      次回: {currentStyle.interval}
+                    </div>
+                  )}
+                </div>
               </div>
+            )}
 
+            {/* FRONT SIDE (白デフォルト / スワイプ時に4色変化) */}
+            <div
+              className={`absolute inset-0 backface-hidden border rounded-3xl p-6 sm:p-8 flex flex-col justify-center items-center shadow-2xl transition-colors duration-150 ${currentStyle.bg}`}
+            >
               {/* Center: Term & Pronunciation */}
-              <div className="flex flex-col items-center justify-center text-center my-auto px-2">
-                <h3 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight break-words mb-3">
+              <div className="flex flex-col items-center justify-center text-center my-auto px-2 w-full">
+                <h3
+                  className={`text-3xl sm:text-5xl font-extrabold tracking-tight break-words mb-6 transition-colors ${
+                    activeSwipeRating !== null ? 'text-white' : 'text-slate-900'
+                  }`}
+                >
                   {currentCard.term}
                 </h3>
 
@@ -371,38 +405,43 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                     e.stopPropagation();
                     handlePlayAudio(currentCard.term);
                   }}
-                  className={`flex items-center space-x-2 px-4 py-2 rounded-full border transition-all ${
-                    isPlayingAudio
+                  className={`flex items-center space-x-2 px-5 py-2.5 rounded-full border transition-all ${
+                    activeSwipeRating !== null
+                      ? 'bg-white/20 text-white border-white/40'
+                      : isPlayingAudio
                       ? 'bg-indigo-600 text-white border-indigo-400 ring-4 ring-indigo-500/20 animate-pulse'
-                      : 'bg-slate-800/80 hover:bg-slate-700 text-slate-200 border-slate-700'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 shadow-sm'
                   }`}
                   aria-label="発音を再生"
                 >
                   <Volume2 className={`w-4 h-4 ${isPlayingAudio ? 'animate-bounce' : ''}`} />
-                  <span className="text-xs font-medium">発音を聴く</span>
+                  <span className="text-xs font-semibold">発音を聴く</span>
                 </button>
-              </div>
-
-              {/* Bottom hint */}
-              <div className="text-center text-xs text-slate-500 flex items-center justify-center space-x-1">
-                <RotateCw className="w-3 h-3" />
-                <span>クリックまたはSpaceで答えを表示</span>
               </div>
             </div>
 
             {/* BACK SIDE (Definition + Term + Audio) */}
-            <div className="absolute inset-0 backface-hidden rotate-y-180 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-indigo-500/40 rounded-3xl p-6 flex flex-col justify-between shadow-2xl shadow-indigo-950/30">
-              <div className="flex justify-between items-center text-xs text-slate-400">
-                <span className="tracking-wide uppercase font-semibold text-emerald-400">定義 (Definition)</span>
-                <span className="text-slate-500 text-[11px]">タップで戻る</span>
+            <div
+              className={`absolute inset-0 backface-hidden rotate-y-180 border rounded-3xl p-6 sm:p-8 flex flex-col justify-between shadow-2xl transition-colors duration-150 ${currentStyle.bg}`}
+            >
+              <div className="flex justify-between items-center text-xs opacity-75">
+                <span className="font-bold uppercase tracking-wider text-xs">答え</span>
               </div>
 
               {/* Center: Definition & small term reminder */}
-              <div className="flex flex-col items-center justify-center text-center my-auto px-2">
-                <p className="text-xs text-indigo-400 font-semibold mb-1">
+              <div className="flex flex-col items-center justify-center text-center my-auto px-2 w-full">
+                <p
+                  className={`text-xs font-bold mb-2 transition-colors ${
+                    activeSwipeRating !== null ? 'text-white/80' : 'text-indigo-600'
+                  }`}
+                >
                   {currentCard.term}
                 </p>
-                <h4 className="text-2xl sm:text-3xl font-bold text-white tracking-tight leading-snug break-words mb-4">
+                <h4
+                  className={`text-2xl sm:text-4xl font-bold tracking-tight leading-snug break-words mb-5 transition-colors ${
+                    activeSwipeRating !== null ? 'text-white' : 'text-slate-900'
+                  }`}
+                >
                   {currentCard.definition}
                 </h4>
 
@@ -412,7 +451,11 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                     e.stopPropagation();
                     handlePlayAudio(currentCard.term);
                   }}
-                  className="p-2 rounded-full bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-700 transition"
+                  className={`p-2.5 rounded-full border transition ${
+                    activeSwipeRating !== null
+                      ? 'bg-white/20 text-white border-white/40'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
+                  }`}
                   aria-label="再発音"
                 >
                   <Volume2 className="w-4 h-4" />
@@ -420,7 +463,13 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
               </div>
 
               {/* Bottom: Reps & Stability Info */}
-              <div className="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-800">
+              <div
+                className={`flex items-center justify-between text-[11px] pt-3 border-t transition-colors ${
+                  activeSwipeRating !== null
+                    ? 'border-white/20 text-white/80'
+                    : 'border-slate-200 text-slate-400'
+                }`}
+              >
                 <span>復習回数: {currentCard.fsrs.reps}回</span>
                 <span>記憶定着度: {Math.round(currentCard.fsrs.stability * 10) / 10}</span>
               </div>
@@ -482,14 +531,19 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         </div>
 
         {/* Micro instructions / tips */}
-        <div className="flex items-center justify-center space-x-3 text-[10px] text-slate-500 text-center">
-          <span>👈 左スワイプ: もう一度</span>
+        <div className="flex items-center justify-center space-x-2 text-[10px] text-slate-500 text-center">
+          <span>⏪ 左端: もう一度</span>
           <span>•</span>
-          <span>👉 右スワイプ: 正解</span>
+          <span>◀ 左: 難しい</span>
+          <span>•</span>
+          <span>▶ 右: 正解</span>
+          <span>•</span>
+          <span>⏩ 右端: 簡単</span>
           <span className="hidden sm:inline">•</span>
-          <span className="hidden sm:inline">Space: 反転 / 1-4: 評価</span>
+          <span className="hidden sm:inline">タップ: 反転</span>
         </div>
       </div>
     </div>
   );
 };
+
