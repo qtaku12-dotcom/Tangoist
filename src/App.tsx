@@ -112,6 +112,42 @@ export function App() {
     }
   };
 
+// カード一括追加
+const handleAddCardsBatch = async (batchData: Omit<Flashcard, 'id' | 'createdAt'>[]) => {
+  const now = Date.now();
+  // 同一ミリ秒でのID重複を防ぐため index を付与
+  const newCards: Flashcard[] = batchData.map((data, index) => ({
+    ...data,
+    id: `card-${now}-${index}`,
+    createdAt: new Date(now + index).toISOString(),
+  }));
+
+  // 1. ローカルState & LocalStorageを更新
+  const newCardsList = [...cards, ...newCards];
+  setCards(newCardsList);
+  saveCards(newCardsList);
+
+  // 2. 合言葉がある場合は Supabase へ一括挿入（バルクインサート）
+  if (settings.syncKey) {
+    const recordsToInsert = newCards.map((c) => ({
+      id: c.id,
+      sync_key: settings.syncKey,
+      deck_id: c.deckId,
+      term: c.term,
+      definition: c.definition,
+      fsrs: c.fsrs,
+      created_at: c.createdAt,
+    }));
+
+    const { error } = await supabase.from('cards').insert(recordsToInsert);
+    if (error) {
+      console.error('Supabase一括インポートエラー:', error);
+      alert('クラウドへの一括同期に失敗しました: ' + error.message);
+    }
+  }
+};
+
+
   // デッキの追加
   const handleCreateDeck = async (name: string, description: string) => {
     const newDeck: Deck = { id: `deck-${Date.now()}`, name, description, color: 'indigo', icon: 'book', createdAt: new Date().toISOString() };
@@ -140,7 +176,19 @@ export function App() {
             onAddCardToDeck={() => setCurrentTab('add')} onDeleteDeck={()=>{}} onDeleteCard={()=>{}} 
           />
         )}
-        {currentTab === 'add' && <AddModal decks={decks} settings={settings} onAddCard={handleAddCard} onAddCardsBatch={()=>{}} onCreateDeck={handleCreateDeck} onOpenSettings={() => setCurrentTab('settings')} />}
+        // src/App.tsx の JSX内
+
+{currentTab === 'add' && (
+  <AddModal
+    decks={decks}
+    settings={settings}
+    onAddCard={handleAddCard}
+    onAddCardsBatch={handleAddCardsBatch} // ← {()=>{}} から変更
+    onCreateDeck={handleCreateDeck}
+    onOpenSettings={() => setCurrentTab('settings')}
+  />
+)}
+
         {currentTab === 'settings' && <SettingsTab settings={settings} onUpdateSettings={handleUpdateSettings} onDataReset={() => {}} />}
       </main>
       <BottomNav currentTab={currentTab} onTabChange={setCurrentTab} dueCount={cards.filter(c => isCardDue(c)).length} />
