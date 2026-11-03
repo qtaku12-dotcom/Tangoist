@@ -162,9 +162,6 @@ const handleAddCardsBatch = async (batchData: Omit<Flashcard, 'id' | 'createdAt'
     }
   };
 
-  // バッチ追加、削除系の処理も同様にクラウドへ反映させますが割愛。
-  // 基本的に状態更新時は `if(settings.syncKey) { supabase.xxx() }` を呼びます。
-
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
       <Header settings={settings} streakDays={streakDays} />
