@@ -164,7 +164,7 @@ const handleAddCardsBatch = async (batchData: Omit<Flashcard, 'id' | 'createdAt'
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
-      <Header settings={settings} streakDays={streakDays} />
+      <Header />
       <main className="flex-1 max-w-xl mx-auto w-full px-4 pt-2">
         {currentTab === 'home' && <HomeTab decks={decks} cards={cards} streakDays={streakDays} settings={settings} onStartStudy={handleStartStudy} onSelectTab={setCurrentTab} />}
         {currentTab === 'library' && (
