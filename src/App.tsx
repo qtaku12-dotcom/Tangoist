@@ -176,18 +176,17 @@ const handleAddCardsBatch = async (batchData: Omit<Flashcard, 'id' | 'createdAt'
             onAddCardToDeck={() => setCurrentTab('add')} onDeleteDeck={()=>{}} onDeleteCard={()=>{}} 
           />
         )}
-        // src/App.tsx の JSX内
 
-{currentTab === 'add' && (
-  <AddModal
-    decks={decks}
-    settings={settings}
-    onAddCard={handleAddCard}
-    onAddCardsBatch={handleAddCardsBatch} // ← {()=>{}} から変更
-    onCreateDeck={handleCreateDeck}
-    onOpenSettings={() => setCurrentTab('settings')}
-  />
-)}
+        {currentTab === 'add' && (
+          <AddModal
+            decks={decks}
+            settings={settings}
+            onAddCard={handleAddCard}
+            onAddCardsBatch={handleAddCardsBatch} // ← {()=>{}} から変更
+            onCreateDeck={handleCreateDeck}
+            onOpenSettings={() => setCurrentTab('settings')}
+          />
+         )}
 
         {currentTab === 'settings' && <SettingsTab settings={settings} onUpdateSettings={handleUpdateSettings} onDataReset={() => {}} />}
       </main>
