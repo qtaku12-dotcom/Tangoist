@@ -42,7 +42,6 @@ export const AddModal: React.FC<AddModalProps> = ({
   );
   const [term, setTerm] = useState('');
   const [definition, setDefinition] = useState('');
-  const [phonetic, setPhonetic] = useState('');
   const [keepAdding, setKeepAdding] = useState(true);
   const [singleSuccessMsg, setSingleSuccessMsg] = useState(false);
   const [isTestingAudio, setIsTestingAudio] = useState(false);
@@ -79,7 +78,6 @@ export const AddModal: React.FC<AddModalProps> = ({
       deckId: targetDeckId,
       term: term.trim(),
       definition: definition.trim(),
-      phonetic: phonetic.trim() ? phonetic.trim() : undefined,
       fsrs: createNewFSRSCard(),
     });
 
@@ -89,7 +87,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     if (keepAdding) {
       setTerm('');
       setDefinition('');
-      setPhonetic('');
     }
   };
 
@@ -251,20 +248,6 @@ export const AddModal: React.FC<AddModalProps> = ({
                 onChange={(e) => setTerm(e.target.value)}
                 required
                 className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-
-            {/* Phonetic Input (Optional) */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                発音記号 (任意)
-              </label>
-              <input
-                type="text"
-                placeholder="例: /juːˈbɪkwɪtəs/"
-                value={phonetic}
-                onChange={(e) => setPhonetic(e.target.value)}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-xs font-mono text-indigo-300 placeholder-slate-500 focus:outline-none focus:border-indigo-500"
               />
             </div>
 

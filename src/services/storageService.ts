@@ -98,7 +98,6 @@ export function mapDBToCard(row: any): Flashcard {
     deckId: row.deck_id,
     term: row.term,
     definition: row.definition,
-    phonetic: row.phonetic,
     audioUrl: row.audio_url,
     createdAt: row.created_at,
     fsrs: {

@@ -18,7 +18,6 @@ export interface Flashcard {
   deckId: string;
   term: string;
   definition: string;
-  phonetic?: string;
   audioUrl?: string;
   fsrs: FSRSCard;
   createdAt: string;

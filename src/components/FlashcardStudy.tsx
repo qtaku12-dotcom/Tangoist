@@ -364,12 +364,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   {currentCard.term}
                 </h3>
 
-                {currentCard.phonetic && (
-                  <p className="text-sm font-mono text-indigo-300/90 mb-4 bg-indigo-950/40 px-3 py-1 rounded-full border border-indigo-800/40">
-                    {currentCard.phonetic}
-                  </p>
-                )}
-
                 {/* Audio button */}
                 <button
                   type="button"

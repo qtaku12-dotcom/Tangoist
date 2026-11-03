@@ -168,11 +168,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                   <div className="flex-1 min-w-0 pr-3">
                     <div className="flex items-center space-x-2 mb-1">
                       <span className="font-bold text-white text-sm">{card.term}</span>
-                      {card.phonetic && (
-                        <span className="text-[11px] font-mono text-indigo-400/90 bg-indigo-950/40 px-1.5 py-0.2 rounded border border-indigo-800/30">
-                          {card.phonetic}
-                        </span>
-                      )}
                       <span className={`text-[9px] px-1.5 py-0.2 rounded-full border ${stateBadge.color}`}>
                         {stateBadge.label}
                       </span>

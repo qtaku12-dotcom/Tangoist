@@ -106,7 +106,7 @@ export function App() {
     if (settings.syncKey) {
       await supabase.from('cards').insert({
         id: newCard.id, sync_key: settings.syncKey, deck_id: newCard.deckId,
-        term: newCard.term, definition: newCard.definition, phonetic: newCard.phonetic,
+        term: newCard.term, definition: newCard.definition,
         fsrs: newCard.fsrs, created_at: newCard.createdAt
       });
     }
