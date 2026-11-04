@@ -6,8 +6,6 @@ import {
   Eye,
   EyeOff,
   Sliders,
-  Smartphone,
-  Laptop,
 } from 'lucide-react';
 import type { AppSettings, TTSProvider } from '../types';
 import { playTTS } from '../services/ttsService';
@@ -371,25 +369,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             onChange={(e) => handleKeyChange('requestRetention', parseFloat(e.target.value))}
             className="w-full accent-emerald-600 cursor-pointer"
           />
-        </div>
-      </div>
-
-      {/* 4. ガイド */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm">
-        <div className="flex items-center space-x-2 text-sm font-bold text-slate-900">
-          <Smartphone className="w-4 h-4 text-emerald-600" />
-          <Laptop className="w-4 h-4 text-emerald-600" />
-          <span>MacBook & Android 両用ガイド</span>
-        </div>
-        <div className="space-y-2 text-xs">
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-slate-600">
-            <span className="font-bold text-emerald-600 block mb-0.5">📱 Android:</span>
-            Chromeで本ページを開き、メニュー（︙）から「ホーム画面に追加」をタップすると全画面起動できます。
-          </div>
-          <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-slate-600">
-            <span className="font-bold text-emerald-600 block mb-0.5">💻 MacBook:</span>
-            Spaceで反転、1〜4で評価、Rで音声再生のショートカットが利用可能です。
-          </div>
         </div>
       </div>
     </div>
