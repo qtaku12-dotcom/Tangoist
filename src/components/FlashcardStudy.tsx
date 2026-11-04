@@ -164,12 +164,12 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handlePlayAudio, handleRate, handleUndo, onClose]);
 
-  // 4択スワイプターゲット判定（左端: Again, 左: Hard, 右: Good, 右端: Easy）
+  // 4択スワイプターゲット判定
   const getSwipeRating = (dx: number): ReviewRating | null => {
-    if (dx <= -130) return Rating.Again; // 左端
-    if (dx < -40) return Rating.Hard;   // 左
-    if (dx >= 130) return Rating.Easy;  // 右端
-    if (dx > 40) return Rating.Good;    // 右
+    if (dx <= -130) return Rating.Again;
+    if (dx < -40) return Rating.Hard;
+    if (dx >= 130) return Rating.Easy;
+    if (dx > 40) return Rating.Good;
     return null;
   };
 
@@ -212,11 +212,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const intervals = currentCard
     ? getNextIntervalPreviews(currentCard.fsrs, new Date(), settings.requestRetention)
     : null;
-
-  const cardStateBadge = currentCard ? getStateBadge(currentCard.fsrs.state) : null;
-
-  // 傾き角度
-  const rotationDeg = dragOffset.x * 0.07;
 
   // 4択に合わせたカード色とスタイルの動的クラス
   const getCardStyle = () => {
@@ -271,7 +266,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       <div ref={cardContainerRef} className="flex-1 flex items-center justify-center px-4 py-2 max-w-xl mx-auto w-full relative touch-none">
         <div
           className="w-full h-[450px] sm:h-[510px] perspective-1000 cursor-pointer"
-          onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerUp}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
           style={{
             transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) rotate(${dragOffset.x * 0.07}deg)`,
             transition: isDragging ? 'none' : 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1)',
@@ -279,7 +277,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         >
           <div className={`w-full h-full relative transform-style-3d transition-transform duration-500 ${isFlipped ? 'rotate-y-180' : ''}`}>
             
-            {/* ★ここが単語やボタンの上に重なるスワイプ時のラベル表示★ */}
+            {/* スワイプ時の判定オーバーレイ */}
             {currentStyle.label && (
               <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-white/40 backdrop-blur-[2px] rounded-3xl pointer-events-none transition-all">
                 <div className={`text-center px-6 py-4 rounded-2xl shadow-2xl border ${currentStyle.bg} border-white/30 scale-110`}>
@@ -298,18 +296,28 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             {/* 表面 */}
             <div className={`absolute inset-0 backface-hidden border rounded-3xl p-6 sm:p-8 flex flex-col justify-center items-center shadow-xl transition-colors duration-150 ${currentStyle.bg}`}>
               <div className="flex flex-col items-center justify-center text-center my-auto w-full">
-                <h3 className={`text-3xl sm:text-5xl font-extrabold tracking-tight break-words mb-6 transition-colors ${activeSwipeRating !== null ? 'text-white' : 'text-slate-900'}`}>
+                <h3 className={`text-3xl sm:text-5xl font-extrabold tracking-tight break-words mb-8 transition-colors ${activeSwipeRating !== null ? 'text-white' : 'text-slate-900'}`}>
                   {currentCard.term}
                 </h3>
+                {/* 文字なし・アイコンのみの発音ボタン (反転を防止) */}
                 <button
                   type="button"
-                  onClick={(e) => { e.stopPropagation(); handlePlayAudio(currentCard.term); }}
-                  className={`flex items-center space-x-2 px-5 py-2.5 rounded-full border transition-all ${
-                    activeSwipeRating !== null ? 'bg-white/20 text-white border-white/40' : isPlayingAudio ? 'bg-blue-600 text-white border-blue-400 ring-4 ring-blue-500/20 animate-pulse' : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 shadow-sm'
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onPointerUp={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handlePlayAudio(currentCard.term);
+                  }}
+                  aria-label="発音を再生"
+                  className={`p-3.5 rounded-full border transition-all ${
+                    activeSwipeRating !== null
+                      ? 'bg-white/20 text-white border-white/40'
+                      : isPlayingAudio
+                      ? 'bg-blue-600 text-white border-blue-400 ring-4 ring-blue-500/20 animate-pulse'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 shadow-sm active:scale-95'
                   }`}
                 >
-                  <Volume2 className={`w-4 h-4 ${isPlayingAudio ? 'animate-bounce' : ''}`} />
-                  <span className="text-xs font-semibold">発音を聴く</span>
+                  <Volume2 className={`w-6 h-6 ${isPlayingAudio ? 'animate-bounce' : ''}`} />
                 </button>
               </div>
             </div>
@@ -320,14 +328,24 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 <span className="font-bold uppercase tracking-wider text-xs">答え</span>
               </div>
               <div className="flex flex-col items-center justify-center text-center my-auto w-full">
-                <p className={`text-sm font-bold mb-2 transition-colors ${activeSwipeRating !== null ? 'text-white/80' : 'text-blue-600'}`}>{currentCard.term}</p>
-                <h4 className={`text-2xl sm:text-4xl font-bold tracking-tight leading-snug break-words mb-5 transition-colors ${activeSwipeRating !== null ? 'text-white' : 'text-slate-900'}`}>
+                {/* 意味の上の単語表示を削除し、定義のみを中央配置 */}
+                <h4 className={`text-2xl sm:text-4xl font-bold tracking-tight leading-snug break-words mb-8 transition-colors ${activeSwipeRating !== null ? 'text-white' : 'text-slate-900'}`}>
                   {currentCard.definition}
                 </h4>
                 <button
                   type="button"
-                  onClick={(e) => { e.stopPropagation(); handlePlayAudio(currentCard.term); }}
-                  className={`p-3 rounded-full border transition ${activeSwipeRating !== null ? 'bg-white/20 text-white border-white/40' : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'}`}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onPointerUp={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handlePlayAudio(currentCard.term);
+                  }}
+                  aria-label="発音を再生"
+                  className={`p-3.5 rounded-full border transition-all ${
+                    activeSwipeRating !== null
+                      ? 'bg-white/20 text-white border-white/40'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300 active:scale-95'
+                  }`}
                 >
                   <Volume2 className="w-5 h-5" />
                 </button>
@@ -337,7 +355,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         </div>
       </div>
 
-      {/* 4つの評価ボタン (ライトテーマ色に調整) */}
+      {/* 4つの評価ボタン */}
       <div className="px-4 pb-6 pt-2 max-w-lg mx-auto w-full safe-area-bottom">
         <div className="grid grid-cols-4 gap-2 mb-2">
           <button onClick={() => handleRate(Rating.Again)} className="flex flex-col items-center justify-center py-2.5 px-1 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 active:scale-95 transition-all">
