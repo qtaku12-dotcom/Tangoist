@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Plus } from 'lucide-react';
 import { supabase } from './services/supabase';
 import type { Deck, Flashcard, AppSettings, TabType, ReviewRating } from './types';
 import { getStoredDecks, saveDecks, getStoredCards, saveCards, getStoredSettings, saveSettings, logReview, getReviewLogs, mapDBToDeck, mapDBToCard } from './services/storageService';
@@ -20,7 +21,6 @@ export function App() {
   const [activeStudyCards, setActiveStudyCards] = useState<Flashcard[] | null>(null);
   const [activeStudyDeck, setActiveStudyDeck] = useState<Deck | undefined>(undefined);
 
-  // 【追加】合言葉に基づくクラウドデータの取得とマージ
   const syncWithCloud = async (syncKey: string) => {
     if (!syncKey) return;
     try {
@@ -44,12 +44,10 @@ export function App() {
     }
   };
 
-  // 起動時＆合言葉変更時に同期
   useEffect(() => {
     if (settings.syncKey) {
       syncWithCloud(settings.syncKey);
     }
-    // ストリーク計算
     const logs = getReviewLogs();
     if (logs.length > 0) {
       const dates = new Set(logs.map((l) => new Date(l.reviewedAt).toISOString().slice(0, 10)));
@@ -62,7 +60,6 @@ export function App() {
     saveSettings(newSettings);
   };
 
-  // 状態の一括更新用
   const handleUpdateSingleCard = (updatedCard: Flashcard) => {
     const newCards = cards.map(c => c.id === updatedCard.id ? updatedCard : c);
     setCards(newCards);
@@ -84,19 +81,16 @@ export function App() {
     setActiveStudyDeck(selectedDeck);
   };
 
-  // 学習完了時の保存（ローカル ＋ クラウド）
   const handleCardReviewed = async (updatedCard: Flashcard, rating: ReviewRating) => {
     handleUpdateSingleCard(updatedCard);
     logReview({ cardId: updatedCard.id, deckId: updatedCard.deckId, rating });
 
     if (settings.syncKey) {
-      // SupabaseにFSRSの更新をPush
       await supabase.from('cards').update({ fsrs: updatedCard.fsrs }).eq('id', updatedCard.id).eq('sync_key', settings.syncKey);
       await supabase.from('review_logs').insert({ id: `log-${Date.now()}`, sync_key: settings.syncKey, card_id: updatedCard.id, deck_id: updatedCard.deckId, rating });
     }
   };
 
-  // カード単体追加
   const handleAddCard = async (cardData: Omit<Flashcard, 'id' | 'createdAt'>) => {
     const newCard: Flashcard = { ...cardData, id: `card-${Date.now()}`, createdAt: new Date().toISOString() };
     const newCardsList = [...cards, newCard];
@@ -112,45 +106,39 @@ export function App() {
     }
   };
 
-// カード一括追加
-const handleAddCardsBatch = async (batchData: Omit<Flashcard, 'id' | 'createdAt'>[]) => {
-  const now = Date.now();
-  // 同一ミリ秒でのID重複を防ぐため index を付与
-  const newCards: Flashcard[] = batchData.map((data, index) => ({
-    ...data,
-    id: `card-${now}-${index}`,
-    createdAt: new Date(now + index).toISOString(),
-  }));
-
-  // 1. ローカルState & LocalStorageを更新
-  const newCardsList = [...cards, ...newCards];
-  setCards(newCardsList);
-  saveCards(newCardsList);
-
-  // 2. 合言葉がある場合は Supabase へ一括挿入（バルクインサート）
-  if (settings.syncKey) {
-    const recordsToInsert = newCards.map((c) => ({
-      id: c.id,
-      sync_key: settings.syncKey,
-      deck_id: c.deckId,
-      term: c.term,
-      definition: c.definition,
-      fsrs: c.fsrs,
-      created_at: c.createdAt,
+  const handleAddCardsBatch = async (batchData: Omit<Flashcard, 'id' | 'createdAt'>[]) => {
+    const now = Date.now();
+    const newCards: Flashcard[] = batchData.map((data, index) => ({
+      ...data,
+      id: `card-${now}-${index}`,
+      createdAt: new Date(now + index).toISOString(),
     }));
 
-    const { error } = await supabase.from('cards').insert(recordsToInsert);
-    if (error) {
-      console.error('Supabase一括インポートエラー:', error);
-      alert('クラウドへの一括同期に失敗しました: ' + error.message);
+    const newCardsList = [...cards, ...newCards];
+    setCards(newCardsList);
+    saveCards(newCardsList);
+
+    if (settings.syncKey) {
+      const recordsToInsert = newCards.map((c) => ({
+        id: c.id,
+        sync_key: settings.syncKey,
+        deck_id: c.deckId,
+        term: c.term,
+        definition: c.definition,
+        fsrs: c.fsrs,
+        created_at: c.createdAt,
+      }));
+
+      const { error } = await supabase.from('cards').insert(recordsToInsert);
+      if (error) {
+        console.error('Supabase一括インポートエラー:', error);
+        alert('クラウドへの一括同期に失敗しました: ' + error.message);
+      }
     }
-  }
-};
+  };
 
-
-  // デッキの追加
   const handleCreateDeck = async (name: string, description: string) => {
-    const newDeck: Deck = { id: `deck-${Date.now()}`, name, description, color: 'indigo', icon: 'book', createdAt: new Date().toISOString() };
+    const newDeck: Deck = { id: `deck-${Date.now()}`, name, description, color: 'emerald', icon: 'book', createdAt: new Date().toISOString() };
     const newDecksList = [...decks, newDeck];
     setDecks(newDecksList);
     saveDecks(newDecksList);
@@ -163,36 +151,69 @@ const handleAddCardsBatch = async (batchData: Omit<Flashcard, 'id' | 'createdAt'
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-emerald-500 selection:text-white relative">
       <Header />
       <main className="flex-1 max-w-xl mx-auto w-full px-4 pt-2">
-        {currentTab === 'home' && <HomeTab decks={decks} cards={cards} streakDays={streakDays} settings={settings} onStartStudy={handleStartStudy} onSelectTab={setCurrentTab} />}
-        {currentTab === 'library' && (
-          <LibraryTab decks={decks} cards={cards} settings={settings} onStartStudy={handleStartStudy}
-            onCardUpdated={handleUpdateSingleCard} /* 追加: 音声生成時のURL更新用 */
-            onAddCardToDeck={() => setCurrentTab('add')} onDeleteDeck={()=>{}} onDeleteCard={()=>{}} 
+        {currentTab === 'home' && (
+          <HomeTab
+            decks={decks}
+            cards={cards}
+            streakDays={streakDays}
+            settings={settings}
+            onStartStudy={handleStartStudy}
+            onSelectTab={setCurrentTab}
           />
         )}
-
+        {currentTab === 'library' && (
+          <LibraryTab
+            decks={decks}
+            cards={cards}
+            settings={settings}
+            onStartStudy={handleStartStudy}
+            onCardUpdated={handleUpdateSingleCard}
+            onAddCardToDeck={() => setCurrentTab('add')}
+            onDeleteDeck={() => {}}
+            onDeleteCard={() => {}}
+          />
+        )}
         {currentTab === 'add' && (
           <AddModal
             decks={decks}
             settings={settings}
             onAddCard={handleAddCard}
-            onAddCardsBatch={handleAddCardsBatch} // ← {()=>{}} から変更
+            onAddCardsBatch={handleAddCardsBatch}
             onCreateDeck={handleCreateDeck}
             onOpenSettings={() => setCurrentTab('settings')}
           />
-         )}
-
-        {currentTab === 'settings' && <SettingsTab settings={settings} onUpdateSettings={handleUpdateSettings} onDataReset={() => {}} />}
+        )}
+        {currentTab === 'settings' && (
+          <SettingsTab
+            settings={settings}
+            onUpdateSettings={handleUpdateSettings}
+          />
+        )}
       </main>
+
+      {/* ホーム・ライブラリ画面共通の右下オーバーレイ プラスボタン */}
+      {(currentTab === 'home' || currentTab === 'library') && (
+        <button
+          onClick={() => setCurrentTab('add')}
+          className="fixed bottom-20 right-5 z-40 w-14 h-14 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white shadow-xl shadow-emerald-600/35 flex items-center justify-center transition-transform active:scale-90"
+          aria-label="コンテンツを追加"
+        >
+          <Plus className="w-7 h-7 stroke-[2.5]" />
+        </button>
+      )}
+
       <BottomNav currentTab={currentTab} onTabChange={setCurrentTab} dueCount={cards.filter(c => isCardDue(c)).length} />
       
       {activeStudyCards && (
-        <FlashcardStudy cards={activeStudyCards} deck={activeStudyDeck} settings={settings}
+        <FlashcardStudy
+          cards={activeStudyCards}
+          deck={activeStudyDeck}
+          settings={settings}
           onCardReviewed={handleCardReviewed}
-          onCardUpdated={handleUpdateSingleCard} /* 追加: 音声生成時のURL更新用 */
+          onCardUpdated={handleUpdateSingleCard}
           onClose={() => setActiveStudyCards(null)}
         />
       )}

@@ -1,13 +1,8 @@
 import React, { useState } from 'react';
 import {
-  FolderPlus,
-  PlusCircle,
-  FileSpreadsheet,
   Volume2,
   Check,
-  AlertCircle,
   Settings,
-  Sparkles,
 } from 'lucide-react';
 import type { Deck, Flashcard, AppSettings } from '../types';
 import { createNewFSRSCard } from '../services/fsrsService';
@@ -36,7 +31,6 @@ export const AddModal: React.FC<AddModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<AddTab>('single-card');
 
-  // Single card form state
   const [targetDeckId, setTargetDeckId] = useState<string>(
     defaultDeckId || (decks.length > 0 ? decks[0].id : '')
   );
@@ -46,19 +40,16 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [singleSuccessMsg, setSingleSuccessMsg] = useState(false);
   const [isTestingAudio, setIsTestingAudio] = useState(false);
 
-  // New deck form state
   const [newDeckName, setNewDeckName] = useState('');
   const [newDeckDesc, setNewDeckDesc] = useState('');
   const [deckSuccessMsg, setDeckSuccessMsg] = useState(false);
 
-  // Batch import state
   const [batchText, setBatchText] = useState('');
   const [batchDeckId, setBatchDeckId] = useState<string>(
     defaultDeckId || (decks.length > 0 ? decks[0].id : '')
   );
   const [batchSuccessMsg, setBatchSuccessMsg] = useState<string | null>(null);
 
-  // Test current term audio
   const handleTestAudio = async () => {
     if (!term.trim()) return;
     setIsTestingAudio(true);
@@ -69,7 +60,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     }
   };
 
-  // Submit Single Card
   const handleSingleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!term.trim() || !definition.trim() || !targetDeckId) return;
@@ -90,7 +80,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     }
   };
 
-  // Submit New Deck
   const handleDeckSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newDeckName.trim()) return;
@@ -105,7 +94,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     }, 1200);
   };
 
-  // Submit Batch Import
   const handleBatchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!batchText.trim() || !batchDeckId) return;
@@ -117,7 +105,6 @@ export const AddModal: React.FC<AddModalProps> = ({
       const trimmed = line.trim();
       if (!trimmed) continue;
 
-      // Detect separator: Tab, Comma, or Colon
       let parts: string[] = [];
       if (trimmed.includes('\t')) {
         parts = trimmed.split('\t');
@@ -156,64 +143,62 @@ export const AddModal: React.FC<AddModalProps> = ({
 
   return (
     <div className="space-y-4 pb-24 pt-2">
-      {/* Title */}
       <div>
-        <h2 className="text-xl font-bold text-white tracking-tight">コンテンツ追加・作成</h2>
-        <p className="text-xs text-slate-400">カードの追加、フォルダ作成、一括インポート</p>
+        <h2 className="text-xl font-bold text-slate-900 tracking-tight">コンテンツ追加・作成</h2>
+        <p className="text-xs text-slate-500">カードの追加、フォルダ作成、一括インポート</p>
       </div>
 
-      {/* Tabs */}
-      <div className="flex bg-slate-900 border border-slate-800 rounded-xl p-1 text-xs">
+      {/* タブ切り替え */}
+      <div className="flex bg-slate-200/70 p-1 rounded-xl text-xs font-medium">
         <button
           onClick={() => setActiveTab('single-card')}
-          className={`flex-1 py-2 rounded-lg font-medium transition ${
+          className={`flex-1 py-2 rounded-lg transition-all ${
             activeTab === 'single-card'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'text-slate-400 hover:text-white'
+              ? 'bg-white text-emerald-700 font-bold shadow-sm'
+              : 'text-slate-600 hover:text-slate-900'
           }`}
         >
           カード追加
         </button>
         <button
           onClick={() => setActiveTab('batch-import')}
-          className={`flex-1 py-2 rounded-lg font-medium transition ${
+          className={`flex-1 py-2 rounded-lg transition-all ${
             activeTab === 'batch-import'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'text-slate-400 hover:text-white'
+              ? 'bg-white text-emerald-700 font-bold shadow-sm'
+              : 'text-slate-600 hover:text-slate-900'
           }`}
         >
           一括インポート
         </button>
         <button
           onClick={() => setActiveTab('new-folder')}
-          className={`flex-1 py-2 rounded-lg font-medium transition ${
+          className={`flex-1 py-2 rounded-lg transition-all ${
             activeTab === 'new-folder'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'text-slate-400 hover:text-white'
+              ? 'bg-white text-emerald-700 font-bold shadow-sm'
+              : 'text-slate-600 hover:text-slate-900'
           }`}
         >
           フォルダ作成
         </button>
       </div>
 
-      {/* 1. Single Card Form */}
+      {/* 1. カード追加 */}
       {activeTab === 'single-card' && (
         <form onSubmit={handleSingleSubmit} className="space-y-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
-            {/* Target Deck Select */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-4 shadow-sm">
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
                 追加先のフォルダ
               </label>
               {decks.length === 0 ? (
-                <div className="text-xs text-amber-400">
+                <div className="text-xs text-amber-600 font-medium">
                   フォルダがありません。先にフォルダを作成してください。
                 </div>
               ) : (
                 <select
                   value={targetDeckId}
                   onChange={(e) => setTargetDeckId(e.target.value)}
-                  className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-emerald-500"
                 >
                   {decks.map((d) => (
                     <option key={d.id} value={d.id}>
@@ -224,17 +209,16 @@ export const AddModal: React.FC<AddModalProps> = ({
               )}
             </div>
 
-            {/* Term Input */}
             <div>
               <div className="flex justify-between items-center mb-1.5">
-                <label className="text-xs font-semibold text-slate-300">
-                  英単語・用語 (Term) <span className="text-rose-400">*</span>
+                <label className="text-xs font-bold text-slate-700">
+                  英単語・用語 (Term) <span className="text-rose-500">*</span>
                 </label>
                 {term.trim() && (
                   <button
                     type="button"
                     onClick={handleTestAudio}
-                    className="flex items-center space-x-1 text-[11px] text-indigo-400 hover:text-indigo-300"
+                    className="flex items-center space-x-1 text-[11px] text-emerald-600 hover:text-emerald-700 font-semibold"
                   >
                     <Volume2 className="w-3.5 h-3.5" />
                     <span>発音を試聴</span>
@@ -247,14 +231,13 @@ export const AddModal: React.FC<AddModalProps> = ({
                 value={term}
                 onChange={(e) => setTerm(e.target.value)}
                 required
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-500 font-medium"
               />
             </div>
 
-            {/* Definition Input */}
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                定義・意味 (Definition) <span className="text-rose-400">*</span>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                定義・意味 (Definition) <span className="text-rose-500">*</span>
               </label>
               <textarea
                 placeholder="例: 至る所にある、同時にどこにでも存在する"
@@ -262,25 +245,24 @@ export const AddModal: React.FC<AddModalProps> = ({
                 onChange={(e) => setDefinition(e.target.value)}
                 rows={2}
                 required
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-500"
               />
             </div>
 
-            {/* Continuous Adding checkbox */}
-            <label className="flex items-center space-x-2 text-xs text-slate-400 cursor-pointer pt-1">
+            <label className="flex items-center space-x-2 text-xs text-slate-600 cursor-pointer pt-1">
               <input
                 type="checkbox"
                 checked={keepAdding}
                 onChange={(e) => setKeepAdding(e.target.checked)}
-                className="rounded border-slate-700 text-indigo-600 focus:ring-indigo-500 bg-slate-800"
+                className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
               />
               <span>追加後もフォームを維持して続けて入力する</span>
             </label>
           </div>
 
           {singleSuccessMsg && (
-            <div className="p-3 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs rounded-xl flex items-center space-x-2">
-              <Check className="w-4 h-4" />
+            <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs rounded-xl flex items-center space-x-2 font-semibold">
+              <Check className="w-4 h-4 text-emerald-600" />
               <span>カードを追加しました！</span>
             </div>
           )}
@@ -288,25 +270,25 @@ export const AddModal: React.FC<AddModalProps> = ({
           <button
             type="submit"
             disabled={!term.trim() || !definition.trim()}
-            className="w-full py-3 bg-gradient-to-r from-indigo-500 to-violet-600 hover:from-indigo-600 hover:to-violet-700 disabled:opacity-50 text-white font-bold rounded-xl text-sm shadow-lg shadow-indigo-600/30 transition-all active:scale-98"
+            className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold rounded-xl text-sm shadow-md shadow-emerald-600/25 transition-all active:scale-98"
           >
             カードを登録する
           </button>
         </form>
       )}
 
-      {/* 2. Batch Import Form */}
+      {/* 2. 一括インポート */}
       {activeTab === 'batch-import' && (
         <form onSubmit={handleBatchSubmit} className="space-y-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 shadow-sm">
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
                 インポート先のフォルダ
               </label>
               <select
                 value={batchDeckId}
                 onChange={(e) => setBatchDeckId(e.target.value)}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-emerald-500"
               >
                 {decks.map((d) => (
                   <option key={d.id} value={d.id}>
@@ -317,7 +299,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
+              <label className="block text-xs font-bold text-slate-700 mb-1">
                 テキスト一括入力 (Quizlet / TSV / CSV 形式)
               </label>
               <p className="text-[11px] text-slate-500 mb-2">
@@ -328,14 +310,14 @@ export const AddModal: React.FC<AddModalProps> = ({
                 onChange={(e) => setBatchText(e.target.value)}
                 rows={8}
                 placeholder={`apple\tりんご\nbanana\tバナナ\norange\tオレンジ`}
-                className="w-full font-mono text-xs bg-slate-800 border border-slate-700 rounded-xl p-3 text-slate-200 placeholder-slate-600 focus:outline-none focus:border-indigo-500"
+                className="w-full font-mono text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-500"
               />
             </div>
           </div>
 
           {batchSuccessMsg && (
-            <div className="p-3 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs rounded-xl flex items-center space-x-2">
-              <Check className="w-4 h-4" />
+            <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs rounded-xl flex items-center space-x-2 font-semibold">
+              <Check className="w-4 h-4 text-emerald-600" />
               <span>{batchSuccessMsg}</span>
             </div>
           )}
@@ -343,20 +325,20 @@ export const AddModal: React.FC<AddModalProps> = ({
           <button
             type="submit"
             disabled={!batchText.trim()}
-            className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold rounded-xl text-sm shadow-md transition-all active:scale-98"
+            className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold rounded-xl text-sm shadow-md shadow-emerald-600/25 transition-all active:scale-98"
           >
             一括インポートを実行
           </button>
         </form>
       )}
 
-      {/* 3. New Folder Form */}
+      {/* 3. フォルダ作成 */}
       {activeTab === 'new-folder' && (
         <form onSubmit={handleDeckSubmit} className="space-y-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-4 shadow-sm">
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                フォルダ名 <span className="text-rose-400">*</span>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                フォルダ名 <span className="text-rose-500">*</span>
               </label>
               <input
                 type="text"
@@ -364,12 +346,12 @@ export const AddModal: React.FC<AddModalProps> = ({
                 value={newDeckName}
                 onChange={(e) => setNewDeckName(e.target.value)}
                 required
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-500"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
                 フォルダの説明 (任意)
               </label>
               <input
@@ -377,14 +359,14 @@ export const AddModal: React.FC<AddModalProps> = ({
                 placeholder="例: アカデミック分野でよく使われる英単語"
                 value={newDeckDesc}
                 onChange={(e) => setNewDeckDesc(e.target.value)}
-                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-500"
               />
             </div>
           </div>
 
           {deckSuccessMsg && (
-            <div className="p-3 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs rounded-xl flex items-center space-x-2">
-              <Check className="w-4 h-4" />
+            <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs rounded-xl flex items-center space-x-2 font-semibold">
+              <Check className="w-4 h-4 text-emerald-600" />
               <span>フォルダを作成しました！</span>
             </div>
           )}
@@ -392,30 +374,30 @@ export const AddModal: React.FC<AddModalProps> = ({
           <button
             type="submit"
             disabled={!newDeckName.trim()}
-            className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold rounded-xl text-sm shadow-md transition-all active:scale-98"
+            className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold rounded-xl text-sm shadow-md shadow-emerald-600/25 transition-all active:scale-98"
           >
             フォルダを作成する
           </button>
         </form>
       )}
 
-      {/* TTS Settings Shortcut Banner */}
-      <div className="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-4 flex items-center justify-between">
+      {/* 設定ショートカット */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 flex items-center justify-between shadow-sm">
         <div className="flex items-center space-x-3">
-          <div className="w-8 h-8 rounded-lg bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
+          <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
             <Volume2 className="w-4 h-4" />
           </div>
           <div>
-            <h4 className="text-xs font-bold text-white">TTS音声・BYOK設定</h4>
-            <p className="text-[11px] text-slate-400">
-              OpenAI / ElevenLabs / Google等の有料高音質TTSや無料ブラウザ音声を設定
+            <h4 className="text-xs font-bold text-slate-900">TTS音声・BYOK設定</h4>
+            <p className="text-[11px] text-slate-500">
+              音声プロバイダーやAPIキーの設定
             </p>
           </div>
         </div>
 
         <button
           onClick={onOpenSettings}
-          className="p-2 text-slate-400 hover:text-white bg-slate-800 rounded-xl transition"
+          className="p-2 text-slate-500 hover:text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
           title="設定を開く"
         >
           <Settings className="w-4 h-4" />
