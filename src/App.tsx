@@ -255,7 +255,6 @@ export function App() {
           <HomeTab
             decks={decks}
             cards={cards}
-            streakDays={streakDays}
             settings={settings}
             onStartStudy={handleStartStudy}
             onSelectTab={setCurrentTab}
@@ -295,7 +294,7 @@ export function App() {
       {(currentTab === 'home' || currentTab === 'library') && (
         <button
           onClick={() => setCurrentTab('add')}
-          className="fixed bottom-20 right-5 z-40 w-14 h-14 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white shadow-xl shadow-emerald-600/35 flex items-center justify-center transition-transform active:scale-90"
+          className="fixed bottom-20 right-5 z-40 w-14 h-14 rounded-full bg-slate-900 hover:bg-slate-800 text-white shadow-xl shadow-slate-900/25 flex items-center justify-center transition-transform active:scale-90"
           aria-label="コンテンツを追加"
         >
           <Plus className="w-7 h-7 stroke-[2.5]" />

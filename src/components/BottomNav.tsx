@@ -15,7 +15,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentTab, onTabChange, d
         <button
           onClick={() => onTabChange('home')}
           className={`flex flex-col items-center justify-center flex-1 py-1 transition-all ${
-            currentTab === 'home' ? 'text-emerald-600 font-bold' : 'text-slate-400 hover:text-slate-600'
+            currentTab === 'home' ? 'text-slate-900 font-bold' : 'text-slate-400 hover:text-slate-600'
           }`}
         >
           <div className="relative">
@@ -32,7 +32,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentTab, onTabChange, d
         <button
           onClick={() => onTabChange('library')}
           className={`flex flex-col items-center justify-center flex-1 py-1 transition-all ${
-            currentTab === 'library' ? 'text-emerald-600 font-bold' : 'text-slate-400 hover:text-slate-600'
+            currentTab === 'library' ? 'text-slate-900 font-bold' : 'text-slate-400 hover:text-slate-600'
           }`}
         >
           <Library className="w-5 h-5 mb-0.5" />
@@ -42,7 +42,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentTab, onTabChange, d
         <button
           onClick={() => onTabChange('settings')}
           className={`flex flex-col items-center justify-center flex-1 py-1 transition-all ${
-            currentTab === 'settings' ? 'text-emerald-600 font-bold' : 'text-slate-400 hover:text-slate-600'
+            currentTab === 'settings' ? 'text-slate-900 font-bold' : 'text-slate-400 hover:text-slate-600'
           }`}
         >
           <Settings className="w-5 h-5 mb-0.5" />
@@ -52,3 +52,4 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentTab, onTabChange, d
     </nav>
   );
 };
+

@@ -1,7 +1,6 @@
 import React from 'react';
 import { State } from 'ts-fsrs';
 import {
-  Flame,
   Play,
   BookOpen,
   Calendar,
@@ -14,7 +13,6 @@ import { isCardDue } from '../services/fsrsService';
 interface HomeTabProps {
   decks: Deck[];
   cards: Flashcard[];
-  streakDays: number;
   settings: AppSettings;
   onStartStudy: (deckId?: string) => void;
   onSelectTab: (tab: 'library' | 'add' | 'settings') => void;
@@ -23,7 +21,6 @@ interface HomeTabProps {
 export const HomeTab: React.FC<HomeTabProps> = ({
   decks,
   cards,
-  streakDays,
   onStartStudy,
   onSelectTab,
 }) => {
@@ -48,8 +45,6 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     <div className="space-y-5 pb-24 pt-2">
       {/* メイン学習カード */}
       <div className="relative overflow-hidden rounded-3xl bg-white border border-slate-200 p-6 shadow-sm">
-        <div className="absolute top-0 right-0 -mt-6 -mr-6 w-36 h-36 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none" />
-
         <div className="flex items-center justify-end mb-4">
           <div className="text-xs text-slate-500 flex items-center space-x-1 font-medium">
             <Calendar className="w-3.5 h-3.5 text-slate-400" />
@@ -67,10 +62,10 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
             {dueCards.length > 0 ? (
               <span>
-                今日復習する単語: <span className="text-emerald-600 font-mono">{dueCards.length}</span> 枚
+                今日復習する単語: <span className="text-slate-900 font-mono">{dueCards.length}</span> 枚
               </span>
             ) : (
-              <span className="text-emerald-600">今日の復習はすべて完了！</span>
+              <span className="text-slate-800">今日の復習はすべて完了！</span>
             )}
           </h2>
         </div>
@@ -90,7 +85,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </div>
 
           <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3 text-center">
-            <span className="text-[11px] text-emerald-600 font-semibold block mb-0.5">復習</span>
+            <span className="text-[11px] text-slate-600 font-semibold block mb-0.5">復習</span>
             <span className="text-xl font-bold font-mono text-slate-800">{reviewCards.length}</span>
             <span className="text-[9px] text-slate-400 block">枚</span>
           </div>
@@ -100,7 +95,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         {dueCards.length > 0 ? (
           <button
             onClick={() => onStartStudy()}
-            className="w-full py-3.5 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-base shadow-lg shadow-emerald-600/25 flex items-center justify-center space-x-2 transition-all active:scale-[0.98]"
+            className="w-full py-3.5 px-6 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-base shadow-lg shadow-slate-900/20 flex items-center justify-center space-x-2 transition-all active:scale-[0.98]"
           >
             <Play className="w-5 h-5 fill-white" />
             <span>学習を開始する ({dueCards.length}枚)</span>
@@ -116,20 +111,10 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         )}
       </div>
 
-      {/* 統計バー */}
-      <div className="grid grid-cols-2 gap-3">
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 flex items-center space-x-3 shadow-sm">
-          <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-500 border border-amber-500/20">
-            <Flame className="w-5 h-5 fill-amber-500" />
-          </div>
-          <div>
-            <div className="text-xs text-slate-500">連続学習日数</div>
-            <div className="text-lg font-bold text-slate-900 font-mono">{streakDays} 日</div>
-          </div>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 flex items-center space-x-3 shadow-sm">
-          <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-200">
+      {/* 登録単語数カード（連続日数を削除し1枚の洗練されたカードに変更） */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 flex items-center justify-between shadow-sm">
+        <div className="flex items-center space-x-3">
+          <div className="p-2.5 rounded-xl bg-slate-100 text-slate-800 border border-slate-200">
             <BookOpen className="w-5 h-5" />
           </div>
           <div>
@@ -147,7 +132,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </h3>
           <button
             onClick={() => onSelectTab('library')}
-            className="text-xs font-semibold text-emerald-600 hover:text-emerald-700 flex items-center space-x-0.5"
+            className="text-xs font-semibold text-slate-600 hover:text-slate-900 flex items-center space-x-0.5"
           >
             <span>すべて見る</span>
             <ChevronRight className="w-3.5 h-3.5" />
@@ -161,7 +146,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               className="bg-white hover:bg-slate-50/80 border border-slate-200 rounded-2xl p-4 transition-all flex items-center justify-between shadow-sm"
             >
               <div className="flex items-center space-x-3.5 flex-1 min-w-0 pr-3">
-                <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 flex-shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 flex-shrink-0">
                   <BookOpen className="w-5 h-5" />
                 </div>
                 <div className="min-w-0 flex-1">
@@ -182,7 +167,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                 className={`p-2.5 rounded-xl border flex items-center justify-center transition-all ${
                   totalCount === 0
                     ? 'border-slate-200 text-slate-300 bg-slate-50 cursor-not-allowed'
-                    : 'bg-emerald-50 hover:bg-emerald-600 text-emerald-600 hover:text-white border-emerald-200 active:scale-95'
+                    : 'bg-slate-100 hover:bg-slate-900 text-slate-700 hover:text-white border-slate-200 active:scale-95'
                 }`}
                 aria-label={`${deck.name}を学習`}
               >
@@ -195,4 +180,5 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     </div>
   );
 };
+
 

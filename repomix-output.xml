@@ -244,140 +244,6 @@ export function getStateBadge(state: State): { label: string; color: string } {
 }
 </file>
 
-<file path="src/services/supabase.ts">
-import { createClient } from '@supabase/supabase-js';
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
-const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
-
-export const supabase = createClient(supabaseUrl, supabaseKey);
-</file>
-
-<file path="src/services/ttsService.ts">
-import { supabase } from './supabase';
-import type { AppSettings, Flashcard } from '../types';
-
-export interface TTSPlayResult {
-  success: boolean;
-  usedFallback?: boolean;
-  errorMessage?: string;
-}
-
-// WebSpeech (無料・オフライン音声)
-export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
-  return new Promise((resolve) => {
-    if (!window.speechSynthesis) return resolve();
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'en-US';
-    utterance.rate = rate;
-    utterance.onend = () => resolve();
-    utterance.onerror = () => resolve();
-    window.speechSynthesis.speak(utterance);
-  });
-}
-
-// 有料TTSから Blob を取得する
-async function fetchTTSBlob(text: string, settings: AppSettings): Promise<Blob> {
-  if (settings.ttsProvider === 'openai') {
-    if (!settings.openaiApiKey) throw new Error('OpenAI API Keyなし');
-    const res = await fetch('https://api.openai.com/v1/audio/speech', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${settings.openaiApiKey.trim()}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ model: 'tts-1', input: text, voice: settings.openaiVoice || 'alloy', speed: settings.speechRate }),
-    });
-    if (!res.ok) throw new Error('OpenAI API エラー');
-    return await res.blob();
-  } 
-  
-  if (settings.ttsProvider === 'elevenlabs') {
-    if (!settings.elevenlabsApiKey) throw new Error('ElevenLabs API Keyなし');
-    const voiceId = settings.elevenlabsVoiceId || '21m00Tcm4TlvDq8ikWAM';
-    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
-      method: 'POST',
-      headers: { 'xi-api-key': settings.elevenlabsApiKey.trim(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, model_id: 'eleven_multilingual_v2' }),
-    });
-    if (!res.ok) throw new Error('ElevenLabs API エラー');
-    return await res.blob();
-  }
-
-  throw new Error('未対応のTTSプロバイダー');
-}
-
-// 単なるテスト再生用（AddModal等で使う）
-export async function playTTS(text: string, settings: AppSettings): Promise<TTSPlayResult> {
-  if (settings.ttsProvider === 'web-speech') {
-    await playWebSpeech(text, settings.speechRate);
-    return { success: true };
-  }
-  try {
-    const blob = await fetchTTSBlob(text, settings);
-    const audio = new Audio(URL.createObjectURL(blob));
-    audio.play();
-    return { success: true };
-  } catch (e: any) {
-    await playWebSpeech(text, settings.speechRate);
-    return { success: true, usedFallback: true, errorMessage: e.message };
-  }
-}
-
-// カード用の再生・クラウドアップロード兼用関数
-export async function playCardAudio(
-  card: Flashcard,
-  settings: AppSettings,
-  onCardUpdated?: (card: Flashcard) => void
-): Promise<TTSPlayResult> {
-  
-  // 1. すでにクラウドに音声URLがあれば、APIを叩かずに直接再生（無料）
-  if (card.audioUrl) {
-    const audio = new Audio(card.audioUrl);
-    audio.play().catch(() => {});
-    return { success: true };
-  }
-
-  // 2. 無料設定の場合
-  if (settings.ttsProvider === 'web-speech') {
-    await playWebSpeech(card.term, settings.speechRate);
-    return { success: true };
-  }
-
-  // 3. 有料TTS生成 ＆ アップロード
-  try {
-    const blob = await fetchTTSBlob(card.term, settings);
-    
-    // サクサク動かすため、まずはローカルで即座に再生
-    const url = URL.createObjectURL(blob);
-    new Audio(url).play();
-
-    // バックグラウンドでクラウドストレージに保存
-    if (settings.syncKey) {
-      const filePath = `${settings.syncKey}/${card.id}.mp3`;
-      const { error } = await supabase.storage.from('card-audios').upload(filePath, blob, { contentType: 'audio/mp3', upsert: true });
-      
-      if (!error) {
-        const { data: { publicUrl } } = supabase.storage.from('card-audios').getPublicUrl(filePath);
-        // DBを更新
-        await supabase.from('cards').update({ audio_url: publicUrl }).eq('id', card.id).eq('sync_key', settings.syncKey);
-        // React画面上のデータも更新
-        if (onCardUpdated) {
-          onCardUpdated({ ...card, audioUrl: publicUrl });
-        }
-      }
-    }
-    return { success: true };
-
-  } catch (e: any) {
-    // エラー時は自動で無料音声にフォールバック
-    await playWebSpeech(card.term, settings.speechRate);
-    return { success: true, usedFallback: true, errorMessage: e.message };
-  }
-}
-</file>
-
 <file path="src/index.css">
 @import "tailwindcss";
 
@@ -737,6 +603,154 @@ export function mapDBToCard(row: any): Flashcard {
       last_review: row.fsrs.last_review ? new Date(row.fsrs.last_review) : undefined,
     },
   };
+}
+</file>
+
+<file path="src/services/supabase.ts">
+import { createClient } from '@supabase/supabase-js';
+
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
+const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+
+export const supabase = createClient(supabaseUrl, supabaseKey);
+
+// Googleログイン処理
+export async function signInWithGoogle() {
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: window.location.origin,
+    },
+  });
+  if (error) {
+    console.error('Googleログイン失敗:', error);
+    alert('ログインに失敗しました: ' + error.message);
+  }
+}
+
+// ログアウト処理
+export async function signOut() {
+  const { error } = await supabase.auth.signOut();
+  if (error) {
+    console.error('ログアウト失敗:', error);
+    alert('ログアウトに失敗しました: ' + error.message);
+  }
+}
+</file>
+
+<file path="src/services/ttsService.ts">
+import { supabase } from './supabase';
+import type { AppSettings, Flashcard } from '../types';
+
+export interface TTSPlayResult {
+  success: boolean;
+  usedFallback?: boolean;
+  errorMessage?: string;
+}
+
+// WebSpeech (無料・オフライン音声)
+export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
+  return new Promise((resolve) => {
+    if (!window.speechSynthesis) return resolve();
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'en-US';
+    utterance.rate = rate;
+    utterance.onend = () => resolve();
+    utterance.onerror = () => resolve();
+    window.speechSynthesis.speak(utterance);
+  });
+}
+
+// 有料TTSから Blob を取得する
+async function fetchTTSBlob(text: string, settings: AppSettings): Promise<Blob> {
+  if (settings.ttsProvider === 'openai') {
+    if (!settings.openaiApiKey) throw new Error('OpenAI API Keyなし');
+    const res = await fetch('https://api.openai.com/v1/audio/speech', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${settings.openaiApiKey.trim()}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'tts-1', input: text, voice: settings.openaiVoice || 'alloy', speed: settings.speechRate }),
+    });
+    if (!res.ok) throw new Error('OpenAI API エラー');
+    return await res.blob();
+  } 
+  
+  if (settings.ttsProvider === 'elevenlabs') {
+    if (!settings.elevenlabsApiKey) throw new Error('ElevenLabs API Keyなし');
+    const voiceId = settings.elevenlabsVoiceId || '21m00Tcm4TlvDq8ikWAM';
+    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
+      method: 'POST',
+      headers: { 'xi-api-key': settings.elevenlabsApiKey.trim(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, model_id: 'eleven_multilingual_v2' }),
+    });
+    if (!res.ok) throw new Error('ElevenLabs API エラー');
+    return await res.blob();
+  }
+
+  throw new Error('未対応のTTSプロバイダー');
+}
+
+// 単なるテスト再生用
+export async function playTTS(text: string, settings: AppSettings): Promise<TTSPlayResult> {
+  if (settings.ttsProvider === 'web-speech') {
+    await playWebSpeech(text, settings.speechRate);
+    return { success: true };
+  }
+  try {
+    const blob = await fetchTTSBlob(text, settings);
+    const audio = new Audio(URL.createObjectURL(blob));
+    audio.play();
+    return { success: true };
+  } catch (e: any) {
+    await playWebSpeech(text, settings.speechRate);
+    return { success: true, usedFallback: true, errorMessage: e.message };
+  }
+}
+
+// カード用の再生・クラウドアップロード兼用関数
+export async function playCardAudio(
+  card: Flashcard,
+  settings: AppSettings,
+  onCardUpdated?: (card: Flashcard) => void
+): Promise<TTSPlayResult> {
+  if (card.audioUrl) {
+    const audio = new Audio(card.audioUrl);
+    audio.play().catch(() => {});
+    return { success: true };
+  }
+
+  if (settings.ttsProvider === 'web-speech') {
+    await playWebSpeech(card.term, settings.speechRate);
+    return { success: true };
+  }
+
+  try {
+    const blob = await fetchTTSBlob(card.term, settings);
+    const url = URL.createObjectURL(blob);
+    new Audio(url).play();
+
+    // ログインユーザーのフォルダにRLS準拠で保存
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) {
+      const filePath = `${user.id}/${card.id}.mp3`;
+      const { error } = await supabase.storage.from('card-audios').upload(filePath, blob, { contentType: 'audio/mp3', upsert: true });
+      
+      if (!error) {
+        const { data: { publicUrl } } = supabase.storage.from('card-audios').getPublicUrl(filePath);
+        await supabase.from('cards').update({ audio_url: publicUrl }).eq('id', card.id);
+        if (onCardUpdated) {
+          onCardUpdated({ ...card, audioUrl: publicUrl });
+        }
+      }
+    }
+    return { success: true };
+  } catch (e: any) {
+    await playWebSpeech(card.term, settings.speechRate);
+    return { success: true, usedFallback: true, errorMessage: e.message };
+  }
 }
 </file>
 
@@ -1781,6 +1795,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
 <file path="src/components/SettingsTab.tsx">
 import React, { useState } from 'react';
+import type { User } from '@supabase/supabase-js';
 import {
   Volume2,
   Key,
@@ -1788,18 +1803,23 @@ import {
   Eye,
   EyeOff,
   Sliders,
+  LogIn,
+  LogOut,
+  User as UserIcon,
 } from 'lucide-react';
 import type { AppSettings, TTSProvider } from '../types';
 import { playTTS } from '../services/ttsService';
+import { signInWithGoogle, signOut } from '../services/supabase';
 
 interface SettingsTabProps {
   settings: AppSettings;
+  user: User | null;
   onUpdateSettings: (settings: AppSettings) => void;
-  onDataReset?: () => void;
 }
 
 export const SettingsTab: React.FC<SettingsTabProps> = ({
   settings,
+  user,
   onUpdateSettings,
 }) => {
   const [showKey, setShowKey] = useState(false);
@@ -1850,7 +1870,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     <div className="space-y-5 pb-24 pt-2">
       <div>
         <h2 className="text-xl font-bold text-slate-900 tracking-tight">設定</h2>
-        <p className="text-xs text-slate-500">TTS音声、クラウド同期、FSRS定着率設定</p>
+        <p className="text-xs text-slate-500">アカウント連携、TTS音声、FSRS定着率設定</p>
       </div>
 
       {saveToast && (
@@ -1860,7 +1880,82 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </div>
       )}
 
-      {/* 1. TTS Provider */}
+      {/* 1. Google アカウント連携 (RLS) */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
+        <div className="flex items-center space-x-2.5 pb-2 border-b border-slate-100">
+          <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
+            <UserIcon className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">アカウント連携 (クラウド同期)</h3>
+            <p className="text-[11px] text-slate-500">Googleログインで単語データと学習進度を安全に同期</p>
+          </div>
+        </div>
+
+        {user ? (
+          <div className="flex items-center justify-between p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
+            <div className="flex items-center space-x-3 min-w-0">
+              {user.user_metadata?.avatar_url ? (
+                <img
+                  src={user.user_metadata.avatar_url}
+                  alt="Avatar"
+                  className="w-10 h-10 rounded-full border border-slate-200"
+                />
+              ) : (
+                <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold">
+                  {user.email?.charAt(0).toUpperCase()}
+                </div>
+              )}
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-800 truncate">
+                  {user.user_metadata?.full_name || 'ログイン中'}
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">{user.email}</p>
+              </div>
+            </div>
+
+            <button
+              onClick={signOut}
+              className="py-2 px-3 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold flex items-center space-x-1 transition active:scale-95"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>ログアウト</span>
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <p className="text-xs text-slate-500 leading-relaxed">
+              Googleアカウントでログインすると、Row Level Security (RLS) により他者に閲覧されることなく、複数端末で学習データを自動共有できます。
+            </p>
+            <button
+              onClick={signInWithGoogle}
+              className="w-full py-3 px-4 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-800 font-bold text-xs flex items-center justify-center space-x-2.5 transition active:scale-98 shadow-sm"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24">
+                <path
+                  fill="#4285F4"
+                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                />
+              </svg>
+              <span>Google アカウントでログイン</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 2. TTS Provider */}
       <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
         <div className="flex items-center space-x-2.5 pb-2 border-b border-slate-100">
           <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
@@ -2098,28 +2193,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               </div>
             )}
           </div>
-        </div>
-      </div>
-
-      {/* 2. クラウド同期 */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm">
-        <div className="flex items-center space-x-2 text-sm font-bold text-slate-900">
-          <span>☁️ クラウド同期（合言葉）</span>
-        </div>
-        <p className="text-xs text-slate-500 leading-relaxed">
-          PCとスマホに同じ合言葉を入力すると、単語・学習進度・生成した有料音声が自動共有されます。
-        </p>
-        <div>
-          <label className="text-xs font-bold text-slate-700 block mb-1">
-            合言葉 (Sync Key)
-          </label>
-          <input
-            type="text"
-            placeholder="例: my-secret-tango-2026"
-            value={settings.syncKey || ''}
-            onChange={(e) => handleKeyChange('syncKey', e.target.value.trim())}
-            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-mono text-slate-900 focus:outline-none focus:border-emerald-500"
-          />
         </div>
       </div>
 
@@ -2543,11 +2616,23 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 </file>
 
 <file path="src/App.tsx">
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import type { User } from '@supabase/supabase-js';
 import { Plus } from 'lucide-react';
 import { supabase } from './services/supabase';
 import type { Deck, Flashcard, AppSettings, TabType, ReviewRating } from './types';
-import { getStoredDecks, saveDecks, getStoredCards, saveCards, getStoredSettings, saveSettings, logReview, getReviewLogs, mapDBToDeck, mapDBToCard } from './services/storageService';
+import {
+  getStoredDecks,
+  saveDecks,
+  getStoredCards,
+  saveCards,
+  getStoredSettings,
+  saveSettings,
+  logReview,
+  getReviewLogs,
+  mapDBToDeck,
+  mapDBToCard,
+} from './services/storageService';
 import { isCardDue } from './services/fsrsService';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
@@ -2558,6 +2643,7 @@ import { SettingsTab } from './components/SettingsTab';
 import { FlashcardStudy } from './components/FlashcardStudy';
 
 export function App() {
+  const [user, setUser] = useState<User | null>(null);
   const [decks, setDecks] = useState<Deck[]>(getStoredDecks());
   const [cards, setCards] = useState<Flashcard[]>(getStoredCards());
   const [settings, setSettings] = useState<AppSettings>(getStoredSettings());
@@ -2566,39 +2652,57 @@ export function App() {
   const [activeStudyCards, setActiveStudyCards] = useState<Flashcard[] | null>(null);
   const [activeStudyDeck, setActiveStudyDeck] = useState<Deck | undefined>(undefined);
 
-  const syncWithCloud = async (syncKey: string) => {
-    if (!syncKey) return;
+  // クラウドからユーザー自身のデータを取得
+  const syncWithCloud = useCallback(async () => {
     try {
-      const [{ data: dbDecks }, { data: dbCards }] = await Promise.all([
-        supabase.from('decks').select('*').eq('sync_key', syncKey),
-        supabase.from('cards').select('*').eq('sync_key', syncKey)
-      ]);
+      const [{ data: dbDecks, error: decksErr }, { data: dbCards, error: cardsErr }] =
+        await Promise.all([
+          supabase.from('decks').select('*'),
+          supabase.from('cards').select('*'),
+        ]);
 
-      if (dbDecks) {
+      if (decksErr || cardsErr) throw decksErr || cardsErr;
+
+      if (dbDecks && dbDecks.length > 0) {
         const mappedDecks = dbDecks.map(mapDBToDeck);
         setDecks(mappedDecks);
         saveDecks(mappedDecks);
       }
-      if (dbCards) {
+      if (dbCards && dbCards.length > 0) {
         const mappedCards = dbCards.map(mapDBToCard);
         setCards(mappedCards);
         saveCards(mappedCards);
       }
     } catch (e) {
-      console.error('同期エラー:', e);
+      console.error('クラウド同期エラー:', e);
     }
-  };
+  }, []);
 
+  // 認証状態の監視
   useEffect(() => {
-    if (settings.syncKey) {
-      syncWithCloud(settings.syncKey);
-    }
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setUser(session?.user ?? null);
+      if (session?.user) {
+        syncWithCloud();
+      }
+    });
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      const currentUser = session?.user ?? null;
+      setUser(currentUser);
+      if (currentUser) {
+        syncWithCloud();
+      }
+    });
+
     const logs = getReviewLogs();
     if (logs.length > 0) {
       const dates = new Set(logs.map((l) => new Date(l.reviewedAt).toISOString().slice(0, 10)));
       setStreakDays(Math.max(1, dates.size));
     }
-  }, [settings.syncKey]);
+
+    return () => subscription.unsubscribe();
+  }, [syncWithCloud]);
 
   const handleUpdateSettings = (newSettings: AppSettings) => {
     setSettings(newSettings);
@@ -2606,11 +2710,11 @@ export function App() {
   };
 
   const handleUpdateSingleCard = (updatedCard: Flashcard) => {
-    const newCards = cards.map(c => c.id === updatedCard.id ? updatedCard : c);
+    const newCards = cards.map((c) => (c.id === updatedCard.id ? updatedCard : c));
     setCards(newCards);
     saveCards(newCards);
     if (activeStudyCards) {
-      setActiveStudyCards(activeStudyCards.map(c => c.id === updatedCard.id ? updatedCard : c));
+      setActiveStudyCards(activeStudyCards.map((c) => (c.id === updatedCard.id ? updatedCard : c)));
     }
   };
 
@@ -2618,39 +2722,66 @@ export function App() {
     let candidateCards = deckId ? cards.filter((c) => c.deckId === deckId) : cards;
     let selectedDeck = deckId ? decks.find((d) => d.id === deckId) : undefined;
     let studyQueue = candidateCards.filter((c) => isCardDue(c));
-    
+
     if (studyQueue.length === 0) studyQueue = candidateCards;
     if (studyQueue.length === 0) return alert('学習対象の単語カードがありません。');
-    
+
     setActiveStudyCards([...studyQueue].sort(() => Math.random() - 0.5));
     setActiveStudyDeck(selectedDeck);
   };
 
+  // 学習後の記録・更新
   const handleCardReviewed = async (updatedCard: Flashcard, rating: ReviewRating) => {
     handleUpdateSingleCard(updatedCard);
     logReview({ cardId: updatedCard.id, deckId: updatedCard.deckId, rating });
 
-    if (settings.syncKey) {
-      await supabase.from('cards').update({ fsrs: updatedCard.fsrs }).eq('id', updatedCard.id).eq('sync_key', settings.syncKey);
-      await supabase.from('review_logs').insert({ id: `log-${Date.now()}`, sync_key: settings.syncKey, card_id: updatedCard.id, deck_id: updatedCard.deckId, rating });
-    }
-  };
+    if (user) {
+      await supabase
+        .from('cards')
+        .update({ fsrs: updatedCard.fsrs })
+        .eq('id', updatedCard.id)
+        .eq('user_id', user.id);
 
-  const handleAddCard = async (cardData: Omit<Flashcard, 'id' | 'createdAt'>) => {
-    const newCard: Flashcard = { ...cardData, id: `card-${Date.now()}`, createdAt: new Date().toISOString() };
-    const newCardsList = [...cards, newCard];
-    setCards(newCardsList);
-    saveCards(newCardsList);
-
-    if (settings.syncKey) {
-      await supabase.from('cards').insert({
-        id: newCard.id, sync_key: settings.syncKey, deck_id: newCard.deckId,
-        term: newCard.term, definition: newCard.definition,
-        fsrs: newCard.fsrs, created_at: newCard.createdAt
+      await supabase.from('review_logs').insert({
+        id: `log-${Date.now()}`,
+        card_id: updatedCard.id,
+        deck_id: updatedCard.deckId,
+        rating,
+        user_id: user.id,
       });
     }
   };
 
+  // 単語カード追加 (user_id を明示)
+  const handleAddCard = async (cardData: Omit<Flashcard, 'id' | 'createdAt'>) => {
+    const newCard: Flashcard = {
+      ...cardData,
+      id: `card-${Date.now()}`,
+      createdAt: new Date().toISOString(),
+    };
+    const newCardsList = [...cards, newCard];
+    setCards(newCardsList);
+    saveCards(newCardsList);
+
+    if (user) {
+      const { error } = await supabase.from('cards').insert({
+        id: newCard.id,
+        deck_id: newCard.deckId,
+        term: newCard.term,
+        definition: newCard.definition,
+        fsrs: newCard.fsrs,
+        created_at: newCard.createdAt,
+        user_id: user.id,
+      });
+
+      if (error) {
+        console.error('カード保存エラー:', error);
+        alert('Supabaseへのカード保存に失敗しました: ' + error.message);
+      }
+    }
+  };
+
+  // 一括追加 (user_id を明示)
   const handleAddCardsBatch = async (batchData: Omit<Flashcard, 'id' | 'createdAt'>[]) => {
     const now = Date.now();
     const newCards: Flashcard[] = batchData.map((data, index) => ({
@@ -2663,35 +2794,74 @@ export function App() {
     setCards(newCardsList);
     saveCards(newCardsList);
 
-    if (settings.syncKey) {
+    if (user) {
       const recordsToInsert = newCards.map((c) => ({
         id: c.id,
-        sync_key: settings.syncKey,
         deck_id: c.deckId,
         term: c.term,
         definition: c.definition,
         fsrs: c.fsrs,
         created_at: c.createdAt,
+        user_id: user.id,
       }));
 
       const { error } = await supabase.from('cards').insert(recordsToInsert);
       if (error) {
-        console.error('Supabase一括インポートエラー:', error);
-        alert('クラウドへの一括同期に失敗しました: ' + error.message);
+        console.error('一括追加エラー:', error);
+        alert('Supabaseへの一括保存に失敗しました: ' + error.message);
       }
     }
   };
 
+  // フォルダ作成 (user_id を明示)
   const handleCreateDeck = async (name: string, description: string) => {
-    const newDeck: Deck = { id: `deck-${Date.now()}`, name, description, color: 'emerald', icon: 'book', createdAt: new Date().toISOString() };
+    const newDeck: Deck = {
+      id: `deck-${Date.now()}`,
+      name,
+      description,
+      color: 'emerald',
+      icon: 'book',
+      createdAt: new Date().toISOString(),
+    };
     const newDecksList = [...decks, newDeck];
     setDecks(newDecksList);
     saveDecks(newDecksList);
 
-    if (settings.syncKey) {
-      await supabase.from('decks').insert({
-        id: newDeck.id, sync_key: settings.syncKey, name: newDeck.name, description: newDeck.description, created_at: newDeck.createdAt
+    if (user) {
+      const { error } = await supabase.from('decks').insert({
+        id: newDeck.id,
+        name: newDeck.name,
+        description: newDeck.description,
+        created_at: newDeck.createdAt,
+        user_id: user.id,
       });
+
+      if (error) {
+        console.error('フォルダ作成エラー:', error);
+        alert('Supabaseへのフォルダ保存に失敗しました: ' + error.message);
+      }
+    }
+  };
+
+  const handleDeleteDeck = async (deckId: string) => {
+    setDecks(decks.filter((d) => d.id !== deckId));
+    setCards(cards.filter((c) => c.deckId !== deckId));
+    saveDecks(decks.filter((d) => d.id !== deckId));
+    saveCards(cards.filter((c) => c.deckId !== deckId));
+
+    if (user) {
+      await supabase.from('decks').delete().eq('id', deckId).eq('user_id', user.id);
+      await supabase.from('cards').delete().eq('deck_id', deckId).eq('user_id', user.id);
+    }
+  };
+
+  const handleDeleteCard = async (cardId: string) => {
+    const nextCards = cards.filter((c) => c.id !== cardId);
+    setCards(nextCards);
+    saveCards(nextCards);
+
+    if (user) {
+      await supabase.from('cards').delete().eq('id', cardId).eq('user_id', user.id);
     }
   };
 
@@ -2717,8 +2887,8 @@ export function App() {
             onStartStudy={handleStartStudy}
             onCardUpdated={handleUpdateSingleCard}
             onAddCardToDeck={() => setCurrentTab('add')}
-            onDeleteDeck={() => {}}
-            onDeleteCard={() => {}}
+            onDeleteDeck={handleDeleteDeck}
+            onDeleteCard={handleDeleteCard}
           />
         )}
         {currentTab === 'add' && (
@@ -2734,12 +2904,12 @@ export function App() {
         {currentTab === 'settings' && (
           <SettingsTab
             settings={settings}
+            user={user}
             onUpdateSettings={handleUpdateSettings}
           />
         )}
       </main>
 
-      {/* ホーム・ライブラリ画面共通の右下オーバーレイ プラスボタン */}
       {(currentTab === 'home' || currentTab === 'library') && (
         <button
           onClick={() => setCurrentTab('add')}
@@ -2750,8 +2920,12 @@ export function App() {
         </button>
       )}
 
-      <BottomNav currentTab={currentTab} onTabChange={setCurrentTab} dueCount={cards.filter(c => isCardDue(c)).length} />
-      
+      <BottomNav
+        currentTab={currentTab}
+        onTabChange={setCurrentTab}
+        dueCount={cards.filter((c) => isCardDue(c)).length}
+      />
+
       {activeStudyCards && (
         <FlashcardStudy
           cards={activeStudyCards}
