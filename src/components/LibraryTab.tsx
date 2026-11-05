@@ -55,19 +55,19 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     }
   };
 
-  // フォルダ詳細表示
   if (selectedDeck) {
     const dueCount = deckCards.filter((c) => isCardDue(c)).length;
 
     return (
-      <div className="space-y-4 pb-24 pt-2">
+      <div className="space-y-5 pb-24 pt-2">
+        {/* ヘッダー・アクション */}
         <div className="flex items-center justify-between">
           <button
             onClick={() => {
               setSelectedDeckId(null);
               setSearchQuery('');
             }}
-            className="flex items-center space-x-1 text-xs text-emerald-600 hover:text-emerald-700 font-semibold py-1 px-2 -ml-2 rounded-lg transition"
+            className="flex items-center space-x-1.5 text-xs text-slate-500 hover:text-slate-900 font-semibold py-1.5 px-2 -ml-2 rounded-xl transition-all hover:bg-slate-100"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>ライブラリに戻る</span>
@@ -80,7 +80,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                 setSelectedDeckId(null);
               }
             }}
-            className="p-1.5 text-slate-400 hover:text-rose-500 rounded-lg transition"
+            className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all"
             title="フォルダを削除"
           >
             <Trash2 className="w-4 h-4" />
@@ -88,65 +88,65 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
         </div>
 
         {/* フォルダ情報カード */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
-          <div className="flex items-start justify-between mb-3">
+        <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm">
+          <div className="flex items-start justify-between mb-4">
             <div>
-              <h2 className="text-xl font-bold text-slate-900 tracking-tight">{selectedDeck.name}</h2>
-              <p className="text-xs text-slate-500 mt-1">{selectedDeck.description}</p>
+              <h2 className="text-2xl font-bold text-slate-900 tracking-tight">{selectedDeck.name}</h2>
+              <p className="text-sm text-slate-500 mt-1">{selectedDeck.description}</p>
             </div>
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 flex-shrink-0">
-              <BookOpen className="w-5 h-5" />
+            <div className="w-12 h-12 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-800 flex-shrink-0">
+              <BookOpen className="w-6 h-6" />
             </div>
           </div>
 
-          <div className="flex items-center space-x-3 text-xs text-slate-500 mb-4 font-medium">
+          <div className="flex items-center space-x-3 text-sm text-slate-500 mb-6 font-medium">
             <span>全 {deckCards.length} 語</span>
             <span>•</span>
-            <span className={dueCount > 0 ? 'text-rose-500 font-semibold' : 'text-emerald-600 font-semibold'}>
+            <span className={dueCount > 0 ? 'text-slate-900 font-bold' : 'text-slate-500 font-medium'}>
               復習待ち {dueCount} 語
             </span>
           </div>
 
-          <div className="flex space-x-2">
+          <div className="flex space-x-3">
             <button
               onClick={() => onStartStudy(selectedDeck.id)}
               disabled={deckCards.length === 0}
-              className={`flex-1 py-2.5 px-4 rounded-xl flex items-center justify-center space-x-2 font-semibold text-sm transition-all ${
+              className={`flex-1 py-3.5 px-4 rounded-2xl flex items-center justify-center space-x-2 font-bold text-sm transition-all duration-300 ease-out ${
                 deckCards.length === 0
                   ? 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
-                  : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-600/25 active:scale-98'
+                  : 'bg-slate-900 hover:bg-slate-800 text-white hover:-translate-y-0.5 hover:shadow-lg hover:shadow-slate-900/20 active:translate-y-0 active:scale-95'
               }`}
             >
-              <Play className="w-4 h-4 fill-white" />
+              <Play className="w-4.5 h-4.5 fill-white" />
               <span>このフォルダを学習</span>
             </button>
 
             <button
               onClick={() => onAddCardToDeck(selectedDeck.id)}
-              className="py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 font-semibold text-sm flex items-center space-x-1.5 transition"
+              className="py-3.5 px-5 rounded-2xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 font-bold text-sm flex items-center space-x-2 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-md hover:border-slate-300 active:translate-y-0 active:scale-95"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-4.5 h-4.5" />
               <span>カード追加</span>
             </button>
           </div>
         </div>
 
-        {/* 検索バー */}
-        <div className="relative">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+        {/* 動的な検索バー (ChatGPT風) */}
+        <div className="relative group">
+          <Search className="w-5 h-5 absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-slate-800 transition-colors" />
           <input
             type="text"
             placeholder="このフォルダ内の単語・意味を検索..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-4 py-2.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-emerald-500 shadow-sm transition"
+            className="w-full bg-slate-50 hover:bg-slate-100/70 border border-transparent focus:bg-white focus:border-slate-300 focus:ring-4 focus:ring-slate-900/5 rounded-2xl pl-11 pr-4 py-3.5 text-sm text-slate-900 placeholder-slate-400 outline-none transition-all duration-300 shadow-sm focus:shadow-md"
           />
         </div>
 
         {/* 単語カードリスト */}
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           {filteredCards.length === 0 ? (
-            <div className="text-center py-12 text-slate-400 text-xs">
+            <div className="text-center py-16 text-slate-400 text-sm">
               カードが見つかりません
             </div>
           ) : (
@@ -158,38 +158,43 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
               return (
                 <div
                   key={card.id}
-                  className="bg-white border border-slate-200 rounded-xl p-3.5 flex items-center justify-between hover:border-slate-300 shadow-sm transition"
+                  className="group bg-white border border-slate-200 rounded-2xl p-4 flex items-center justify-between hover:border-slate-300 hover:shadow-sm transition-all duration-200"
                 >
-                  <div className="flex-1 min-w-0 pr-3">
-                    <div className="flex items-center space-x-2 mb-1">
-                      <span className="font-bold text-slate-900 text-sm">{card.term}</span>
-                      <span className={`text-[9px] px-1.5 py-0.2 rounded-full border ${stateBadge.color}`}>
+                  <div className="flex-1 min-w-0 pr-4">
+                    <div className="flex items-center space-x-2 mb-1.5">
+                      <span className="font-bold text-slate-900 text-base">{card.term}</span>
+                      <span className={`text-[10px] px-2 py-0.5 rounded-full border ${
+                        card.fsrs.state === 0 ? 'bg-slate-100 text-slate-600 border-slate-200' :
+                        card.fsrs.state === 1 ? 'bg-slate-800 text-white border-slate-700' :
+                        card.fsrs.state === 2 ? 'bg-slate-200 text-slate-800 border-slate-300' :
+                        'bg-slate-100 text-slate-500 border-slate-200'
+                      }`}>
                         {stateBadge.label}
                       </span>
                     </div>
 
-                    <p className="text-xs text-slate-600 truncate">{card.definition}</p>
+                    <p className="text-sm text-slate-600 truncate">{card.definition}</p>
 
-                    <div className="flex items-center space-x-2 mt-1.5 text-[10px] text-slate-400">
+                    <div className="flex items-center space-x-2 mt-2 text-[11px] text-slate-500">
                       <span>復習: {card.fsrs.reps}回</span>
                       <span>•</span>
-                      <span className={isDue ? 'text-rose-500 font-semibold' : ''}>
+                      <span className={isDue ? 'text-slate-900 font-bold' : ''}>
                         次回: {due.toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' })}
                       </span>
                     </div>
                   </div>
 
-                  <div className="flex items-center space-x-1">
+                  <div className="flex items-center space-x-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                     <button
                       onClick={() => handlePlayWord(card.term, card.id)}
-                      className={`p-2 rounded-lg transition ${
+                      className={`p-2.5 rounded-xl transition-all duration-300 flex items-center justify-center ${
                         playingCardId === card.id
-                          ? 'bg-emerald-600 text-white'
-                          : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
+                          ? 'bg-slate-900 text-white scale-95 shadow-inner'
+                          : 'text-slate-400 hover:text-slate-900 hover:bg-slate-100 active:scale-95'
                       }`}
                       aria-label="発音"
                     >
-                      <Volume2 className="w-4 h-4" />
+                      <Volume2 className={`w-5 h-5 ${playingCardId === card.id ? 'animate-pulse' : ''}`} />
                     </button>
 
                     <button
@@ -198,10 +203,10 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                           onDeleteCard(card.id);
                         }
                       }}
-                      className="p-2 text-slate-400 hover:text-rose-500 hover:bg-slate-100 rounded-lg transition"
+                      className="p-2.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all active:scale-95"
                       aria-label="カードを削除"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="w-5 h-5" />
                     </button>
                   </div>
                 </div>
@@ -215,13 +220,13 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
   // フォルダ一覧グリッド
   return (
-    <div className="space-y-4 pb-24 pt-2">
+    <div className="space-y-5 pb-24 pt-2">
       <div>
-        <h2 className="text-xl font-bold text-slate-900 tracking-tight">単語カードライブラリ</h2>
-        <p className="text-xs text-slate-500">フォルダ別にカードを管理・学習できます</p>
+        <h2 className="text-2xl font-bold text-slate-900 tracking-tight">ライブラリ</h2>
+        <p className="text-sm text-slate-500 mt-1">フォルダ別に単語カードを管理</p>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {decks.map((deck) => {
           const deckCardList = cards.filter((c) => c.deckId === deck.id);
           const dueCount = deckCardList.filter((c) => isCardDue(c)).length;
@@ -230,37 +235,37 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
             <div
               key={deck.id}
               onClick={() => setSelectedDeckId(deck.id)}
-              className="bg-white border border-slate-200 hover:border-emerald-500/60 rounded-2xl p-4 cursor-pointer transition-all hover:shadow-md group flex flex-col justify-between shadow-sm"
+              className="group bg-white border border-slate-200 rounded-3xl p-5 cursor-pointer transition-all duration-300 ease-out hover:shadow-xl hover:shadow-slate-900/5 hover:-translate-y-1 hover:border-slate-300 flex flex-col justify-between"
             >
               <div>
-                <div className="flex items-center justify-between mb-2">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 group-hover:scale-105 transition-transform">
-                    <Folder className="w-5 h-5" />
+                <div className="flex items-center justify-between mb-4">
+                  <div className="w-12 h-12 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 group-hover:bg-slate-900 group-hover:text-white group-hover:border-slate-800 transition-all duration-300">
+                    <Folder className="w-6 h-6 group-hover:scale-90 transition-transform" />
                   </div>
                   {dueCount > 0 ? (
-                    <span className="text-[11px] font-bold bg-rose-50 border border-rose-200 text-rose-600 px-2 py-0.5 rounded-full">
+                    <span className="text-[11px] font-bold bg-slate-900 text-white px-2.5 py-1 rounded-full shadow-sm">
                       復習 {dueCount}
                     </span>
                   ) : (
-                    <span className="text-[11px] text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full font-medium">
+                    <span className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-full font-medium">
                       完了
                     </span>
                   )}
                 </div>
 
-                <h3 className="font-bold text-slate-900 text-sm group-hover:text-emerald-600 transition-colors">
+                <h3 className="font-bold text-lg text-slate-900 group-hover:text-black transition-colors">
                   {deck.name}
                 </h3>
-                <p className="text-xs text-slate-500 line-clamp-2 mt-1 mb-3">
+                <p className="text-sm text-slate-500 line-clamp-2 mt-1.5 mb-4 leading-relaxed">
                   {deck.description}
                 </p>
               </div>
 
-              <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs text-slate-400">
+              <div className="flex items-center justify-between pt-3 border-t border-slate-100 text-xs text-slate-500 font-medium">
                 <span>{deckCardList.length} 語</span>
-                <span className="text-emerald-600 font-semibold group-hover:translate-x-0.5 transition-transform flex items-center space-x-0.5">
-                  <span>詳細を開く</span>
-                  <span>→</span>
+                <span className="text-slate-900 font-bold opacity-0 -translate-x-3 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-300 ease-out flex items-center space-x-1">
+                  <span>開く</span>
+                  <span className="text-lg leading-none">→</span>
                 </span>
               </div>
             </div>
@@ -270,3 +275,4 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     </div>
   );
 };
+
