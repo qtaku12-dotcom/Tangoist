@@ -34,7 +34,7 @@ export function App() {
   const [activeStudyCards, setActiveStudyCards] = useState<Flashcard[] | null>(null);
   const [activeStudyDeck, setActiveStudyDeck] = useState<Deck | undefined>(undefined);
 
-  // RLS対応: クラウドからユーザー自身のデータを取得
+  // クラウドからユーザー自身のデータを取得
   const syncWithCloud = useCallback(async () => {
     try {
       const [{ data: dbDecks, error: decksErr }, { data: dbCards, error: cardsErr }] =
@@ -60,7 +60,7 @@ export function App() {
     }
   }, []);
 
-  // Supabase認証状態の監視
+  // 認証状態の監視
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setUser(session?.user ?? null);
@@ -77,7 +77,6 @@ export function App() {
       }
     });
 
-    // 連続学習日数の計算
     const logs = getReviewLogs();
     if (logs.length > 0) {
       const dates = new Set(logs.map((l) => new Date(l.reviewedAt).toISOString().slice(0, 10)));
@@ -113,21 +112,29 @@ export function App() {
     setActiveStudyDeck(selectedDeck);
   };
 
+  // 学習後の記録・更新
   const handleCardReviewed = async (updatedCard: Flashcard, rating: ReviewRating) => {
     handleUpdateSingleCard(updatedCard);
     logReview({ cardId: updatedCard.id, deckId: updatedCard.deckId, rating });
 
     if (user) {
-      await supabase.from('cards').update({ fsrs: updatedCard.fsrs }).eq('id', updatedCard.id);
+      await supabase
+        .from('cards')
+        .update({ fsrs: updatedCard.fsrs })
+        .eq('id', updatedCard.id)
+        .eq('user_id', user.id);
+
       await supabase.from('review_logs').insert({
         id: `log-${Date.now()}`,
         card_id: updatedCard.id,
         deck_id: updatedCard.deckId,
         rating,
+        user_id: user.id,
       });
     }
   };
 
+  // 単語カード追加 (user_id を明示)
   const handleAddCard = async (cardData: Omit<Flashcard, 'id' | 'createdAt'>) => {
     const newCard: Flashcard = {
       ...cardData,
@@ -139,17 +146,24 @@ export function App() {
     saveCards(newCardsList);
 
     if (user) {
-      await supabase.from('cards').insert({
+      const { error } = await supabase.from('cards').insert({
         id: newCard.id,
         deck_id: newCard.deckId,
         term: newCard.term,
         definition: newCard.definition,
         fsrs: newCard.fsrs,
         created_at: newCard.createdAt,
+        user_id: user.id,
       });
+
+      if (error) {
+        console.error('カード保存エラー:', error);
+        alert('Supabaseへのカード保存に失敗しました: ' + error.message);
+      }
     }
   };
 
+  // 一括追加 (user_id を明示)
   const handleAddCardsBatch = async (batchData: Omit<Flashcard, 'id' | 'createdAt'>[]) => {
     const now = Date.now();
     const newCards: Flashcard[] = batchData.map((data, index) => ({
@@ -170,16 +184,18 @@ export function App() {
         definition: c.definition,
         fsrs: c.fsrs,
         created_at: c.createdAt,
+        user_id: user.id,
       }));
 
       const { error } = await supabase.from('cards').insert(recordsToInsert);
       if (error) {
         console.error('一括追加エラー:', error);
-        alert('クラウドへの一括同期に失敗しました: ' + error.message);
+        alert('Supabaseへの一括保存に失敗しました: ' + error.message);
       }
     }
   };
 
+  // フォルダ作成 (user_id を明示)
   const handleCreateDeck = async (name: string, description: string) => {
     const newDeck: Deck = {
       id: `deck-${Date.now()}`,
@@ -194,12 +210,18 @@ export function App() {
     saveDecks(newDecksList);
 
     if (user) {
-      await supabase.from('decks').insert({
+      const { error } = await supabase.from('decks').insert({
         id: newDeck.id,
         name: newDeck.name,
         description: newDeck.description,
         created_at: newDeck.createdAt,
+        user_id: user.id,
       });
+
+      if (error) {
+        console.error('フォルダ作成エラー:', error);
+        alert('Supabaseへのフォルダ保存に失敗しました: ' + error.message);
+      }
     }
   };
 
@@ -210,8 +232,8 @@ export function App() {
     saveCards(cards.filter((c) => c.deckId !== deckId));
 
     if (user) {
-      await supabase.from('decks').delete().eq('id', deckId);
-      await supabase.from('cards').delete().eq('deck_id', deckId);
+      await supabase.from('decks').delete().eq('id', deckId).eq('user_id', user.id);
+      await supabase.from('cards').delete().eq('deck_id', deckId).eq('user_id', user.id);
     }
   };
 
@@ -221,7 +243,7 @@ export function App() {
     saveCards(nextCards);
 
     if (user) {
-      await supabase.from('cards').delete().eq('id', cardId);
+      await supabase.from('cards').delete().eq('id', cardId).eq('user_id', user.id);
     }
   };
 
@@ -300,4 +322,5 @@ export function App() {
   );
 }
 export default App;
+
 
