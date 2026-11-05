@@ -11,11 +11,10 @@ import {
   getStoredSettings,
   saveSettings,
   logReview,
-  getReviewLogs,
   mapDBToDeck,
   mapDBToCard,
 } from './services/storageService';
-import { isCardDue } from './services/fsrsService';
+import { isCardDue, createNewFSRSCard } from './services/fsrsService';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
 import { HomeTab } from './components/HomeTab';
@@ -30,7 +29,6 @@ export function App() {
   const [cards, setCards] = useState<Flashcard[]>(getStoredCards());
   const [settings, setSettings] = useState<AppSettings>(getStoredSettings());
   const [currentTab, setCurrentTab] = useState<TabType>('home');
-  const [streakDays, setStreakDays] = useState(1);
   const [activeStudyCards, setActiveStudyCards] = useState<Flashcard[] | null>(null);
   const [activeStudyDeck, setActiveStudyDeck] = useState<Deck | undefined>(undefined);
 
@@ -76,12 +74,6 @@ export function App() {
         syncWithCloud();
       }
     });
-
-    const logs = getReviewLogs();
-    if (logs.length > 0) {
-      const dates = new Set(logs.map((l) => new Date(l.reviewedAt).toISOString().slice(0, 10)));
-      setStreakDays(Math.max(1, dates.size));
-    }
 
     return () => subscription.unsubscribe();
   }, [syncWithCloud]);
@@ -134,94 +126,74 @@ export function App() {
     }
   };
 
-  // 単語カード追加 (user_id を明示)
-  const handleAddCard = async (cardData: Omit<Flashcard, 'id' | 'createdAt'>) => {
-    const newCard: Flashcard = {
-      ...cardData,
-      id: `card-${Date.now()}`,
-      createdAt: new Date().toISOString(),
-    };
-    const newCardsList = [...cards, newCard];
-    setCards(newCardsList);
-    saveCards(newCardsList);
+  // Quizlet風作成画面からの学習セット＆カード一括作成処理
+  const handleCreateSet = async (
+    deckInfo: { name: string; description: string; existingDeckId?: string },
+    rawCards: { term: string; definition: string }[],
+    autoStudy = false
+  ) => {
+    let targetDeckId = deckInfo.existingDeckId;
 
-    if (user) {
-      const { error } = await supabase.from('cards').insert({
-        id: newCard.id,
-        deck_id: newCard.deckId,
-        term: newCard.term,
-        definition: newCard.definition,
-        fsrs: newCard.fsrs,
-        created_at: newCard.createdAt,
-        user_id: user.id,
-      });
+    // 新規セット作成の場合
+    if (!targetDeckId) {
+      const newDeckId = `deck-${Date.now()}`;
+      const newDeck: Deck = {
+        id: newDeckId,
+        name: deckInfo.name || '無題のセット',
+        description: deckInfo.description,
+        color: 'slate',
+        icon: 'book',
+        createdAt: new Date().toISOString(),
+      };
+      targetDeckId = newDeckId;
+      const nextDecks = [...decks, newDeck];
+      setDecks(nextDecks);
+      saveDecks(nextDecks);
 
-      if (error) {
-        console.error('カード保存エラー:', error);
-        alert('Supabaseへのカード保存に失敗しました: ' + error.message);
+      if (user) {
+        await supabase.from('decks').insert({
+          id: newDeck.id,
+          name: newDeck.name,
+          description: newDeck.description,
+          created_at: newDeck.createdAt,
+          user_id: user.id,
+        });
       }
     }
-  };
 
-  // 一括追加 (user_id を明示)
-  const handleAddCardsBatch = async (batchData: Omit<Flashcard, 'id' | 'createdAt'>[]) => {
+    // カード一括登録
     const now = Date.now();
-    const newCards: Flashcard[] = batchData.map((data, index) => ({
-      ...data,
-      id: `card-${now}-${index}`,
-      createdAt: new Date(now + index).toISOString(),
+    const newCards: Flashcard[] = rawCards.map((c, idx) => ({
+      id: `card-${now}-${idx}`,
+      deckId: targetDeckId!,
+      term: c.term,
+      definition: c.definition,
+      fsrs: createNewFSRSCard(),
+      createdAt: new Date(now + idx).toISOString(),
     }));
 
-    const newCardsList = [...cards, ...newCards];
-    setCards(newCardsList);
-    saveCards(newCardsList);
+    const nextCards = [...cards, ...newCards];
+    setCards(nextCards);
+    saveCards(nextCards);
 
     if (user) {
-      const recordsToInsert = newCards.map((c) => ({
-        id: c.id,
-        deck_id: c.deckId,
-        term: c.term,
-        definition: c.definition,
-        fsrs: c.fsrs,
-        created_at: c.createdAt,
-        user_id: user.id,
-      }));
-
-      const { error } = await supabase.from('cards').insert(recordsToInsert);
-      if (error) {
-        console.error('一括追加エラー:', error);
-        alert('Supabaseへの一括保存に失敗しました: ' + error.message);
-      }
+      await supabase.from('cards').insert(
+        newCards.map((c) => ({
+          id: c.id,
+          deck_id: c.deckId,
+          term: c.term,
+          definition: c.definition,
+          fsrs: c.fsrs,
+          created_at: c.createdAt,
+          user_id: user.id,
+        }))
+      );
     }
-  };
 
-  // フォルダ作成 (user_id を明示)
-  const handleCreateDeck = async (name: string, description: string) => {
-    const newDeck: Deck = {
-      id: `deck-${Date.now()}`,
-      name,
-      description,
-      color: 'emerald',
-      icon: 'book',
-      createdAt: new Date().toISOString(),
-    };
-    const newDecksList = [...decks, newDeck];
-    setDecks(newDecksList);
-    saveDecks(newDecksList);
-
-    if (user) {
-      const { error } = await supabase.from('decks').insert({
-        id: newDeck.id,
-        name: newDeck.name,
-        description: newDeck.description,
-        created_at: newDeck.createdAt,
-        user_id: user.id,
-      });
-
-      if (error) {
-        console.error('フォルダ作成エラー:', error);
-        alert('Supabaseへのフォルダ保存に失敗しました: ' + error.message);
-      }
+    if (autoStudy) {
+      handleStartStudy(targetDeckId);
+    } else {
+      setCurrentTab('library');
     }
   };
 
@@ -248,7 +220,7 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-emerald-500 selection:text-white relative">
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-slate-900 selection:text-white relative">
       <Header />
       <main className="flex-1 max-w-xl mx-auto w-full px-4 pt-2">
         {currentTab === 'home' && (
@@ -276,10 +248,8 @@ export function App() {
           <AddModal
             decks={decks}
             settings={settings}
-            onAddCard={handleAddCard}
-            onAddCardsBatch={handleAddCardsBatch}
-            onCreateDeck={handleCreateDeck}
-            onOpenSettings={() => setCurrentTab('settings')}
+            onCreateSet={handleCreateSet}
+            onUpdateSettings={handleUpdateSettings}
           />
         )}
         {currentTab === 'settings' && (
@@ -294,7 +264,7 @@ export function App() {
       {(currentTab === 'home' || currentTab === 'library') && (
         <button
           onClick={() => setCurrentTab('add')}
-          className="fixed bottom-20 right-5 z-40 w-14 h-14 rounded-full bg-slate-900 hover:bg-slate-800 text-white shadow-xl shadow-slate-900/25 flex items-center justify-center transition-transform active:scale-90"
+          className="fixed bottom-20 right-5 z-40 w-14 h-14 rounded-full bg-slate-900 hover:bg-slate-800 text-white shadow-xl shadow-slate-900/25 flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 active:scale-90"
           aria-label="コンテンツを追加"
         >
           <Plus className="w-7 h-7 stroke-[2.5]" />
@@ -320,6 +290,6 @@ export function App() {
     </div>
   );
 }
-export default App;
 
+export default App;
 

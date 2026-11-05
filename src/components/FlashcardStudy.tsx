@@ -38,7 +38,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
 
-  // 退場（フェードアウト）アニメーション用ステート
+  // 退場（フェードアウト）アニメーション用
   const [isExiting, setIsExiting] = useState(false);
   const [exitRating, setExitRating] = useState<ReviewRating | null>(null);
 
@@ -165,7 +165,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     return null;
   };
 
-  // ドラッグ中または退場中に対象評価を特定
   const activeSwipeRating = isExiting
     ? exitRating
     : isDragging
@@ -196,7 +195,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     const rating = getSwipeRating(dx);
 
     if (rating !== null) {
-      // 近い端へ傾いたままフェードアウトさせる
       setIsExiting(true);
       setExitRating(rating);
 
@@ -205,7 +203,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       const targetY = dy * 1.8;
       setDragOffset({ x: targetX, y: targetY });
 
-      // アニメーション完了後に状態更新
       setTimeout(() => {
         handleRate(rating);
         setIsExiting(false);
@@ -226,33 +223,45 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     ? getNextIntervalPreviews(currentCard.fsrs, new Date(), settings.requestRetention)
     : null;
 
-  // 4択専用カードの設定
+  // 4択専用カードの設定（薄く目に優しい淡いトーン）
   const getRatingCardConfig = (rating: ReviewRating | null) => {
     switch (rating) {
       case Rating.Again:
         return {
-          bg: 'bg-rose-500 border-rose-600',
+          bg: 'bg-rose-50/95 border-rose-200',
+          text: 'text-rose-600',
+          subText: 'text-rose-400',
+          badge: 'bg-white text-rose-700 border-rose-200',
           label: 'もう一度',
           subLabel: 'Again',
           interval: intervals ? intervals[Rating.Again].intervalStr : '1分',
         };
       case Rating.Hard:
         return {
-          bg: 'bg-amber-500 border-amber-600',
+          bg: 'bg-amber-50/95 border-amber-200',
+          text: 'text-amber-700',
+          subText: 'text-amber-500',
+          badge: 'bg-white text-amber-800 border-amber-200',
           label: '難しい',
           subLabel: 'Hard',
           interval: intervals ? intervals[Rating.Hard].intervalStr : '10分',
         };
       case Rating.Good:
         return {
-          bg: 'bg-blue-600 border-blue-700',
+          bg: 'bg-blue-50/95 border-blue-200',
+          text: 'text-blue-700',
+          subText: 'text-blue-500',
+          badge: 'bg-white text-blue-800 border-blue-200',
           label: '正解',
           subLabel: 'Good',
           interval: intervals ? intervals[Rating.Good].intervalStr : '1日',
         };
       case Rating.Easy:
         return {
-          bg: 'bg-emerald-600 border-emerald-700',
+          bg: 'bg-emerald-50/95 border-emerald-200',
+          text: 'text-emerald-700',
+          subText: 'text-emerald-500',
+          badge: 'bg-white text-emerald-800 border-emerald-200',
           label: '簡単',
           subLabel: 'Easy',
           interval: intervals ? intervals[Rating.Easy].intervalStr : '4日',
@@ -288,7 +297,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const progressPercent = Math.round((currentIndex / studyQueue.length) * 100);
 
   const cardContainerStyle = ratingConfig
-    ? `${ratingConfig.bg} text-white shadow-xl`
+    ? `${ratingConfig.bg} shadow-md`
     : 'bg-white border-slate-200 text-slate-900 shadow-sm';
 
   return (
@@ -354,13 +363,13 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             >
               {ratingConfig ? (
                 <div className="flex flex-col items-center justify-center text-center my-auto w-full select-none">
-                  <div className="text-3xl sm:text-5xl font-black tracking-tight mb-1">
+                  <div className={`text-3xl sm:text-5xl font-black tracking-tight mb-1 ${ratingConfig.text}`}>
                     {ratingConfig.label}
                   </div>
-                  <div className="text-sm font-semibold tracking-widest uppercase opacity-80 mb-4 font-mono">
+                  <div className={`text-sm font-semibold tracking-widest uppercase mb-4 font-mono ${ratingConfig.subText}`}>
                     {ratingConfig.subLabel}
                   </div>
-                  <div className="text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full bg-white/20 backdrop-blur-sm">
+                  <div className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}>
                     次回: {ratingConfig.interval}
                   </div>
                 </div>
@@ -396,13 +405,13 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             >
               {ratingConfig ? (
                 <div className="flex flex-col items-center justify-center text-center my-auto w-full select-none">
-                  <div className="text-3xl sm:text-5xl font-black tracking-tight mb-1">
+                  <div className={`text-3xl sm:text-5xl font-black tracking-tight mb-1 ${ratingConfig.text}`}>
                     {ratingConfig.label}
                   </div>
-                  <div className="text-sm font-semibold tracking-widest uppercase opacity-80 mb-4 font-mono">
+                  <div className={`text-sm font-semibold tracking-widest uppercase mb-4 font-mono ${ratingConfig.subText}`}>
                     {ratingConfig.subLabel}
                   </div>
-                  <div className="text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full bg-white/20 backdrop-blur-sm">
+                  <div className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}>
                     次回: {ratingConfig.interval}
                   </div>
                 </div>
