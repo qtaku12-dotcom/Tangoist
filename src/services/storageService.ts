@@ -15,9 +15,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   googleCloudApiKey: '',
   speechRate: 1.0,
   autoPlayTTS: true,
+  enableFrontTTS: true,
+  enableBackTTS: true,
   requestRetention: 0.9,
   maximumInterval: 36500,
-  syncKey: '', // デフォルトの合言葉は空
+  syncKey: '', 
 };
 
 // ...（SAMPLE_DECKS, SAMPLE_CARDS の定義はそのまま残してください）...
@@ -60,7 +62,18 @@ export function saveCards(cards: Flashcard[]): void {
 export function getStoredSettings(): AppSettings {
   if (typeof window === 'undefined') return DEFAULT_SETTINGS;
   const raw = localStorage.getItem(SETTINGS_KEY);
-  return raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : DEFAULT_SETTINGS;
+  if (!raw) return DEFAULT_SETTINGS;
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      enableFrontTTS: parsed.enableFrontTTS ?? parsed.autoPlayTTS ?? true,
+      enableBackTTS: parsed.enableBackTTS ?? false,
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
 }
 
 export function saveSettings(settings: AppSettings): void {

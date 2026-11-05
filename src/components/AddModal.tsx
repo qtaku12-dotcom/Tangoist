@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Volume2,
+  VolumeX,
   Trash2,
   Plus,
   FileText,
@@ -17,6 +18,8 @@ export interface CardRow {
   term: string;
   definition: string;
 }
+
+type TTSMode = 'front' | 'back' | 'both' | 'none';
 
 interface AddModalProps {
   decks: Deck[];
@@ -56,10 +59,11 @@ export const AddModal: React.FC<AddModalProps> = ({
 
   const [showImportModal, setShowImportModal] = useState(false);
   const [importText, setImportText] = useState('');
-  const [playingId, setPlayingId] = useState<string | null>(null);
+  const [playingKey, setPlayingKey] = useState<string | null>(null);
 
-  // 音声メニューの開閉
+  // ポップオーバーの開閉管理
   const [showTtsMenu, setShowTtsMenu] = useState(false);
+  const [showModeMenu, setShowModeMenu] = useState(false);
 
   const handleAddRow = () => {
     setCardRows((prev) => [
@@ -82,13 +86,47 @@ export const AddModal: React.FC<AddModalProps> = ({
     );
   };
 
-  const handleTestAudio = async (text: string, id: string) => {
+  const handleTestAudio = async (text: string, key: string) => {
     if (!text.trim()) return;
-    setPlayingId(id);
+    setPlayingKey(key);
     try {
       await playTTS(text.trim(), settings);
     } finally {
-      setPlayingId(null);
+      setPlayingKey(null);
+    }
+  };
+
+  // 現在の音声対象モード（表のみ / 裏のみ / 両方 / オフ）を取得
+  const currentMode: TTSMode =
+    settings.enableFrontTTS && settings.enableBackTTS
+      ? 'both'
+      : settings.enableFrontTTS
+      ? 'front'
+      : settings.enableBackTTS
+      ? 'back'
+      : 'none';
+
+  // 1つの選択パネルから音声対象を切り替え
+  const handleSelectMode = (mode: TTSMode) => {
+    if (!onUpdateSettings) return;
+    onUpdateSettings({
+      ...settings,
+      enableFrontTTS: mode === 'front' || mode === 'both',
+      enableBackTTS: mode === 'back' || mode === 'both',
+    });
+    setShowModeMenu(false);
+  };
+
+  const getModeLabel = (mode: TTSMode) => {
+    switch (mode) {
+      case 'front':
+        return '表のみ';
+      case 'back':
+        return '裏のみ';
+      case 'both':
+        return '両方';
+      case 'none':
+        return 'オフ';
     }
   };
 
@@ -117,7 +155,7 @@ export const AddModal: React.FC<AddModalProps> = ({
     }
 
     if (newRows.length === 0) {
-      alert('有効なデータが見つかりませんでした。「単語 [タブまたはカンマ] 意味」の形式で入力してください。');
+      alert('有効なデータが見つかりませんでした。「表 [タブまたはカンマ] 裏」の形式で入力してください。');
       return;
     }
 
@@ -133,7 +171,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       .map((r) => ({ term: r.term.trim(), definition: r.definition.trim() }));
 
     if (validCards.length === 0) {
-      alert('少なくとも1枚、単語と意味の両方を入力してください。');
+      alert('少なくとも1枚、表と裏の両方を入力してください。');
       return;
     }
 
@@ -153,11 +191,10 @@ export const AddModal: React.FC<AddModalProps> = ({
     );
   };
 
-  // ボタン上に常時表示する現在の設定モデル名
   const getCurrentVoiceLabel = () => {
     switch (settings.ttsProvider) {
       case 'web-speech':
-        return '端末標準 (無料)';
+        return '端末標準';
       case 'openai':
         return `OpenAI (${settings.openaiVoice || 'alloy'})`;
       case 'elevenlabs':
@@ -169,7 +206,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     }
   };
 
-  // メニュー内の各プロバイダー表示名
   const getProviderLabel = (provider: TTSProvider) => {
     switch (provider) {
       case 'web-speech':
@@ -189,7 +225,7 @@ export const AddModal: React.FC<AddModalProps> = ({
 
   return (
     <div className="space-y-6 pb-28 pt-1 max-w-3xl mx-auto">
-      {/* 1. 最上部ヘッダー */}
+      {/* 1. タイトルヘッダー */}
       <div className="pb-2 border-b border-slate-200">
         <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
           新しい学習セットを作成する
@@ -271,34 +307,35 @@ export const AddModal: React.FC<AddModalProps> = ({
         )}
       </div>
 
-      {/* 3. ツールバー（常時モデル名が見える音声ボタン） */}
-      <div className="flex items-center justify-between px-1 relative">
-        <div className="flex items-center space-x-2">
-          {/* インポートボタン */}
+      {/* 3. ツールバー（インポート ＆ 音声モデル ＆ 統合された音声対象パネル） */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1 relative">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* インポート */}
           <button
             type="button"
             onClick={() => setShowImportModal(!showImportModal)}
-            className="flex items-center space-x-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold shadow-xs transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0"
+            className="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold shadow-xs transition-all active:scale-95"
           >
             <FileText className="w-4 h-4 text-slate-500" />
             <span>＋ インポート</span>
           </button>
 
-          {/* 音声モデル常時表示ボタン */}
+          {/* 音声モデル切り替え */}
           <div className="relative">
             <button
               type="button"
-              onClick={() => setShowTtsMenu(!showTtsMenu)}
-              className="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-xs font-bold shadow-xs transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0"
-              title="発音モデルを切り替え"
+              onClick={() => {
+                setShowTtsMenu(!showTtsMenu);
+                setShowModeMenu(false);
+              }}
+              className="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-xs font-bold shadow-xs transition-all active:scale-95"
             >
               <Volume2 className="w-4 h-4 text-slate-600 flex-shrink-0" />
-              <span className="text-slate-400 font-normal">音声:</span>
+              <span className="text-slate-400 font-normal">モデル:</span>
               <span className="text-slate-900 font-bold">{getCurrentVoiceLabel()}</span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 flex-shrink-0 ml-0.5" />
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 ml-0.5" />
             </button>
 
-            {/* 音声選択メニューポップオーバー */}
             {showTtsMenu && (
               <div className="absolute left-0 top-full mt-2 w-60 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 z-30 animate-fade-in">
                 <div className="px-2.5 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
@@ -309,9 +346,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     key={p}
                     type="button"
                     onClick={() => {
-                      if (onUpdateSettings) {
-                        onUpdateSettings({ ...settings, ttsProvider: p });
-                      }
+                      if (onUpdateSettings) onUpdateSettings({ ...settings, ttsProvider: p });
                       setShowTtsMenu(false);
                     }}
                     className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
@@ -322,6 +357,61 @@ export const AddModal: React.FC<AddModalProps> = ({
                   >
                     <span>{getProviderLabel(p)}</span>
                     {settings.ttsProvider === p && <Check className="w-3.5 h-3.5" />}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* 統合された音声対象選択パネル（表のみ / 裏のみ / 両方 / オフ） */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setShowModeMenu(!showModeMenu);
+                setShowTtsMenu(false);
+              }}
+              className={`flex items-center space-x-1.5 px-3 py-2 rounded-xl border text-xs font-bold shadow-xs transition-all active:scale-95 ${
+                currentMode !== 'none'
+                  ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-900'
+                  : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-400'
+              }`}
+            >
+              {currentMode !== 'none' ? (
+                <Volume2 className="w-4 h-4 text-slate-600 flex-shrink-0" />
+              ) : (
+                <VolumeX className="w-4 h-4 text-slate-400 flex-shrink-0" />
+              )}
+              <span className="text-slate-400 font-normal">発音:</span>
+              <span className="text-slate-900 font-bold">{getModeLabel(currentMode)}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 ml-0.5" />
+            </button>
+
+            {showModeMenu && (
+              <div className="absolute left-0 top-full mt-2 w-48 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 z-30 animate-fade-in">
+                <div className="px-2.5 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                  音声の再生対象
+                </div>
+                {(
+                  [
+                    { mode: 'front', label: '表のみ' },
+                    { mode: 'back', label: '裏のみ' },
+                    { mode: 'both', label: '両方' },
+                    { mode: 'none', label: 'オフ (音声なし)' },
+                  ] as { mode: TTSMode; label: string }[]
+                ).map(({ mode, label }) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => handleSelectMode(mode)}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
+                      currentMode === mode
+                        ? 'bg-slate-900 text-white font-bold'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>{label}</span>
+                    {currentMode === mode && <Check className="w-3.5 h-3.5" />}
                   </button>
                 ))}
               </div>
@@ -362,7 +452,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             </button>
           </div>
           <p className="text-[11px] text-slate-500">
-            1行に1単語。「単語 [タブまたはカンマ] 意味」の形式で貼り付けてください。
+            1行に1単語。「表 [タブまたはカンマ] 裏」の形式で貼り付けてください。
           </p>
           <textarea
             value={importText}
@@ -381,7 +471,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       )}
 
-      {/* 4. 単語カード行リスト */}
+      {/* 4. カード行リスト（表・裏） */}
       <div className="space-y-4">
         {cardRows.map((row, index) => (
           <div
@@ -392,55 +482,67 @@ export const AddModal: React.FC<AddModalProps> = ({
               <span className="text-xs font-bold text-slate-400 font-mono">
                 {index + 1}
               </span>
-              <div className="flex items-center space-x-1">
-                {row.term.trim() && (
-                  <button
-                    type="button"
-                    onClick={() => handleTestAudio(row.term, row.id)}
-                    className={`p-1.5 rounded-lg text-slate-400 hover:text-slate-800 transition ${
-                      playingId === row.id ? 'text-slate-900 bg-slate-100' : ''
-                    }`}
-                    title="発音を試聴"
-                  >
-                    <Volume2 className="w-4 h-4" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => handleDeleteRow(row.id)}
-                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
-                  title="このカードを削除"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => handleDeleteRow(row.id)}
+                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                title="このカードを削除"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              {/* 表の入力 */}
               <div>
+                <div className="flex items-center justify-between mb-1 pl-1">
+                  <span className="text-[11px] font-bold text-slate-600">表</span>
+                  {settings.enableFrontTTS && row.term.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => handleTestAudio(row.term, `front-${row.id}`)}
+                      className={`flex items-center space-x-1 text-[10px] font-semibold text-slate-500 hover:text-slate-900 ${
+                        playingKey === `front-${row.id}` ? 'text-slate-900 animate-pulse font-bold' : ''
+                      }`}
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                      <span>試聴</span>
+                    </button>
+                  )}
+                </div>
                 <input
                   type="text"
-                  placeholder="用語を入力"
+                  placeholder="表を入力"
                   value={row.term}
                   onChange={(e) => handleRowChange(row.id, 'term', e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-slate-800 transition"
                 />
-                <span className="block text-[10px] uppercase font-bold text-slate-400 mt-1 pl-1">
-                  用語
-                </span>
               </div>
 
+              {/* 裏の入力 */}
               <div>
+                <div className="flex items-center justify-between mb-1 pl-1">
+                  <span className="text-[11px] font-bold text-slate-600">裏</span>
+                  {settings.enableBackTTS && row.definition.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => handleTestAudio(row.definition, `back-${row.id}`)}
+                      className={`flex items-center space-x-1 text-[10px] font-semibold text-slate-500 hover:text-slate-900 ${
+                        playingKey === `back-${row.id}` ? 'text-slate-900 animate-pulse font-bold' : ''
+                      }`}
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                      <span>試聴</span>
+                    </button>
+                  )}
+                </div>
                 <input
                   type="text"
-                  placeholder="定義を入力"
+                  placeholder="裏を入力"
                   value={row.definition}
                   onChange={(e) => handleRowChange(row.id, 'definition', e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-slate-800 transition"
                 />
-                <span className="block text-[10px] uppercase font-bold text-slate-400 mt-1 pl-1">
-                  定義
-                </span>
               </div>
             </div>
           </div>
@@ -451,7 +553,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       <button
         type="button"
         onClick={handleAddRow}
-        className="w-full py-4 rounded-2xl bg-white hover:bg-slate-50 border-2 border-dashed border-slate-300 hover:border-slate-400 text-slate-800 font-bold text-sm flex items-center justify-center space-x-2 shadow-xs transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 active:scale-98"
+        className="w-full py-4 rounded-2xl bg-white hover:bg-slate-50 border-2 border-dashed border-slate-300 hover:border-slate-400 text-slate-800 font-bold text-sm flex items-center justify-center space-x-2 shadow-xs transition-all active:scale-98"
       >
         <Plus className="w-5 h-5 stroke-[2.5]" />
         <span>カードを追加する</span>
@@ -469,7 +571,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         <button
           type="button"
           onClick={() => handleSave(true)}
-          className="px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-md shadow-slate-900/20 hover:-translate-y-0.5 transition-all active:translate-y-0 active:scale-95"
+          className="px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-md shadow-slate-900/20 transition-all active:scale-95"
         >
           作成して利用する
         </button>
@@ -477,5 +579,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     </div>
   );
 };
+
 
 

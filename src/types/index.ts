@@ -40,6 +40,8 @@ export interface AppSettings {
   googleCloudApiKey: string;
   speechRate: number;
   autoPlayTTS: boolean;
+  enableFrontTTS: boolean;
+  enableBackTTS: boolean;
   requestRetention: number;
   maximumInterval: number;
   syncKey: string;
