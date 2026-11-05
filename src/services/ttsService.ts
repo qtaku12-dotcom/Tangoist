@@ -52,7 +52,7 @@ async function fetchTTSBlob(text: string, settings: AppSettings): Promise<Blob> 
   throw new Error('未対応のTTSプロバイダー');
 }
 
-// 単なるテスト再生用（AddModal等で使う）
+// 単なるテスト再生用
 export async function playTTS(text: string, settings: AppSettings): Promise<TTSPlayResult> {
   if (settings.ttsProvider === 'web-speech') {
     await playWebSpeech(text, settings.speechRate);
@@ -75,47 +75,38 @@ export async function playCardAudio(
   settings: AppSettings,
   onCardUpdated?: (card: Flashcard) => void
 ): Promise<TTSPlayResult> {
-  
-  // 1. すでにクラウドに音声URLがあれば、APIを叩かずに直接再生（無料）
   if (card.audioUrl) {
     const audio = new Audio(card.audioUrl);
     audio.play().catch(() => {});
     return { success: true };
   }
 
-  // 2. 無料設定の場合
   if (settings.ttsProvider === 'web-speech') {
     await playWebSpeech(card.term, settings.speechRate);
     return { success: true };
   }
 
-  // 3. 有料TTS生成 ＆ アップロード
   try {
     const blob = await fetchTTSBlob(card.term, settings);
-    
-    // サクサク動かすため、まずはローカルで即座に再生
     const url = URL.createObjectURL(blob);
     new Audio(url).play();
 
-    // バックグラウンドでクラウドストレージに保存
-    if (settings.syncKey) {
-      const filePath = `${settings.syncKey}/${card.id}.mp3`;
+    // ログインユーザーのフォルダにRLS準拠で保存
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) {
+      const filePath = `${user.id}/${card.id}.mp3`;
       const { error } = await supabase.storage.from('card-audios').upload(filePath, blob, { contentType: 'audio/mp3', upsert: true });
       
       if (!error) {
         const { data: { publicUrl } } = supabase.storage.from('card-audios').getPublicUrl(filePath);
-        // DBを更新
-        await supabase.from('cards').update({ audio_url: publicUrl }).eq('id', card.id).eq('sync_key', settings.syncKey);
-        // React画面上のデータも更新
+        await supabase.from('cards').update({ audio_url: publicUrl }).eq('id', card.id);
         if (onCardUpdated) {
           onCardUpdated({ ...card, audioUrl: publicUrl });
         }
       }
     }
     return { success: true };
-
   } catch (e: any) {
-    // エラー時は自動で無料音声にフォールバック
     await playWebSpeech(card.term, settings.speechRate);
     return { success: true, usedFallback: true, errorMessage: e.message };
   }

@@ -1,8 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import type { User } from '@supabase/supabase-js';
 import { Plus } from 'lucide-react';
 import { supabase } from './services/supabase';
 import type { Deck, Flashcard, AppSettings, TabType, ReviewRating } from './types';
-import { getStoredDecks, saveDecks, getStoredCards, saveCards, getStoredSettings, saveSettings, logReview, getReviewLogs, mapDBToDeck, mapDBToCard } from './services/storageService';
+import {
+  getStoredDecks,
+  saveDecks,
+  getStoredCards,
+  saveCards,
+  getStoredSettings,
+  saveSettings,
+  logReview,
+  getReviewLogs,
+  mapDBToDeck,
+  mapDBToCard,
+} from './services/storageService';
 import { isCardDue } from './services/fsrsService';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
@@ -13,6 +25,7 @@ import { SettingsTab } from './components/SettingsTab';
 import { FlashcardStudy } from './components/FlashcardStudy';
 
 export function App() {
+  const [user, setUser] = useState<User | null>(null);
   const [decks, setDecks] = useState<Deck[]>(getStoredDecks());
   const [cards, setCards] = useState<Flashcard[]>(getStoredCards());
   const [settings, setSettings] = useState<AppSettings>(getStoredSettings());
@@ -21,39 +34,58 @@ export function App() {
   const [activeStudyCards, setActiveStudyCards] = useState<Flashcard[] | null>(null);
   const [activeStudyDeck, setActiveStudyDeck] = useState<Deck | undefined>(undefined);
 
-  const syncWithCloud = async (syncKey: string) => {
-    if (!syncKey) return;
+  // RLS対応: クラウドからユーザー自身のデータを取得
+  const syncWithCloud = useCallback(async () => {
     try {
-      const [{ data: dbDecks }, { data: dbCards }] = await Promise.all([
-        supabase.from('decks').select('*').eq('sync_key', syncKey),
-        supabase.from('cards').select('*').eq('sync_key', syncKey)
-      ]);
+      const [{ data: dbDecks, error: decksErr }, { data: dbCards, error: cardsErr }] =
+        await Promise.all([
+          supabase.from('decks').select('*'),
+          supabase.from('cards').select('*'),
+        ]);
 
-      if (dbDecks) {
+      if (decksErr || cardsErr) throw decksErr || cardsErr;
+
+      if (dbDecks && dbDecks.length > 0) {
         const mappedDecks = dbDecks.map(mapDBToDeck);
         setDecks(mappedDecks);
         saveDecks(mappedDecks);
       }
-      if (dbCards) {
+      if (dbCards && dbCards.length > 0) {
         const mappedCards = dbCards.map(mapDBToCard);
         setCards(mappedCards);
         saveCards(mappedCards);
       }
     } catch (e) {
-      console.error('同期エラー:', e);
+      console.error('クラウド同期エラー:', e);
     }
-  };
+  }, []);
 
+  // Supabase認証状態の監視
   useEffect(() => {
-    if (settings.syncKey) {
-      syncWithCloud(settings.syncKey);
-    }
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setUser(session?.user ?? null);
+      if (session?.user) {
+        syncWithCloud();
+      }
+    });
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      const currentUser = session?.user ?? null;
+      setUser(currentUser);
+      if (currentUser) {
+        syncWithCloud();
+      }
+    });
+
+    // 連続学習日数の計算
     const logs = getReviewLogs();
     if (logs.length > 0) {
       const dates = new Set(logs.map((l) => new Date(l.reviewedAt).toISOString().slice(0, 10)));
       setStreakDays(Math.max(1, dates.size));
     }
-  }, [settings.syncKey]);
+
+    return () => subscription.unsubscribe();
+  }, [syncWithCloud]);
 
   const handleUpdateSettings = (newSettings: AppSettings) => {
     setSettings(newSettings);
@@ -61,11 +93,11 @@ export function App() {
   };
 
   const handleUpdateSingleCard = (updatedCard: Flashcard) => {
-    const newCards = cards.map(c => c.id === updatedCard.id ? updatedCard : c);
+    const newCards = cards.map((c) => (c.id === updatedCard.id ? updatedCard : c));
     setCards(newCards);
     saveCards(newCards);
     if (activeStudyCards) {
-      setActiveStudyCards(activeStudyCards.map(c => c.id === updatedCard.id ? updatedCard : c));
+      setActiveStudyCards(activeStudyCards.map((c) => (c.id === updatedCard.id ? updatedCard : c)));
     }
   };
 
@@ -73,10 +105,10 @@ export function App() {
     let candidateCards = deckId ? cards.filter((c) => c.deckId === deckId) : cards;
     let selectedDeck = deckId ? decks.find((d) => d.id === deckId) : undefined;
     let studyQueue = candidateCards.filter((c) => isCardDue(c));
-    
+
     if (studyQueue.length === 0) studyQueue = candidateCards;
     if (studyQueue.length === 0) return alert('学習対象の単語カードがありません。');
-    
+
     setActiveStudyCards([...studyQueue].sort(() => Math.random() - 0.5));
     setActiveStudyDeck(selectedDeck);
   };
@@ -85,23 +117,35 @@ export function App() {
     handleUpdateSingleCard(updatedCard);
     logReview({ cardId: updatedCard.id, deckId: updatedCard.deckId, rating });
 
-    if (settings.syncKey) {
-      await supabase.from('cards').update({ fsrs: updatedCard.fsrs }).eq('id', updatedCard.id).eq('sync_key', settings.syncKey);
-      await supabase.from('review_logs').insert({ id: `log-${Date.now()}`, sync_key: settings.syncKey, card_id: updatedCard.id, deck_id: updatedCard.deckId, rating });
+    if (user) {
+      await supabase.from('cards').update({ fsrs: updatedCard.fsrs }).eq('id', updatedCard.id);
+      await supabase.from('review_logs').insert({
+        id: `log-${Date.now()}`,
+        card_id: updatedCard.id,
+        deck_id: updatedCard.deckId,
+        rating,
+      });
     }
   };
 
   const handleAddCard = async (cardData: Omit<Flashcard, 'id' | 'createdAt'>) => {
-    const newCard: Flashcard = { ...cardData, id: `card-${Date.now()}`, createdAt: new Date().toISOString() };
+    const newCard: Flashcard = {
+      ...cardData,
+      id: `card-${Date.now()}`,
+      createdAt: new Date().toISOString(),
+    };
     const newCardsList = [...cards, newCard];
     setCards(newCardsList);
     saveCards(newCardsList);
 
-    if (settings.syncKey) {
+    if (user) {
       await supabase.from('cards').insert({
-        id: newCard.id, sync_key: settings.syncKey, deck_id: newCard.deckId,
-        term: newCard.term, definition: newCard.definition,
-        fsrs: newCard.fsrs, created_at: newCard.createdAt
+        id: newCard.id,
+        deck_id: newCard.deckId,
+        term: newCard.term,
+        definition: newCard.definition,
+        fsrs: newCard.fsrs,
+        created_at: newCard.createdAt,
       });
     }
   };
@@ -118,10 +162,9 @@ export function App() {
     setCards(newCardsList);
     saveCards(newCardsList);
 
-    if (settings.syncKey) {
+    if (user) {
       const recordsToInsert = newCards.map((c) => ({
         id: c.id,
-        sync_key: settings.syncKey,
         deck_id: c.deckId,
         term: c.term,
         definition: c.definition,
@@ -131,22 +174,54 @@ export function App() {
 
       const { error } = await supabase.from('cards').insert(recordsToInsert);
       if (error) {
-        console.error('Supabase一括インポートエラー:', error);
+        console.error('一括追加エラー:', error);
         alert('クラウドへの一括同期に失敗しました: ' + error.message);
       }
     }
   };
 
   const handleCreateDeck = async (name: string, description: string) => {
-    const newDeck: Deck = { id: `deck-${Date.now()}`, name, description, color: 'emerald', icon: 'book', createdAt: new Date().toISOString() };
+    const newDeck: Deck = {
+      id: `deck-${Date.now()}`,
+      name,
+      description,
+      color: 'emerald',
+      icon: 'book',
+      createdAt: new Date().toISOString(),
+    };
     const newDecksList = [...decks, newDeck];
     setDecks(newDecksList);
     saveDecks(newDecksList);
 
-    if (settings.syncKey) {
+    if (user) {
       await supabase.from('decks').insert({
-        id: newDeck.id, sync_key: settings.syncKey, name: newDeck.name, description: newDeck.description, created_at: newDeck.createdAt
+        id: newDeck.id,
+        name: newDeck.name,
+        description: newDeck.description,
+        created_at: newDeck.createdAt,
       });
+    }
+  };
+
+  const handleDeleteDeck = async (deckId: string) => {
+    setDecks(decks.filter((d) => d.id !== deckId));
+    setCards(cards.filter((c) => c.deckId !== deckId));
+    saveDecks(decks.filter((d) => d.id !== deckId));
+    saveCards(cards.filter((c) => c.deckId !== deckId));
+
+    if (user) {
+      await supabase.from('decks').delete().eq('id', deckId);
+      await supabase.from('cards').delete().eq('deck_id', deckId);
+    }
+  };
+
+  const handleDeleteCard = async (cardId: string) => {
+    const nextCards = cards.filter((c) => c.id !== cardId);
+    setCards(nextCards);
+    saveCards(nextCards);
+
+    if (user) {
+      await supabase.from('cards').delete().eq('id', cardId);
     }
   };
 
@@ -172,8 +247,8 @@ export function App() {
             onStartStudy={handleStartStudy}
             onCardUpdated={handleUpdateSingleCard}
             onAddCardToDeck={() => setCurrentTab('add')}
-            onDeleteDeck={() => {}}
-            onDeleteCard={() => {}}
+            onDeleteDeck={handleDeleteDeck}
+            onDeleteCard={handleDeleteCard}
           />
         )}
         {currentTab === 'add' && (
@@ -189,12 +264,12 @@ export function App() {
         {currentTab === 'settings' && (
           <SettingsTab
             settings={settings}
+            user={user}
             onUpdateSettings={handleUpdateSettings}
           />
         )}
       </main>
 
-      {/* ホーム・ライブラリ画面共通の右下オーバーレイ プラスボタン */}
       {(currentTab === 'home' || currentTab === 'library') && (
         <button
           onClick={() => setCurrentTab('add')}
@@ -205,8 +280,12 @@ export function App() {
         </button>
       )}
 
-      <BottomNav currentTab={currentTab} onTabChange={setCurrentTab} dueCount={cards.filter(c => isCardDue(c)).length} />
-      
+      <BottomNav
+        currentTab={currentTab}
+        onTabChange={setCurrentTab}
+        dueCount={cards.filter((c) => isCardDue(c)).length}
+      />
+
       {activeStudyCards && (
         <FlashcardStudy
           cards={activeStudyCards}
@@ -221,3 +300,4 @@ export function App() {
   );
 }
 export default App;
+
