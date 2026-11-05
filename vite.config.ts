@@ -10,6 +10,11 @@ export default defineConfig({
   ],
   server: {
     port: 3000,
-    host: true, // Listen on all local IPs (ideal for opening on Android phone via local WiFi)
+    host: true,
+  },
+  build: {
+    // 警告の閾値を 1000 kB (1MB) に引き上げ
+    chunkSizeWarningLimit: 1000,
   },
 });
+
