@@ -38,6 +38,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
 
+  // 退場（フェードアウト）アニメーション用ステート
+  const [isExiting, setIsExiting] = useState(false);
+  const [exitRating, setExitRating] = useState<ReviewRating | null>(null);
+
   const currentCard = studyQueue[currentIndex];
 
   // 音声再生
@@ -108,17 +112,18 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
   // 取り消し (Undo)
   const handleUndo = useCallback(() => {
-    if (history.length === 0 || currentIndex === 0) return;
+    if (history.length === 0 || currentIndex === 0 || isExiting) return;
     setHistory((prev) => prev.slice(0, -1));
     setCurrentIndex((prev) => prev - 1);
     setIsFlipped(false);
     setDragOffset({ x: 0, y: 0 });
-  }, [history, currentIndex]);
+  }, [history, currentIndex, isExiting]);
 
   // キーボードショートカット
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
+      if (isExiting) return;
 
       if (e.code === 'Space' || e.code === 'Enter') {
         e.preventDefault();
@@ -149,7 +154,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handlePlayAudio, handleRate, handleUndo, onClose]);
+  }, [handlePlayAudio, handleRate, handleUndo, onClose, isExiting]);
 
   // スワイプ距離による4択判定
   const getSwipeRating = (dx: number): ReviewRating | null => {
@@ -160,24 +165,30 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     return null;
   };
 
-  const activeSwipeRating = isDragging ? getSwipeRating(dragOffset.x) : null;
+  // ドラッグ中または退場中に対象評価を特定
+  const activeSwipeRating = isExiting
+    ? exitRating
+    : isDragging
+    ? getSwipeRating(dragOffset.x)
+    : null;
 
-  // ポインター／タッチ操作
+  // ポインター操作
   const handlePointerDown = (e: React.PointerEvent) => {
+    if (isExiting) return;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
     setIsDragging(true);
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
-    if (!isDragging || !dragStartRef.current) return;
+    if (!isDragging || !dragStartRef.current || isExiting) return;
     const dx = e.clientX - dragStartRef.current.x;
     const dy = e.clientY - dragStartRef.current.y;
     setDragOffset({ x: dx, y: dy * 0.35 });
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
-    if (!isDragging) return;
+    if (!isDragging || isExiting) return;
     setIsDragging(false);
 
     const dx = dragOffset.x;
@@ -185,9 +196,25 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     const rating = getSwipeRating(dx);
 
     if (rating !== null) {
-      handleRate(rating);
+      // 近い端へ傾いたままフェードアウトさせる
+      setIsExiting(true);
+      setExitRating(rating);
+
+      const exitDistance = typeof window !== 'undefined' ? window.innerWidth * 1.2 : 600;
+      const targetX = dx > 0 ? exitDistance : -exitDistance;
+      const targetY = dy * 1.8;
+      setDragOffset({ x: targetX, y: targetY });
+
+      // アニメーション完了後に状態更新
+      setTimeout(() => {
+        handleRate(rating);
+        setIsExiting(false);
+        setExitRating(null);
+        setDragOffset({ x: 0, y: 0 });
+      }, 240);
     } else if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
       setIsFlipped((prev) => !prev);
+      setDragOffset({ x: 0, y: 0 });
     } else {
       setDragOffset({ x: 0, y: 0 });
     }
@@ -280,9 +307,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           </span>
           <button
             onClick={handleUndo}
-            disabled={history.length === 0}
+            disabled={history.length === 0 || isExiting}
             className={`p-2 -mr-2 rounded-xl transition-all ${
-              history.length === 0
+              history.length === 0 || isExiting
                 ? 'text-slate-300'
                 : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 active:scale-95'
             }`}
@@ -299,7 +326,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       </div>
 
       {/* カードコンテナ */}
-      <div className="flex-1 flex items-center justify-center px-4 py-6 max-w-xl mx-auto w-full relative touch-none safe-area-bottom">
+      <div className="flex-1 flex items-center justify-center px-4 py-6 max-w-xl mx-auto w-full relative touch-none safe-area-bottom overflow-hidden">
         <div
           className="w-full h-[470px] sm:h-[530px] perspective-1000 cursor-pointer"
           onPointerDown={handlePointerDown}
@@ -308,7 +335,12 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           onPointerCancel={handlePointerUp}
           style={{
             transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) rotate(${dragOffset.x * 0.07}deg)`,
-            transition: isDragging ? 'none' : 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1)',
+            opacity: isExiting ? 0 : 1,
+            transition: isDragging
+              ? 'none'
+              : isExiting
+              ? 'transform 0.24s cubic-bezier(0.2, 0.8, 0.4, 1), opacity 0.22s ease-out'
+              : 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1)',
           }}
         >
           <div
