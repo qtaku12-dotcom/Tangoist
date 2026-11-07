@@ -2661,7 +2661,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     switch (rating) {
       case Rating.Again:
         return {
-          bg: 'bg-rose-50/95 border-rose-200',
+          bg: 'bg-rose-50 border-rose-200',
           text: 'text-rose-600',
           subText: 'text-rose-400',
           badge: 'bg-white text-rose-700 border-rose-200',
@@ -2671,7 +2671,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         };
       case Rating.Hard:
         return {
-          bg: 'bg-amber-50/95 border-amber-200',
+          bg: 'bg-amber-50 border-amber-200',
           text: 'text-amber-700',
           subText: 'text-amber-500',
           badge: 'bg-white text-amber-800 border-amber-200',
@@ -2681,7 +2681,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         };
       case Rating.Good:
         return {
-          bg: 'bg-blue-50/95 border-blue-200',
+          bg: 'bg-blue-50 border-blue-200',
           text: 'text-blue-700',
           subText: 'text-blue-500',
           badge: 'bg-white text-blue-800 border-blue-200',
@@ -2691,7 +2691,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         };
       case Rating.Easy:
         return {
-          bg: 'bg-emerald-50/95 border-emerald-200',
+          bg: 'bg-emerald-50 border-emerald-200',
           text: 'text-emerald-700',
           subText: 'text-emerald-500',
           badge: 'bg-white text-emerald-800 border-emerald-200',
@@ -2770,27 +2770,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       {/* カードコンテナエリア */}
       <div className="flex-1 flex items-center justify-center px-4 py-6 max-w-xl mx-auto w-full relative touch-none safe-area-bottom overflow-hidden">
         <div className="w-full h-[470px] sm:h-[530px] relative">
-          {/* 背面のカード（次のカードをスタンバイ表示） */}
-          {nextCard && (
-            <div
-              className="w-full h-full absolute inset-0 pointer-events-none transition-all duration-200 ease-out"
-              style={{
-                transform: isDragging || isExiting ? 'scale(1)' : 'scale(0.96) translateY(6px)',
-                opacity: isDragging || isExiting ? 0.95 : 0.6,
-              }}
-            >
-              <div className="w-full h-full bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 flex flex-col justify-center items-center shadow-xs">
-                <div className="flex flex-col items-center justify-center text-center my-auto w-full">
-                  <h3 className="text-3xl sm:text-5xl font-extrabold tracking-tight break-words mb-8 text-slate-900">
-                    {nextCard.term}
-                  </h3>
-                  <div className="p-3.5 rounded-full border bg-slate-100 text-slate-400 border-slate-200 shadow-sm">
-                    <Volume2 className="w-5 h-5" />
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
 
           {/* 前面のカード（現在操作中のカード） */}
           <div

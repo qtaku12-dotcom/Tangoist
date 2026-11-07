@@ -43,7 +43,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const [exitRating, setExitRating] = useState<ReviewRating | null>(null);
 
   const currentCard = studyQueue[currentIndex];
-  const nextCard = studyQueue[currentIndex + 1];
 
   // 音声再生
   const handlePlayAudio = useCallback(
