@@ -68,6 +68,7 @@ index.html
 package.json
 README.md
 tsconfig.json
+vercel.json
 vite.config.ts
 </directory_structure>
 
@@ -469,6 +470,31 @@ npm run preview
     "noFallthroughCasesInSwitch": true
   },
   "include": ["src"]
+}
+</file>
+
+<file path="vercel.json">
+{
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    }
+  ]
 }
 </file>
 
@@ -2448,6 +2474,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const [exitRating, setExitRating] = useState<ReviewRating | null>(null);
 
   const currentCard = studyQueue[currentIndex];
+  const nextCard = studyQueue[currentIndex + 1];
 
   // 音声再生
   const handlePlayAudio = useCallback(
@@ -2608,12 +2635,13 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       const targetY = dy * 1.8;
       setDragOffset({ x: targetX, y: targetY });
 
+      // 飛んでフェードアウトした後に次のカードに切り替え
       setTimeout(() => {
         handleRate(rating);
         setIsExiting(false);
         setExitRating(null);
         setDragOffset({ x: 0, y: 0 });
-      }, 240);
+      }, 220);
     } else if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
       setIsFlipped((prev) => !prev);
       setDragOffset({ x: 0, y: 0 });
@@ -2628,7 +2656,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     ? getNextIntervalPreviews(currentCard.fsrs, new Date(), settings.requestRetention)
     : null;
 
-  // 4択専用カードの設定（薄く目に優しい淡いトーン）
+  // 4択専用カードの設定
   const getRatingCardConfig = (rating: ReviewRating | null) => {
     switch (rating) {
       case Rating.Again:
@@ -2739,96 +2767,75 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         </div>
       </div>
 
-      {/* カードコンテナ */}
+      {/* カードコンテナエリア */}
       <div className="flex-1 flex items-center justify-center px-4 py-6 max-w-xl mx-auto w-full relative touch-none safe-area-bottom overflow-hidden">
-        <div
-          className="w-full h-[470px] sm:h-[530px] perspective-1000 cursor-pointer"
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-          style={{
-            transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) rotate(${dragOffset.x * 0.07}deg)`,
-            opacity: isExiting ? 0 : 1,
-            transition: isDragging
-              ? 'none'
-              : isExiting
-              ? 'transform 0.24s cubic-bezier(0.2, 0.8, 0.4, 1), opacity 0.22s ease-out'
-              : 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1)',
-          }}
-        >
-          <div
-            className={`w-full h-full relative transform-style-3d transition-transform duration-500 ${
-              isFlipped ? 'rotate-y-180' : ''
-            }`}
-          >
-            {/* 表面 */}
+        <div className="w-full h-[470px] sm:h-[530px] relative">
+          {/* 背面のカード（次のカードをスタンバイ表示） */}
+          {nextCard && (
             <div
-              className={`absolute inset-0 backface-hidden border rounded-3xl p-6 sm:p-8 flex flex-col justify-center items-center transition-colors duration-150 ${cardContainerStyle}`}
+              className="w-full h-full absolute inset-0 pointer-events-none transition-all duration-200 ease-out"
+              style={{
+                transform: isDragging || isExiting ? 'scale(1)' : 'scale(0.96) translateY(6px)',
+                opacity: isDragging || isExiting ? 0.95 : 0.6,
+              }}
             >
-              {ratingConfig ? (
-                <div className="flex flex-col items-center justify-center text-center my-auto w-full select-none">
-                  <div className={`text-3xl sm:text-5xl font-black tracking-tight mb-1 ${ratingConfig.text}`}>
-                    {ratingConfig.label}
-                  </div>
-                  <div className={`text-sm font-semibold tracking-widest uppercase mb-4 font-mono ${ratingConfig.subText}`}>
-                    {ratingConfig.subLabel}
-                  </div>
-                  <div className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}>
-                    次回: {ratingConfig.interval}
-                  </div>
-                </div>
-              ) : (
+              <div className="w-full h-full bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 flex flex-col justify-center items-center shadow-xs">
                 <div className="flex flex-col items-center justify-center text-center my-auto w-full">
                   <h3 className="text-3xl sm:text-5xl font-extrabold tracking-tight break-words mb-8 text-slate-900">
-                    {currentCard.term}
+                    {nextCard.term}
                   </h3>
-                  <button
-                    type="button"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onPointerUp={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handlePlayAudio(currentCard.term);
-                    }}
-                    aria-label="発音を再生"
-                    className={`p-3.5 rounded-full border transition-all duration-200 ${
-                      isPlayingAudio
-                        ? 'bg-slate-900 text-white border-slate-900 ring-4 ring-slate-900/10'
-                        : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200 shadow-sm active:scale-95'
-                    }`}
-                  >
-                    <Volume2 className={`w-5 h-5 ${isPlayingAudio ? 'animate-bounce' : ''}`} />
-                  </button>
+                  <div className="p-3.5 rounded-full border bg-slate-100 text-slate-400 border-slate-200 shadow-sm">
+                    <Volume2 className="w-5 h-5" />
+                  </div>
                 </div>
-              )}
+              </div>
             </div>
+          )}
 
-            {/* 裏面 */}
+          {/* 前面のカード（現在操作中のカード） */}
+          <div
+            key={`${currentCard.id}-${currentIndex}`}
+            className="w-full h-full perspective-1000 cursor-pointer relative z-10"
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            style={{
+              transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) rotate(${dragOffset.x * 0.07}deg)`,
+              opacity: isExiting ? 0 : 1,
+              transition: isDragging
+                ? 'none'
+                : isExiting
+                ? 'transform 0.22s cubic-bezier(0.2, 0.8, 0.4, 1), opacity 0.2s ease-out'
+                : 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1)',
+            }}
+          >
             <div
-              className={`absolute inset-0 backface-hidden rotate-y-180 border rounded-3xl p-6 sm:p-8 flex flex-col justify-between transition-colors duration-150 ${cardContainerStyle}`}
+              className={`w-full h-full relative transform-style-3d transition-transform duration-500 ${
+                isFlipped ? 'rotate-y-180' : ''
+              }`}
             >
-              {ratingConfig ? (
-                <div className="flex flex-col items-center justify-center text-center my-auto w-full select-none">
-                  <div className={`text-3xl sm:text-5xl font-black tracking-tight mb-1 ${ratingConfig.text}`}>
-                    {ratingConfig.label}
+              {/* 表面 */}
+              <div
+                className={`absolute inset-0 backface-hidden border rounded-3xl p-6 sm:p-8 flex flex-col justify-center items-center transition-colors duration-150 ${cardContainerStyle}`}
+              >
+                {ratingConfig ? (
+                  <div className="flex flex-col items-center justify-center text-center my-auto w-full select-none">
+                    <div className={`text-3xl sm:text-5xl font-black tracking-tight mb-1 ${ratingConfig.text}`}>
+                      {ratingConfig.label}
+                    </div>
+                    <div className={`text-sm font-semibold tracking-widest uppercase mb-4 font-mono ${ratingConfig.subText}`}>
+                      {ratingConfig.subLabel}
+                    </div>
+                    <div className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}>
+                      次回: {ratingConfig.interval}
+                    </div>
                   </div>
-                  <div className={`text-sm font-semibold tracking-widest uppercase mb-4 font-mono ${ratingConfig.subText}`}>
-                    {ratingConfig.subLabel}
-                  </div>
-                  <div className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}>
-                    次回: {ratingConfig.interval}
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div className="flex justify-between items-center text-xs">
-                    <span className="font-bold uppercase tracking-wider text-slate-400">定義</span>
-                  </div>
+                ) : (
                   <div className="flex flex-col items-center justify-center text-center my-auto w-full">
-                    <h4 className="text-2xl sm:text-4xl font-bold tracking-tight leading-snug break-words mb-8 text-slate-900">
-                      {currentCard.definition}
-                    </h4>
+                    <h3 className="text-3xl sm:text-5xl font-extrabold tracking-tight break-words mb-8 text-slate-900">
+                      {currentCard.term}
+                    </h3>
                     <button
                       type="button"
                       onPointerDown={(e) => e.stopPropagation()}
@@ -2838,13 +2845,60 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         handlePlayAudio(currentCard.term);
                       }}
                       aria-label="発音を再生"
-                      className="p-3.5 rounded-full border bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200 shadow-sm transition-all active:scale-95"
+                      className={`p-3.5 rounded-full border transition-all duration-200 ${
+                        isPlayingAudio
+                          ? 'bg-slate-900 text-white border-slate-900 ring-4 ring-slate-900/10'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200 shadow-sm active:scale-95'
+                      }`}
                     >
-                      <Volume2 className="w-5 h-5" />
+                      <Volume2 className={`w-5 h-5 ${isPlayingAudio ? 'animate-bounce' : ''}`} />
                     </button>
                   </div>
-                </>
-              )}
+                )}
+              </div>
+
+              {/* 裏面 */}
+              <div
+                className={`absolute inset-0 backface-hidden rotate-y-180 border rounded-3xl p-6 sm:p-8 flex flex-col justify-between transition-colors duration-150 ${cardContainerStyle}`}
+              >
+                {ratingConfig ? (
+                  <div className="flex flex-col items-center justify-center text-center my-auto w-full select-none">
+                    <div className={`text-3xl sm:text-5xl font-black tracking-tight mb-1 ${ratingConfig.text}`}>
+                      {ratingConfig.label}
+                    </div>
+                    <div className={`text-sm font-semibold tracking-widest uppercase mb-4 font-mono ${ratingConfig.subText}`}>
+                      {ratingConfig.subLabel}
+                    </div>
+                    <div className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}>
+                      次回: {ratingConfig.interval}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="font-bold uppercase tracking-wider text-slate-400">定義</span>
+                    </div>
+                    <div className="flex flex-col items-center justify-center text-center my-auto w-full">
+                      <h4 className="text-2xl sm:text-4xl font-bold tracking-tight leading-snug break-words mb-8 text-slate-900">
+                        {currentCard.definition}
+                      </h4>
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onPointerUp={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handlePlayAudio(currentCard.term);
+                        }}
+                        aria-label="発音を再生"
+                        className="p-3.5 rounded-full border bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200 shadow-sm transition-all active:scale-95"
+                      >
+                        <Volume2 className="w-5 h-5" />
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         </div>

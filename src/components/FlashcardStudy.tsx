@@ -230,7 +230,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     switch (rating) {
       case Rating.Again:
         return {
-          bg: 'bg-rose-50/95 border-rose-200',
+          bg: 'bg-rose-50 border-rose-200',
           text: 'text-rose-600',
           subText: 'text-rose-400',
           badge: 'bg-white text-rose-700 border-rose-200',
@@ -240,7 +240,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         };
       case Rating.Hard:
         return {
-          bg: 'bg-amber-50/95 border-amber-200',
+          bg: 'bg-amber-50 border-amber-200',
           text: 'text-amber-700',
           subText: 'text-amber-500',
           badge: 'bg-white text-amber-800 border-amber-200',
@@ -250,7 +250,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         };
       case Rating.Good:
         return {
-          bg: 'bg-blue-50/95 border-blue-200',
+          bg: 'bg-blue-50 border-blue-200',
           text: 'text-blue-700',
           subText: 'text-blue-500',
           badge: 'bg-white text-blue-800 border-blue-200',
@@ -260,7 +260,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         };
       case Rating.Easy:
         return {
-          bg: 'bg-emerald-50/95 border-emerald-200',
+          bg: 'bg-emerald-50 border-emerald-200',
           text: 'text-emerald-700',
           subText: 'text-emerald-500',
           badge: 'bg-white text-emerald-800 border-emerald-200',
