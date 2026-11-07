@@ -3,7 +3,6 @@ import { State } from 'ts-fsrs';
 import {
   Play,
   BookOpen,
-  Calendar,
   Layers,
   ChevronRight,
 } from 'lucide-react';
@@ -45,18 +44,6 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     <div className="space-y-5 pb-24 pt-2">
       {/* メイン学習カード */}
       <div className="relative overflow-hidden rounded-3xl bg-white border border-slate-200 p-6 shadow-sm">
-        <div className="flex items-center justify-end mb-4">
-          <div className="text-xs text-slate-500 flex items-center space-x-1 font-medium">
-            <Calendar className="w-3.5 h-3.5 text-slate-400" />
-            <span>
-              {new Date().toLocaleDateString('ja-JP', {
-                month: 'short',
-                day: 'numeric',
-                weekday: 'short',
-              })}
-            </span>
-          </div>
-        </div>
 
         <div className="mb-6">
           <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
@@ -109,19 +96,6 @@ export const HomeTab: React.FC<HomeTabProps> = ({
             <span>全カードを事前復習する ({cards.length}枚)</span>
           </button>
         )}
-      </div>
-
-      {/* 登録単語数カード（連続日数を削除し1枚の洗練されたカードに変更） */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 flex items-center justify-between shadow-sm">
-        <div className="flex items-center space-x-3">
-          <div className="p-2.5 rounded-xl bg-slate-100 text-slate-800 border border-slate-200">
-            <BookOpen className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="text-xs text-slate-500">登録単語数</div>
-            <div className="text-lg font-bold text-slate-900 font-mono">{cards.length} 語</div>
-          </div>
-        </div>
       </div>
 
       {/* フォルダ一覧 */}
