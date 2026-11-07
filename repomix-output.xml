@@ -319,10 +319,6 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 /// <reference types="vite/client" />
 </file>
 
-<file path=".gitignore">
-/.env
-</file>
-
 <file path="package.json">
 {
   "name": "tangoist",
@@ -622,6 +618,12 @@ export async function playCardAudio(
     return { success: true, usedFallback: true, errorMessage: e.message };
   }
 }
+</file>
+
+<file path=".gitignore">
+node_modules
+dist
+/.env
 </file>
 
 <file path="index.html">
