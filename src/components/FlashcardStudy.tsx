@@ -339,27 +339,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       {/* カードコンテナエリア */}
       <div className="flex-1 flex items-center justify-center px-4 py-6 max-w-xl mx-auto w-full relative touch-none safe-area-bottom overflow-hidden">
         <div className="w-full h-[470px] sm:h-[530px] relative">
-          {/* 背面のカード（次のカードをスタンバイ表示） */}
-          {nextCard && (
-            <div
-              className="w-full h-full absolute inset-0 pointer-events-none transition-all duration-200 ease-out"
-              style={{
-                transform: isDragging || isExiting ? 'scale(1)' : 'scale(0.96) translateY(6px)',
-                opacity: isDragging || isExiting ? 0.95 : 0.6,
-              }}
-            >
-              <div className="w-full h-full bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 flex flex-col justify-center items-center shadow-xs">
-                <div className="flex flex-col items-center justify-center text-center my-auto w-full">
-                  <h3 className="text-3xl sm:text-5xl font-extrabold tracking-tight break-words mb-8 text-slate-900">
-                    {nextCard.term}
-                  </h3>
-                  <div className="p-3.5 rounded-full border bg-slate-100 text-slate-400 border-slate-200 shadow-sm">
-                    <Volume2 className="w-5 h-5" />
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
 
           {/* 前面のカード（現在操作中のカード） */}
           <div
