@@ -1,12 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Rating } from 'ts-fsrs';
 import confetti from 'canvas-confetti';
-import {
-  Volume2,
-  X,
-  Undo2,
-  Sparkles,
-} from 'lucide-react';
+import { Volume2, X, Sparkles } from 'lucide-react';
 import type { Flashcard, AppSettings, Deck, ReviewRating } from '../types';
 import { reviewCard, getNextIntervalPreviews } from '../services/fsrsService';
 import { playTTS } from '../services/ttsService';
@@ -31,7 +26,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
-  const [history, setHistory] = useState<{ card: Flashcard; previousState: Flashcard }[]>([]);
 
   // スワイプ・ドラッグの物理動作
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
@@ -46,27 +40,33 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
   // 音声再生
   const handlePlayAudio = useCallback(
-    async (textToSpeak?: string) => {
-      const text = textToSpeak || currentCard?.term;
-      if (!text) return;
+    async (textToSpeak: string) => {
+      if (!textToSpeak) return;
       setIsPlayingAudio(true);
       try {
-        await playTTS(text, settings);
+        await playTTS(textToSpeak, settings);
       } catch (err: any) {
         console.error(err);
       } finally {
         setIsPlayingAudio(false);
       }
     },
-    [currentCard?.term, settings]
+    [settings]
   );
 
-  // カード表示時の自動再生
+  // 表面表示時の自動再生（enableFrontTTS が ON の場合のみ）
   useEffect(() => {
-    if (currentCard && settings.autoPlayTTS) {
+    if (currentCard && settings.autoPlayTTS && settings.enableFrontTTS) {
       handlePlayAudio(currentCard.term);
     }
-  }, [currentCard?.id, settings.autoPlayTTS, handlePlayAudio]);
+  }, [currentCard?.id, settings.autoPlayTTS, settings.enableFrontTTS, handlePlayAudio]);
+
+  // 裏面に反転したときの自動再生（enableBackTTS が ON の場合のみ）
+  useEffect(() => {
+    if (isFlipped && currentCard && settings.autoPlayTTS && settings.enableBackTTS) {
+      handlePlayAudio(currentCard.definition);
+    }
+  }, [isFlipped, currentCard?.id, settings.autoPlayTTS, settings.enableBackTTS, handlePlayAudio]);
 
   // FSRS評価処理
   const handleRate = useCallback(
@@ -85,7 +85,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         fsrs: updatedFSRSCard,
       };
 
-      setHistory((prev) => [...prev, { card: updatedCard, previousState: currentCard }]);
       onCardReviewed(updatedCard, rating);
 
       setIsFlipped(false);
@@ -110,52 +109,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     [currentCard, currentIndex, onCardReviewed, settings.requestRetention, studyQueue.length]
   );
 
-  // 取り消し (Undo)
-  const handleUndo = useCallback(() => {
-    if (history.length === 0 || currentIndex === 0 || isExiting) return;
-    setHistory((prev) => prev.slice(0, -1));
-    setCurrentIndex((prev) => prev - 1);
-    setIsFlipped(false);
-    setDragOffset({ x: 0, y: 0 });
-  }, [history, currentIndex, isExiting]);
-
-  // キーボードショートカット
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
-      if (isExiting) return;
-
-      if (e.code === 'Space' || e.code === 'Enter') {
-        e.preventDefault();
-        setIsFlipped((prev) => !prev);
-      } else if (e.key === '1') {
-        e.preventDefault();
-        handleRate(Rating.Again);
-      } else if (e.key === '2') {
-        e.preventDefault();
-        handleRate(Rating.Hard);
-      } else if (e.key === '3') {
-        e.preventDefault();
-        handleRate(Rating.Good);
-      } else if (e.key === '4') {
-        e.preventDefault();
-        handleRate(Rating.Easy);
-      } else if (e.key === 'r' || e.key === 'R') {
-        e.preventDefault();
-        handlePlayAudio();
-      } else if ((e.key === 'z' || e.key === 'Z') && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        handleUndo();
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handlePlayAudio, handleRate, handleUndo, onClose, isExiting]);
-
   // スワイプ距離による4択判定
   const getSwipeRating = (dx: number): ReviewRating | null => {
     if (dx <= -130) return Rating.Again;
@@ -171,7 +124,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     ? getSwipeRating(dragOffset.x)
     : null;
 
-  // ポインター操作
+  // ポインター操作（スワイプ・タップ反転）
   const handlePointerDown = (e: React.PointerEvent) => {
     if (isExiting) return;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
@@ -203,7 +156,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       const targetY = dy * 1.8;
       setDragOffset({ x: targetX, y: targetY });
 
-      // 飛んでフェードアウトした後に次のカードに切り替え
       setTimeout(() => {
         handleRate(rating);
         setIsExiting(false);
@@ -303,29 +255,20 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-50 flex flex-col justify-between select-none">
-      {/* 上部ヘッダー */}
+      {/* 上部ヘッダー（Undo戻るボタンを撤廃し、画面を閉じる✕ボタンと進捗バーのみ配置） */}
       <div className="px-4 pt-4 pb-2 max-w-2xl mx-auto w-full">
         <div className="flex items-center justify-between mb-2">
           <button
             onClick={onClose}
             className="p-2 -ml-2 rounded-xl text-slate-400 hover:text-slate-800 hover:bg-slate-200/60 transition-all active:scale-95"
+            aria-label="学習を終了"
           >
             <X className="w-5 h-5" />
           </button>
           <span className="text-xs font-bold text-slate-600 font-mono tracking-wider">
             {currentIndex + 1} / {studyQueue.length}
           </span>
-          <button
-            onClick={handleUndo}
-            disabled={history.length === 0 || isExiting}
-            className={`p-2 -mr-2 rounded-xl transition-all ${
-              history.length === 0 || isExiting
-                ? 'text-slate-300'
-                : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 active:scale-95'
-            }`}
-          >
-            <Undo2 className="w-5 h-5" />
-          </button>
+          <div className="w-9 h-9" />
         </div>
         <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
           <div
@@ -338,8 +281,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       {/* カードコンテナエリア */}
       <div className="flex-1 flex items-center justify-center px-4 py-6 max-w-xl mx-auto w-full relative touch-none safe-area-bottom overflow-hidden">
         <div className="w-full h-[470px] sm:h-[530px] relative">
-
-          {/* 前面のカード（現在操作中のカード） */}
           <div
             key={`${currentCard.id}-${currentIndex}`}
             className="w-full h-full perspective-1000 cursor-pointer relative z-10"
@@ -380,33 +321,39 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   </div>
                 ) : (
                   <div className="flex flex-col items-center justify-center text-center my-auto w-full">
-                    <h3 className="text-3xl sm:text-5xl font-extrabold tracking-tight break-words mb-8 text-slate-900">
-                      {currentCard.term}
-                    </h3>
-                    <button
-                      type="button"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onPointerUp={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handlePlayAudio(currentCard.term);
-                      }}
-                      aria-label="発音を再生"
-                      className={`p-3.5 rounded-full border transition-all duration-200 ${
-                        isPlayingAudio
-                          ? 'bg-slate-900 text-white border-slate-900 ring-4 ring-slate-900/10'
-                          : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200 shadow-sm active:scale-95'
+                    <h3
+                      className={`text-3xl sm:text-5xl font-extrabold tracking-tight break-words text-slate-900 ${
+                        settings.enableFrontTTS ? 'mb-8' : ''
                       }`}
                     >
-                      <Volume2 className={`w-5 h-5 ${isPlayingAudio ? 'animate-bounce' : ''}`} />
-                    </button>
+                      {currentCard.term}
+                    </h3>
+                    {settings.enableFrontTTS && (
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onPointerUp={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handlePlayAudio(currentCard.term);
+                        }}
+                        aria-label="表面の発音を再生"
+                        className={`p-3.5 rounded-full border transition-all duration-200 ${
+                          isPlayingAudio
+                            ? 'bg-slate-900 text-white border-slate-900 ring-4 ring-slate-900/10'
+                            : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200 shadow-sm active:scale-95'
+                        }`}
+                      >
+                        <Volume2 className={`w-5 h-5 ${isPlayingAudio ? 'animate-bounce' : ''}`} />
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
 
               {/* 裏面 */}
               <div
-                className={`absolute inset-0 backface-hidden rotate-y-180 border rounded-3xl p-6 sm:p-8 flex flex-col justify-between transition-colors duration-150 ${cardContainerStyle}`}
+                className={`absolute inset-0 backface-hidden rotate-y-180 border rounded-3xl p-6 sm:p-8 flex flex-col justify-center items-center transition-colors duration-150 ${cardContainerStyle}`}
               >
                 {ratingConfig ? (
                   <div className="flex flex-col items-center justify-center text-center my-auto w-full select-none">
@@ -421,29 +368,34 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <>
-                    <div className="flex justify-between items-center text-xs">
-                      <span className="font-bold uppercase tracking-wider text-slate-400">定義</span>
-                    </div>
-                    <div className="flex flex-col items-center justify-center text-center my-auto w-full">
-                      <h4 className="text-2xl sm:text-4xl font-bold tracking-tight leading-snug break-words mb-8 text-slate-900">
-                        {currentCard.definition}
-                      </h4>
+                  <div className="flex flex-col items-center justify-center text-center my-auto w-full">
+                    <h4
+                      className={`text-2xl sm:text-4xl font-bold tracking-tight leading-snug break-words text-slate-900 ${
+                        settings.enableBackTTS ? 'mb-8' : ''
+                      }`}
+                    >
+                      {currentCard.definition}
+                    </h4>
+                    {settings.enableBackTTS && (
                       <button
                         type="button"
                         onPointerDown={(e) => e.stopPropagation()}
                         onPointerUp={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
-                          handlePlayAudio(currentCard.term);
+                          handlePlayAudio(currentCard.definition);
                         }}
-                        aria-label="発音を再生"
-                        className="p-3.5 rounded-full border bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200 shadow-sm transition-all active:scale-95"
+                        aria-label="裏面の発音を再生"
+                        className={`p-3.5 rounded-full border transition-all duration-200 ${
+                          isPlayingAudio
+                            ? 'bg-slate-900 text-white border-slate-900 ring-4 ring-slate-900/10'
+                            : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200 shadow-sm active:scale-95'
+                        }`}
                       >
-                        <Volume2 className="w-5 h-5" />
+                        <Volume2 className={`w-5 h-5 ${isPlayingAudio ? 'animate-bounce' : ''}`} />
                       </button>
-                    </div>
-                  </>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
@@ -453,5 +405,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     </div>
   );
 };
+
 
 

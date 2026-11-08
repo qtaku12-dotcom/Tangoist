@@ -1,5 +1,4 @@
 import type { Deck, Flashcard, AppSettings, ReviewHistory } from '../types';
-import { createNewFSRSCard } from './fsrsService';
 
 const DECKS_KEY = 'tangoist_decks';
 const CARDS_KEY = 'tangoist_cards';
@@ -19,17 +18,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   enableBackTTS: true,
   requestRetention: 0.9,
   maximumInterval: 36500,
-  syncKey: '', 
+  syncKey: '',
 };
 
-// ...（SAMPLE_DECKS, SAMPLE_CARDS の定義はそのまま残してください）...
-const SAMPLE_DECKS: Deck[] = []; // (元のコードと同じ)
-const SAMPLE_CARDS: any[] = []; // (元のコードと同じ)
-
 export function getStoredDecks(): Deck[] {
-  if (typeof window === 'undefined') return SAMPLE_DECKS;
+  if (typeof window === 'undefined') return [];
   const raw = localStorage.getItem(DECKS_KEY);
-  return raw ? JSON.parse(raw) : SAMPLE_DECKS;
+  return raw ? JSON.parse(raw) : [];
 }
 
 export function saveDecks(decks: Deck[]): void {
@@ -44,6 +39,8 @@ export function getStoredCards(): Flashcard[] {
     const parsed = JSON.parse(raw);
     return parsed.map((card: any) => ({
       ...card,
+      frontAudioUrl: card.frontAudioUrl,
+      backAudioUrl: card.backAudioUrl,
       fsrs: {
         ...card.fsrs,
         due: new Date(card.fsrs.due),
@@ -111,7 +108,8 @@ export function mapDBToCard(row: any): Flashcard {
     deckId: row.deck_id,
     term: row.term,
     definition: row.definition,
-    audioUrl: row.audio_url,
+    frontAudioUrl: row.front_audio_url,
+    backAudioUrl: row.back_audio_url,
     createdAt: row.created_at,
     fsrs: {
       ...row.fsrs,
