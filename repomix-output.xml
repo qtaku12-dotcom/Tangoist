@@ -505,122 +505,6 @@ export async function signOut() {
 }
 </file>
 
-<file path="src/services/ttsService.ts">
-import { supabase } from './supabase';
-import type { AppSettings, Flashcard } from '../types';
-
-export interface TTSPlayResult {
-  success: boolean;
-  usedFallback?: boolean;
-  errorMessage?: string;
-}
-
-// WebSpeech (無料・オフライン音声)
-export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
-  return new Promise((resolve) => {
-    if (!window.speechSynthesis) return resolve();
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'en-US';
-    utterance.rate = rate;
-    utterance.onend = () => resolve();
-    utterance.onerror = () => resolve();
-    window.speechSynthesis.speak(utterance);
-  });
-}
-
-// 有料TTSから Blob を取得する
-async function fetchTTSBlob(text: string, settings: AppSettings): Promise<Blob> {
-  if (settings.ttsProvider === 'openai') {
-    if (!settings.openaiApiKey) throw new Error('OpenAI API Keyなし');
-    const res = await fetch('https://api.openai.com/v1/audio/speech', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${settings.openaiApiKey.trim()}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ model: 'tts-1', input: text, voice: settings.openaiVoice || 'alloy', speed: settings.speechRate }),
-    });
-    if (!res.ok) throw new Error('OpenAI API エラー');
-    return await res.blob();
-  } 
-  
-  if (settings.ttsProvider === 'elevenlabs') {
-    if (!settings.elevenlabsApiKey) throw new Error('ElevenLabs API Keyなし');
-    const voiceId = settings.elevenlabsVoiceId || '21m00Tcm4TlvDq8ikWAM';
-    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
-      method: 'POST',
-      headers: { 'xi-api-key': settings.elevenlabsApiKey.trim(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, model_id: 'eleven_multilingual_v2' }),
-    });
-    if (!res.ok) throw new Error('ElevenLabs API エラー');
-    return await res.blob();
-  }
-
-  throw new Error('未対応のTTSプロバイダー');
-}
-
-// 単なるテスト再生用
-export async function playTTS(text: string, settings: AppSettings): Promise<TTSPlayResult> {
-  if (settings.ttsProvider === 'web-speech') {
-    await playWebSpeech(text, settings.speechRate);
-    return { success: true };
-  }
-  try {
-    const blob = await fetchTTSBlob(text, settings);
-    const audio = new Audio(URL.createObjectURL(blob));
-    audio.play();
-    return { success: true };
-  } catch (e: any) {
-    await playWebSpeech(text, settings.speechRate);
-    return { success: true, usedFallback: true, errorMessage: e.message };
-  }
-}
-
-// カード用の再生・クラウドアップロード兼用関数
-export async function playCardAudio(
-  card: Flashcard,
-  settings: AppSettings,
-  onCardUpdated?: (card: Flashcard) => void
-): Promise<TTSPlayResult> {
-  if (card.audioUrl) {
-    const audio = new Audio(card.audioUrl);
-    audio.play().catch(() => {});
-    return { success: true };
-  }
-
-  if (settings.ttsProvider === 'web-speech') {
-    await playWebSpeech(card.term, settings.speechRate);
-    return { success: true };
-  }
-
-  try {
-    const blob = await fetchTTSBlob(card.term, settings);
-    const url = URL.createObjectURL(blob);
-    new Audio(url).play();
-
-    // ログインユーザーのフォルダにRLS準拠で保存
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      const filePath = `${user.id}/${card.id}.mp3`;
-      const { error } = await supabase.storage.from('card-audios').upload(filePath, blob, { contentType: 'audio/mp3', upsert: true });
-      
-      if (!error) {
-        const { data: { publicUrl } } = supabase.storage.from('card-audios').getPublicUrl(filePath);
-        await supabase.from('cards').update({ audio_url: publicUrl }).eq('id', card.id);
-        if (onCardUpdated) {
-          onCardUpdated({ ...card, audioUrl: publicUrl });
-        }
-      }
-    }
-    return { success: true };
-  } catch (e: any) {
-    await playWebSpeech(card.term, settings.speechRate);
-    return { success: true, usedFallback: true, errorMessage: e.message };
-  }
-}
-</file>
-
 <file path=".gitignore">
 node_modules
 dist
@@ -719,182 +603,149 @@ export const Header: React.FC = () => {
 };
 </file>
 
-<file path="src/services/storageService.ts">
-import type { Deck, Flashcard, AppSettings, ReviewHistory } from '../types';
-import { createNewFSRSCard } from './fsrsService';
+<file path="src/services/ttsService.ts">
+import { supabase } from './supabase';
+import type { AppSettings, Flashcard } from '../types';
 
-const DECKS_KEY = 'tangoist_decks';
-const CARDS_KEY = 'tangoist_cards';
-const SETTINGS_KEY = 'tangoist_settings';
-const LOGS_KEY = 'tangoist_review_logs';
-
-export const DEFAULT_SETTINGS: AppSettings = {
-  ttsProvider: 'web-speech',
-  openaiApiKey: '',
-  openaiVoice: 'alloy',
-  elevenlabsApiKey: '',
-  elevenlabsVoiceId: '21m00Tcm4TlvDq8ikWAM',
-  googleCloudApiKey: '',
-  speechRate: 1.0,
-  autoPlayTTS: true,
-  enableFrontTTS: true,
-  enableBackTTS: true,
-  requestRetention: 0.9,
-  maximumInterval: 36500,
-  syncKey: '', 
-};
-
-// ...（SAMPLE_DECKS, SAMPLE_CARDS の定義はそのまま残してください）...
-const SAMPLE_DECKS: Deck[] = []; // (元のコードと同じ)
-const SAMPLE_CARDS: any[] = []; // (元のコードと同じ)
-
-export function getStoredDecks(): Deck[] {
-  if (typeof window === 'undefined') return SAMPLE_DECKS;
-  const raw = localStorage.getItem(DECKS_KEY);
-  return raw ? JSON.parse(raw) : SAMPLE_DECKS;
+export interface TTSPlayResult {
+  success: boolean;
+  usedFallback?: boolean;
+  errorMessage?: string;
 }
 
-export function saveDecks(decks: Deck[]): void {
-  localStorage.setItem(DECKS_KEY, JSON.stringify(decks));
+// WebSpeech (無料・オフライン音声)
+export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
+  return new Promise((resolve) => {
+    if (!window.speechSynthesis) return resolve();
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'en-US';
+    utterance.rate = rate;
+    utterance.onend = () => resolve();
+    utterance.onerror = () => resolve();
+    window.speechSynthesis.speak(utterance);
+  });
 }
 
-export function getStoredCards(): Flashcard[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(CARDS_KEY);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed.map((card: any) => ({
-      ...card,
-      fsrs: {
-        ...card.fsrs,
-        due: new Date(card.fsrs.due),
-        last_review: card.fsrs.last_review ? new Date(card.fsrs.last_review) : undefined,
+// 有料TTSから Blob を取得する
+async function fetchTTSBlob(text: string, settings: AppSettings): Promise<Blob> {
+  if (settings.ttsProvider === 'openai') {
+    if (!settings.openaiApiKey) throw new Error('OpenAI API Keyなし');
+    const res = await fetch('https://api.openai.com/v1/audio/speech', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${settings.openaiApiKey.trim()}`,
+        'Content-Type': 'application/json',
       },
-    }));
-  } catch {
-    return [];
+      body: JSON.stringify({
+        model: 'tts-1',
+        input: text,
+        voice: settings.openaiVoice || 'alloy',
+        speed: settings.speechRate,
+      }),
+    });
+    if (!res.ok) throw new Error('OpenAI API エラー');
+    return await res.blob();
   }
+
+  if (settings.ttsProvider === 'elevenlabs') {
+    if (!settings.elevenlabsApiKey) throw new Error('ElevenLabs API Keyなし');
+    const voiceId = settings.elevenlabsVoiceId || '21m00Tcm4TlvDq8ikWAM';
+    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
+      method: 'POST',
+      headers: {
+        'xi-api-key': settings.elevenlabsApiKey.trim(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ text, model_id: 'eleven_multilingual_v2' }),
+    });
+    if (!res.ok) throw new Error('ElevenLabs API エラー');
+    return await res.blob();
+  }
+
+  throw new Error('未対応のTTSプロバイダー');
 }
 
-export function saveCards(cards: Flashcard[]): void {
-  localStorage.setItem(CARDS_KEY, JSON.stringify(cards));
-}
-
-export function getStoredSettings(): AppSettings {
-  if (typeof window === 'undefined') return DEFAULT_SETTINGS;
-  const raw = localStorage.getItem(SETTINGS_KEY);
-  if (!raw) return DEFAULT_SETTINGS;
+// 単なるテスト再生用（設定タブ等で使用）
+export async function playTTS(text: string, settings: AppSettings): Promise<TTSPlayResult> {
+  if (settings.ttsProvider === 'web-speech') {
+    await playWebSpeech(text, settings.speechRate);
+    return { success: true };
+  }
   try {
-    const parsed = JSON.parse(raw);
-    return {
-      ...DEFAULT_SETTINGS,
-      ...parsed,
-      enableFrontTTS: parsed.enableFrontTTS ?? parsed.autoPlayTTS ?? true,
-      enableBackTTS: parsed.enableBackTTS ?? false,
-    };
-  } catch {
-    return DEFAULT_SETTINGS;
+    const blob = await fetchTTSBlob(text, settings);
+    const audio = new Audio(URL.createObjectURL(blob));
+    audio.play();
+    return { success: true };
+  } catch (e: any) {
+    await playWebSpeech(text, settings.speechRate);
+    return { success: true, usedFallback: true, errorMessage: e.message };
   }
 }
 
-export function saveSettings(settings: AppSettings): void {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+// 表・裏それぞれに対応した音声再生・クラウド保存関数
+export async function playCardAudio(
+  card: Flashcard,
+  side: 'front' | 'back',
+  settings: AppSettings,
+  onCardUpdated?: (card: Flashcard) => void
+): Promise<TTSPlayResult> {
+  const text = side === 'front' ? card.term : card.definition;
+  const existingUrl = side === 'front' ? card.frontAudioUrl : card.backAudioUrl;
+
+
+  // 1. 既にStorageに保存済みの音声URLがあればそのまま再生
+  if (existingUrl) {
+    const audio = new Audio(existingUrl);
+    audio.play().catch(() => {});
+    return { success: true };
+  }
+
+  // 2. 無料の端末音声の場合は保存を行わずに再生
+  if (settings.ttsProvider === 'web-speech') {
+    await playWebSpeech(text, settings.speechRate);
+    return { success: true };
+  }
+
+  // 3. 有料TTS生成とSupabase Storageへの個別保存
+  try {
+    const blob = await fetchTTSBlob(text, settings);
+    const blobUrl = URL.createObjectURL(blob);
+    new Audio(blobUrl).play();
+
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) {
+      // 表と裏で別々のファイル名でアップロード
+      const filePath = `${user.id}/${card.id}_${side}.mp3`;
+      const { error } = await supabase.storage
+        .from('card-audios')
+        .upload(filePath, blob, { contentType: 'audio/mp3', upsert: true });
+
+      if (!error) {
+        const { data: { publicUrl } } = supabase.storage.from('card-audios').getPublicUrl(filePath);
+        const dbField = side === 'front' ? 'front_audio_url' : 'back_audio_url';
+
+        await supabase
+          .from('cards')
+          .update({ [dbField]: publicUrl })
+          .eq('id', card.id)
+          .eq('user_id', user.id);
+
+        if (onCardUpdated) {
+          onCardUpdated({
+            ...card,
+            [side === 'front'
+              ? 'frontAudioUrl' : 'backAudioUrl']: publicUrl, 
+          });
+        }
+      }
+    }
+    return { success: true };
+  } catch (e: any) {
+    await playWebSpeech(text, settings.speechRate);
+    return { success: true, usedFallback: true, errorMessage: e.message };
+  }
 }
-
-export function getReviewLogs(): ReviewHistory[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(LOGS_KEY);
-  return raw ? JSON.parse(raw) : [];
-}
-
-export function logReview(log: Omit<ReviewHistory, 'id' | 'reviewedAt'>): void {
-  const logs = getReviewLogs();
-  logs.push({ ...log, id: `log-${Date.now()}`, reviewedAt: new Date().toISOString() });
-  if (logs.length > 10000) logs.splice(0, logs.length - 10000);
-  localStorage.setItem(LOGS_KEY, JSON.stringify(logs));
-}
-
-// --- クラウドDBデータ変換ヘルパー ---
-export function mapDBToDeck(row: any): Deck {
-  return {
-    id: row.id,
-    name: row.name,
-    description: row.description,
-    color: row.color,
-    icon: row.icon,
-    createdAt: row.created_at,
-  };
-}
-
-export function mapDBToCard(row: any): Flashcard {
-  return {
-    id: row.id,
-    deckId: row.deck_id,
-    term: row.term,
-    definition: row.definition,
-    audioUrl: row.audio_url,
-    createdAt: row.created_at,
-    fsrs: {
-      ...row.fsrs,
-      due: new Date(row.fsrs.due),
-      last_review: row.fsrs.last_review ? new Date(row.fsrs.last_review) : undefined,
-    },
-  };
-}
-</file>
-
-<file path="src/types/index.ts">
-import type { Card as FSRSCard, Grade } from 'ts-fsrs';
-
-export type ReviewRating = Grade;
-
-export type TTSProvider = 'web-speech' | 'openai' | 'elevenlabs' | 'google-cloud';
-
-export interface Deck {
-  id: string;
-  name: string;
-  description: string;
-  color: string;
-  icon: string;
-  createdAt: string;
-}
-
-export interface Flashcard {
-  id: string;
-  deckId: string;
-  term: string;
-  definition: string;
-  audioUrl?: string;
-  fsrs: FSRSCard;
-  createdAt: string;
-}
-
-export interface ReviewHistory {
-  id: string;
-  cardId: string;
-  deckId: string;
-  rating: ReviewRating;
-  reviewedAt: string;
-}
-
-export interface AppSettings {
-  ttsProvider: TTSProvider;
-  openaiApiKey: string;
-  openaiVoice: string;
-  elevenlabsApiKey: string;
-  elevenlabsVoiceId: string;
-  googleCloudApiKey: string;
-  speechRate: number;
-  autoPlayTTS: boolean;
-  enableFrontTTS: boolean;
-  enableBackTTS: boolean;
-  requestRetention: number;
-  maximumInterval: number;
-  syncKey: string;
-}
-
-export type TabType = 'home' | 'library' | 'add' | 'settings';
 </file>
 
 <file path="src/components/BottomNav.tsx">
@@ -1232,6 +1083,183 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     </div>
   );
 };
+</file>
+
+<file path="src/services/storageService.ts">
+import type { Deck, Flashcard, AppSettings, ReviewHistory } from '../types';
+
+const DECKS_KEY = 'tangoist_decks';
+const CARDS_KEY = 'tangoist_cards';
+const SETTINGS_KEY = 'tangoist_settings';
+const LOGS_KEY = 'tangoist_review_logs';
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  ttsProvider: 'web-speech',
+  openaiApiKey: '',
+  openaiVoice: 'alloy',
+  elevenlabsApiKey: '',
+  elevenlabsVoiceId: '21m00Tcm4TlvDq8ikWAM',
+  googleCloudApiKey: '',
+  speechRate: 1.0,
+  autoPlayTTS: true,
+  enableFrontTTS: true,
+  enableBackTTS: true,
+  requestRetention: 0.9,
+  maximumInterval: 36500,
+  syncKey: '',
+};
+
+export function getStoredDecks(): Deck[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(DECKS_KEY);
+  return raw ? JSON.parse(raw) : [];
+}
+
+export function saveDecks(decks: Deck[]): void {
+  localStorage.setItem(DECKS_KEY, JSON.stringify(decks));
+}
+
+export function getStoredCards(): Flashcard[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(CARDS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed.map((card: any) => ({
+      ...card,
+      frontAudioUrl: card.frontAudioUrl,
+      backAudioUrl: card.backAudioUrl,
+      fsrs: {
+        ...card.fsrs,
+        due: new Date(card.fsrs.due),
+        last_review: card.fsrs.last_review ? new Date(card.fsrs.last_review) : undefined,
+      },
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveCards(cards: Flashcard[]): void {
+  localStorage.setItem(CARDS_KEY, JSON.stringify(cards));
+}
+
+export function getStoredSettings(): AppSettings {
+  if (typeof window === 'undefined') return DEFAULT_SETTINGS;
+  const raw = localStorage.getItem(SETTINGS_KEY);
+  if (!raw) return DEFAULT_SETTINGS;
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      enableFrontTTS: parsed.enableFrontTTS ?? parsed.autoPlayTTS ?? true,
+      enableBackTTS: parsed.enableBackTTS ?? false,
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+export function saveSettings(settings: AppSettings): void {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+}
+
+export function getReviewLogs(): ReviewHistory[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(LOGS_KEY);
+  return raw ? JSON.parse(raw) : [];
+}
+
+export function logReview(log: Omit<ReviewHistory, 'id' | 'reviewedAt'>): void {
+  const logs = getReviewLogs();
+  logs.push({ ...log, id: `log-${Date.now()}`, reviewedAt: new Date().toISOString() });
+  if (logs.length > 10000) logs.splice(0, logs.length - 10000);
+  localStorage.setItem(LOGS_KEY, JSON.stringify(logs));
+}
+
+// --- クラウドDBデータ変換ヘルパー ---
+export function mapDBToDeck(row: any): Deck {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    color: row.color,
+    icon: row.icon,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapDBToCard(row: any): Flashcard {
+  return {
+    id: row.id,
+    deckId: row.deck_id,
+    term: row.term,
+    definition: row.definition,
+    frontAudioUrl: row.front_audio_url,
+    backAudioUrl: row.back_audio_url,
+    createdAt: row.created_at,
+    fsrs: {
+      ...row.fsrs,
+      due: new Date(row.fsrs.due),
+      last_review: row.fsrs.last_review ? new Date(row.fsrs.last_review) : undefined,
+    },
+  };
+}
+</file>
+
+<file path="src/types/index.ts">
+import type { Card as FSRSCard, Grade } from 'ts-fsrs';
+
+export type ReviewRating = Grade;
+
+export type TTSProvider = 'web-speech' | 'openai' | 'elevenlabs' | 'google-cloud';
+
+export interface Deck {
+  id: string;
+  name: string;
+  description: string;
+  color: string;
+  icon: string;
+  createdAt: string;
+}
+
+export interface Flashcard {
+  id: string;
+  deckId: string;
+  term: string;
+  definition: string;
+  frontAudioUrl?: string;
+  backAudioUrl?: string;
+  fsrs: FSRSCard;
+  createdAt: string;
+}
+
+export interface ReviewHistory {
+  id: string;
+  cardId: string;
+  deckId: string;
+  rating: ReviewRating;
+  reviewedAt: string;
+}
+
+export interface AppSettings {
+  ttsProvider: TTSProvider;
+  openaiApiKey: string;
+  openaiVoice: string;
+  elevenlabsApiKey: string;
+  elevenlabsVoiceId: string;
+  googleCloudApiKey: string;
+  speechRate: number;
+  autoPlayTTS: boolean;
+  enableFrontTTS: boolean;
+  enableBackTTS: boolean;
+  requestRetention: number;
+  maximumInterval: number;
+  syncKey: string;
+}
+
+export type TabType = 'home' | 'library' | 'add' | 'settings';
 </file>
 
 <file path="src/components/AddModal.tsx">
@@ -2703,12 +2731,7 @@ export default App;
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Rating } from 'ts-fsrs';
 import confetti from 'canvas-confetti';
-import {
-  Volume2,
-  X,
-  Undo2,
-  Sparkles,
-} from 'lucide-react';
+import { Volume2, X, Sparkles } from 'lucide-react';
 import type { Flashcard, AppSettings, Deck, ReviewRating } from '../types';
 import { reviewCard, getNextIntervalPreviews } from '../services/fsrsService';
 import { playTTS } from '../services/ttsService';
@@ -2733,7 +2756,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
-  const [history, setHistory] = useState<{ card: Flashcard; previousState: Flashcard }[]>([]);
 
   // スワイプ・ドラッグの物理動作
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
@@ -2748,27 +2770,33 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
   // 音声再生
   const handlePlayAudio = useCallback(
-    async (textToSpeak?: string) => {
-      const text = textToSpeak || currentCard?.term;
-      if (!text) return;
+    async (textToSpeak: string) => {
+      if (!textToSpeak) return;
       setIsPlayingAudio(true);
       try {
-        await playTTS(text, settings);
+        await playTTS(textToSpeak, settings);
       } catch (err: any) {
         console.error(err);
       } finally {
         setIsPlayingAudio(false);
       }
     },
-    [currentCard?.term, settings]
+    [settings]
   );
 
-  // カード表示時の自動再生
+  // 表面表示時の自動再生（enableFrontTTS が ON の場合のみ）
   useEffect(() => {
-    if (currentCard && settings.autoPlayTTS) {
+    if (currentCard && settings.autoPlayTTS && settings.enableFrontTTS) {
       handlePlayAudio(currentCard.term);
     }
-  }, [currentCard?.id, settings.autoPlayTTS, handlePlayAudio]);
+  }, [currentCard?.id, settings.autoPlayTTS, settings.enableFrontTTS, handlePlayAudio]);
+
+  // 裏面に反転したときの自動再生（enableBackTTS が ON の場合のみ）
+  useEffect(() => {
+    if (isFlipped && currentCard && settings.autoPlayTTS && settings.enableBackTTS) {
+      handlePlayAudio(currentCard.definition);
+    }
+  }, [isFlipped, currentCard?.id, settings.autoPlayTTS, settings.enableBackTTS, handlePlayAudio]);
 
   // FSRS評価処理
   const handleRate = useCallback(
@@ -2787,7 +2815,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         fsrs: updatedFSRSCard,
       };
 
-      setHistory((prev) => [...prev, { card: updatedCard, previousState: currentCard }]);
       onCardReviewed(updatedCard, rating);
 
       setIsFlipped(false);
@@ -2812,52 +2839,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     [currentCard, currentIndex, onCardReviewed, settings.requestRetention, studyQueue.length]
   );
 
-  // 取り消し (Undo)
-  const handleUndo = useCallback(() => {
-    if (history.length === 0 || currentIndex === 0 || isExiting) return;
-    setHistory((prev) => prev.slice(0, -1));
-    setCurrentIndex((prev) => prev - 1);
-    setIsFlipped(false);
-    setDragOffset({ x: 0, y: 0 });
-  }, [history, currentIndex, isExiting]);
-
-  // キーボードショートカット
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
-      if (isExiting) return;
-
-      if (e.code === 'Space' || e.code === 'Enter') {
-        e.preventDefault();
-        setIsFlipped((prev) => !prev);
-      } else if (e.key === '1') {
-        e.preventDefault();
-        handleRate(Rating.Again);
-      } else if (e.key === '2') {
-        e.preventDefault();
-        handleRate(Rating.Hard);
-      } else if (e.key === '3') {
-        e.preventDefault();
-        handleRate(Rating.Good);
-      } else if (e.key === '4') {
-        e.preventDefault();
-        handleRate(Rating.Easy);
-      } else if (e.key === 'r' || e.key === 'R') {
-        e.preventDefault();
-        handlePlayAudio();
-      } else if ((e.key === 'z' || e.key === 'Z') && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        handleUndo();
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handlePlayAudio, handleRate, handleUndo, onClose, isExiting]);
-
   // スワイプ距離による4択判定
   const getSwipeRating = (dx: number): ReviewRating | null => {
     if (dx <= -130) return Rating.Again;
@@ -2873,7 +2854,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     ? getSwipeRating(dragOffset.x)
     : null;
 
-  // ポインター操作
+  // ポインター操作（スワイプ・タップ反転）
   const handlePointerDown = (e: React.PointerEvent) => {
     if (isExiting) return;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
@@ -2905,7 +2886,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       const targetY = dy * 1.8;
       setDragOffset({ x: targetX, y: targetY });
 
-      // 飛んでフェードアウトした後に次のカードに切り替え
       setTimeout(() => {
         handleRate(rating);
         setIsExiting(false);
@@ -3005,29 +2985,20 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-50 flex flex-col justify-between select-none">
-      {/* 上部ヘッダー */}
+      {/* 上部ヘッダー（Undo戻るボタンを撤廃し、画面を閉じる✕ボタンと進捗バーのみ配置） */}
       <div className="px-4 pt-4 pb-2 max-w-2xl mx-auto w-full">
         <div className="flex items-center justify-between mb-2">
           <button
             onClick={onClose}
             className="p-2 -ml-2 rounded-xl text-slate-400 hover:text-slate-800 hover:bg-slate-200/60 transition-all active:scale-95"
+            aria-label="学習を終了"
           >
             <X className="w-5 h-5" />
           </button>
           <span className="text-xs font-bold text-slate-600 font-mono tracking-wider">
             {currentIndex + 1} / {studyQueue.length}
           </span>
-          <button
-            onClick={handleUndo}
-            disabled={history.length === 0 || isExiting}
-            className={`p-2 -mr-2 rounded-xl transition-all ${
-              history.length === 0 || isExiting
-                ? 'text-slate-300'
-                : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 active:scale-95'
-            }`}
-          >
-            <Undo2 className="w-5 h-5" />
-          </button>
+          <div className="w-9 h-9" />
         </div>
         <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
           <div
@@ -3040,8 +3011,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       {/* カードコンテナエリア */}
       <div className="flex-1 flex items-center justify-center px-4 py-6 max-w-xl mx-auto w-full relative touch-none safe-area-bottom overflow-hidden">
         <div className="w-full h-[470px] sm:h-[530px] relative">
-
-          {/* 前面のカード（現在操作中のカード） */}
           <div
             key={`${currentCard.id}-${currentIndex}`}
             className="w-full h-full perspective-1000 cursor-pointer relative z-10"
@@ -3082,33 +3051,39 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   </div>
                 ) : (
                   <div className="flex flex-col items-center justify-center text-center my-auto w-full">
-                    <h3 className="text-3xl sm:text-5xl font-extrabold tracking-tight break-words mb-8 text-slate-900">
-                      {currentCard.term}
-                    </h3>
-                    <button
-                      type="button"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onPointerUp={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handlePlayAudio(currentCard.term);
-                      }}
-                      aria-label="発音を再生"
-                      className={`p-3.5 rounded-full border transition-all duration-200 ${
-                        isPlayingAudio
-                          ? 'bg-slate-900 text-white border-slate-900 ring-4 ring-slate-900/10'
-                          : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200 shadow-sm active:scale-95'
+                    <h3
+                      className={`text-3xl sm:text-5xl font-extrabold tracking-tight break-words text-slate-900 ${
+                        settings.enableFrontTTS ? 'mb-8' : ''
                       }`}
                     >
-                      <Volume2 className={`w-5 h-5 ${isPlayingAudio ? 'animate-bounce' : ''}`} />
-                    </button>
+                      {currentCard.term}
+                    </h3>
+                    {settings.enableFrontTTS && (
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onPointerUp={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handlePlayAudio(currentCard.term);
+                        }}
+                        aria-label="表面の発音を再生"
+                        className={`p-3.5 rounded-full border transition-all duration-200 ${
+                          isPlayingAudio
+                            ? 'bg-slate-900 text-white border-slate-900 ring-4 ring-slate-900/10'
+                            : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200 shadow-sm active:scale-95'
+                        }`}
+                      >
+                        <Volume2 className={`w-5 h-5 ${isPlayingAudio ? 'animate-bounce' : ''}`} />
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
 
               {/* 裏面 */}
               <div
-                className={`absolute inset-0 backface-hidden rotate-y-180 border rounded-3xl p-6 sm:p-8 flex flex-col justify-between transition-colors duration-150 ${cardContainerStyle}`}
+                className={`absolute inset-0 backface-hidden rotate-y-180 border rounded-3xl p-6 sm:p-8 flex flex-col justify-center items-center transition-colors duration-150 ${cardContainerStyle}`}
               >
                 {ratingConfig ? (
                   <div className="flex flex-col items-center justify-center text-center my-auto w-full select-none">
@@ -3123,29 +3098,34 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <>
-                    <div className="flex justify-between items-center text-xs">
-                      <span className="font-bold uppercase tracking-wider text-slate-400">定義</span>
-                    </div>
-                    <div className="flex flex-col items-center justify-center text-center my-auto w-full">
-                      <h4 className="text-2xl sm:text-4xl font-bold tracking-tight leading-snug break-words mb-8 text-slate-900">
-                        {currentCard.definition}
-                      </h4>
+                  <div className="flex flex-col items-center justify-center text-center my-auto w-full">
+                    <h4
+                      className={`text-2xl sm:text-4xl font-bold tracking-tight leading-snug break-words text-slate-900 ${
+                        settings.enableBackTTS ? 'mb-8' : ''
+                      }`}
+                    >
+                      {currentCard.definition}
+                    </h4>
+                    {settings.enableBackTTS && (
                       <button
                         type="button"
                         onPointerDown={(e) => e.stopPropagation()}
                         onPointerUp={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
-                          handlePlayAudio(currentCard.term);
+                          handlePlayAudio(currentCard.definition);
                         }}
-                        aria-label="発音を再生"
-                        className="p-3.5 rounded-full border bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200 shadow-sm transition-all active:scale-95"
+                        aria-label="裏面の発音を再生"
+                        className={`p-3.5 rounded-full border transition-all duration-200 ${
+                          isPlayingAudio
+                            ? 'bg-slate-900 text-white border-slate-900 ring-4 ring-slate-900/10'
+                            : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200 shadow-sm active:scale-95'
+                        }`}
                       >
-                        <Volume2 className="w-5 h-5" />
+                        <Volume2 className={`w-5 h-5 ${isPlayingAudio ? 'animate-bounce' : ''}`} />
                       </button>
-                    </div>
-                  </>
+                    )}
+                  </div>
                 )}
               </div>
             </div>

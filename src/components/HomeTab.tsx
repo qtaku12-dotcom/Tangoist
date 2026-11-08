@@ -13,7 +13,7 @@ interface HomeTabProps {
   decks: Deck[];
   cards: Flashcard[];
   settings: AppSettings;
-  onStartStudy: (deckId?: string) => void;
+  onStartStudy: (deckId?: string, isPractice?: boolean) => void;
   onSelectTab: (tab: 'library' | 'add' | 'settings') => void;
 }
 
@@ -81,7 +81,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         {/* 開始ボタン */}
         {dueCards.length > 0 ? (
           <button
-            onClick={() => onStartStudy()}
+            onClick={() => onStartStudy(undefined, false)}
             className="w-full py-3.5 px-6 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-base shadow-lg shadow-slate-900/20 flex items-center justify-center space-x-2 transition-all active:scale-[0.98]"
           >
             <Play className="w-5 h-5 fill-white" />
@@ -89,7 +89,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </button>
         ) : (
           <button
-            onClick={() => onStartStudy()}
+            onClick={() => onStartStudy(undefined, true)}
             className="w-full py-3.5 px-6 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-sm border border-slate-200 flex items-center justify-center space-x-2 transition-all"
           >
             <Layers className="w-4 h-4 text-slate-500" />
@@ -136,7 +136,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               </div>
 
               <button
-                onClick={() => onStartStudy(deck.id)}
+                onClick={() => onStartStudy(deck.id, true)}
                 disabled={totalCount === 0}
                 className={`p-2.5 rounded-xl border flex items-center justify-center transition-all ${
                   totalCount === 0

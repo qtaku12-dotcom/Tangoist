@@ -31,6 +31,7 @@ export function App() {
   const [currentTab, setCurrentTab] = useState<TabType>('home');
   const [activeStudyCards, setActiveStudyCards] = useState<Flashcard[] | null>(null);
   const [activeStudyDeck, setActiveStudyDeck] = useState<Deck | undefined>(undefined);
+  const [isPracticeMode, setIsPracticeMode] = useState(false);
 
   // クラウドからユーザー自身のデータを取得
   const syncWithCloud = useCallback(async () => {
@@ -92,16 +93,17 @@ export function App() {
     }
   };
 
-  const handleStartStudy = (deckId?: string) => {
+  const handleStartStudy = (deckId?: string, isPractice = false) => {
     let candidateCards = deckId ? cards.filter((c) => c.deckId === deckId) : cards;
     let selectedDeck = deckId ? decks.find((d) => d.id === deckId) : undefined;
-    let studyQueue = candidateCards.filter((c) => isCardDue(c));
+    let studyQueue = isPractice ? candidateCards : candidateCards.filter((c) => isCardDue(c));
 
     if (studyQueue.length === 0) studyQueue = candidateCards;
     if (studyQueue.length === 0) return alert('学習対象の単語カードがありません。');
 
     setActiveStudyCards([...studyQueue].sort(() => Math.random() - 0.5));
     setActiveStudyDeck(selectedDeck);
+    setIsPracticeMode(isPractice);
   };
 
   // 学習後の記録・更新
@@ -282,6 +284,7 @@ export function App() {
           cards={activeStudyCards}
           deck={activeStudyDeck}
           settings={settings}
+          isPracticeMode={isPracticeMode}
           onCardReviewed={handleCardReviewed}
           onCardUpdated={handleUpdateSingleCard}
           onClose={() => setActiveStudyCards(null)}

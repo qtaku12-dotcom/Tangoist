@@ -17,7 +17,7 @@ interface LibraryTabProps {
   decks: Deck[];
   cards: Flashcard[];
   settings: AppSettings;
-  onStartStudy: (deckId: string) => void;
+  onStartStudy: (deckId: string, isPractice?: boolean) => void;
   onAddCardToDeck: (deckId: string) => void;
   onDeleteDeck: (deckId: string) => void;
   onDeleteCard: (cardId: string) => void;
@@ -109,7 +109,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
           <div className="flex space-x-3">
             <button
-              onClick={() => onStartStudy(selectedDeck.id)}
+              onClick={() => onStartStudy(selectedDeck.id, true)}
               disabled={deckCards.length === 0}
               className={`flex-1 py-3.5 px-4 rounded-2xl flex items-center justify-center space-x-2 font-bold text-sm transition-all duration-300 ease-out ${
                 deckCards.length === 0

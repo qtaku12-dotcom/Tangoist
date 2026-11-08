@@ -10,6 +10,7 @@ interface FlashcardStudyProps {
   cards: Flashcard[];
   deck?: Deck;
   settings: AppSettings;
+  isPracticeMode?: boolean;
   onCardReviewed: (card: Flashcard, rating: ReviewRating) => void;
   onClose: () => void;
   onCardUpdated: (card: Flashcard) => void;
@@ -19,6 +20,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   cards,
   deck,
   settings,
+  isPracticeMode,
   onCardReviewed,
   onClose,
 }) => {
@@ -72,6 +74,27 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const handleRate = useCallback(
     (rating: ReviewRating) => {
       if (!currentCard) return;
+      if (isPracticeMode) {
+        // 練習モードではFSRS更新を行わず、次のカードに進むだけ
+        setIsFlipped(false);
+        setDragOffset({ x: 0, y: 0 });
+        if (rating === Rating.Again) {
+          setStudyQueue((prev) => [...prev, currentCard]);
+        }
+
+        const nextIndex = currentIndex + 1;
+        if (nextIndex >= studyQueue.length && rating !== Rating.Again) {
+          try {
+            confetti({
+              particleCount: 70,
+              spread: 60,
+              origin: { y: 0.6 },
+            });
+          } catch {}
+        }
+        setCurrentIndex(nextIndex);
+        return;
+      }
 
       const { card: updatedFSRSCard } = reviewCard(
         currentCard.fsrs,
@@ -111,6 +134,12 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
   // スワイプ距離による4択判定
   const getSwipeRating = (dx: number): ReviewRating | null => {
+    if (isPracticeMode) {
+      if (dx <= -80) return Rating.Again;
+      if (dx >= 80) return Rating.Good;
+      return null;
+    }
+
     if (dx <= -130) return Rating.Again;
     if (dx < -40) return Rating.Hard;
     if (dx >= 130) return Rating.Easy;
@@ -176,8 +205,34 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     ? getNextIntervalPreviews(currentCard.fsrs, new Date(), settings.requestRetention)
     : null;
 
-  // 4択専用カードの設定
+  // 2択と4択専用カードの設定
   const getRatingCardConfig = (rating: ReviewRating | null) => {
+    if (isPracticeMode) {
+      switch (rating) {
+        case Rating.Again:
+          return {
+            bg: 'bg-rose-50 border-rose-200',
+            text: 'text-rose-600',
+            subText: 'text-rose-400',
+            badge: 'bg-white text-rose-700 border-rose-200',
+            label: '分からない',
+            subLabel: '',
+            interval: '',
+          };
+        case Rating.Good:
+          return {
+            bg: 'bg-blue-50 border-blue-200',
+            text: 'text-blue-700',
+            subText: 'text-blue-500',
+            badge: 'bg-white text-blue-800 border-blue-200',
+            label: '分かる',
+            subLabel: '',
+            interval: '',
+          };
+        default:
+          return null;
+      }
+    }
     switch (rating) {
       case Rating.Again:
         return {
@@ -315,9 +370,13 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                     <div className={`text-sm font-semibold tracking-widest uppercase mb-4 font-mono ${ratingConfig.subText}`}>
                       {ratingConfig.subLabel}
                     </div>
+                    {!isPracticeMode && (
+                      <>
                     <div className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}>
                       次回: {ratingConfig.interval}
                     </div>
+                    </>
+                    )}
                   </div>
                 ) : (
                   <div className="flex flex-col items-center justify-center text-center my-auto w-full">
@@ -363,9 +422,13 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                     <div className={`text-sm font-semibold tracking-widest uppercase mb-4 font-mono ${ratingConfig.subText}`}>
                       {ratingConfig.subLabel}
                     </div>
+                    {!isPracticeMode && (
+                      <>
                     <div className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}>
                       次回: {ratingConfig.interval}
                     </div>
+                    </>
+                    )}
                   </div>
                 ) : (
                   <div className="flex flex-col items-center justify-center text-center my-auto w-full">
