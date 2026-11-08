@@ -335,7 +335,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
       {/* カードコンテナエリア */}
       <div className="flex-1 flex items-center justify-center px-4 py-6 max-w-xl mx-auto w-full relative touch-none safe-area-bottom overflow-hidden">
-        <div className="w-full h-[470px] sm:h-[530px] relative">
+        <div className="w-full h-[550px] sm:h-[620px] relative">
           <div
             key={`${currentCard.id}-${currentIndex}`}
             className="w-full h-full perspective-1000 cursor-pointer relative z-10"
