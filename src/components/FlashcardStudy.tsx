@@ -312,10 +312,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     <div className="fixed inset-0 z-50 bg-slate-50 flex flex-col justify-between select-none">
       {/* 上部ヘッダー（進捗バーを青色 bg-blue-600 に設定） */}
       <div className="px-4 pt-4 pb-2 max-w-2xl mx-auto w-full">
-        <div className="flex items-center justify-between mb-2">
+        <div className="flex items-center justify-between mb-4">
           <button
             onClick={onClose}
-            className="p-2 -ml-2 rounded-xl text-slate-400 hover:text-slate-800 hover:bg-slate-200/60 transition-all active:scale-95"
+            className="p-5 -ml-5 rounded-xl text-slate-400 hover:text-slate-800 hover:bg-slate-200/60 transition-all active:scale-95"
             aria-label="学習を終了"
           >
             <X className="w-5 h-5" />
@@ -325,7 +325,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           </span>
           <div className="w-9 h-9" />
         </div>
-        <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
+        <div className="w-full bg-slate-200 h-2.5 h-2.5 sm:h-3 rounded-full overflow-hidden">
           <div
             className="bg-blue-600 h-full transition-all duration-300"
             style={{ width: `${progressPercent}%` }}
