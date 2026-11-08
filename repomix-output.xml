@@ -2517,7 +2517,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         <div className="flex items-center space-x-2 mb-3 px-1">
           <Calendar className="w-5 h-5 text-slate-700" />
           <h3 className="text-base font-bold text-slate-800">
-            復習予定カレンダー
+            カレンダー
           </h3>
         </div>
 
@@ -3309,10 +3309,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     <div className="fixed inset-0 z-50 bg-slate-50 flex flex-col justify-between select-none">
       {/* 上部ヘッダー（進捗バーを青色 bg-blue-600 に設定） */}
       <div className="px-4 pt-4 pb-2 max-w-2xl mx-auto w-full">
-        <div className="flex items-center justify-between mb-2">
+        <div className="flex items-center justify-between mb-4">
           <button
             onClick={onClose}
-            className="p-2 -ml-2 rounded-xl text-slate-400 hover:text-slate-800 hover:bg-slate-200/60 transition-all active:scale-95"
+            className="p-5 -ml-5 rounded-xl text-slate-400 hover:text-slate-800 hover:bg-slate-200/60 transition-all active:scale-95"
             aria-label="学習を終了"
           >
             <X className="w-5 h-5" />
@@ -3322,7 +3322,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           </span>
           <div className="w-9 h-9" />
         </div>
-        <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
+        <div className="w-full bg-slate-200 h-4.5 sm:h-3 rounded-full overflow-hidden">
           <div
             className="bg-blue-600 h-full transition-all duration-300"
             style={{ width: `${progressPercent}%` }}
@@ -3332,7 +3332,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
       {/* カードコンテナエリア */}
       <div className="flex-1 flex items-center justify-center px-4 py-6 max-w-xl mx-auto w-full relative touch-none safe-area-bottom overflow-hidden">
-        <div className="w-full h-[470px] sm:h-[530px] relative">
+        <div className="w-full h-[550px] sm:h-[620px] relative">
           <div
             key={`${currentCard.id}-${currentIndex}`}
             className="w-full h-full perspective-1000 cursor-pointer relative z-10"

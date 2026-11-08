@@ -208,7 +208,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         <div className="flex items-center space-x-2 mb-3 px-1">
           <Calendar className="w-5 h-5 text-slate-700" />
           <h3 className="text-base font-bold text-slate-800">
-            復習予定カレンダー
+            カレンダー
           </h3>
         </div>
 
