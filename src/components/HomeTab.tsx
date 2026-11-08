@@ -6,7 +6,6 @@ import {
   Layers,
   ChevronRight,
   ChevronLeft,
-  Calendar as CalendarIcon,
 } from 'lucide-react';
 import type { Deck, Flashcard, AppSettings } from '../types';
 import { isCardDue } from '../services/fsrsService';
@@ -163,7 +162,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
         {/* 新規・学習中・復習の枚数 */}
         <div className="grid grid-cols-3 gap-2.5 mb-6">
-          <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3 text-center">
+          <div className="bg-blue-50/60 border border-blue-100 rounded-2xl p-3 text-center">
             <span className="text-[11px] text-blue-600 font-bold block mb-0.5">新規</span>
             <span className="text-xl font-bold font-mono text-slate-800">{newCards.length}</span>
             <span className="text-[9px] text-slate-400 block">枚</span>
@@ -182,7 +181,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </div>
         </div>
 
-        {/* 開始ボタン（ブルー統一） */}
+        {/* 開始ボタン */}
         {dueCards.length > 0 ? (
           <button
             onClick={() => onStartStudy(undefined, false)}
@@ -202,40 +201,32 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         )}
       </div>
 
-      {/* 2. FSRS 復習予定月間カレンダー */}
-      <div className="bg-white border border-slate-200 rounded-3xl p-5 shadow-sm space-y-4">
-        {/* カレンダーヘッダー */}
-        <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-          <div className="flex items-center space-x-2.5">
-            <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-              <CalendarIcon className="w-4 h-4 stroke-[2.5]" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">復習予定カレンダー</h3>
-              <p className="text-[10px] text-slate-400 font-medium">FSRSが予測した日別の単語数</p>
-            </div>
-          </div>
-
+      {/* 2. 復習予定カレンダー（見出しと操作を外に配置） */}
+      <div>
+        <div className="flex items-center justify-between mb-3 px-1">
+          <h3 className="text-base font-bold text-slate-800">
+            復習予定カレンダー
+          </h3>
           <div className="flex items-center space-x-1">
             <button
               onClick={handleGoToday}
-              className="px-2 py-1 text-[11px] font-bold text-blue-600 hover:bg-blue-50 rounded-lg transition"
+              className="px-2 py-0.5 text-xs font-bold text-blue-600 hover:bg-blue-50 rounded-lg transition"
             >
               今月
             </button>
             <button
               onClick={handlePrevMonth}
-              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
+              className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
               aria-label="前月"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <span className="text-xs font-bold text-slate-800 font-mono px-1 min-w-[70px] text-center">
+            <span className="text-xs font-bold text-slate-800 font-mono px-0.5 min-w-[65px] text-center">
               {viewDate.getFullYear()}年 {viewDate.getMonth() + 1}月
             </span>
             <button
               onClick={handleNextMonth}
-              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
+              className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
               aria-label="次月"
             >
               <ChevronRight className="w-4 h-4" />
@@ -243,55 +234,58 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </div>
         </div>
 
-        {/* 曜日ヘッダー */}
-        <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-slate-400">
-          <span className="text-rose-400">日</span>
-          <span>月</span>
-          <span>火</span>
-          <span>水</span>
-          <span>木</span>
-          <span>金</span>
-          <span className="text-blue-500">土</span>
-        </div>
+        {/* カレンダー本体カード */}
+        <div className="bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-sm space-y-3">
+          {/* 曜日ヘッダー */}
+          <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-slate-400">
+            <span className="text-rose-400">日</span>
+            <span>月</span>
+            <span>火</span>
+            <span>水</span>
+            <span>木</span>
+            <span>金</span>
+            <span className="text-blue-500">土</span>
+          </div>
 
-        {/* 日付グリッド (7列) */}
-        <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
-          {calendarDays.map((day) => {
-            return (
-              <div
-                key={day.key}
-                className={`relative flex flex-col items-center justify-between p-1 sm:p-1.5 rounded-xl min-h-[58px] sm:min-h-[64px] border transition-all ${
-                  day.isToday
-                    ? 'bg-blue-50/50 border-2 border-blue-600 shadow-xs'
-                    : day.isCurrentMonth
-                    ? 'bg-slate-50 text-slate-800 border-transparent hover:border-slate-200'
-                    : 'bg-slate-50/30 text-slate-300 border-transparent'
-                }`}
-              >
-                {/* 日付 */}
-                <span
-                  className={`text-[11px] font-mono font-bold leading-tight ${
+          {/* 日付グリッド (7列) */}
+          <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
+            {calendarDays.map((day) => {
+              return (
+                <div
+                  key={day.key}
+                  className={`relative flex flex-col items-center justify-between p-1 sm:p-1.5 rounded-xl min-h-[58px] sm:min-h-[64px] border transition-all ${
                     day.isToday
-                      ? 'text-blue-600'
+                      ? 'bg-blue-50/50 border-2 border-blue-600 shadow-xs'
                       : day.isCurrentMonth
-                      ? 'text-slate-700'
-                      : 'text-slate-300'
+                      ? 'bg-slate-50 text-slate-800 border-transparent hover:border-slate-200'
+                      : 'bg-slate-50/30 text-slate-300 border-transparent'
                   }`}
                 >
-                  {day.dayNumber}
-                </span>
+                  {/* 日付 */}
+                  <span
+                    className={`text-[11px] font-mono font-bold leading-tight ${
+                      day.isToday
+                        ? 'text-blue-600'
+                        : day.isCurrentMonth
+                        ? 'text-slate-700'
+                        : 'text-slate-300'
+                    }`}
+                  >
+                    {day.dayNumber}
+                  </span>
 
-                {/* 単語数バッジ（単語がある日のみブルーで表示） */}
-                <div className="w-full flex justify-center mt-auto min-h-[18px]">
-                  {day.count > 0 && (
-                    <span className="text-[9px] sm:text-[10px] font-mono font-extrabold px-1.5 py-0.5 rounded-md whitespace-nowrap leading-none bg-blue-600 text-white shadow-xs">
-                      {day.count}個
-                    </span>
-                  )}
+                  {/* 単語数バッジ（単語がある日のみブルーで表示） */}
+                  <div className="w-full flex justify-center mt-auto min-h-[18px]">
+                    {day.count > 0 && (
+                      <span className="text-[9px] sm:text-[10px] font-mono font-extrabold px-1.5 py-0.5 rounded-md whitespace-nowrap leading-none bg-blue-600 text-white shadow-xs">
+                        {day.count}個
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       </div>
 
