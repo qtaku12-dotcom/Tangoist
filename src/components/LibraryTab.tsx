@@ -8,6 +8,7 @@ import {
   Trash2,
   Volume2,
   ArrowLeft,
+  RotateCcw,
 } from 'lucide-react';
 import type { Deck, Flashcard, AppSettings } from '../types';
 import { isCardDue, getStateBadge } from '../services/fsrsService';
@@ -22,6 +23,8 @@ interface LibraryTabProps {
   onDeleteDeck: (deckId: string) => void;
   onDeleteCard: (cardId: string) => void;
   onCardUpdated: (card: Flashcard) => void;
+  onResetCard: (cardId: string) => void;
+  onResetDeck: (deckId: string) => void;
 }
 
 export const LibraryTab: React.FC<LibraryTabProps> = ({
@@ -32,6 +35,8 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   onAddCardToDeck,
   onDeleteDeck,
   onDeleteCard,
+  onResetCard,
+  onResetDeck,
 }) => {
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -60,7 +65,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
     return (
       <div className="space-y-5 pb-24 pt-2">
-        {/* ヘッダー・アクション */}
+        {/* ヘッダー・アクション（戻るボタンのみ） */}
         <div className="flex items-center justify-between">
           <button
             onClick={() => {
@@ -72,30 +77,46 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
             <ArrowLeft className="w-4 h-4" />
             <span>ライブラリに戻る</span>
           </button>
-
-          <button
-            onClick={() => {
-              if (confirm(`フォルダ「${selectedDeck.name}」とその中のすべてのカードを削除しますか？`)) {
-                onDeleteDeck(selectedDeck.id);
-                setSelectedDeckId(null);
-              }
-            }}
-            className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all"
-            title="フォルダを削除"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
         </div>
 
         {/* フォルダ情報カード */}
         <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm">
           <div className="flex items-start justify-between mb-4">
-            <div>
+            <div className="flex-1 pr-4">
               <h2 className="text-2xl font-bold text-slate-900 tracking-tight">{selectedDeck.name}</h2>
               <p className="text-sm text-slate-500 mt-1">{selectedDeck.description}</p>
             </div>
-            <div className="w-12 h-12 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-800 flex-shrink-0">
-              <BookOpen className="w-6 h-6" />
+            
+            {/* リセットと削除ボタン */}
+            <div className="flex items-center space-x-1 flex-shrink-0">
+              <button
+                onClick={() => {
+                  if (
+                    confirm(
+                      `${selectedDeck.name}内のすべての単語の学習進捗をリセットして新規状態に戻しますか？`
+                    )
+                  ) {
+                    onResetDeck(selectedDeck.id);
+                  }
+                }}
+                className="p-2.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition-all active:scale-95"
+                title="フォルダ内の全単語の進捗をリセット"
+              >
+                <RotateCcw className="w-5 h-5" />
+              </button>
+
+              <button
+                onClick={() => {
+                  if (confirm(`${selectedDeck.name}とその中のすべてのカードを削除しますか？`)) {
+                    onDeleteDeck(selectedDeck.id);
+                    setSelectedDeckId(null);
+                  }
+                }}
+                className="p-2.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all active:scale-95"
+                title="フォルダを削除"
+              >
+                <Trash2 className="w-5 h-5" />
+              </button>
             </div>
           </div>
 
@@ -109,7 +130,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
           <div className="flex space-x-3">
             <button
-              onClick={() => onStartStudy(selectedDeck.id, true)}
+              onClick={() => onStartStudy(selectedDeck.id, true)} // 練習モード(2択)として起動
               disabled={deckCards.length === 0}
               className={`flex-1 py-3.5 px-4 rounded-2xl flex items-center justify-center space-x-2 font-bold text-sm transition-all duration-300 ease-out ${
                 deckCards.length === 0
@@ -131,7 +152,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           </div>
         </div>
 
-        {/* 動的な検索バー (ChatGPT風) */}
+        {/* 動的な検索バー */}
         <div className="relative group">
           <Search className="w-5 h-5 absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-slate-800 transition-colors" />
           <input
@@ -184,7 +205,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center space-x-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                  <div className="flex items-center space-x-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                     <button
                       onClick={() => handlePlayWord(card.term, card.id)}
                       className={`p-2.5 rounded-xl transition-all duration-300 flex items-center justify-center ${
@@ -194,7 +215,21 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                       }`}
                       aria-label="発音"
                     >
-                      <Volume2 className={`w-5 h-5 ${playingCardId === card.id ? 'animate-pulse' : ''}`} />
+                      <Volume2 className={`w-4.5 h-4.5 ${playingCardId === card.id ? 'animate-pulse' : ''}`} />
+                    </button>
+
+                    {/* 単語のリセットボタン */}
+                    <button
+                      onClick={() => {
+                        if (confirm(`${card.term}の学習進捗をリセットして新規状態に戻しますか？`)) {
+                          onResetCard(card.id);
+                        }
+                      }}
+                      className="p-2.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition-all active:scale-95"
+                      title="学習進捗をリセット"
+                      aria-label="学習進捗をリセット"
+                    >
+                      <RotateCcw className="w-4.5 h-4.5" />
                     </button>
 
                     <button
@@ -206,7 +241,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                       className="p-2.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all active:scale-95"
                       aria-label="カードを削除"
                     >
-                      <Trash2 className="w-5 h-5" />
+                      <Trash2 className="w-4.5 h-4.5" />
                     </button>
                   </div>
                 </div>
@@ -275,4 +310,3 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     </div>
   );
 };
-

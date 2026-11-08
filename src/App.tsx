@@ -221,6 +221,35 @@ export function App() {
     }
   };
 
+  const handleResetCard = async (cardId: string) => {
+    const freshFSRS = createNewFSRSCard();
+    const nextCards = cards.map((c) => c.id === cardId ? { ...c, fsrs: freshFSRS } : c);
+    setCards(nextCards);
+    saveCards(nextCards);
+
+    if (user) {
+      await supabase
+      .from('cards')
+      .update({ fsrs: freshFSRS })
+      .eq('id', cardId)
+      .eq('user_id', user.id);
+    }
+  };
+  
+  const handleResetDeck = async (deckId: string) => {
+    const nextCards = cards.map((c) => c.deckId === deckId ? { ...c, fsrs: createNewFSRSCard() } : c);
+    setCards(nextCards);
+    saveCards(nextCards);
+
+    if (user) {
+      await supabase
+        .from('cards')
+        .update({ fsrs: createNewFSRSCard() })
+        .eq('deck_id', deckId)
+        .eq('user_id', user.id);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-slate-900 selection:text-white relative">
       <Header />
@@ -244,6 +273,8 @@ export function App() {
             onAddCardToDeck={() => setCurrentTab('add')}
             onDeleteDeck={handleDeleteDeck}
             onDeleteCard={handleDeleteCard}
+            onResetCard={handleResetCard}
+            onResetDeck={handleResetDeck}
           />
         )}
         {currentTab === 'add' && (
