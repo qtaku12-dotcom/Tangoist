@@ -46,6 +46,7 @@ export interface AppSettings {
   requestRetention: number;
   maximumInterval: number;
   syncKey: string;
+  newCardsPerDay: number;
 }
 
 export type TabType = 'home' | 'library' | 'add' | 'settings';

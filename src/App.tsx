@@ -13,8 +13,9 @@ import {
   logReview,
   mapDBToDeck,
   mapDBToCard,
+  getTodayNewCardsCount,
 } from './services/storageService';
-import { isCardDue, createNewFSRSCard } from './services/fsrsService';
+import { isCardDue, createNewFSRSCard, getFSRSDueCards} from './services/fsrsService';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
 import { HomeTab } from './components/HomeTab';
@@ -93,18 +94,37 @@ export function App() {
     }
   };
 
-  const handleStartStudy = (deckId?: string, isPractice = false) => {
-    let candidateCards = deckId ? cards.filter((c) => c.deckId === deckId) : cards;
-    let selectedDeck = deckId ? decks.find((d) => d.id === deckId) : undefined;
-    let studyQueue = isPractice ? candidateCards : candidateCards.filter((c) => isCardDue(c));
+    const handleStartStudy = (deckId?: string, isPractice = false) => {
+    const candidateCards = deckId ? cards.filter((c) => c.deckId === deckId) : cards;
+    const selectedDeck = deckId ? decks.find((d) => d.id === deckId) : undefined;
 
-    if (studyQueue.length === 0) studyQueue = candidateCards;
-    if (studyQueue.length === 0) return alert('学習対象の単語カードがありません。');
+    let studyQueue: Flashcard[] = [];
+
+    if (isPractice) {
+      // 【事前復習 / 練習モード】
+      // 新規カード制限は一切かけず、対象の全単語をそのまま学習キューに投入
+      studyQueue = candidateCards;
+    } else {
+      // 【通常のFSRS学習】
+      // 1日の新規カード上限を考慮したカードのみを抽出
+      const todayNewCount = getTodayNewCardsCount(candidateCards);
+      const { dueCards } = getFSRSDueCards(candidateCards, settings.newCardsPerDay, todayNewCount);
+      studyQueue = dueCards;
+    }
+
+    if (studyQueue.length === 0) {
+      return alert(
+        isPractice
+          ? '学習対象の単語カードがありません。'
+          : '今日の復習・新規学習カードはありません。全単語を学習したい場合は事前復習をご利用ください。'
+      );
+    }
 
     setActiveStudyCards([...studyQueue].sort(() => Math.random() - 0.5));
     setActiveStudyDeck(selectedDeck);
     setIsPracticeMode(isPractice);
   };
+
 
   // 学習後の記録・更新
   const handleCardReviewed = async (updatedCard: Flashcard, rating: ReviewRating) => {
@@ -304,11 +324,15 @@ export function App() {
         </button>
       )}
 
+            {/* 画面下のBottomNav */}
       <BottomNav
         currentTab={currentTab}
         onTabChange={setCurrentTab}
-        dueCount={cards.filter((c) => isCardDue(c)).length}
+        dueCount={
+          getFSRSDueCards(cards, settings.newCardsPerDay, getTodayNewCardsCount(cards)).dueCards.length
+        }
       />
+
 
       {activeStudyCards && (
         <FlashcardStudy

@@ -124,3 +124,49 @@ export function getStateBadge(state: State): { label: string; color: string } {
       return { label: '通常', color: 'bg-slate-500/20 text-slate-300 border-slate-500/30' };
   }
 }
+
+/**
+ * FSRS学習用：期日の復習カード + 上限枠内の新規カードを抽出
+ */
+export function getFSRSDueCards(
+  cards: Flashcard[],
+  newCardsPerDay: number,
+  todayNewCount = 0,
+  now = new Date()
+): {
+  dueCards: Flashcard[];
+  newCards: Flashcard[];
+  learningCards: Flashcard[];
+  reviewCards: Flashcard[];
+} {
+  const learningCards = cards.filter(
+    (c) =>
+      (c.fsrs.state === State.Learning || c.fsrs.state === State.Relearning) &&
+      new Date(c.fsrs.due).getTime() <= now.getTime()
+  );
+
+  const reviewCards = cards.filter(
+    (c) =>
+      c.fsrs.state === State.Review &&
+      new Date(c.fsrs.due).getTime() <= now.getTime()
+  );
+
+  // 未学習の新規カード
+  const allNewCards = cards.filter((c) => c.fsrs.state === State.New);
+
+  // 残り新規カード枠（-1 または 9999以上は無制限）
+  const isUnlimited = newCardsPerDay < 0 || newCardsPerDay >= 9999;
+  const remainingQuota = isUnlimited
+    ? allNewCards.length
+    : Math.max(0, newCardsPerDay - todayNewCount);
+
+  const newCards = allNewCards.slice(0, remainingQuota);
+
+  return {
+    dueCards: [...learningCards, ...reviewCards, ...newCards],
+    newCards,
+    learningCards,
+    reviewCards,
+  };
+}
+

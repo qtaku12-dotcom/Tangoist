@@ -19,6 +19,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   requestRetention: 0.9,
   maximumInterval: 36500,
   syncKey: '',
+  newCardsPerDay: 20,
 };
 
 export function getStoredDecks(): Deck[] {
@@ -67,6 +68,7 @@ export function getStoredSettings(): AppSettings {
       ...parsed,
       enableFrontTTS: parsed.enableFrontTTS ?? parsed.autoPlayTTS ?? true,
       enableBackTTS: parsed.enableBackTTS ?? false,
+      newCardsPerDay: parsed.newCardsPerDay !== undefined ? parsed.newCardsPerDay : 20,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -117,4 +119,40 @@ export function mapDBToCard(row: any): Flashcard {
       last_review: row.fsrs.last_review ? new Date(row.fsrs.last_review) : undefined,
     },
   };
+}
+
+export function getTodayNewCardsCount(cards: Flashcard[]): number {
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const startOfTodayMs = startOfToday.getTime();
+
+  // レビューログから今日初めてレビューされたカードIDを集計
+  const logs = getReviewLogs();
+  const firstReviewTimes = new Map<string, number>();
+  logs.forEach((log) => {
+    const time = new Date(log.reviewedAt).getTime();
+    const prev = firstReviewTimes.get(log.cardId);
+    if (prev === undefined || time < prev) {
+      firstReviewTimes.set(log.cardId, time);
+    }
+  });
+
+  let count = 0;
+  firstReviewTimes.forEach((firstTime) => {
+    if (firstTime >= startOfTodayMs) {
+      count++;
+    }
+  });
+
+  // ログが未記録の場合のフォールバック (reps === 1 かつ last_review が今日)
+  cards.forEach((card) => {
+    if (!firstReviewTimes.has(card.id) && card.fsrs.last_review) {
+      const lrTime = new Date(card.fsrs.last_review).getTime();
+      if (lrTime >= startOfTodayMs && card.fsrs.reps === 1) {
+        count++;
+      }
+    }
+  });
+
+  return count;
 }

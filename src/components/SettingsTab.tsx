@@ -387,19 +387,75 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </div>
       </div>
 
-      {/* 3. FSRS設定 */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
+            {/* 3. FSRS設定 */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-5 shadow-sm">
         <div className="flex items-center space-x-2.5 pb-2 border-b border-slate-100">
           <div className="p-2 rounded-xl bg-slate-100 text-slate-800">
             <Sliders className="w-5 h-5" />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-slate-900">FSRS 目標定着率設定</h3>
-            <p className="text-[11px] text-slate-500">間隔反復スケジューラーの目標記憶定着率を微調整</p>
+            <h3 className="text-sm font-bold text-slate-900">FSRS スケジューラー設定</h3>
+            <p className="text-[11px] text-slate-500">1日の新規学習上限と目標記憶定着率を微調整</p>
           </div>
         </div>
 
-        <div>
+        {/* --- 新規カード枚数設定 --- */}
+        <div className="space-y-3">
+          <div className="flex justify-between items-center">
+            <div>
+              <label className="text-xs font-bold text-slate-700 block">
+                1日の新規カード追加枚数
+              </label>
+              <span className="text-[11px] text-slate-400">
+                FSRS学習にのみ適用（事前復習は常に全カード可能）
+              </span>
+            </div>
+            <span className="text-sm font-extrabold font-mono text-slate-900 px-2 py-0.5 bg-slate-100 rounded-md">
+              {settings.newCardsPerDay >= 9999 || settings.newCardsPerDay < 0
+                ? '無制限'
+                : settings.newCardsPerDay === 0
+                ? '0枚 (復習のみ)'
+                : `${settings.newCardsPerDay} 枚`}
+            </span>
+          </div>
+
+          <input
+            type="range"
+            min="0"
+            max="60"
+            step="5"
+            value={settings.newCardsPerDay >= 9999 ? 60 : Math.min(settings.newCardsPerDay, 60)}
+            onChange={(e) => handleKeyChange('newCardsPerDay', parseInt(e.target.value, 10))}
+            className="w-full accent-slate-900 cursor-pointer"
+          />
+
+          {/* クイック選択ボタン */}
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {[
+              { label: '0 (復習のみ)', value: 0 },
+              { label: '10枚', value: 10 },
+              { label: '20枚 (標準)', value: 20 },
+              { label: '30枚', value: 30 },
+              { label: '50枚', value: 50 },
+              { label: '無制限', value: 9999 },
+            ].map((preset) => (
+              <button
+                key={preset.value}
+                type="button"
+                onClick={() => handleKeyChange('newCardsPerDay', preset.value)}
+                className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold border transition active:scale-95 ${
+                  settings.newCardsPerDay === preset.value
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-slate-100">
           <div className="flex justify-between items-center mb-1.5">
             <label className="text-xs font-bold text-slate-700">
               目標定着率: {Math.round(settings.requestRetention * 100)}%

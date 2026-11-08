@@ -11,8 +11,8 @@ import {
   Check,
 } from 'lucide-react';
 import type { Deck, Flashcard, AppSettings } from '../types';
-import { isCardDue } from '../services/fsrsService';
-import { getReviewLogs } from '../services/storageService';
+import { isCardDue, getFSRSDueCards } from '../services/fsrsService';
+import { getReviewLogs, getTodayNewCardsCount } from '../services/storageService';
 
 interface HomeTabProps {
   decks: Deck[];
@@ -25,15 +25,17 @@ interface HomeTabProps {
 export const HomeTab: React.FC<HomeTabProps> = ({
   decks,
   cards,
+  settings,
   onStartStudy,
   onSelectTab,
 }) => {
-  const dueCards = cards.filter((c) => isCardDue(c));
-  const newCards = dueCards.filter((c) => c.fsrs.state === State.New);
-  const learningCards = dueCards.filter(
-    (c) => c.fsrs.state === State.Learning || c.fsrs.state === State.Relearning
-  );
-  const reviewCards = dueCards.filter((c) => c.fsrs.state === State.Review);
+  // 今日すでに学習した新規カード数を算出
+  const todayNewCount = useMemo(() => getTodayNewCardsCount(cards), [cards]);
+
+  // 設定された上限を考慮して今日のFSRS学習カードを抽出
+  const { dueCards, newCards, learningCards, reviewCards } = useMemo(() => {
+    return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount);
+  }, [cards, settings.newCardsPerDay, todayNewCount]);
 
   const dueByDeck = decks.map((deck) => {
     const deckCards = cards.filter((c) => c.deckId === deck.id);
