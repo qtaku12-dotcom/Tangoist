@@ -325,7 +325,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           </span>
           <div className="w-9 h-9" />
         </div>
-        <div className="w-full bg-slate-200 h-5 sm:h-3 rounded-full overflow-hidden">
+        <div className="w-full bg-slate-200 h-4.5 sm:h-3 rounded-full overflow-hidden">
           <div
             className="bg-blue-600 h-full transition-all duration-300"
             style={{ width: `${progressPercent}%` }}
