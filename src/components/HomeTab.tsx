@@ -1,3 +1,4 @@
+// src/components/HomeTab.tsx
 import React, { useState, useMemo } from 'react';
 import { State } from 'ts-fsrs';
 import {
@@ -6,6 +7,7 @@ import {
   Layers,
   ChevronRight,
   ChevronLeft,
+  Calendar,
 } from 'lucide-react';
 import type { Deck, Flashcard, AppSettings } from '../types';
 import { isCardDue } from '../services/fsrsService';
@@ -162,7 +164,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
         {/* 新規・学習中・復習の枚数 */}
         <div className="grid grid-cols-3 gap-2.5 mb-6">
-          <div className="bg-blue-50/60 border border-blue-100 rounded-2xl p-3 text-center">
+          <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3 text-center">
             <span className="text-[11px] text-blue-600 font-bold block mb-0.5">新規</span>
             <span className="text-xl font-bold font-mono text-slate-800">{newCards.length}</span>
             <span className="text-[9px] text-slate-400 block">枚</span>
@@ -201,41 +203,46 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         )}
       </div>
 
-      {/* 2. 復習予定カレンダー（見出しと操作を外に配置） */}
+      {/* 2. 復習予定カレンダー */}
       <div>
-        <div className="flex items-center justify-between mb-3 px-1">
+        <div className="flex items-center space-x-2 mb-3 px-1">
+          <Calendar className="w-5 h-5 text-slate-700" />
           <h3 className="text-base font-bold text-slate-800">
             復習予定カレンダー
           </h3>
-          <div className="flex items-center space-x-1">
-            <button
-              onClick={handleGoToday}
-              className="px-2 py-0.5 text-xs font-bold text-blue-600 hover:bg-blue-50 rounded-lg transition"
-            >
-              今月
-            </button>
-            <button
-              onClick={handlePrevMonth}
-              className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
-              aria-label="前月"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <span className="text-xs font-bold text-slate-800 font-mono px-0.5 min-w-[65px] text-center">
-              {viewDate.getFullYear()}年 {viewDate.getMonth() + 1}月
-            </span>
-            <button
-              onClick={handleNextMonth}
-              className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
-              aria-label="次月"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
         </div>
 
         {/* カレンダー本体カード */}
-        <div className="bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-sm space-y-3">
+        <div className="bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-sm space-y-4">
+          {/* 月操作・年月表示 */}
+          <div className="flex items-center justify-between pb-1">
+            <span className="text-base font-bold text-slate-800 font-mono px-1">
+              {viewDate.getFullYear()}年 {viewDate.getMonth() + 1}月
+            </span>
+            <div className="flex items-center space-x-1">
+              <button
+                onClick={handleGoToday}
+                className="px-2 py-1 text-xs font-bold text-blue-600 hover:bg-blue-50 rounded-lg transition"
+              >
+                今月
+              </button>
+              <button
+                onClick={handlePrevMonth}
+                className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
+                aria-label="前月"
+              >
+                <ChevronLeft className="w-5 h-5" />
+              </button>
+              <button
+                onClick={handleNextMonth}
+                className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
+                aria-label="次月"
+              >
+                <ChevronRight className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
           {/* 曜日ヘッダー */}
           <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-slate-400">
             <span className="text-rose-400">日</span>

@@ -310,7 +310,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-50 flex flex-col justify-between select-none">
-      {/* 上部ヘッダー（Undo戻るボタンを撤廃し、画面を閉じる✕ボタンと進捗バーのみ配置） */}
+      {/* 上部ヘッダー（進捗バーを青色 bg-blue-600 に設定） */}
       <div className="px-4 pt-4 pb-2 max-w-2xl mx-auto w-full">
         <div className="flex items-center justify-between mb-2">
           <button
@@ -327,7 +327,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         </div>
         <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
           <div
-            className="bg-slate-900 h-full transition-all duration-300"
+            className="bg-blue-600 h-full transition-all duration-300"
             style={{ width: `${progressPercent}%` }}
           />
         </div>
@@ -371,11 +371,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                       {ratingConfig.subLabel}
                     </div>
                     {!isPracticeMode && (
-                      <>
-                    <div className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}>
-                      次回: {ratingConfig.interval}
-                    </div>
-                    </>
+                      <div className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}>
+                        次回: {ratingConfig.interval}
+                      </div>
                     )}
                   </div>
                 ) : (
@@ -399,8 +397,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         aria-label="表面の発音を再生"
                         className={`p-3.5 rounded-full border transition-all duration-200 ${
                           isPlayingAudio
-                            ? 'bg-slate-900 text-white border-slate-900 ring-4 ring-slate-900/10'
-                            : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200 shadow-sm active:scale-95'
+                            ? 'bg-blue-600 text-white border-blue-600 ring-4 ring-blue-600/20'
+                            : 'bg-blue-50 hover:bg-blue-100 text-blue-600 border-blue-200 shadow-sm active:scale-95'
                         }`}
                       >
                         <Volume2 className={`w-5 h-5 ${isPlayingAudio ? 'animate-bounce' : ''}`} />
@@ -423,11 +421,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                       {ratingConfig.subLabel}
                     </div>
                     {!isPracticeMode && (
-                      <>
-                    <div className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}>
-                      次回: {ratingConfig.interval}
-                    </div>
-                    </>
+                      <div className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}>
+                        次回: {ratingConfig.interval}
+                      </div>
                     )}
                   </div>
                 ) : (
@@ -451,8 +447,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         aria-label="裏面の発音を再生"
                         className={`p-3.5 rounded-full border transition-all duration-200 ${
                           isPlayingAudio
-                            ? 'bg-slate-900 text-white border-slate-900 ring-4 ring-slate-900/10'
-                            : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-200 shadow-sm active:scale-95'
+                            ? 'bg-blue-600 text-white border-blue-600 ring-4 ring-blue-600/20'
+                            : 'bg-blue-50 hover:bg-blue-100 text-blue-600 border-blue-200 shadow-sm active:scale-95'
                         }`}
                       >
                         <Volume2 className={`w-5 h-5 ${isPlayingAudio ? 'animate-bounce' : ''}`} />

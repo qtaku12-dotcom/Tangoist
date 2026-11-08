@@ -1991,165 +1991,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 };
 </file>
 
-<file path="src/components/HomeTab.tsx">
-import React from 'react';
-import { State } from 'ts-fsrs';
-import {
-  Play,
-  BookOpen,
-  Layers,
-  ChevronRight,
-} from 'lucide-react';
-import type { Deck, Flashcard, AppSettings } from '../types';
-import { isCardDue } from '../services/fsrsService';
-
-interface HomeTabProps {
-  decks: Deck[];
-  cards: Flashcard[];
-  settings: AppSettings;
-  onStartStudy: (deckId?: string, isPractice?: boolean) => void;
-  onSelectTab: (tab: 'library' | 'add' | 'settings') => void;
-}
-
-export const HomeTab: React.FC<HomeTabProps> = ({
-  decks,
-  cards,
-  onStartStudy,
-  onSelectTab,
-}) => {
-  const dueCards = cards.filter((c) => isCardDue(c));
-  const newCards = dueCards.filter((c) => c.fsrs.state === State.New);
-  const learningCards = dueCards.filter(
-    (c) => c.fsrs.state === State.Learning || c.fsrs.state === State.Relearning
-  );
-  const reviewCards = dueCards.filter((c) => c.fsrs.state === State.Review);
-
-  const dueByDeck = decks.map((deck) => {
-    const deckCards = cards.filter((c) => c.deckId === deck.id);
-    const dueCount = deckCards.filter((c) => isCardDue(c)).length;
-    return {
-      deck,
-      totalCount: deckCards.length,
-      dueCount,
-    };
-  });
-
-  return (
-    <div className="space-y-5 pb-24 pt-2">
-      {/* メイン学習カード */}
-      <div className="relative overflow-hidden rounded-3xl bg-white border border-slate-200 p-6 shadow-sm">
-
-        <div className="mb-6">
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-            {dueCards.length > 0 ? (
-              <span>
-                今日復習する単語: <span className="text-slate-900 font-mono">{dueCards.length}</span> 枚
-              </span>
-            ) : (
-              <span className="text-slate-800">今日の復習はすべて完了！</span>
-            )}
-          </h2>
-        </div>
-
-        {/* 新規・学習中・復習の枚数 */}
-        <div className="grid grid-cols-3 gap-2.5 mb-6">
-          <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3 text-center">
-            <span className="text-[11px] text-blue-600 font-semibold block mb-0.5">新規</span>
-            <span className="text-xl font-bold font-mono text-slate-800">{newCards.length}</span>
-            <span className="text-[9px] text-slate-400 block">枚</span>
-          </div>
-
-          <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3 text-center">
-            <span className="text-[11px] text-amber-600 font-semibold block mb-0.5">学習中</span>
-            <span className="text-xl font-bold font-mono text-slate-800">{learningCards.length}</span>
-            <span className="text-[9px] text-slate-400 block">枚</span>
-          </div>
-
-          <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3 text-center">
-            <span className="text-[11px] text-slate-600 font-semibold block mb-0.5">復習</span>
-            <span className="text-xl font-bold font-mono text-slate-800">{reviewCards.length}</span>
-            <span className="text-[9px] text-slate-400 block">枚</span>
-          </div>
-        </div>
-
-        {/* 開始ボタン */}
-        {dueCards.length > 0 ? (
-          <button
-            onClick={() => onStartStudy(undefined, false)}
-            className="w-full py-3.5 px-6 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-base shadow-lg shadow-slate-900/20 flex items-center justify-center space-x-2 transition-all active:scale-[0.98]"
-          >
-            <Play className="w-5 h-5 fill-white" />
-            <span>学習を開始する ({dueCards.length}枚)</span>
-          </button>
-        ) : (
-          <button
-            onClick={() => onStartStudy(undefined, true)}
-            className="w-full py-3.5 px-6 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-sm border border-slate-200 flex items-center justify-center space-x-2 transition-all"
-          >
-            <Layers className="w-4 h-4 text-slate-500" />
-            <span>全カードを事前復習する ({cards.length}枚)</span>
-          </button>
-        )}
-      </div>
-
-      {/* フォルダ一覧 */}
-      <div>
-        <div className="flex items-center justify-between mb-3 px-1">
-          <h3 className="text-base font-bold text-slate-800">
-            フォルダ別学習
-          </h3>
-          <button
-            onClick={() => onSelectTab('library')}
-            className="text-xs font-semibold text-slate-600 hover:text-slate-900 flex items-center space-x-0.5"
-          >
-            <span>すべて見る</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        <div className="space-y-2.5">
-          {dueByDeck.map(({ deck, totalCount, dueCount }) => (
-            <div
-              key={deck.id}
-              className="bg-white hover:bg-slate-50/80 border border-slate-200 rounded-2xl p-4 transition-all flex items-center justify-between shadow-sm"
-            >
-              <div className="flex items-center space-x-3.5 flex-1 min-w-0 pr-3">
-                <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 flex-shrink-0">
-                  <BookOpen className="w-5 h-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <h4 className="font-semibold text-slate-900 text-sm truncate">{deck.name}</h4>
-                  <p className="text-xs text-slate-500 truncate">{deck.description}</p>
-                  <div className="flex items-center space-x-2 mt-1 text-[11px] text-slate-400">
-                    <span>全 {totalCount} 語</span>
-                    {dueCount > 0 && (
-                      <span className="text-rose-500 font-semibold">• 復習待ち {dueCount} 語</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <button
-                onClick={() => onStartStudy(deck.id, true)}
-                disabled={totalCount === 0}
-                className={`p-2.5 rounded-xl border flex items-center justify-center transition-all ${
-                  totalCount === 0
-                    ? 'border-slate-200 text-slate-300 bg-slate-50 cursor-not-allowed'
-                    : 'bg-slate-100 hover:bg-slate-900 text-slate-700 hover:text-white border-slate-200 active:scale-95'
-                }`}
-                aria-label={`${deck.name}を学習`}
-              >
-                <Play className="w-4 h-4" />
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-};
-</file>
-
 <file path="src/components/LibraryTab.tsx">
 import React, { useState } from 'react';
 import {
@@ -2465,335 +2306,354 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 };
 </file>
 
-<file path="src/App.tsx">
-import React, { useState, useEffect, useCallback } from 'react';
-import type { User } from '@supabase/supabase-js';
-import { Plus } from 'lucide-react';
-import { supabase } from './services/supabase';
-import type { Deck, Flashcard, AppSettings, TabType, ReviewRating } from './types';
+<file path="src/components/HomeTab.tsx">
+import React, { useState, useMemo } from 'react';
+import { State } from 'ts-fsrs';
 import {
-  getStoredDecks,
-  saveDecks,
-  getStoredCards,
-  saveCards,
-  getStoredSettings,
-  saveSettings,
-  logReview,
-  mapDBToDeck,
-  mapDBToCard,
-} from './services/storageService';
-import { isCardDue, createNewFSRSCard } from './services/fsrsService';
-import { Header } from './components/Header';
-import { BottomNav } from './components/BottomNav';
-import { HomeTab } from './components/HomeTab';
-import { LibraryTab } from './components/LibraryTab';
-import { AddModal } from './components/AddModal';
-import { SettingsTab } from './components/SettingsTab';
-import { FlashcardStudy } from './components/FlashcardStudy';
+  Play,
+  BookOpen,
+  Layers,
+  ChevronRight,
+  ChevronLeft,
+} from 'lucide-react';
+import type { Deck, Flashcard, AppSettings } from '../types';
+import { isCardDue } from '../services/fsrsService';
 
-export function App() {
-  const [user, setUser] = useState<User | null>(null);
-  const [decks, setDecks] = useState<Deck[]>(getStoredDecks());
-  const [cards, setCards] = useState<Flashcard[]>(getStoredCards());
-  const [settings, setSettings] = useState<AppSettings>(getStoredSettings());
-  const [currentTab, setCurrentTab] = useState<TabType>('home');
-  const [activeStudyCards, setActiveStudyCards] = useState<Flashcard[] | null>(null);
-  const [activeStudyDeck, setActiveStudyDeck] = useState<Deck | undefined>(undefined);
-  const [isPracticeMode, setIsPracticeMode] = useState(false);
+interface HomeTabProps {
+  decks: Deck[];
+  cards: Flashcard[];
+  settings: AppSettings;
+  onStartStudy: (deckId?: string, isPractice?: boolean) => void;
+  onSelectTab: (tab: 'library' | 'add' | 'settings') => void;
+}
 
-  // クラウドからユーザー自身のデータを取得
-  const syncWithCloud = useCallback(async () => {
-    try {
-      const [{ data: dbDecks, error: decksErr }, { data: dbCards, error: cardsErr }] =
-        await Promise.all([
-          supabase.from('decks').select('*'),
-          supabase.from('cards').select('*'),
-        ]);
+export const HomeTab: React.FC<HomeTabProps> = ({
+  decks,
+  cards,
+  onStartStudy,
+  onSelectTab,
+}) => {
+  const dueCards = cards.filter((c) => isCardDue(c));
+  const newCards = dueCards.filter((c) => c.fsrs.state === State.New);
+  const learningCards = dueCards.filter(
+    (c) => c.fsrs.state === State.Learning || c.fsrs.state === State.Relearning
+  );
+  const reviewCards = dueCards.filter((c) => c.fsrs.state === State.Review);
 
-      if (decksErr || cardsErr) throw decksErr || cardsErr;
+  const dueByDeck = decks.map((deck) => {
+    const deckCards = cards.filter((c) => c.deckId === deck.id);
+    const dueCount = deckCards.filter((c) => isCardDue(c)).length;
+    return {
+      deck,
+      totalCount: deckCards.length,
+      dueCount,
+    };
+  });
 
-      if (dbDecks && dbDecks.length > 0) {
-        const mappedDecks = dbDecks.map(mapDBToDeck);
-        setDecks(mappedDecks);
-        saveDecks(mappedDecks);
-      }
-      if (dbCards && dbCards.length > 0) {
-        const mappedCards = dbCards.map(mapDBToCard);
-        setCards(mappedCards);
-        saveCards(mappedCards);
-      }
-    } catch (e) {
-      console.error('クラウド同期エラー:', e);
-    }
-  }, []);
+  // --- カレンダー用の状態管理 ---
+  const today = useMemo(() => new Date(), []);
+  const [viewDate, setViewDate] = useState<Date>(new Date(today.getFullYear(), today.getMonth(), 1));
 
-  // 認証状態の監視
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
-      if (session?.user) {
-        syncWithCloud();
-      }
+  // FSRSの次回期日(due)に基づき、日付別カード枚数を集計
+  const dueCountByDate = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+
+    cards.forEach((card) => {
+      if (card.fsrs.state === State.New) return;
+
+      const dueDate = new Date(card.fsrs.due);
+      const startOfDue = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate()).getTime();
+
+      const targetDate = startOfDue <= startOfToday ? today : dueDate;
+      const key = `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}-${String(targetDate.getDate()).padStart(2, '0')}`;
+
+      counts[key] = (counts[key] || 0) + 1;
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      const currentUser = session?.user ?? null;
-      setUser(currentUser);
-      if (currentUser) {
-        syncWithCloud();
-      }
-    });
+    return counts;
+  }, [cards, today]);
 
-    return () => subscription.unsubscribe();
-  }, [syncWithCloud]);
+  // カレンダーグリッドの日付配列を生成 (日曜始まり)
+  const calendarDays = useMemo(() => {
+    const year = viewDate.getFullYear();
+    const month = viewDate.getMonth();
 
-  const handleUpdateSettings = (newSettings: AppSettings) => {
-    setSettings(newSettings);
-    saveSettings(newSettings);
-  };
+    const firstDayIndex = new Date(year, month, 1).getDay();
+    const lastDate = new Date(year, month + 1, 0).getDate();
+    const prevMonthLastDate = new Date(year, month, 0).getDate();
 
-  const handleUpdateSingleCard = (updatedCard: Flashcard) => {
-    const newCards = cards.map((c) => (c.id === updatedCard.id ? updatedCard : c));
-    setCards(newCards);
-    saveCards(newCards);
-    if (activeStudyCards) {
-      setActiveStudyCards(activeStudyCards.map((c) => (c.id === updatedCard.id ? updatedCard : c)));
-    }
-  };
+    const days: {
+      key: string;
+      dayNumber: number;
+      isCurrentMonth: boolean;
+      isToday: boolean;
+      count: number;
+    }[] = [];
 
-  const handleStartStudy = (deckId?: string, isPractice = false) => {
-    let candidateCards = deckId ? cards.filter((c) => c.deckId === deckId) : cards;
-    let selectedDeck = deckId ? decks.find((d) => d.id === deckId) : undefined;
-    let studyQueue = isPractice ? candidateCards : candidateCards.filter((c) => isCardDue(c));
-
-    if (studyQueue.length === 0) studyQueue = candidateCards;
-    if (studyQueue.length === 0) return alert('学習対象の単語カードがありません。');
-
-    setActiveStudyCards([...studyQueue].sort(() => Math.random() - 0.5));
-    setActiveStudyDeck(selectedDeck);
-    setIsPracticeMode(isPractice);
-  };
-
-  // 学習後の記録・更新
-  const handleCardReviewed = async (updatedCard: Flashcard, rating: ReviewRating) => {
-    handleUpdateSingleCard(updatedCard);
-    logReview({ cardId: updatedCard.id, deckId: updatedCard.deckId, rating });
-
-    if (user) {
-      await supabase
-        .from('cards')
-        .update({ fsrs: updatedCard.fsrs })
-        .eq('id', updatedCard.id)
-        .eq('user_id', user.id);
-
-      await supabase.from('review_logs').insert({
-        id: `log-${Date.now()}`,
-        card_id: updatedCard.id,
-        deck_id: updatedCard.deckId,
-        rating,
-        user_id: user.id,
+    // 前月
+    for (let i = firstDayIndex - 1; i >= 0; i--) {
+      const d = prevMonthLastDate - i;
+      const date = new Date(year, month - 1, d);
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      days.push({
+        key,
+        dayNumber: d,
+        isCurrentMonth: false,
+        isToday: false,
+        count: dueCountByDate[key] || 0,
       });
     }
-  };
 
-  // Quizlet風作成画面からの学習セット＆カード一括作成処理
-  const handleCreateSet = async (
-    deckInfo: { name: string; description: string; existingDeckId?: string },
-    rawCards: { term: string; definition: string }[],
-    autoStudy = false
-  ) => {
-    let targetDeckId = deckInfo.existingDeckId;
+    // 当月
+    for (let d = 1; d <= lastDate; d++) {
+      const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const isToday =
+        today.getFullYear() === year &&
+        today.getMonth() === month &&
+        today.getDate() === d;
 
-    // 新規セット作成の場合
-    if (!targetDeckId) {
-      const newDeckId = `deck-${Date.now()}`;
-      const newDeck: Deck = {
-        id: newDeckId,
-        name: deckInfo.name || '無題のセット',
-        description: deckInfo.description,
-        color: 'slate',
-        icon: 'book',
-        createdAt: new Date().toISOString(),
-      };
-      targetDeckId = newDeckId;
-      const nextDecks = [...decks, newDeck];
-      setDecks(nextDecks);
-      saveDecks(nextDecks);
+      days.push({
+        key,
+        dayNumber: d,
+        isCurrentMonth: true,
+        isToday,
+        count: dueCountByDate[key] || 0,
+      });
+    }
 
-      if (user) {
-        await supabase.from('decks').insert({
-          id: newDeck.id,
-          name: newDeck.name,
-          description: newDeck.description,
-          created_at: newDeck.createdAt,
-          user_id: user.id,
+    // 翌月
+    const remainingDays = 7 - (days.length % 7);
+    if (remainingDays < 7) {
+      for (let d = 1; d <= remainingDays; d++) {
+        const date = new Date(year, month + 1, d);
+        const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        days.push({
+          key,
+          dayNumber: d,
+          isCurrentMonth: false,
+          isToday: false,
+          count: dueCountByDate[key] || 0,
         });
       }
     }
 
-    // カード一括登録
-    const now = Date.now();
-    const newCards: Flashcard[] = rawCards.map((c, idx) => ({
-      id: `card-${now}-${idx}`,
-      deckId: targetDeckId!,
-      term: c.term,
-      definition: c.definition,
-      fsrs: createNewFSRSCard(),
-      createdAt: new Date(now + idx).toISOString(),
-    }));
+    return days;
+  }, [viewDate, dueCountByDate, today]);
 
-    const nextCards = [...cards, ...newCards];
-    setCards(nextCards);
-    saveCards(nextCards);
-
-    if (user) {
-      await supabase.from('cards').insert(
-        newCards.map((c) => ({
-          id: c.id,
-          deck_id: c.deckId,
-          term: c.term,
-          definition: c.definition,
-          fsrs: c.fsrs,
-          created_at: c.createdAt,
-          user_id: user.id,
-        }))
-      );
-    }
-
-    if (autoStudy) {
-      handleStartStudy(targetDeckId);
-    } else {
-      setCurrentTab('library');
-    }
+  const handlePrevMonth = () => {
+    setViewDate(new Date(viewDate.getFullYear(), viewDate.getMonth() - 1, 1));
   };
 
-  const handleDeleteDeck = async (deckId: string) => {
-    setDecks(decks.filter((d) => d.id !== deckId));
-    setCards(cards.filter((c) => c.deckId !== deckId));
-    saveDecks(decks.filter((d) => d.id !== deckId));
-    saveCards(cards.filter((c) => c.deckId !== deckId));
-
-    if (user) {
-      await supabase.from('decks').delete().eq('id', deckId).eq('user_id', user.id);
-      await supabase.from('cards').delete().eq('deck_id', deckId).eq('user_id', user.id);
-    }
+  const handleNextMonth = () => {
+    setViewDate(new Date(viewDate.getFullYear(), viewDate.getMonth() + 1, 1));
   };
 
-  const handleDeleteCard = async (cardId: string) => {
-    const nextCards = cards.filter((c) => c.id !== cardId);
-    setCards(nextCards);
-    saveCards(nextCards);
-
-    if (user) {
-      await supabase.from('cards').delete().eq('id', cardId).eq('user_id', user.id);
-    }
-  };
-
-  const handleResetCard = async (cardId: string) => {
-    const freshFSRS = createNewFSRSCard();
-    const nextCards = cards.map((c) => c.id === cardId ? { ...c, fsrs: freshFSRS } : c);
-    setCards(nextCards);
-    saveCards(nextCards);
-
-    if (user) {
-      await supabase
-      .from('cards')
-      .update({ fsrs: freshFSRS })
-      .eq('id', cardId)
-      .eq('user_id', user.id);
-    }
-  };
-  
-  const handleResetDeck = async (deckId: string) => {
-    const nextCards = cards.map((c) => c.deckId === deckId ? { ...c, fsrs: createNewFSRSCard() } : c);
-    setCards(nextCards);
-    saveCards(nextCards);
-
-    if (user) {
-      await supabase
-        .from('cards')
-        .update({ fsrs: createNewFSRSCard() })
-        .eq('deck_id', deckId)
-        .eq('user_id', user.id);
-    }
+  const handleGoToday = () => {
+    setViewDate(new Date(today.getFullYear(), today.getMonth(), 1));
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-slate-900 selection:text-white relative">
-      <Header />
-      <main className="flex-1 max-w-xl mx-auto w-full px-4 pt-2">
-        {currentTab === 'home' && (
-          <HomeTab
-            decks={decks}
-            cards={cards}
-            settings={settings}
-            onStartStudy={handleStartStudy}
-            onSelectTab={setCurrentTab}
-          />
-        )}
-        {currentTab === 'library' && (
-          <LibraryTab
-            decks={decks}
-            cards={cards}
-            settings={settings}
-            onStartStudy={handleStartStudy}
-            onCardUpdated={handleUpdateSingleCard}
-            onAddCardToDeck={() => setCurrentTab('add')}
-            onDeleteDeck={handleDeleteDeck}
-            onDeleteCard={handleDeleteCard}
-            onResetCard={handleResetCard}
-            onResetDeck={handleResetDeck}
-          />
-        )}
-        {currentTab === 'add' && (
-          <AddModal
-            decks={decks}
-            settings={settings}
-            onCreateSet={handleCreateSet}
-            onUpdateSettings={handleUpdateSettings}
-          />
-        )}
-        {currentTab === 'settings' && (
-          <SettingsTab
-            settings={settings}
-            user={user}
-            onUpdateSettings={handleUpdateSettings}
-          />
-        )}
-      </main>
+    <div className="space-y-6 pb-36 pt-2 overflow-y-auto">
+      {/* 1. メイン学習カード */}
+      <div className="relative overflow-hidden rounded-3xl bg-white border border-slate-200 p-6 shadow-sm">
+        <div className="mb-6">
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            {dueCards.length > 0 ? (
+              <span>
+                今日復習する単語: <span className="text-blue-600 font-mono">{dueCards.length}</span> 枚
+              </span>
+            ) : (
+              <span className="text-slate-800">今日の復習はすべて完了！</span>
+            )}
+          </h2>
+        </div>
 
-      {(currentTab === 'home' || currentTab === 'library') && (
-        <button
-          onClick={() => setCurrentTab('add')}
-          className="fixed bottom-20 right-5 z-40 w-14 h-14 rounded-full bg-slate-900 hover:bg-slate-800 text-white shadow-xl shadow-slate-900/25 flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 active:scale-90"
-          aria-label="コンテンツを追加"
-        >
-          <Plus className="w-7 h-7 stroke-[2.5]" />
-        </button>
-      )}
+        {/* 新規・学習中・復習の枚数 */}
+        <div className="grid grid-cols-3 gap-2.5 mb-6">
+          <div className="bg-blue-50/60 border border-blue-100 rounded-2xl p-3 text-center">
+            <span className="text-[11px] text-blue-600 font-bold block mb-0.5">新規</span>
+            <span className="text-xl font-bold font-mono text-slate-800">{newCards.length}</span>
+            <span className="text-[9px] text-slate-400 block">枚</span>
+          </div>
 
-      <BottomNav
-        currentTab={currentTab}
-        onTabChange={setCurrentTab}
-        dueCount={cards.filter((c) => isCardDue(c)).length}
-      />
+          <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3 text-center">
+            <span className="text-[11px] text-amber-600 font-semibold block mb-0.5">学習中</span>
+            <span className="text-xl font-bold font-mono text-slate-800">{learningCards.length}</span>
+            <span className="text-[9px] text-slate-400 block">枚</span>
+          </div>
 
-      {activeStudyCards && (
-        <FlashcardStudy
-          cards={activeStudyCards}
-          deck={activeStudyDeck}
-          settings={settings}
-          isPracticeMode={isPracticeMode}
-          onCardReviewed={handleCardReviewed}
-          onCardUpdated={handleUpdateSingleCard}
-          onClose={() => setActiveStudyCards(null)}
-        />
-      )}
+          <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3 text-center">
+            <span className="text-[11px] text-slate-600 font-semibold block mb-0.5">復習</span>
+            <span className="text-xl font-bold font-mono text-slate-800">{reviewCards.length}</span>
+            <span className="text-[9px] text-slate-400 block">枚</span>
+          </div>
+        </div>
+
+        {/* 開始ボタン */}
+        {dueCards.length > 0 ? (
+          <button
+            onClick={() => onStartStudy(undefined, false)}
+            className="w-full py-4 px-6 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-base shadow-lg shadow-blue-600/25 flex items-center justify-center space-x-2 transition-all active:scale-[0.98]"
+          >
+            <Play className="w-5 h-5 fill-white" />
+            <span>学習を開始する ({dueCards.length}枚)</span>
+          </button>
+        ) : (
+          <button
+            onClick={() => onStartStudy(undefined, true)}
+            className="w-full py-3.5 px-6 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-sm border border-slate-200 flex items-center justify-center space-x-2 transition-all"
+          >
+            <Layers className="w-4 h-4 text-slate-500" />
+            <span>全カードを事前復習する ({cards.length}枚)</span>
+          </button>
+        )}
+      </div>
+
+      {/* 2. 復習予定カレンダー（見出しと操作を外に配置） */}
+      <div>
+        <div className="flex items-center justify-between mb-3 px-1">
+          <h3 className="text-base font-bold text-slate-800">
+            復習予定カレンダー
+          </h3>
+          <div className="flex items-center space-x-1">
+            <button
+              onClick={handleGoToday}
+              className="px-2 py-0.5 text-xs font-bold text-blue-600 hover:bg-blue-50 rounded-lg transition"
+            >
+              今月
+            </button>
+            <button
+              onClick={handlePrevMonth}
+              className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
+              aria-label="前月"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="text-xs font-bold text-slate-800 font-mono px-0.5 min-w-[65px] text-center">
+              {viewDate.getFullYear()}年 {viewDate.getMonth() + 1}月
+            </span>
+            <button
+              onClick={handleNextMonth}
+              className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
+              aria-label="次月"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* カレンダー本体カード */}
+        <div className="bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-sm space-y-3">
+          {/* 曜日ヘッダー */}
+          <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-slate-400">
+            <span className="text-rose-400">日</span>
+            <span>月</span>
+            <span>火</span>
+            <span>水</span>
+            <span>木</span>
+            <span>金</span>
+            <span className="text-blue-500">土</span>
+          </div>
+
+          {/* 日付グリッド (7列) */}
+          <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
+            {calendarDays.map((day) => {
+              return (
+                <div
+                  key={day.key}
+                  className={`relative flex flex-col items-center justify-between p-1 sm:p-1.5 rounded-xl min-h-[58px] sm:min-h-[64px] border transition-all ${
+                    day.isToday
+                      ? 'bg-blue-50/50 border-2 border-blue-600 shadow-xs'
+                      : day.isCurrentMonth
+                      ? 'bg-slate-50 text-slate-800 border-transparent hover:border-slate-200'
+                      : 'bg-slate-50/30 text-slate-300 border-transparent'
+                  }`}
+                >
+                  {/* 日付 */}
+                  <span
+                    className={`text-[11px] font-mono font-bold leading-tight ${
+                      day.isToday
+                        ? 'text-blue-600'
+                        : day.isCurrentMonth
+                        ? 'text-slate-700'
+                        : 'text-slate-300'
+                    }`}
+                  >
+                    {day.dayNumber}
+                  </span>
+
+                  {/* 単語数バッジ（単語がある日のみブルーで表示） */}
+                  <div className="w-full flex justify-center mt-auto min-h-[18px]">
+                    {day.count > 0 && (
+                      <span className="text-[9px] sm:text-[10px] font-mono font-extrabold px-1.5 py-0.5 rounded-md whitespace-nowrap leading-none bg-blue-600 text-white shadow-xs">
+                        {day.count}個
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* 3. フォルダ別学習 */}
+      <div>
+        <div className="flex items-center justify-between mb-3 px-1">
+          <h3 className="text-base font-bold text-slate-800">
+            フォルダ別学習
+          </h3>
+          <button
+            onClick={() => onSelectTab('library')}
+            className="text-xs font-semibold text-slate-600 hover:text-slate-900 flex items-center space-x-0.5"
+          >
+            <span>すべて見る</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="space-y-2.5">
+          {dueByDeck.map(({ deck, totalCount, dueCount }) => (
+            <div
+              key={deck.id}
+              className="bg-white hover:bg-slate-50/80 border border-slate-200 rounded-2xl p-4 transition-all flex items-center justify-between shadow-sm"
+            >
+              <div className="flex items-center space-x-3.5 flex-1 min-w-0 pr-3">
+                <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 flex-shrink-0">
+                  <BookOpen className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="font-semibold text-slate-900 text-sm truncate">{deck.name}</h4>
+                  <p className="text-xs text-slate-500 truncate">{deck.description}</p>
+                  <div className="flex items-center space-x-2 mt-1 text-[11px] text-slate-400">
+                    <span>全 {totalCount} 語</span>
+                    {dueCount > 0 && (
+                      <span className="text-blue-600 font-semibold">• 復習待ち {dueCount} 語</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={() => onStartStudy(deck.id, true)}
+                disabled={totalCount === 0}
+                className={`p-2.5 rounded-xl border flex items-center justify-center transition-all ${
+                  totalCount === 0
+                    ? 'border-slate-200 text-slate-300 bg-slate-50 cursor-not-allowed'
+                    : 'bg-slate-100 hover:bg-blue-600 text-slate-700 hover:text-white hover:border-blue-600 border-slate-200 active:scale-95'
+                }`}
+                aria-label={`${deck.name}を学習`}
+              >
+                <Play className="w-4 h-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
-}
-
-export default App;
+};
 </file>
 
 <file path="src/components/FlashcardStudy.tsx">
@@ -3267,6 +3127,337 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     </div>
   );
 };
+</file>
+
+<file path="src/App.tsx">
+import React, { useState, useEffect, useCallback } from 'react';
+import type { User } from '@supabase/supabase-js';
+import { Plus } from 'lucide-react';
+import { supabase } from './services/supabase';
+import type { Deck, Flashcard, AppSettings, TabType, ReviewRating } from './types';
+import {
+  getStoredDecks,
+  saveDecks,
+  getStoredCards,
+  saveCards,
+  getStoredSettings,
+  saveSettings,
+  logReview,
+  mapDBToDeck,
+  mapDBToCard,
+} from './services/storageService';
+import { isCardDue, createNewFSRSCard } from './services/fsrsService';
+import { Header } from './components/Header';
+import { BottomNav } from './components/BottomNav';
+import { HomeTab } from './components/HomeTab';
+import { LibraryTab } from './components/LibraryTab';
+import { AddModal } from './components/AddModal';
+import { SettingsTab } from './components/SettingsTab';
+import { FlashcardStudy } from './components/FlashcardStudy';
+
+export function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [decks, setDecks] = useState<Deck[]>(getStoredDecks());
+  const [cards, setCards] = useState<Flashcard[]>(getStoredCards());
+  const [settings, setSettings] = useState<AppSettings>(getStoredSettings());
+  const [currentTab, setCurrentTab] = useState<TabType>('home');
+  const [activeStudyCards, setActiveStudyCards] = useState<Flashcard[] | null>(null);
+  const [activeStudyDeck, setActiveStudyDeck] = useState<Deck | undefined>(undefined);
+  const [isPracticeMode, setIsPracticeMode] = useState(false);
+
+  // クラウドからユーザー自身のデータを取得
+  const syncWithCloud = useCallback(async () => {
+    try {
+      const [{ data: dbDecks, error: decksErr }, { data: dbCards, error: cardsErr }] =
+        await Promise.all([
+          supabase.from('decks').select('*'),
+          supabase.from('cards').select('*'),
+        ]);
+
+      if (decksErr || cardsErr) throw decksErr || cardsErr;
+
+      if (dbDecks && dbDecks.length > 0) {
+        const mappedDecks = dbDecks.map(mapDBToDeck);
+        setDecks(mappedDecks);
+        saveDecks(mappedDecks);
+      }
+      if (dbCards && dbCards.length > 0) {
+        const mappedCards = dbCards.map(mapDBToCard);
+        setCards(mappedCards);
+        saveCards(mappedCards);
+      }
+    } catch (e) {
+      console.error('クラウド同期エラー:', e);
+    }
+  }, []);
+
+  // 認証状態の監視
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setUser(session?.user ?? null);
+      if (session?.user) {
+        syncWithCloud();
+      }
+    });
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      const currentUser = session?.user ?? null;
+      setUser(currentUser);
+      if (currentUser) {
+        syncWithCloud();
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, [syncWithCloud]);
+
+  const handleUpdateSettings = (newSettings: AppSettings) => {
+    setSettings(newSettings);
+    saveSettings(newSettings);
+  };
+
+  const handleUpdateSingleCard = (updatedCard: Flashcard) => {
+    const newCards = cards.map((c) => (c.id === updatedCard.id ? updatedCard : c));
+    setCards(newCards);
+    saveCards(newCards);
+    if (activeStudyCards) {
+      setActiveStudyCards(activeStudyCards.map((c) => (c.id === updatedCard.id ? updatedCard : c)));
+    }
+  };
+
+  const handleStartStudy = (deckId?: string, isPractice = false) => {
+    let candidateCards = deckId ? cards.filter((c) => c.deckId === deckId) : cards;
+    let selectedDeck = deckId ? decks.find((d) => d.id === deckId) : undefined;
+    let studyQueue = isPractice ? candidateCards : candidateCards.filter((c) => isCardDue(c));
+
+    if (studyQueue.length === 0) studyQueue = candidateCards;
+    if (studyQueue.length === 0) return alert('学習対象の単語カードがありません。');
+
+    setActiveStudyCards([...studyQueue].sort(() => Math.random() - 0.5));
+    setActiveStudyDeck(selectedDeck);
+    setIsPracticeMode(isPractice);
+  };
+
+  // 学習後の記録・更新
+  const handleCardReviewed = async (updatedCard: Flashcard, rating: ReviewRating) => {
+    handleUpdateSingleCard(updatedCard);
+    logReview({ cardId: updatedCard.id, deckId: updatedCard.deckId, rating });
+
+    if (user) {
+      await supabase
+        .from('cards')
+        .update({ fsrs: updatedCard.fsrs })
+        .eq('id', updatedCard.id)
+        .eq('user_id', user.id);
+
+      await supabase.from('review_logs').insert({
+        id: `log-${Date.now()}`,
+        card_id: updatedCard.id,
+        deck_id: updatedCard.deckId,
+        rating,
+        user_id: user.id,
+      });
+    }
+  };
+
+  // Quizlet風作成画面からの学習セット＆カード一括作成処理
+  const handleCreateSet = async (
+    deckInfo: { name: string; description: string; existingDeckId?: string },
+    rawCards: { term: string; definition: string }[],
+    autoStudy = false
+  ) => {
+    let targetDeckId = deckInfo.existingDeckId;
+
+    // 新規セット作成の場合
+    if (!targetDeckId) {
+      const newDeckId = `deck-${Date.now()}`;
+      const newDeck: Deck = {
+        id: newDeckId,
+        name: deckInfo.name || '無題のセット',
+        description: deckInfo.description,
+        color: 'slate',
+        icon: 'book',
+        createdAt: new Date().toISOString(),
+      };
+      targetDeckId = newDeckId;
+      const nextDecks = [...decks, newDeck];
+      setDecks(nextDecks);
+      saveDecks(nextDecks);
+
+      if (user) {
+        await supabase.from('decks').insert({
+          id: newDeck.id,
+          name: newDeck.name,
+          description: newDeck.description,
+          created_at: newDeck.createdAt,
+          user_id: user.id,
+        });
+      }
+    }
+
+    // カード一括登録
+    const now = Date.now();
+    const newCards: Flashcard[] = rawCards.map((c, idx) => ({
+      id: `card-${now}-${idx}`,
+      deckId: targetDeckId!,
+      term: c.term,
+      definition: c.definition,
+      fsrs: createNewFSRSCard(),
+      createdAt: new Date(now + idx).toISOString(),
+    }));
+
+    const nextCards = [...cards, ...newCards];
+    setCards(nextCards);
+    saveCards(nextCards);
+
+    if (user) {
+      await supabase.from('cards').insert(
+        newCards.map((c) => ({
+          id: c.id,
+          deck_id: c.deckId,
+          term: c.term,
+          definition: c.definition,
+          fsrs: c.fsrs,
+          created_at: c.createdAt,
+          user_id: user.id,
+        }))
+      );
+    }
+
+    if (autoStudy) {
+      handleStartStudy(targetDeckId);
+    } else {
+      setCurrentTab('library');
+    }
+  };
+
+  const handleDeleteDeck = async (deckId: string) => {
+    setDecks(decks.filter((d) => d.id !== deckId));
+    setCards(cards.filter((c) => c.deckId !== deckId));
+    saveDecks(decks.filter((d) => d.id !== deckId));
+    saveCards(cards.filter((c) => c.deckId !== deckId));
+
+    if (user) {
+      await supabase.from('decks').delete().eq('id', deckId).eq('user_id', user.id);
+      await supabase.from('cards').delete().eq('deck_id', deckId).eq('user_id', user.id);
+    }
+  };
+
+  const handleDeleteCard = async (cardId: string) => {
+    const nextCards = cards.filter((c) => c.id !== cardId);
+    setCards(nextCards);
+    saveCards(nextCards);
+
+    if (user) {
+      await supabase.from('cards').delete().eq('id', cardId).eq('user_id', user.id);
+    }
+  };
+
+  const handleResetCard = async (cardId: string) => {
+    const freshFSRS = createNewFSRSCard();
+    const nextCards = cards.map((c) => c.id === cardId ? { ...c, fsrs: freshFSRS } : c);
+    setCards(nextCards);
+    saveCards(nextCards);
+
+    if (user) {
+      await supabase
+      .from('cards')
+      .update({ fsrs: freshFSRS })
+      .eq('id', cardId)
+      .eq('user_id', user.id);
+    }
+  };
+  
+  const handleResetDeck = async (deckId: string) => {
+    const nextCards = cards.map((c) => c.deckId === deckId ? { ...c, fsrs: createNewFSRSCard() } : c);
+    setCards(nextCards);
+    saveCards(nextCards);
+
+    if (user) {
+      await supabase
+        .from('cards')
+        .update({ fsrs: createNewFSRSCard() })
+        .eq('deck_id', deckId)
+        .eq('user_id', user.id);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-blue-600 selection:text-white relative">
+      <Header />
+      <main className="flex-1 max-w-xl mx-auto w-full px-4 pt-2">
+        {currentTab === 'home' && (
+          <HomeTab
+            decks={decks}
+            cards={cards}
+            settings={settings}
+            onStartStudy={handleStartStudy}
+            onSelectTab={setCurrentTab}
+          />
+        )}
+        {currentTab === 'library' && (
+          <LibraryTab
+            decks={decks}
+            cards={cards}
+            settings={settings}
+            onStartStudy={handleStartStudy}
+            onCardUpdated={handleUpdateSingleCard}
+            onAddCardToDeck={() => setCurrentTab('add')}
+            onDeleteDeck={handleDeleteDeck}
+            onDeleteCard={handleDeleteCard}
+            onResetCard={handleResetCard}
+            onResetDeck={handleResetDeck}
+          />
+        )}
+        {currentTab === 'add' && (
+          <AddModal
+            decks={decks}
+            settings={settings}
+            onCreateSet={handleCreateSet}
+            onUpdateSettings={handleUpdateSettings}
+          />
+        )}
+        {currentTab === 'settings' && (
+          <SettingsTab
+            settings={settings}
+            user={user}
+            onUpdateSettings={handleUpdateSettings}
+          />
+        )}
+      </main>
+
+      {(currentTab === 'home' || currentTab === 'library') && (
+        <button
+          onClick={() => setCurrentTab('add')}
+          className="fixed bottom-20 right-5 z-40 w-14 h-14 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-xl shadow-blue-600/30 flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 active:scale-90"
+          aria-label="コンテンツを追加"
+        >
+          <Plus className="w-7 h-7 stroke-[2.5]" />
+        </button>
+      )}
+
+      <BottomNav
+        currentTab={currentTab}
+        onTabChange={setCurrentTab}
+        dueCount={cards.filter((c) => isCardDue(c)).length}
+      />
+
+      {activeStudyCards && (
+        <FlashcardStudy
+          cards={activeStudyCards}
+          deck={activeStudyDeck}
+          settings={settings}
+          isPracticeMode={isPracticeMode}
+          onCardReviewed={handleCardReviewed}
+          onCardUpdated={handleUpdateSingleCard}
+          onClose={() => setActiveStudyCards(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+export default App;
 </file>
 
 </files>
