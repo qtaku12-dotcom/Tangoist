@@ -60,7 +60,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               <img
                 src={avatarUrl}
                 alt="Account"
-                className={`w-7.5 h-7.5 rounded-full object-cover mb-0.5 transition-all ${
+                className={`w-8.5 h-8.5 rounded-full object-cover mb-0.5 transition-all ${
                   currentTab === 'settings'
                     ? 'ring-2 ring-slate-900 ring-offset-1'
                     : 'opacity-70'
@@ -68,7 +68,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               />
             ) : (
               <div
-                className={`w-7.5 h-7.5 rounded-full bg-slate-200 text-slate-800 flex items-center justify-center text-[10px] font-bold mb-0.5 ${
+                className={`w-8.5 h-8.5 rounded-full bg-slate-200 text-slate-800 flex items-center justify-center text-[10px] font-bold mb-0.5 ${
                   currentTab === 'settings'
                     ? 'ring-2 ring-slate-900 ring-offset-1'
                     : 'opacity-70'
