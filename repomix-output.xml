@@ -116,135 +116,6 @@ This section contains the contents of the repository's files.
 }
 </file>
 
-<file path="src/services/fsrsService.ts">
-import {
-  fsrs,
-  createEmptyCard,
-  Rating,
-  State,
-  type Card as FSRSCard,
-  type Grade,
-  type RecordLogItem,
-  generatorParameters
-} from 'ts-fsrs';
-import type { Flashcard, ReviewRating } from '../types';
-
-/**
- * Creates a configured FSRS scheduler instance
- */
-export function getFSRS(requestRetention = 0.9, maximumInterval = 36500) {
-  const params = generatorParameters({
-    request_retention: requestRetention,
-    maximum_interval: maximumInterval,
-  });
-  return fsrs(params);
-}
-
-/**
- * Creates an initial empty FSRS card record
- */
-export function createNewFSRSCard(now = new Date()): FSRSCard {
-  return createEmptyCard(now);
-}
-
-/**
- * Given a card and a review rating, returns the updated FSRS card and log
- */
-export function reviewCard(
-  card: FSRSCard,
-  rating: ReviewRating,
-  reviewTime = new Date(),
-  requestRetention = 0.9
-): { card: FSRSCard; log: RecordLogItem['log'] } {
-  const scheduler = getFSRS(requestRetention);
-  const scheduled = scheduler.repeat(card, reviewTime);
-  const result = scheduled[rating];
-  return {
-    card: result.card,
-    log: result.log,
-  };
-}
-
-/**
- * Pre-calculates the next due dates and intervals for all 4 ratings (Again, Hard, Good, Easy)
- * to display live badges on buttons (e.g., "1m", "10m", "1d", "4d")
- */
-export function getNextIntervalPreviews(
-  card: FSRSCard,
-  reviewTime = new Date(),
-  requestRetention = 0.9
-): Record<Grade, { intervalStr: string; due: Date }> {
-  const scheduler = getFSRS(requestRetention);
-  const scheduled = scheduler.repeat(card, reviewTime);
-
-  const getStr = (due: Date): string => {
-    const diffMs = due.getTime() - reviewTime.getTime();
-    const diffMins = Math.round(diffMs / (1000 * 60));
-    if (diffMins < 60) {
-      return `${Math.max(1, diffMins)}分`;
-    }
-    const diffHours = Math.round(diffMins / 60);
-    if (diffHours < 24) {
-      return `${diffHours}時間`;
-    }
-    const diffDays = Math.round(diffHours / 24);
-    if (diffDays < 30) {
-      return `${diffDays}日`;
-    }
-    const diffMonths = Math.round(diffDays / 30);
-    return `${diffMonths}ヶ月`;
-  };
-
-  return {
-    [Rating.Again]: {
-      intervalStr: getStr(new Date(scheduled[Rating.Again].card.due)),
-      due: new Date(scheduled[Rating.Again].card.due),
-    },
-    [Rating.Hard]: {
-      intervalStr: getStr(new Date(scheduled[Rating.Hard].card.due)),
-      due: new Date(scheduled[Rating.Hard].card.due),
-    },
-    [Rating.Good]: {
-      intervalStr: getStr(new Date(scheduled[Rating.Good].card.due)),
-      due: new Date(scheduled[Rating.Good].card.due),
-    },
-    [Rating.Easy]: {
-      intervalStr: getStr(new Date(scheduled[Rating.Easy].card.due)),
-      due: new Date(scheduled[Rating.Easy].card.due),
-    },
-  };
-}
-
-/**
- * Filter cards that are due for review today or are completely new
- */
-export function isCardDue(card: Flashcard, now = new Date()): boolean {
-  if (card.fsrs.state === State.New) {
-    return true;
-  }
-  const dueDate = new Date(card.fsrs.due);
-  return dueDate.getTime() <= now.getTime();
-}
-
-/**
- * Formats a state into Japanese readable text
- */
-export function getStateBadge(state: State): { label: string; color: string } {
-  switch (state) {
-    case State.New:
-      return { label: '新規', color: 'bg-blue-500/20 text-blue-300 border-blue-500/30' };
-    case State.Learning:
-      return { label: '学習中', color: 'bg-amber-500/20 text-amber-300 border-amber-500/30' };
-    case State.Review:
-      return { label: '復習', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' };
-    case State.Relearning:
-      return { label: '再学習', color: 'bg-rose-500/20 text-rose-300 border-rose-500/30' };
-    default:
-      return { label: '通常', color: 'bg-slate-500/20 text-slate-300 border-slate-500/30' };
-  }
-}
-</file>
-
 <file path="src/index.css">
 @import "tailwindcss";
 
@@ -470,6 +341,180 @@ npm run preview
     "noFallthroughCasesInSwitch": true
   },
   "include": ["src"]
+}
+</file>
+
+<file path="src/services/fsrsService.ts">
+import {
+  fsrs,
+  createEmptyCard,
+  Rating,
+  State,
+  type Card as FSRSCard,
+  type Grade,
+  type RecordLogItem,
+  generatorParameters
+} from 'ts-fsrs';
+import type { Flashcard, ReviewRating } from '../types';
+
+/**
+ * Creates a configured FSRS scheduler instance
+ */
+export function getFSRS(requestRetention = 0.9, maximumInterval = 36500) {
+  const params = generatorParameters({
+    request_retention: requestRetention,
+    maximum_interval: maximumInterval,
+  });
+  return fsrs(params);
+}
+
+/**
+ * Creates an initial empty FSRS card record
+ */
+export function createNewFSRSCard(now = new Date()): FSRSCard {
+  return createEmptyCard(now);
+}
+
+/**
+ * Given a card and a review rating, returns the updated FSRS card and log
+ */
+export function reviewCard(
+  card: FSRSCard,
+  rating: ReviewRating,
+  reviewTime = new Date(),
+  requestRetention = 0.9
+): { card: FSRSCard; log: RecordLogItem['log'] } {
+  const scheduler = getFSRS(requestRetention);
+  const scheduled = scheduler.repeat(card, reviewTime);
+  const result = scheduled[rating];
+  return {
+    card: result.card,
+    log: result.log,
+  };
+}
+
+/**
+ * Pre-calculates the next due dates and intervals for all 4 ratings (Again, Hard, Good, Easy)
+ * to display live badges on buttons (e.g., "1m", "10m", "1d", "4d")
+ */
+export function getNextIntervalPreviews(
+  card: FSRSCard,
+  reviewTime = new Date(),
+  requestRetention = 0.9
+): Record<Grade, { intervalStr: string; due: Date }> {
+  const scheduler = getFSRS(requestRetention);
+  const scheduled = scheduler.repeat(card, reviewTime);
+
+  const getStr = (due: Date): string => {
+    const diffMs = due.getTime() - reviewTime.getTime();
+    const diffMins = Math.round(diffMs / (1000 * 60));
+    if (diffMins < 60) {
+      return `${Math.max(1, diffMins)}分`;
+    }
+    const diffHours = Math.round(diffMins / 60);
+    if (diffHours < 24) {
+      return `${diffHours}時間`;
+    }
+    const diffDays = Math.round(diffHours / 24);
+    if (diffDays < 30) {
+      return `${diffDays}日`;
+    }
+    const diffMonths = Math.round(diffDays / 30);
+    return `${diffMonths}ヶ月`;
+  };
+
+  return {
+    [Rating.Again]: {
+      intervalStr: getStr(new Date(scheduled[Rating.Again].card.due)),
+      due: new Date(scheduled[Rating.Again].card.due),
+    },
+    [Rating.Hard]: {
+      intervalStr: getStr(new Date(scheduled[Rating.Hard].card.due)),
+      due: new Date(scheduled[Rating.Hard].card.due),
+    },
+    [Rating.Good]: {
+      intervalStr: getStr(new Date(scheduled[Rating.Good].card.due)),
+      due: new Date(scheduled[Rating.Good].card.due),
+    },
+    [Rating.Easy]: {
+      intervalStr: getStr(new Date(scheduled[Rating.Easy].card.due)),
+      due: new Date(scheduled[Rating.Easy].card.due),
+    },
+  };
+}
+
+/**
+ * Filter cards that are due for review today or are completely new
+ */
+export function isCardDue(card: Flashcard, now = new Date()): boolean {
+  if (card.fsrs.state === State.New) {
+    return true;
+  }
+  const dueDate = new Date(card.fsrs.due);
+  return dueDate.getTime() <= now.getTime();
+}
+
+/**
+ * Formats a state into Japanese readable text
+ */
+export function getStateBadge(state: State): { label: string; color: string } {
+  switch (state) {
+    case State.New:
+      return { label: '新規', color: 'bg-blue-500/20 text-blue-300 border-blue-500/30' };
+    case State.Learning:
+      return { label: '学習中', color: 'bg-amber-500/20 text-amber-300 border-amber-500/30' };
+    case State.Review:
+      return { label: '復習', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' };
+    case State.Relearning:
+      return { label: '再学習', color: 'bg-rose-500/20 text-rose-300 border-rose-500/30' };
+    default:
+      return { label: '通常', color: 'bg-slate-500/20 text-slate-300 border-slate-500/30' };
+  }
+}
+
+/**
+ * FSRS学習用：期日の復習カード + 上限枠内の新規カードを抽出
+ */
+export function getFSRSDueCards(
+  cards: Flashcard[],
+  newCardsPerDay: number,
+  todayNewCount = 0,
+  now = new Date()
+): {
+  dueCards: Flashcard[];
+  newCards: Flashcard[];
+  learningCards: Flashcard[];
+  reviewCards: Flashcard[];
+} {
+  const learningCards = cards.filter(
+    (c) =>
+      (c.fsrs.state === State.Learning || c.fsrs.state === State.Relearning) &&
+      new Date(c.fsrs.due).getTime() <= now.getTime()
+  );
+
+  const reviewCards = cards.filter(
+    (c) =>
+      c.fsrs.state === State.Review &&
+      new Date(c.fsrs.due).getTime() <= now.getTime()
+  );
+
+  // 未学習の新規カード
+  const allNewCards = cards.filter((c) => c.fsrs.state === State.New);
+
+  // 残り新規カード枠（-1 または 9999以上は無制限）
+  const isUnlimited = newCardsPerDay < 0 || newCardsPerDay >= 9999;
+  const remainingQuota = isUnlimited
+    ? allNewCards.length
+    : Math.max(0, newCardsPerDay - todayNewCount);
+
+  const newCards = allNewCards.slice(0, remainingQuota);
+
+  return {
+    dueCards: [...learningCards, ...reviewCards, ...newCards],
+    newCards,
+    learningCards,
+    reviewCards,
+  };
 }
 </file>
 
@@ -803,183 +848,6 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentTab, onTabChange, d
     </nav>
   );
 };
-</file>
-
-<file path="src/services/storageService.ts">
-import type { Deck, Flashcard, AppSettings, ReviewHistory } from '../types';
-
-const DECKS_KEY = 'tangoist_decks';
-const CARDS_KEY = 'tangoist_cards';
-const SETTINGS_KEY = 'tangoist_settings';
-const LOGS_KEY = 'tangoist_review_logs';
-
-export const DEFAULT_SETTINGS: AppSettings = {
-  ttsProvider: 'web-speech',
-  openaiApiKey: '',
-  openaiVoice: 'alloy',
-  elevenlabsApiKey: '',
-  elevenlabsVoiceId: '21m00Tcm4TlvDq8ikWAM',
-  googleCloudApiKey: '',
-  speechRate: 1.0,
-  autoPlayTTS: true,
-  enableFrontTTS: true,
-  enableBackTTS: true,
-  requestRetention: 0.9,
-  maximumInterval: 36500,
-  syncKey: '',
-};
-
-export function getStoredDecks(): Deck[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(DECKS_KEY);
-  return raw ? JSON.parse(raw) : [];
-}
-
-export function saveDecks(decks: Deck[]): void {
-  localStorage.setItem(DECKS_KEY, JSON.stringify(decks));
-}
-
-export function getStoredCards(): Flashcard[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(CARDS_KEY);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed.map((card: any) => ({
-      ...card,
-      frontAudioUrl: card.frontAudioUrl,
-      backAudioUrl: card.backAudioUrl,
-      fsrs: {
-        ...card.fsrs,
-        due: new Date(card.fsrs.due),
-        last_review: card.fsrs.last_review ? new Date(card.fsrs.last_review) : undefined,
-      },
-    }));
-  } catch {
-    return [];
-  }
-}
-
-export function saveCards(cards: Flashcard[]): void {
-  localStorage.setItem(CARDS_KEY, JSON.stringify(cards));
-}
-
-export function getStoredSettings(): AppSettings {
-  if (typeof window === 'undefined') return DEFAULT_SETTINGS;
-  const raw = localStorage.getItem(SETTINGS_KEY);
-  if (!raw) return DEFAULT_SETTINGS;
-  try {
-    const parsed = JSON.parse(raw);
-    return {
-      ...DEFAULT_SETTINGS,
-      ...parsed,
-      enableFrontTTS: parsed.enableFrontTTS ?? parsed.autoPlayTTS ?? true,
-      enableBackTTS: parsed.enableBackTTS ?? false,
-    };
-  } catch {
-    return DEFAULT_SETTINGS;
-  }
-}
-
-export function saveSettings(settings: AppSettings): void {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-}
-
-export function getReviewLogs(): ReviewHistory[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(LOGS_KEY);
-  return raw ? JSON.parse(raw) : [];
-}
-
-export function logReview(log: Omit<ReviewHistory, 'id' | 'reviewedAt'>): void {
-  const logs = getReviewLogs();
-  logs.push({ ...log, id: `log-${Date.now()}`, reviewedAt: new Date().toISOString() });
-  if (logs.length > 10000) logs.splice(0, logs.length - 10000);
-  localStorage.setItem(LOGS_KEY, JSON.stringify(logs));
-}
-
-// --- クラウドDBデータ変換ヘルパー ---
-export function mapDBToDeck(row: any): Deck {
-  return {
-    id: row.id,
-    name: row.name,
-    description: row.description,
-    color: row.color,
-    icon: row.icon,
-    createdAt: row.created_at,
-  };
-}
-
-export function mapDBToCard(row: any): Flashcard {
-  return {
-    id: row.id,
-    deckId: row.deck_id,
-    term: row.term,
-    definition: row.definition,
-    frontAudioUrl: row.front_audio_url,
-    backAudioUrl: row.back_audio_url,
-    createdAt: row.created_at,
-    fsrs: {
-      ...row.fsrs,
-      due: new Date(row.fsrs.due),
-      last_review: row.fsrs.last_review ? new Date(row.fsrs.last_review) : undefined,
-    },
-  };
-}
-</file>
-
-<file path="src/types/index.ts">
-import type { Card as FSRSCard, Grade } from 'ts-fsrs';
-
-export type ReviewRating = Grade;
-
-export type TTSProvider = 'web-speech' | 'openai' | 'elevenlabs' | 'google-cloud';
-
-export interface Deck {
-  id: string;
-  name: string;
-  description: string;
-  color: string;
-  icon: string;
-  createdAt: string;
-}
-
-export interface Flashcard {
-  id: string;
-  deckId: string;
-  term: string;
-  definition: string;
-  frontAudioUrl?: string;
-  backAudioUrl?: string;
-  fsrs: FSRSCard;
-  createdAt: string;
-}
-
-export interface ReviewHistory {
-  id: string;
-  cardId: string;
-  deckId: string;
-  rating: ReviewRating;
-  reviewedAt: string;
-}
-
-export interface AppSettings {
-  ttsProvider: TTSProvider;
-  openaiApiKey: string;
-  openaiVoice: string;
-  elevenlabsApiKey: string;
-  elevenlabsVoiceId: string;
-  googleCloudApiKey: string;
-  speechRate: number;
-  autoPlayTTS: boolean;
-  enableFrontTTS: boolean;
-  enableBackTTS: boolean;
-  requestRetention: number;
-  maximumInterval: number;
-  syncKey: string;
-}
-
-export type TabType = 'home' | 'library' | 'add' | 'settings';
 </file>
 
 <file path="src/components/AddModal.tsx">
@@ -1566,6 +1434,537 @@ export const AddModal: React.FC<AddModalProps> = ({
 };
 </file>
 
+<file path="src/services/storageService.ts">
+import type { Deck, Flashcard, AppSettings, ReviewHistory } from '../types';
+
+const DECKS_KEY = 'tangoist_decks';
+const CARDS_KEY = 'tangoist_cards';
+const SETTINGS_KEY = 'tangoist_settings';
+const LOGS_KEY = 'tangoist_review_logs';
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  ttsProvider: 'web-speech',
+  openaiApiKey: '',
+  openaiVoice: 'alloy',
+  elevenlabsApiKey: '',
+  elevenlabsVoiceId: '21m00Tcm4TlvDq8ikWAM',
+  googleCloudApiKey: '',
+  speechRate: 1.0,
+  autoPlayTTS: true,
+  enableFrontTTS: true,
+  enableBackTTS: true,
+  requestRetention: 0.9,
+  maximumInterval: 36500,
+  syncKey: '',
+  newCardsPerDay: 20,
+};
+
+export function getStoredDecks(): Deck[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(DECKS_KEY);
+  return raw ? JSON.parse(raw) : [];
+}
+
+export function saveDecks(decks: Deck[]): void {
+  localStorage.setItem(DECKS_KEY, JSON.stringify(decks));
+}
+
+export function getStoredCards(): Flashcard[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(CARDS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed.map((card: any) => ({
+      ...card,
+      frontAudioUrl: card.frontAudioUrl,
+      backAudioUrl: card.backAudioUrl,
+      fsrs: {
+        ...card.fsrs,
+        due: new Date(card.fsrs.due),
+        last_review: card.fsrs.last_review ? new Date(card.fsrs.last_review) : undefined,
+      },
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveCards(cards: Flashcard[]): void {
+  localStorage.setItem(CARDS_KEY, JSON.stringify(cards));
+}
+
+export function getStoredSettings(): AppSettings {
+  if (typeof window === 'undefined') return DEFAULT_SETTINGS;
+  const raw = localStorage.getItem(SETTINGS_KEY);
+  if (!raw) return DEFAULT_SETTINGS;
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      enableFrontTTS: parsed.enableFrontTTS ?? parsed.autoPlayTTS ?? true,
+      enableBackTTS: parsed.enableBackTTS ?? false,
+      newCardsPerDay: parsed.newCardsPerDay !== undefined ? parsed.newCardsPerDay : 20,
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+export function saveSettings(settings: AppSettings): void {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+}
+
+export function getReviewLogs(): ReviewHistory[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(LOGS_KEY);
+  return raw ? JSON.parse(raw) : [];
+}
+
+export function logReview(log: Omit<ReviewHistory, 'id' | 'reviewedAt'>): void {
+  const logs = getReviewLogs();
+  logs.push({ ...log, id: `log-${Date.now()}`, reviewedAt: new Date().toISOString() });
+  if (logs.length > 10000) logs.splice(0, logs.length - 10000);
+  localStorage.setItem(LOGS_KEY, JSON.stringify(logs));
+}
+
+// --- クラウドDBデータ変換ヘルパー ---
+export function mapDBToDeck(row: any): Deck {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    color: row.color,
+    icon: row.icon,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapDBToCard(row: any): Flashcard {
+  return {
+    id: row.id,
+    deckId: row.deck_id,
+    term: row.term,
+    definition: row.definition,
+    frontAudioUrl: row.front_audio_url,
+    backAudioUrl: row.back_audio_url,
+    createdAt: row.created_at,
+    fsrs: {
+      ...row.fsrs,
+      due: new Date(row.fsrs.due),
+      last_review: row.fsrs.last_review ? new Date(row.fsrs.last_review) : undefined,
+    },
+  };
+}
+
+export function getTodayNewCardsCount(cards: Flashcard[]): number {
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const startOfTodayMs = startOfToday.getTime();
+
+  // レビューログから今日初めてレビューされたカードIDを集計
+  const logs = getReviewLogs();
+  const firstReviewTimes = new Map<string, number>();
+  logs.forEach((log) => {
+    const time = new Date(log.reviewedAt).getTime();
+    const prev = firstReviewTimes.get(log.cardId);
+    if (prev === undefined || time < prev) {
+      firstReviewTimes.set(log.cardId, time);
+    }
+  });
+
+  let count = 0;
+  firstReviewTimes.forEach((firstTime) => {
+    if (firstTime >= startOfTodayMs) {
+      count++;
+    }
+  });
+
+  // ログが未記録の場合のフォールバック (reps === 1 かつ last_review が今日)
+  cards.forEach((card) => {
+    if (!firstReviewTimes.has(card.id) && card.fsrs.last_review) {
+      const lrTime = new Date(card.fsrs.last_review).getTime();
+      if (lrTime >= startOfTodayMs && card.fsrs.reps === 1) {
+        count++;
+      }
+    }
+  });
+
+  return count;
+}
+</file>
+
+<file path="src/types/index.ts">
+import type { Card as FSRSCard, Grade } from 'ts-fsrs';
+
+export type ReviewRating = Grade;
+
+export type TTSProvider = 'web-speech' | 'openai' | 'elevenlabs' | 'google-cloud';
+
+export interface Deck {
+  id: string;
+  name: string;
+  description: string;
+  color: string;
+  icon: string;
+  createdAt: string;
+}
+
+export interface Flashcard {
+  id: string;
+  deckId: string;
+  term: string;
+  definition: string;
+  frontAudioUrl?: string;
+  backAudioUrl?: string;
+  fsrs: FSRSCard;
+  createdAt: string;
+}
+
+export interface ReviewHistory {
+  id: string;
+  cardId: string;
+  deckId: string;
+  rating: ReviewRating;
+  reviewedAt: string;
+}
+
+export interface AppSettings {
+  ttsProvider: TTSProvider;
+  openaiApiKey: string;
+  openaiVoice: string;
+  elevenlabsApiKey: string;
+  elevenlabsVoiceId: string;
+  googleCloudApiKey: string;
+  speechRate: number;
+  autoPlayTTS: boolean;
+  enableFrontTTS: boolean;
+  enableBackTTS: boolean;
+  requestRetention: number;
+  maximumInterval: number;
+  syncKey: string;
+  newCardsPerDay: number;
+}
+
+export type TabType = 'home' | 'library' | 'add' | 'settings';
+</file>
+
+<file path="src/components/LibraryTab.tsx">
+import React, { useState } from 'react';
+import {
+  Folder,
+  BookOpen,
+  Search,
+  Play,
+  Plus,
+  Trash2,
+  Volume2,
+  ArrowLeft,
+  RotateCcw,
+} from 'lucide-react';
+import type { Deck, Flashcard, AppSettings } from '../types';
+import { isCardDue, getStateBadge } from '../services/fsrsService';
+import { playTTS } from '../services/ttsService';
+
+interface LibraryTabProps {
+  decks: Deck[];
+  cards: Flashcard[];
+  settings: AppSettings;
+  onStartStudy: (deckId: string, isPractice?: boolean) => void;
+  onAddCardToDeck: (deckId: string) => void;
+  onDeleteDeck: (deckId: string) => void;
+  onDeleteCard: (cardId: string) => void;
+  onCardUpdated: (card: Flashcard) => void;
+  onResetCard: (cardId: string) => void;
+  onResetDeck: (deckId: string) => void;
+}
+
+export const LibraryTab: React.FC<LibraryTabProps> = ({
+  decks,
+  cards,
+  settings,
+  onStartStudy,
+  onAddCardToDeck,
+  onDeleteDeck,
+  onDeleteCard,
+  onResetCard,
+  onResetDeck,
+}) => {
+  const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [playingCardId, setPlayingCardId] = useState<string | null>(null);
+
+  const selectedDeck = decks.find((d) => d.id === selectedDeckId);
+  const deckCards = selectedDeckId ? cards.filter((c) => c.deckId === selectedDeckId) : [];
+
+  const filteredCards = deckCards.filter(
+    (c) =>
+      c.term.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      c.definition.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
+  const handlePlayWord = async (text: string, cardId: string) => {
+    setPlayingCardId(cardId);
+    try {
+      await playTTS(text, settings);
+    } finally {
+      setPlayingCardId(null);
+    }
+  };
+
+  if (selectedDeck) {
+    const dueCount = deckCards.filter((c) => isCardDue(c)).length;
+
+    return (
+      <div className="space-y-5 pb-24 pt-2">
+        {/* ヘッダー・アクション（戻るボタンのみ） */}
+        <div className="flex items-center justify-between">
+          <button
+            onClick={() => {
+              setSelectedDeckId(null);
+              setSearchQuery('');
+            }}
+            className="flex items-center space-x-1.5 text-xs text-slate-500 hover:text-slate-900 font-semibold py-1.5 px-2 -ml-2 rounded-xl transition-all hover:bg-slate-100"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>ライブラリに戻る</span>
+          </button>
+        </div>
+
+        {/* フォルダ情報カード */}
+        <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm">
+          <div className="flex items-start justify-between mb-4">
+            <div className="flex-1 pr-4">
+              <h2 className="text-2xl font-bold text-slate-900 tracking-tight">{selectedDeck.name}</h2>
+              <p className="text-sm text-slate-500 mt-1">{selectedDeck.description}</p>
+            </div>
+            
+            {/* リセットと削除ボタン */}
+            <div className="flex items-center space-x-1 flex-shrink-0">
+              <button
+                onClick={() => {
+                  if (
+                    confirm(
+                      `${selectedDeck.name}内のすべての単語の学習進捗をリセットして新規状態に戻しますか？`
+                    )
+                  ) {
+                    onResetDeck(selectedDeck.id);
+                  }
+                }}
+                className="p-2.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition-all active:scale-95"
+                title="フォルダ内の全単語の進捗をリセット"
+              >
+                <RotateCcw className="w-5 h-5" />
+              </button>
+
+              <button
+                onClick={() => {
+                  if (confirm(`${selectedDeck.name}とその中のすべてのカードを削除しますか？`)) {
+                    onDeleteDeck(selectedDeck.id);
+                    setSelectedDeckId(null);
+                  }
+                }}
+                className="p-2.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all active:scale-95"
+                title="フォルダを削除"
+              >
+                <Trash2 className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center space-x-3 text-sm text-slate-500 mb-6 font-medium">
+            <span>全 {deckCards.length} 語</span>
+            <span>•</span>
+            <span className={dueCount > 0 ? 'text-slate-900 font-bold' : 'text-slate-500 font-medium'}>
+              復習待ち {dueCount} 語
+            </span>
+          </div>
+
+          <div className="flex space-x-3">
+            <button
+              onClick={() => onStartStudy(selectedDeck.id, true)} // 練習モード(2択)として起動
+              disabled={deckCards.length === 0}
+              className={`flex-1 py-3.5 px-4 rounded-2xl flex items-center justify-center space-x-2 font-bold text-sm transition-all duration-300 ease-out ${
+                deckCards.length === 0
+                  ? 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
+                  : 'bg-slate-900 hover:bg-slate-800 text-white hover:-translate-y-0.5 hover:shadow-lg hover:shadow-slate-900/20 active:translate-y-0 active:scale-95'
+              }`}
+            >
+              <Play className="w-4.5 h-4.5 fill-white" />
+              <span>このフォルダを学習</span>
+            </button>
+
+            <button
+              onClick={() => onAddCardToDeck(selectedDeck.id)}
+              className="py-3.5 px-5 rounded-2xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 font-bold text-sm flex items-center space-x-2 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-md hover:border-slate-300 active:translate-y-0 active:scale-95"
+            >
+              <Plus className="w-4.5 h-4.5" />
+              <span>カード追加</span>
+            </button>
+          </div>
+        </div>
+
+        {/* 動的な検索バー */}
+        <div className="relative group">
+          <Search className="w-5 h-5 absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-slate-800 transition-colors" />
+          <input
+            type="text"
+            placeholder="このフォルダ内の単語・意味を検索..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full bg-slate-50 hover:bg-slate-100/70 border border-transparent focus:bg-white focus:border-slate-300 focus:ring-4 focus:ring-slate-900/5 rounded-2xl pl-11 pr-4 py-3.5 text-sm text-slate-900 placeholder-slate-400 outline-none transition-all duration-300 shadow-sm focus:shadow-md"
+          />
+        </div>
+
+        {/* 単語カードリスト */}
+        <div className="space-y-2.5">
+          {filteredCards.length === 0 ? (
+            <div className="text-center py-16 text-slate-400 text-sm">
+              カードが見つかりません
+            </div>
+          ) : (
+            filteredCards.map((card) => {
+              const stateBadge = getStateBadge(card.fsrs.state);
+              const due = new Date(card.fsrs.due);
+              const isDue = isCardDue(card);
+
+              return (
+                <div
+                  key={card.id}
+                  className="group bg-white border border-slate-200 rounded-2xl p-4 flex items-center justify-between hover:border-slate-300 hover:shadow-sm transition-all duration-200"
+                >
+                  <div className="flex-1 min-w-0 pr-4">
+                    <div className="flex items-center space-x-2 mb-1.5">
+                      <span className="font-bold text-slate-900 text-base">{card.term}</span>
+                      <span className={`text-[10px] px-2 py-0.5 rounded-full border ${
+                        card.fsrs.state === 0 ? 'bg-slate-100 text-slate-600 border-slate-200' :
+                        card.fsrs.state === 1 ? 'bg-slate-800 text-white border-slate-700' :
+                        card.fsrs.state === 2 ? 'bg-slate-200 text-slate-800 border-slate-300' :
+                        'bg-slate-100 text-slate-500 border-slate-200'
+                      }`}>
+                        {stateBadge.label}
+                      </span>
+                    </div>
+
+                    <p className="text-sm text-slate-600 truncate">{card.definition}</p>
+
+                    <div className="flex items-center space-x-2 mt-2 text-[11px] text-slate-500">
+                      <span>復習: {card.fsrs.reps}回</span>
+                      <span>•</span>
+                      <span className={isDue ? 'text-slate-900 font-bold' : ''}>
+                        次回: {due.toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' })}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center space-x-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                    <button
+                      onClick={() => handlePlayWord(card.term, card.id)}
+                      className={`p-2.5 rounded-xl transition-all duration-300 flex items-center justify-center ${
+                        playingCardId === card.id
+                          ? 'bg-slate-900 text-white scale-95 shadow-inner'
+                          : 'text-slate-400 hover:text-slate-900 hover:bg-slate-100 active:scale-95'
+                      }`}
+                      aria-label="発音"
+                    >
+                      <Volume2 className={`w-4.5 h-4.5 ${playingCardId === card.id ? 'animate-pulse' : ''}`} />
+                    </button>
+
+                    {/* 単語のリセットボタン */}
+                    <button
+                      onClick={() => {
+                        if (confirm(`${card.term}の学習進捗をリセットして新規状態に戻しますか？`)) {
+                          onResetCard(card.id);
+                        }
+                      }}
+                      className="p-2.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition-all active:scale-95"
+                      title="学習進捗をリセット"
+                      aria-label="学習進捗をリセット"
+                    >
+                      <RotateCcw className="w-4.5 h-4.5" />
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        if (confirm(`単語「${card.term}」を削除しますか？`)) {
+                          onDeleteCard(card.id);
+                        }
+                      }}
+                      className="p-2.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all active:scale-95"
+                      aria-label="カードを削除"
+                    >
+                      <Trash2 className="w-4.5 h-4.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // フォルダ一覧グリッド
+  return (
+    <div className="space-y-5 pb-24 pt-2">
+      <div>
+        <h2 className="text-2xl font-bold text-slate-900 tracking-tight">ライブラリ</h2>
+        <p className="text-sm text-slate-500 mt-1">フォルダ別に単語カードを管理</p>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {decks.map((deck) => {
+          const deckCardList = cards.filter((c) => c.deckId === deck.id);
+          const dueCount = deckCardList.filter((c) => isCardDue(c)).length;
+
+          return (
+            <div
+              key={deck.id}
+              onClick={() => setSelectedDeckId(deck.id)}
+              className="group bg-white border border-slate-200 rounded-3xl p-5 cursor-pointer transition-all duration-300 ease-out hover:shadow-xl hover:shadow-slate-900/5 hover:-translate-y-1 hover:border-slate-300 flex flex-col justify-between"
+            >
+              <div>
+                <div className="flex items-center justify-between mb-4">
+                  <div className="w-12 h-12 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 group-hover:bg-slate-900 group-hover:text-white group-hover:border-slate-800 transition-all duration-300">
+                    <Folder className="w-6 h-6 group-hover:scale-90 transition-transform" />
+                  </div>
+                  {dueCount > 0 ? (
+                    <span className="text-[11px] font-bold bg-slate-900 text-white px-2.5 py-1 rounded-full shadow-sm">
+                      復習 {dueCount}
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-full font-medium">
+                      完了
+                    </span>
+                  )}
+                </div>
+
+                <h3 className="font-bold text-lg text-slate-900 group-hover:text-black transition-colors">
+                  {deck.name}
+                </h3>
+                <p className="text-sm text-slate-500 line-clamp-2 mt-1.5 mb-4 leading-relaxed">
+                  {deck.description}
+                </p>
+              </div>
+
+              <div className="flex items-center justify-between pt-3 border-t border-slate-100 text-xs text-slate-500 font-medium">
+                <span>{deckCardList.length} 語</span>
+                <span className="text-slate-900 font-bold opacity-0 -translate-x-3 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-300 ease-out flex items-center space-x-1">
+                  <span>開く</span>
+                  <span className="text-lg leading-none">→</span>
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+</file>
+
 <file path="src/components/SettingsTab.tsx">
 import React, { useState } from 'react';
 import type { User } from '@supabase/supabase-js';
@@ -1956,19 +2355,75 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </div>
       </div>
 
-      {/* 3. FSRS設定 */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
+            {/* 3. FSRS設定 */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-5 shadow-sm">
         <div className="flex items-center space-x-2.5 pb-2 border-b border-slate-100">
           <div className="p-2 rounded-xl bg-slate-100 text-slate-800">
             <Sliders className="w-5 h-5" />
           </div>
           <div>
-            <h3 className="text-sm font-bold text-slate-900">FSRS 目標定着率設定</h3>
-            <p className="text-[11px] text-slate-500">間隔反復スケジューラーの目標記憶定着率を微調整</p>
+            <h3 className="text-sm font-bold text-slate-900">FSRS スケジューラー設定</h3>
+            <p className="text-[11px] text-slate-500">1日の新規学習上限と目標記憶定着率を微調整</p>
           </div>
         </div>
 
-        <div>
+        {/* --- 新規カード枚数設定 --- */}
+        <div className="space-y-3">
+          <div className="flex justify-between items-center">
+            <div>
+              <label className="text-xs font-bold text-slate-700 block">
+                1日の新規カード追加枚数
+              </label>
+              <span className="text-[11px] text-slate-400">
+                FSRS学習にのみ適用（事前復習は常に全カード可能）
+              </span>
+            </div>
+            <span className="text-sm font-extrabold font-mono text-slate-900 px-2 py-0.5 bg-slate-100 rounded-md">
+              {settings.newCardsPerDay >= 9999 || settings.newCardsPerDay < 0
+                ? '無制限'
+                : settings.newCardsPerDay === 0
+                ? '0枚 (復習のみ)'
+                : `${settings.newCardsPerDay} 枚`}
+            </span>
+          </div>
+
+          <input
+            type="range"
+            min="0"
+            max="60"
+            step="5"
+            value={settings.newCardsPerDay >= 9999 ? 60 : Math.min(settings.newCardsPerDay, 60)}
+            onChange={(e) => handleKeyChange('newCardsPerDay', parseInt(e.target.value, 10))}
+            className="w-full accent-slate-900 cursor-pointer"
+          />
+
+          {/* クイック選択ボタン */}
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {[
+              { label: '0 (復習のみ)', value: 0 },
+              { label: '10枚', value: 10 },
+              { label: '20枚 (標準)', value: 20 },
+              { label: '30枚', value: 30 },
+              { label: '50枚', value: 50 },
+              { label: '無制限', value: 9999 },
+            ].map((preset) => (
+              <button
+                key={preset.value}
+                type="button"
+                onClick={() => handleKeyChange('newCardsPerDay', preset.value)}
+                className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold border transition active:scale-95 ${
+                  settings.newCardsPerDay === preset.value
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-slate-100">
           <div className="flex justify-between items-center mb-1.5">
             <label className="text-xs font-bold text-slate-700">
               目標定着率: {Math.round(settings.requestRetention * 100)}%
@@ -1991,321 +2446,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 };
 </file>
 
-<file path="src/components/LibraryTab.tsx">
-import React, { useState } from 'react';
-import {
-  Folder,
-  BookOpen,
-  Search,
-  Play,
-  Plus,
-  Trash2,
-  Volume2,
-  ArrowLeft,
-  RotateCcw,
-} from 'lucide-react';
-import type { Deck, Flashcard, AppSettings } from '../types';
-import { isCardDue, getStateBadge } from '../services/fsrsService';
-import { playTTS } from '../services/ttsService';
-
-interface LibraryTabProps {
-  decks: Deck[];
-  cards: Flashcard[];
-  settings: AppSettings;
-  onStartStudy: (deckId: string, isPractice?: boolean) => void;
-  onAddCardToDeck: (deckId: string) => void;
-  onDeleteDeck: (deckId: string) => void;
-  onDeleteCard: (cardId: string) => void;
-  onCardUpdated: (card: Flashcard) => void;
-  onResetCard: (cardId: string) => void;
-  onResetDeck: (deckId: string) => void;
-}
-
-export const LibraryTab: React.FC<LibraryTabProps> = ({
-  decks,
-  cards,
-  settings,
-  onStartStudy,
-  onAddCardToDeck,
-  onDeleteDeck,
-  onDeleteCard,
-  onResetCard,
-  onResetDeck,
-}) => {
-  const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [playingCardId, setPlayingCardId] = useState<string | null>(null);
-
-  const selectedDeck = decks.find((d) => d.id === selectedDeckId);
-  const deckCards = selectedDeckId ? cards.filter((c) => c.deckId === selectedDeckId) : [];
-
-  const filteredCards = deckCards.filter(
-    (c) =>
-      c.term.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      c.definition.toLowerCase().includes(searchQuery.toLowerCase())
-  );
-
-  const handlePlayWord = async (text: string, cardId: string) => {
-    setPlayingCardId(cardId);
-    try {
-      await playTTS(text, settings);
-    } finally {
-      setPlayingCardId(null);
-    }
-  };
-
-  if (selectedDeck) {
-    const dueCount = deckCards.filter((c) => isCardDue(c)).length;
-
-    return (
-      <div className="space-y-5 pb-24 pt-2">
-        {/* ヘッダー・アクション（戻るボタンのみ） */}
-        <div className="flex items-center justify-between">
-          <button
-            onClick={() => {
-              setSelectedDeckId(null);
-              setSearchQuery('');
-            }}
-            className="flex items-center space-x-1.5 text-xs text-slate-500 hover:text-slate-900 font-semibold py-1.5 px-2 -ml-2 rounded-xl transition-all hover:bg-slate-100"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>ライブラリに戻る</span>
-          </button>
-        </div>
-
-        {/* フォルダ情報カード */}
-        <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm">
-          <div className="flex items-start justify-between mb-4">
-            <div className="flex-1 pr-4">
-              <h2 className="text-2xl font-bold text-slate-900 tracking-tight">{selectedDeck.name}</h2>
-              <p className="text-sm text-slate-500 mt-1">{selectedDeck.description}</p>
-            </div>
-            
-            {/* リセットと削除ボタン */}
-            <div className="flex items-center space-x-1 flex-shrink-0">
-              <button
-                onClick={() => {
-                  if (
-                    confirm(
-                      `${selectedDeck.name}内のすべての単語の学習進捗をリセットして新規状態に戻しますか？`
-                    )
-                  ) {
-                    onResetDeck(selectedDeck.id);
-                  }
-                }}
-                className="p-2.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition-all active:scale-95"
-                title="フォルダ内の全単語の進捗をリセット"
-              >
-                <RotateCcw className="w-5 h-5" />
-              </button>
-
-              <button
-                onClick={() => {
-                  if (confirm(`${selectedDeck.name}とその中のすべてのカードを削除しますか？`)) {
-                    onDeleteDeck(selectedDeck.id);
-                    setSelectedDeckId(null);
-                  }
-                }}
-                className="p-2.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all active:scale-95"
-                title="フォルダを削除"
-              >
-                <Trash2 className="w-5 h-5" />
-              </button>
-            </div>
-          </div>
-
-          <div className="flex items-center space-x-3 text-sm text-slate-500 mb-6 font-medium">
-            <span>全 {deckCards.length} 語</span>
-            <span>•</span>
-            <span className={dueCount > 0 ? 'text-slate-900 font-bold' : 'text-slate-500 font-medium'}>
-              復習待ち {dueCount} 語
-            </span>
-          </div>
-
-          <div className="flex space-x-3">
-            <button
-              onClick={() => onStartStudy(selectedDeck.id, true)} // 練習モード(2択)として起動
-              disabled={deckCards.length === 0}
-              className={`flex-1 py-3.5 px-4 rounded-2xl flex items-center justify-center space-x-2 font-bold text-sm transition-all duration-300 ease-out ${
-                deckCards.length === 0
-                  ? 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
-                  : 'bg-slate-900 hover:bg-slate-800 text-white hover:-translate-y-0.5 hover:shadow-lg hover:shadow-slate-900/20 active:translate-y-0 active:scale-95'
-              }`}
-            >
-              <Play className="w-4.5 h-4.5 fill-white" />
-              <span>このフォルダを学習</span>
-            </button>
-
-            <button
-              onClick={() => onAddCardToDeck(selectedDeck.id)}
-              className="py-3.5 px-5 rounded-2xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 font-bold text-sm flex items-center space-x-2 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-md hover:border-slate-300 active:translate-y-0 active:scale-95"
-            >
-              <Plus className="w-4.5 h-4.5" />
-              <span>カード追加</span>
-            </button>
-          </div>
-        </div>
-
-        {/* 動的な検索バー */}
-        <div className="relative group">
-          <Search className="w-5 h-5 absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-slate-800 transition-colors" />
-          <input
-            type="text"
-            placeholder="このフォルダ内の単語・意味を検索..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-slate-50 hover:bg-slate-100/70 border border-transparent focus:bg-white focus:border-slate-300 focus:ring-4 focus:ring-slate-900/5 rounded-2xl pl-11 pr-4 py-3.5 text-sm text-slate-900 placeholder-slate-400 outline-none transition-all duration-300 shadow-sm focus:shadow-md"
-          />
-        </div>
-
-        {/* 単語カードリスト */}
-        <div className="space-y-2.5">
-          {filteredCards.length === 0 ? (
-            <div className="text-center py-16 text-slate-400 text-sm">
-              カードが見つかりません
-            </div>
-          ) : (
-            filteredCards.map((card) => {
-              const stateBadge = getStateBadge(card.fsrs.state);
-              const due = new Date(card.fsrs.due);
-              const isDue = isCardDue(card);
-
-              return (
-                <div
-                  key={card.id}
-                  className="group bg-white border border-slate-200 rounded-2xl p-4 flex items-center justify-between hover:border-slate-300 hover:shadow-sm transition-all duration-200"
-                >
-                  <div className="flex-1 min-w-0 pr-4">
-                    <div className="flex items-center space-x-2 mb-1.5">
-                      <span className="font-bold text-slate-900 text-base">{card.term}</span>
-                      <span className={`text-[10px] px-2 py-0.5 rounded-full border ${
-                        card.fsrs.state === 0 ? 'bg-slate-100 text-slate-600 border-slate-200' :
-                        card.fsrs.state === 1 ? 'bg-slate-800 text-white border-slate-700' :
-                        card.fsrs.state === 2 ? 'bg-slate-200 text-slate-800 border-slate-300' :
-                        'bg-slate-100 text-slate-500 border-slate-200'
-                      }`}>
-                        {stateBadge.label}
-                      </span>
-                    </div>
-
-                    <p className="text-sm text-slate-600 truncate">{card.definition}</p>
-
-                    <div className="flex items-center space-x-2 mt-2 text-[11px] text-slate-500">
-                      <span>復習: {card.fsrs.reps}回</span>
-                      <span>•</span>
-                      <span className={isDue ? 'text-slate-900 font-bold' : ''}>
-                        次回: {due.toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' })}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center space-x-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
-                    <button
-                      onClick={() => handlePlayWord(card.term, card.id)}
-                      className={`p-2.5 rounded-xl transition-all duration-300 flex items-center justify-center ${
-                        playingCardId === card.id
-                          ? 'bg-slate-900 text-white scale-95 shadow-inner'
-                          : 'text-slate-400 hover:text-slate-900 hover:bg-slate-100 active:scale-95'
-                      }`}
-                      aria-label="発音"
-                    >
-                      <Volume2 className={`w-4.5 h-4.5 ${playingCardId === card.id ? 'animate-pulse' : ''}`} />
-                    </button>
-
-                    {/* 単語のリセットボタン */}
-                    <button
-                      onClick={() => {
-                        if (confirm(`${card.term}の学習進捗をリセットして新規状態に戻しますか？`)) {
-                          onResetCard(card.id);
-                        }
-                      }}
-                      className="p-2.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition-all active:scale-95"
-                      title="学習進捗をリセット"
-                      aria-label="学習進捗をリセット"
-                    >
-                      <RotateCcw className="w-4.5 h-4.5" />
-                    </button>
-
-                    <button
-                      onClick={() => {
-                        if (confirm(`単語「${card.term}」を削除しますか？`)) {
-                          onDeleteCard(card.id);
-                        }
-                      }}
-                      className="p-2.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all active:scale-95"
-                      aria-label="カードを削除"
-                    >
-                      <Trash2 className="w-4.5 h-4.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  // フォルダ一覧グリッド
-  return (
-    <div className="space-y-5 pb-24 pt-2">
-      <div>
-        <h2 className="text-2xl font-bold text-slate-900 tracking-tight">ライブラリ</h2>
-        <p className="text-sm text-slate-500 mt-1">フォルダ別に単語カードを管理</p>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {decks.map((deck) => {
-          const deckCardList = cards.filter((c) => c.deckId === deck.id);
-          const dueCount = deckCardList.filter((c) => isCardDue(c)).length;
-
-          return (
-            <div
-              key={deck.id}
-              onClick={() => setSelectedDeckId(deck.id)}
-              className="group bg-white border border-slate-200 rounded-3xl p-5 cursor-pointer transition-all duration-300 ease-out hover:shadow-xl hover:shadow-slate-900/5 hover:-translate-y-1 hover:border-slate-300 flex flex-col justify-between"
-            >
-              <div>
-                <div className="flex items-center justify-between mb-4">
-                  <div className="w-12 h-12 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 group-hover:bg-slate-900 group-hover:text-white group-hover:border-slate-800 transition-all duration-300">
-                    <Folder className="w-6 h-6 group-hover:scale-90 transition-transform" />
-                  </div>
-                  {dueCount > 0 ? (
-                    <span className="text-[11px] font-bold bg-slate-900 text-white px-2.5 py-1 rounded-full shadow-sm">
-                      復習 {dueCount}
-                    </span>
-                  ) : (
-                    <span className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-full font-medium">
-                      完了
-                    </span>
-                  )}
-                </div>
-
-                <h3 className="font-bold text-lg text-slate-900 group-hover:text-black transition-colors">
-                  {deck.name}
-                </h3>
-                <p className="text-sm text-slate-500 line-clamp-2 mt-1.5 mb-4 leading-relaxed">
-                  {deck.description}
-                </p>
-              </div>
-
-              <div className="flex items-center justify-between pt-3 border-t border-slate-100 text-xs text-slate-500 font-medium">
-                <span>{deckCardList.length} 語</span>
-                <span className="text-slate-900 font-bold opacity-0 -translate-x-3 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-300 ease-out flex items-center space-x-1">
-                  <span>開く</span>
-                  <span className="text-lg leading-none">→</span>
-                </span>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-};
-</file>
-
 <file path="src/components/HomeTab.tsx">
 // src/components/HomeTab.tsx
 import React, { useState, useMemo } from 'react';
@@ -2320,8 +2460,8 @@ import {
   Check,
 } from 'lucide-react';
 import type { Deck, Flashcard, AppSettings } from '../types';
-import { isCardDue } from '../services/fsrsService';
-import { getReviewLogs } from '../services/storageService';
+import { isCardDue, getFSRSDueCards } from '../services/fsrsService';
+import { getReviewLogs, getTodayNewCardsCount } from '../services/storageService';
 
 interface HomeTabProps {
   decks: Deck[];
@@ -2334,15 +2474,17 @@ interface HomeTabProps {
 export const HomeTab: React.FC<HomeTabProps> = ({
   decks,
   cards,
+  settings,
   onStartStudy,
   onSelectTab,
 }) => {
-  const dueCards = cards.filter((c) => isCardDue(c));
-  const newCards = dueCards.filter((c) => c.fsrs.state === State.New);
-  const learningCards = dueCards.filter(
-    (c) => c.fsrs.state === State.Learning || c.fsrs.state === State.Relearning
-  );
-  const reviewCards = dueCards.filter((c) => c.fsrs.state === State.Review);
+  // 今日すでに学習した新規カード数を算出
+  const todayNewCount = useMemo(() => getTodayNewCardsCount(cards), [cards]);
+
+  // 設定された上限を考慮して今日のFSRS学習カードを抽出
+  const { dueCards, newCards, learningCards, reviewCards } = useMemo(() => {
+    return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount);
+  }, [cards, settings.newCardsPerDay, todayNewCount]);
 
   const dueByDeck = decks.map((deck) => {
     const deckCards = cards.filter((c) => c.deckId === deck.id);
@@ -2749,8 +2891,9 @@ import {
   logReview,
   mapDBToDeck,
   mapDBToCard,
+  getTodayNewCardsCount,
 } from './services/storageService';
-import { isCardDue, createNewFSRSCard } from './services/fsrsService';
+import { isCardDue, createNewFSRSCard, getFSRSDueCards} from './services/fsrsService';
 import { Header } from './components/Header';
 import { BottomNav } from './components/BottomNav';
 import { HomeTab } from './components/HomeTab';
@@ -2829,18 +2972,37 @@ export function App() {
     }
   };
 
-  const handleStartStudy = (deckId?: string, isPractice = false) => {
-    let candidateCards = deckId ? cards.filter((c) => c.deckId === deckId) : cards;
-    let selectedDeck = deckId ? decks.find((d) => d.id === deckId) : undefined;
-    let studyQueue = isPractice ? candidateCards : candidateCards.filter((c) => isCardDue(c));
+    const handleStartStudy = (deckId?: string, isPractice = false) => {
+    const candidateCards = deckId ? cards.filter((c) => c.deckId === deckId) : cards;
+    const selectedDeck = deckId ? decks.find((d) => d.id === deckId) : undefined;
 
-    if (studyQueue.length === 0) studyQueue = candidateCards;
-    if (studyQueue.length === 0) return alert('学習対象の単語カードがありません。');
+    let studyQueue: Flashcard[] = [];
+
+    if (isPractice) {
+      // 【事前復習 / 練習モード】
+      // 新規カード制限は一切かけず、対象の全単語をそのまま学習キューに投入
+      studyQueue = candidateCards;
+    } else {
+      // 【通常のFSRS学習】
+      // 1日の新規カード上限を考慮したカードのみを抽出
+      const todayNewCount = getTodayNewCardsCount(candidateCards);
+      const { dueCards } = getFSRSDueCards(candidateCards, settings.newCardsPerDay, todayNewCount);
+      studyQueue = dueCards;
+    }
+
+    if (studyQueue.length === 0) {
+      return alert(
+        isPractice
+          ? '学習対象の単語カードがありません。'
+          : '今日の復習・新規学習カードはありません。全単語を学習したい場合は事前復習をご利用ください。'
+      );
+    }
 
     setActiveStudyCards([...studyQueue].sort(() => Math.random() - 0.5));
     setActiveStudyDeck(selectedDeck);
     setIsPracticeMode(isPractice);
   };
+
 
   // 学習後の記録・更新
   const handleCardReviewed = async (updatedCard: Flashcard, rating: ReviewRating) => {
@@ -3040,11 +3202,15 @@ export function App() {
         </button>
       )}
 
+            {/* 画面下のBottomNav */}
       <BottomNav
         currentTab={currentTab}
         onTabChange={setCurrentTab}
-        dueCount={cards.filter((c) => isCardDue(c)).length}
+        dueCount={
+          getFSRSDueCards(cards, settings.newCardsPerDay, getTodayNewCardsCount(cards)).dueCards.length
+        }
       />
+
 
       {activeStudyCards && (
         <FlashcardStudy

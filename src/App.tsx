@@ -331,6 +331,7 @@ export function App() {
         dueCount={
           getFSRSDueCards(cards, settings.newCardsPerDay, getTodayNewCardsCount(cards)).dueCards.length
         }
+        user={user}
       />
 
 
