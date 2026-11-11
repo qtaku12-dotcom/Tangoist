@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Rating } from 'ts-fsrs';
 import confetti from 'canvas-confetti';
-import { Volume2, X, Sparkles } from 'lucide-react';
+import { Volume2, X, Sparkles, Shuffle } from 'lucide-react';
 import type { Flashcard, AppSettings, Deck, ReviewRating } from '../types';
 import { reviewCard, getNextIntervalPreviews } from '../services/fsrsService';
 import { playTTS } from '../services/ttsService';
@@ -29,6 +29,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const [isFlipped, setIsFlipped] = useState(false);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
 
+  // シャッフル演出用ステート
+  const [isShuffling, setIsShuffling] = useState(false);
+  const [showShuffleToast, setShowShuffleToast] = useState(false);
+
   // スワイプ・ドラッグの物理動作
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
@@ -39,6 +43,26 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const [exitRating, setExitRating] = useState<ReviewRating | null>(null);
 
   const currentCard = studyQueue[currentIndex];
+
+  // 全カードの即時シャッフル処理
+  const handleShuffle = useCallback(() => {
+    setIsShuffling(true);
+
+    const shuffled = [...cards];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+
+    setStudyQueue(shuffled);
+    setCurrentIndex(0);
+    setIsFlipped(false);
+    setDragOffset({ x: 0, y: 0 });
+
+    setShowShuffleToast(true);
+    setTimeout(() => setShowShuffleToast(false), 1200);
+    setTimeout(() => setIsShuffling(false), 400);
+  }, [cards]);
 
   // 音声再生
   const handlePlayAudio = useCallback(
@@ -56,26 +80,25 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     [settings]
   );
 
-  // 表面表示時の自動再生（enableFrontTTS が ON の場合のみ）
+  // 表面表示時の自動再生
   useEffect(() => {
     if (currentCard && settings.autoPlayTTS && settings.enableFrontTTS) {
       handlePlayAudio(currentCard.term);
     }
   }, [currentCard?.id, settings.autoPlayTTS, settings.enableFrontTTS, handlePlayAudio]);
 
-  // 裏面に反転したときの自動再生（enableBackTTS が ON の場合のみ）
+  // 裏面に反転したときの自動再生
   useEffect(() => {
     if (isFlipped && currentCard && settings.autoPlayTTS && settings.enableBackTTS) {
       handlePlayAudio(currentCard.definition);
     }
   }, [isFlipped, currentCard?.id, settings.autoPlayTTS, settings.enableBackTTS, handlePlayAudio]);
 
-  // FSRS評価処理
+  // 評価処理
   const handleRate = useCallback(
     (rating: ReviewRating) => {
       if (!currentCard) return;
       if (isPracticeMode) {
-        // 練習モードではFSRS更新を行わず、次のカードに進むだけ
         setIsFlipped(false);
         setDragOffset({ x: 0, y: 0 });
         if (rating === Rating.Again) {
@@ -129,10 +152,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       }
       setCurrentIndex(nextIndex);
     },
-    [currentCard, currentIndex, onCardReviewed, settings.requestRetention, studyQueue.length]
+    [currentCard, currentIndex, onCardReviewed, settings.requestRetention, studyQueue.length, isPracticeMode]
   );
 
-  // スワイプ距離による4択判定
+  // スワイプ距離による判定
   const getSwipeRating = (dx: number): ReviewRating | null => {
     if (isPracticeMode) {
       if (dx <= -80) return Rating.Again;
@@ -153,7 +176,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     ? getSwipeRating(dragOffset.x)
     : null;
 
-  // ポインター操作（スワイプ・タップ反転）
+  // ポインター操作
   const handlePointerDown = (e: React.PointerEvent) => {
     if (isExiting) return;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
@@ -205,7 +228,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     ? getNextIntervalPreviews(currentCard.fsrs, new Date(), settings.requestRetention)
     : null;
 
-  // 2択と4択専用カードの設定
   const getRatingCardConfig = (rating: ReviewRating | null) => {
     if (isPracticeMode) {
       switch (rating) {
@@ -281,7 +303,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
   const ratingConfig = getRatingCardConfig(activeSwipeRating);
 
-  // 学習完了画面
   if (currentIndex >= studyQueue.length || !currentCard) {
     return (
       <div className="fixed inset-0 z-50 bg-slate-50 flex flex-col items-center justify-center p-6 text-center animate-fade-in">
@@ -310,7 +331,15 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-50 flex flex-col justify-between select-none">
-      {/* 上部ヘッダー（進捗バーを青色 bg-blue-600 に設定） */}
+      {/* シャッフル完了トースト */}
+      {showShuffleToast && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-slate-900/90 backdrop-blur-sm text-white text-xs font-bold px-3.5 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5 animate-fade-in pointer-events-none">
+          <Shuffle className="w-3.5 h-3.5 text-blue-400" />
+          <span>カードをシャッフルしました</span>
+        </div>
+      )}
+
+      {/* 上部ヘッダー */}
       <div className="px-4 pt-4 pb-2 max-w-2xl mx-auto w-full">
         <div className="flex items-center justify-between mb-4">
           <button
@@ -320,11 +349,31 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           >
             <X className="w-5 h-5" />
           </button>
+
           <span className="text-xs font-bold text-slate-600 font-mono tracking-wider">
             {currentIndex + 1} / {studyQueue.length}
           </span>
-          <div className="w-9 h-9" />
+
+          {/* 右上部: 事前復習時にシャッフルボタンを表示 */}
+          {isPracticeMode ? (
+            <button
+              type="button"
+              onClick={handleShuffle}
+              className="p-2 -mr-2 rounded-xl text-slate-400 hover:text-slate-800 hover:bg-slate-200/60 transition-all active:scale-90"
+              title="カードをシャッフル"
+              aria-label="カードをシャッフル"
+            >
+              <Shuffle
+                className={`w-5 h-5 transition-transform duration-300 ${
+                  isShuffling ? 'rotate-180 text-blue-600' : ''
+                }`}
+              />
+            </button>
+          ) : (
+            <div className="w-9 h-9" />
+          )}
         </div>
+
         <div className="w-full bg-slate-200 h-4.5 sm:h-3 rounded-full overflow-hidden">
           <div
             className="bg-blue-600 h-full transition-all duration-300"

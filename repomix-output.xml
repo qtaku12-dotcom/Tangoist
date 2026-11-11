@@ -793,63 +793,6 @@ export async function playCardAudio(
 }
 </file>
 
-<file path="src/components/BottomNav.tsx">
-import React from 'react';
-import { Home, Library, Settings } from 'lucide-react';
-import type { TabType } from '../types';
-
-interface BottomNavProps {
-  currentTab: TabType;
-  onTabChange: (tab: TabType) => void;
-  dueCount: number;
-}
-
-export const BottomNav: React.FC<BottomNavProps> = ({ currentTab, onTabChange, dueCount }) => {
-  return (
-    <nav className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-4 py-2 safe-area-bottom">
-      <div className="max-w-md mx-auto flex items-center justify-around">
-        <button
-          onClick={() => onTabChange('home')}
-          className={`flex flex-col items-center justify-center flex-1 py-1 transition-all ${
-            currentTab === 'home' ? 'text-slate-900 font-bold' : 'text-slate-400 hover:text-slate-600'
-          }`}
-        >
-          <div className="relative">
-            <Home className="w-5 h-5 mb-0.5" />
-            {dueCount > 0 && (
-              <span className="absolute -top-1 -right-2.5 bg-rose-500 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full min-w-[16px] text-center shadow-sm animate-pulse">
-                {dueCount > 99 ? '99+' : dueCount}
-              </span>
-            )}
-          </div>
-          <span className="text-[11px] tracking-tight">ホーム</span>
-        </button>
-
-        <button
-          onClick={() => onTabChange('library')}
-          className={`flex flex-col items-center justify-center flex-1 py-1 transition-all ${
-            currentTab === 'library' ? 'text-slate-900 font-bold' : 'text-slate-400 hover:text-slate-600'
-          }`}
-        >
-          <Library className="w-5 h-5 mb-0.5" />
-          <span className="text-[11px] tracking-tight">ライブラリ</span>
-        </button>
-
-        <button
-          onClick={() => onTabChange('settings')}
-          className={`flex flex-col items-center justify-center flex-1 py-1 transition-all ${
-            currentTab === 'settings' ? 'text-slate-900 font-bold' : 'text-slate-400 hover:text-slate-600'
-          }`}
-        >
-          <Settings className="w-5 h-5 mb-0.5" />
-          <span className="text-[11px] tracking-tight">設定</span>
-        </button>
-      </div>
-    </nav>
-  );
-};
-</file>
-
 <file path="src/components/AddModal.tsx">
 import React, { useState } from 'react';
 import {
@@ -1650,18 +1593,108 @@ export interface AppSettings {
 export type TabType = 'home' | 'library' | 'add' | 'settings';
 </file>
 
+<file path="src/components/BottomNav.tsx">
+import React from 'react';
+import type { User } from '@supabase/supabase-js';
+import { Home, Library, Settings } from 'lucide-react';
+import type { TabType } from '../types';
+
+interface BottomNavProps {
+  currentTab: TabType;
+  onTabChange: (tab: TabType) => void;
+  dueCount: number;
+  user?: User | null;
+}
+
+export const BottomNav: React.FC<BottomNavProps> = ({
+  currentTab,
+  onTabChange,
+  dueCount,
+  user,
+}) => {
+  const avatarUrl = user?.user_metadata?.avatar_url;
+  const initial = user?.email?.charAt(0).toUpperCase();
+
+  return (
+    <nav className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-4 py-2 safe-area-bottom">
+      <div className="max-w-md mx-auto flex items-center justify-around">
+        <button
+          onClick={() => onTabChange('home')}
+          className={`flex flex-col items-center justify-center flex-1 py-1 transition-all ${
+            currentTab === 'home' ? 'text-slate-900 font-bold' : 'text-slate-400 hover:text-slate-600'
+          }`}
+        >
+          <div className="relative">
+            <Home className="w-5 h-5 mb-0.5" />
+            {dueCount > 0 && (
+              <span className="absolute -top-1 -right-2.5 bg-rose-500 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full min-w-[16px] text-center shadow-sm animate-pulse">
+                {dueCount > 99 ? '99+' : dueCount}
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] tracking-tight">ホーム</span>
+        </button>
+
+        <button
+          onClick={() => onTabChange('library')}
+          className={`flex flex-col items-center justify-center flex-1 py-1 transition-all ${
+            currentTab === 'library' ? 'text-slate-900 font-bold' : 'text-slate-400 hover:text-slate-600'
+          }`}
+        >
+          <Library className="w-5 h-5 mb-0.5" />
+          <span className="text-[11px] tracking-tight">ライブラリ</span>
+        </button>
+
+        <button
+          onClick={() => onTabChange('settings')}
+          className={`flex flex-col items-center justify-center flex-1 py-1 transition-all ${
+            currentTab === 'settings' ? 'text-slate-900 font-bold' : 'text-slate-400 hover:text-slate-600'
+          }`}
+        >
+          {user ? (
+            avatarUrl ? (
+              <img
+                src={avatarUrl}
+                alt="Account"
+                className={`w-8.5 h-8.5 rounded-full object-cover mb-0.5 transition-all ${
+                  currentTab === 'settings'
+                    ? 'ring-2 ring-slate-900 ring-offset-1'
+                    : 'opacity-70'
+                }`}
+              />
+            ) : (
+              <div
+                className={`w-8.5 h-8.5 rounded-full bg-slate-200 text-slate-800 flex items-center justify-center text-[10px] font-bold mb-0.5 ${
+                  currentTab === 'settings'
+                    ? 'ring-2 ring-slate-900 ring-offset-1'
+                    : 'opacity-70'
+                }`}
+              >
+                {initial || 'U'}
+              </div>
+            )
+          ) : (
+            <Settings className="w-6 h-6 mb-0.5" />
+          )}
+        </button>
+      </div>
+    </nav>
+  );
+};
+</file>
+
 <file path="src/components/LibraryTab.tsx">
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
-  Folder,
-  BookOpen,
   Search,
   Play,
-  Plus,
   Trash2,
   Volume2,
   ArrowLeft,
   RotateCcw,
+  ChevronRight,
+  SlidersHorizontal,
+  Layers,
 } from 'lucide-react';
 import type { Deck, Flashcard, AppSettings } from '../types';
 import { isCardDue, getStateBadge } from '../services/fsrsService';
@@ -1680,29 +1713,26 @@ interface LibraryTabProps {
   onResetDeck: (deckId: string) => void;
 }
 
+type FilterType = 'all' | 'due' | 'recent';
+type SortType = 'newest' | 'due' | 'count';
+
 export const LibraryTab: React.FC<LibraryTabProps> = ({
   decks,
   cards,
   settings,
   onStartStudy,
-  onAddCardToDeck,
   onDeleteDeck,
   onDeleteCard,
-  onResetCard,
   onResetDeck,
 }) => {
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [activeFilter, setActiveFilter] = useState<FilterType>('all');
+  const [sortBy, setSortBy] = useState<SortType>('newest');
   const [playingCardId, setPlayingCardId] = useState<string | null>(null);
 
   const selectedDeck = decks.find((d) => d.id === selectedDeckId);
   const deckCards = selectedDeckId ? cards.filter((c) => c.deckId === selectedDeckId) : [];
-
-  const filteredCards = deckCards.filter(
-    (c) =>
-      c.term.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      c.definition.toLowerCase().includes(searchQuery.toLowerCase())
-  );
 
   const handlePlayWord = async (text: string, cardId: string) => {
     setPlayingCardId(cardId);
@@ -1713,188 +1743,212 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     }
   };
 
+  // 各フォルダのカード数・復習数を集計
+  const decksWithStats = useMemo(() => {
+    return decks.map((deck) => {
+      const dCards = cards.filter((c) => c.deckId === deck.id);
+      const dueCount = dCards.filter((c) => isCardDue(c)).length;
+      return {
+        ...deck,
+        cardCount: dCards.length,
+        dueCount,
+      };
+    });
+  }, [decks, cards]);
+
+  // 検索・フィルタリング・ソート
+  const filteredDecks = useMemo(() => {
+    const result = decksWithStats.filter((deck) => {
+      const matchSearch =
+        deck.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (deck.description && deck.description.toLowerCase().includes(searchQuery.toLowerCase()));
+
+      if (!matchSearch) return false;
+      if (activeFilter === 'due') return deck.dueCount > 0;
+      return true;
+    });
+
+    return result.sort((a, b) => {
+      if (sortBy === 'due') return b.dueCount - a.dueCount;
+      if (sortBy === 'count') return b.cardCount - a.cardCount;
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
+  }, [decksWithStats, searchQuery, activeFilter, sortBy]);
+
+  // 時系列（今週 / 今月 / 過去）でのセクション分け
+  const groupedDecks = useMemo(() => {
+    const groups: { [key: string]: typeof filteredDecks } = {};
+    const now = new Date();
+
+    filteredDecks.forEach((deck) => {
+      const d = new Date(deck.createdAt);
+      const diffDays = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60 * 24));
+
+      let section = '以前';
+      if (diffDays <= 7) {
+        section = '今週';
+      } else if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()) {
+        section = '今月';
+      } else if (!isNaN(d.getFullYear())) {
+        section = `${d.getFullYear()}年 ${d.getMonth() + 1}月`;
+      }
+
+      if (!groups[section]) groups[section] = [];
+      groups[section].push(deck);
+    });
+
+    return groups;
+  }, [filteredDecks]);
+
+  // --- フォルダ詳細画面 ---
   if (selectedDeck) {
     const dueCount = deckCards.filter((c) => isCardDue(c)).length;
+    const filteredCards = deckCards.filter(
+      (c) =>
+        c.term.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        c.definition.toLowerCase().includes(searchQuery.toLowerCase())
+    );
 
     return (
-      <div className="space-y-5 pb-24 pt-2">
-        {/* ヘッダー・アクション（戻るボタンのみ） */}
+      <div className="space-y-4 pb-28 pt-1">
+        {/* ナビゲーションバー */}
         <div className="flex items-center justify-between">
           <button
             onClick={() => {
               setSelectedDeckId(null);
               setSearchQuery('');
             }}
-            className="flex items-center space-x-1.5 text-xs text-slate-500 hover:text-slate-900 font-semibold py-1.5 px-2 -ml-2 rounded-xl transition-all hover:bg-slate-100"
+            className="flex items-center space-x-1 text-xs text-blue-600 hover:text-blue-700 font-bold py-1.5 px-2 -ml-2 rounded-xl transition hover:bg-blue-50"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>ライブラリに戻る</span>
+            <span>ライブラリーに戻る</span>
           </button>
         </div>
 
-        {/* フォルダ情報カード */}
-        <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm">
-          <div className="flex items-start justify-between mb-4">
-            <div className="flex-1 pr-4">
-              <h2 className="text-2xl font-bold text-slate-900 tracking-tight">{selectedDeck.name}</h2>
-              <p className="text-sm text-slate-500 mt-1">{selectedDeck.description}</p>
+        {/* フォルダヘッダーカード */}
+        <div className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-xs">
+          <div className="flex items-start justify-between mb-3">
+            <div className="flex-1 pr-3">
+              <span className="text-[11px] font-bold text-blue-600 bg-blue-50 px-2.5 py-0.5 rounded-full inline-block mb-1.5">
+                学習セット
+              </span>
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                {selectedDeck.name}
+              </h2>
+              {selectedDeck.description && (
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  {selectedDeck.description}
+                </p>
+              )}
             </div>
-            
-            {/* リセットと削除ボタン */}
-            <div className="flex items-center space-x-1 flex-shrink-0">
+
+            <div className="flex items-center space-x-1">
               <button
                 onClick={() => {
-                  if (
-                    confirm(
-                      `${selectedDeck.name}内のすべての単語の学習進捗をリセットして新規状態に戻しますか？`
-                    )
-                  ) {
+                  if (confirm(`${selectedDeck.name}内の全単語の学習進捗をリセットしますか？`)) {
                     onResetDeck(selectedDeck.id);
                   }
                 }}
-                className="p-2.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition-all active:scale-95"
-                title="フォルダ内の全単語の進捗をリセット"
+                className="p-2 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition"
+                title="進捗をリセット"
               >
-                <RotateCcw className="w-5 h-5" />
+                <RotateCcw className="w-4 h-4" />
               </button>
-
               <button
                 onClick={() => {
-                  if (confirm(`${selectedDeck.name}とその中のすべてのカードを削除しますか？`)) {
+                  if (confirm(`${selectedDeck.name}を削除しますか？`)) {
                     onDeleteDeck(selectedDeck.id);
                     setSelectedDeckId(null);
                   }
                 }}
-                className="p-2.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all active:scale-95"
-                title="フォルダを削除"
+                className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition"
+                title="削除"
               >
-                <Trash2 className="w-5 h-5" />
+                <Trash2 className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          <div className="flex items-center space-x-3 text-sm text-slate-500 mb-6 font-medium">
-            <span>全 {deckCards.length} 語</span>
+          <div className="flex items-center space-x-3 text-xs text-slate-500 mb-5 font-medium border-t border-slate-100 pt-3">
+            <span>全 <strong className="text-slate-800">{deckCards.length}</strong> 用語</span>
             <span>•</span>
-            <span className={dueCount > 0 ? 'text-slate-900 font-bold' : 'text-slate-500 font-medium'}>
+            <span className={dueCount > 0 ? 'text-blue-600 font-bold' : 'text-slate-500'}>
               復習待ち {dueCount} 語
             </span>
           </div>
 
-          <div className="flex space-x-3">
-            <button
-              onClick={() => onStartStudy(selectedDeck.id, true)} // 練習モード(2択)として起動
-              disabled={deckCards.length === 0}
-              className={`flex-1 py-3.5 px-4 rounded-2xl flex items-center justify-center space-x-2 font-bold text-sm transition-all duration-300 ease-out ${
-                deckCards.length === 0
-                  ? 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
-                  : 'bg-slate-900 hover:bg-slate-800 text-white hover:-translate-y-0.5 hover:shadow-lg hover:shadow-slate-900/20 active:translate-y-0 active:scale-95'
-              }`}
-            >
-              <Play className="w-4.5 h-4.5 fill-white" />
-              <span>このフォルダを学習</span>
-            </button>
-
-            <button
-              onClick={() => onAddCardToDeck(selectedDeck.id)}
-              className="py-3.5 px-5 rounded-2xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-200 font-bold text-sm flex items-center space-x-2 transition-all duration-300 hover:-translate-y-0.5 hover:shadow-md hover:border-slate-300 active:translate-y-0 active:scale-95"
-            >
-              <Plus className="w-4.5 h-4.5" />
-              <span>カード追加</span>
-            </button>
-          </div>
+          {/* 全幅の学習ボタン */}
+          <button
+            onClick={() => onStartStudy(selectedDeck.id, true)}
+            disabled={deckCards.length === 0}
+            className={`w-full py-3.5 px-4 rounded-2xl flex items-center justify-center space-x-2 font-bold text-sm transition-all shadow-sm ${
+              deckCards.length === 0
+                ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/20 active:scale-98'
+            }`}
+          >
+            <Play className="w-4 h-4 fill-white" />
+            <span>このセットを学習</span>
+          </button>
         </div>
 
-        {/* 動的な検索バー */}
-        <div className="relative group">
-          <Search className="w-5 h-5 absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-slate-800 transition-colors" />
+        {/* 単語検索バー */}
+        <div className="relative">
+          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
-            placeholder="このフォルダ内の単語・意味を検索..."
+            placeholder="このセットの単語を検索..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-slate-50 hover:bg-slate-100/70 border border-transparent focus:bg-white focus:border-slate-300 focus:ring-4 focus:ring-slate-900/5 rounded-2xl pl-11 pr-4 py-3.5 text-sm text-slate-900 placeholder-slate-400 outline-none transition-all duration-300 shadow-sm focus:shadow-md"
+            className="w-full bg-white border border-slate-200 focus:border-blue-600 focus:ring-4 focus:ring-blue-100 rounded-xl pl-10 pr-4 py-2.5 text-xs text-slate-900 placeholder-slate-400 outline-none transition shadow-2xs"
           />
         </div>
 
-        {/* 単語カードリスト */}
-        <div className="space-y-2.5">
+        {/* カード一覧 */}
+        <div className="space-y-2">
           {filteredCards.length === 0 ? (
-            <div className="text-center py-16 text-slate-400 text-sm">
+            <div className="text-center py-12 text-slate-400 text-xs bg-white rounded-2xl border border-dashed border-slate-200">
               カードが見つかりません
             </div>
           ) : (
             filteredCards.map((card) => {
               const stateBadge = getStateBadge(card.fsrs.state);
-              const due = new Date(card.fsrs.due);
-              const isDue = isCardDue(card);
 
               return (
                 <div
                   key={card.id}
-                  className="group bg-white border border-slate-200 rounded-2xl p-4 flex items-center justify-between hover:border-slate-300 hover:shadow-sm transition-all duration-200"
+                  className="bg-white border border-slate-200/80 rounded-2xl p-3.5 flex items-center justify-between hover:border-blue-200 hover:shadow-xs transition"
                 >
-                  <div className="flex-1 min-w-0 pr-4">
-                    <div className="flex items-center space-x-2 mb-1.5">
-                      <span className="font-bold text-slate-900 text-base">{card.term}</span>
-                      <span className={`text-[10px] px-2 py-0.5 rounded-full border ${
-                        card.fsrs.state === 0 ? 'bg-slate-100 text-slate-600 border-slate-200' :
-                        card.fsrs.state === 1 ? 'bg-slate-800 text-white border-slate-700' :
-                        card.fsrs.state === 2 ? 'bg-slate-200 text-slate-800 border-slate-300' :
-                        'bg-slate-100 text-slate-500 border-slate-200'
-                      }`}>
+                  <div className="flex-1 min-w-0 pr-3">
+                    <div className="flex items-center space-x-2 mb-1">
+                      <span className="font-bold text-slate-900 text-sm">{card.term}</span>
+                      <span className={`text-[10px] px-2 py-0.2 rounded-full border font-medium ${stateBadge.color}`}>
                         {stateBadge.label}
                       </span>
                     </div>
-
-                    <p className="text-sm text-slate-600 truncate">{card.definition}</p>
-
-                    <div className="flex items-center space-x-2 mt-2 text-[11px] text-slate-500">
-                      <span>復習: {card.fsrs.reps}回</span>
-                      <span>•</span>
-                      <span className={isDue ? 'text-slate-900 font-bold' : ''}>
-                        次回: {due.toLocaleDateString('ja-JP', { month: 'numeric', day: 'numeric' })}
-                      </span>
-                    </div>
+                    <p className="text-xs text-slate-500 truncate">{card.definition}</p>
                   </div>
 
-                  <div className="flex items-center space-x-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                  <div className="flex items-center space-x-1 flex-shrink-0">
                     <button
                       onClick={() => handlePlayWord(card.term, card.id)}
-                      className={`p-2.5 rounded-xl transition-all duration-300 flex items-center justify-center ${
+                      className={`p-2 rounded-xl transition ${
                         playingCardId === card.id
-                          ? 'bg-slate-900 text-white scale-95 shadow-inner'
-                          : 'text-slate-400 hover:text-slate-900 hover:bg-slate-100 active:scale-95'
+                          ? 'bg-blue-600 text-white'
+                          : 'text-slate-400 hover:text-blue-600 hover:bg-blue-50'
                       }`}
-                      aria-label="発音"
                     >
-                      <Volume2 className={`w-4.5 h-4.5 ${playingCardId === card.id ? 'animate-pulse' : ''}`} />
+                      <Volume2 className="w-4 h-4" />
                     </button>
-
-                    {/* 単語のリセットボタン */}
-                    <button
-                      onClick={() => {
-                        if (confirm(`${card.term}の学習進捗をリセットして新規状態に戻しますか？`)) {
-                          onResetCard(card.id);
-                        }
-                      }}
-                      className="p-2.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition-all active:scale-95"
-                      title="学習進捗をリセット"
-                      aria-label="学習進捗をリセット"
-                    >
-                      <RotateCcw className="w-4.5 h-4.5" />
-                    </button>
-
                     <button
                       onClick={() => {
                         if (confirm(`単語「${card.term}」を削除しますか？`)) {
                           onDeleteCard(card.id);
                         }
                       }}
-                      className="p-2.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all active:scale-95"
-                      aria-label="カードを削除"
+                      className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition"
                     >
-                      <Trash2 className="w-4.5 h-4.5" />
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
@@ -1906,60 +1960,130 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     );
   }
 
-  // フォルダ一覧グリッド
+  // --- ライブラリートップ画面 ---
   return (
-    <div className="space-y-5 pb-24 pt-2">
-      <div>
-        <h2 className="text-2xl font-bold text-slate-900 tracking-tight">ライブラリ</h2>
-        <p className="text-sm text-slate-500 mt-1">フォルダ別に単語カードを管理</p>
+    <div className="space-y-4 pb-28 pt-1">
+      {/* 1. ヘッダー (大見出しのみ) */}
+      <div className="px-1">
+        <h2 className="text-2xl font-black text-slate-900 tracking-tight">ライブラリー</h2>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {decks.map((deck) => {
-          const deckCardList = cards.filter((c) => c.deckId === deck.id);
-          const dueCount = deckCardList.filter((c) => isCardDue(c)).length;
+      {/* 2. ピル型タブバー */}
+      <div className="flex items-center space-x-2 overflow-x-auto no-scrollbar py-1">
+        {[
+          { key: 'all', label: '学習セット' },
+          { key: 'due', label: '復習あり' },
+          { key: 'recent', label: 'すべて' },
+        ].map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            onClick={() => setActiveFilter(tab.key as FilterType)}
+            className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-all ${
+              activeFilter === tab.key
+                ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/25 ring-2 ring-blue-600/20'
+                : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
 
-          return (
-            <div
-              key={deck.id}
-              onClick={() => setSelectedDeckId(deck.id)}
-              className="group bg-white border border-slate-200 rounded-3xl p-5 cursor-pointer transition-all duration-300 ease-out hover:shadow-xl hover:shadow-slate-900/5 hover:-translate-y-1 hover:border-slate-300 flex flex-col justify-between"
-            >
-              <div>
-                <div className="flex items-center justify-between mb-4">
-                  <div className="w-12 h-12 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 group-hover:bg-slate-900 group-hover:text-white group-hover:border-slate-800 transition-all duration-300">
-                    <Folder className="w-6 h-6 group-hover:scale-90 transition-transform" />
-                  </div>
-                  {dueCount > 0 ? (
-                    <span className="text-[11px] font-bold bg-slate-900 text-white px-2.5 py-1 rounded-full shadow-sm">
-                      復習 {dueCount}
-                    </span>
-                  ) : (
-                    <span className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-full font-medium">
-                      完了
-                    </span>
-                  )}
-                </div>
+      {/* 3. ソート切り替え */}
+      <div className="flex items-center justify-between px-1 pt-1">
+        <button
+          onClick={() => {
+            setSortBy((prev) => (prev === 'newest' ? 'due' : prev === 'due' ? 'count' : 'newest'));
+          }}
+          className="flex items-center space-x-1.5 text-xs font-bold text-slate-600 hover:text-blue-600 transition"
+        >
+          <span>
+            {sortBy === 'newest'
+              ? '全部の学習セット'
+              : sortBy === 'due'
+              ? '復習待ちが多い順'
+              : '単語数が多い順'}
+          </span>
+          <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
+        </button>
+      </div>
 
-                <h3 className="font-bold text-lg text-slate-900 group-hover:text-black transition-colors">
-                  {deck.name}
-                </h3>
-                <p className="text-sm text-slate-500 line-clamp-2 mt-1.5 mb-4 leading-relaxed">
-                  {deck.description}
-                </p>
+      {/* 4. 検索バー */}
+      <div className="relative">
+        <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+        <input
+          type="text"
+          placeholder="検索"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          className="w-full bg-white border border-slate-200 focus:border-blue-600 focus:ring-4 focus:ring-blue-100 rounded-2xl pl-10 pr-4 py-3 text-xs text-slate-900 placeholder-slate-400 outline-none transition shadow-2xs"
+        />
+      </div>
+
+      {/* 5. 学習セット一覧 */}
+      {Object.keys(groupedDecks).length === 0 ? (
+        <div className="text-center py-16 bg-white rounded-3xl border border-dashed border-slate-200 p-6">
+          <Layers className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+          <p className="text-sm font-bold text-slate-700">セットがありません</p>
+          <p className="text-xs text-slate-400 mt-1">右下の「＋」ボタンから新しい単語帳を作成できます</p>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {Object.entries(groupedDecks).map(([section, deckList]) => (
+            <div key={section} className="space-y-1.5">
+              <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-1">
+                {section}
               </div>
 
-              <div className="flex items-center justify-between pt-3 border-t border-slate-100 text-xs text-slate-500 font-medium">
-                <span>{deckCardList.length} 語</span>
-                <span className="text-slate-900 font-bold opacity-0 -translate-x-3 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-300 ease-out flex items-center space-x-1">
-                  <span>開く</span>
-                  <span className="text-lg leading-none">→</span>
-                </span>
+              <div className="space-y-1.5">
+                {deckList.map((deck) => (
+                  <div
+                    key={deck.id}
+                    onClick={() => setSelectedDeckId(deck.id)}
+                    className="group bg-white hover:bg-blue-50/40 border border-slate-200/80 hover:border-blue-200 rounded-2xl p-3.5 flex items-center justify-between cursor-pointer transition-all active:scale-[0.99] shadow-2xs"
+                  >
+                    <div className="flex items-center space-x-3.5 min-w-0 flex-1 pr-3">
+                      <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 flex-shrink-0 group-hover:scale-105 group-hover:bg-blue-600 group-hover:text-white transition-all shadow-2xs">
+                        <Layers className="w-5 h-5" />
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <h3 className="font-bold text-[14px] sm:text-base text-slate-900 group-hover:text-blue-600 transition-colors truncate">
+                          {deck.name}
+                        </h3>
+                        <p className="text-[11px] text-slate-500 mt-0.5 flex items-center space-x-1.5 truncate">
+                          <span>単語カードのセット</span>
+                          <span>•</span>
+                          <span>{deck.cardCount}用語</span>
+                          {deck.dueCount > 0 && (
+                            <>
+                              <span>•</span>
+                              <span className="font-bold text-blue-600">
+                                復習 {deck.dueCount}
+                              </span>
+                            </>
+                          )}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center space-x-2 flex-shrink-0">
+                      {deck.dueCount > 0 ? (
+                        <span className="text-[10px] font-bold bg-blue-600 text-white px-2 py-0.5 rounded-full shadow-2xs">
+                          復習
+                        </span>
+                      ) : (
+                        <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-blue-600 group-hover:translate-x-0.5 transition" />
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
@@ -1969,14 +2093,14 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 import React, { useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import {
-  Volume2,
   Key,
+  Volume2,
   Check,
   Eye,
   EyeOff,
   Sliders,
   LogOut,
-  User as UserIcon,
+  X,
 } from 'lucide-react';
 import type { AppSettings, TTSProvider } from '../types';
 import { playTTS } from '../services/ttsService';
@@ -1986,6 +2110,15 @@ interface SettingsTabProps {
   settings: AppSettings;
   user: User | null;
   onUpdateSettings: (settings: AppSettings) => void;
+}
+
+// 入力されたAPIキー文字列からプロバイダーを自動判別
+function detectTTSProvider(key: string): TTSProvider {
+  const trimmed = key.trim();
+  if (!trimmed) return 'web-speech';
+  if (trimmed.startsWith('sk-')) return 'openai';
+  if (trimmed.startsWith('AIza')) return 'google-cloud';
+  return 'elevenlabs';
 }
 
 export const SettingsTab: React.FC<SettingsTabProps> = ({
@@ -1998,20 +2131,48 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [isTesting, setIsTesting] = useState(false);
   const [saveToast, setSaveToast] = useState(false);
 
-  const handleProviderChange = (provider: TTSProvider) => {
-    const updated = { ...settings, ttsProvider: provider };
-    onUpdateSettings(updated);
+  // 現在有効なプロバイダーに応じたキー文字列を取得
+  const currentApiKey =
+    settings.ttsProvider === 'openai'
+      ? settings.openaiApiKey
+      : settings.ttsProvider === 'google-cloud'
+      ? settings.googleCloudApiKey
+      : settings.ttsProvider === 'elevenlabs'
+      ? settings.elevenlabsApiKey
+      : '';
+
+  // 1行の入力欄からキーを受け取り、モデル判別と保存を一括処理
+  const handleKeyInput = (rawVal: string) => {
+    const trimmed = rawVal.trim();
+    const detected = detectTTSProvider(trimmed);
+
+    onUpdateSettings({
+      ...settings,
+      ttsProvider: detected,
+      openaiApiKey: detected === 'openai' ? trimmed : settings.openaiApiKey,
+      googleCloudApiKey: detected === 'google-cloud' ? trimmed : settings.googleCloudApiKey,
+      elevenlabsApiKey: detected === 'elevenlabs' ? trimmed : settings.elevenlabsApiKey,
+    });
+  };
+
+  const handleClearKey = () => {
+    onUpdateSettings({
+      ...settings,
+      ttsProvider: 'web-speech',
+      openaiApiKey: '',
+      googleCloudApiKey: '',
+      elevenlabsApiKey: '',
+    });
     showSaved();
   };
 
-  const handleKeyChange = (field: keyof AppSettings, value: any) => {
-    const updated = { ...settings, [field]: value };
-    onUpdateSettings(updated);
+  const handleSettingChange = (field: keyof AppSettings, value: any) => {
+    onUpdateSettings({ ...settings, [field]: value });
   };
 
   const showSaved = () => {
     setSaveToast(true);
-    setTimeout(() => setSaveToast(false), 1500);
+    setTimeout(() => setSaveToast(false), 1200);
   };
 
   const handleTestAudio = async () => {
@@ -2020,11 +2181,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     try {
       const res = await playTTS('meticulous', settings);
       if (res.success) {
-        if (res.usedFallback) {
-          setTestResult(`⚠️ ${res.errorMessage}`);
-        } else {
-          setTestResult('✅ 正常に発音されました！');
-        }
+        setTestResult(res.usedFallback ? `⚠️ フォールバック: ${res.errorMessage}` : '✅ 発音テスト成功');
       } else {
         setTestResult(`❌ エラー: ${res.errorMessage}`);
       }
@@ -2035,354 +2192,221 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     }
   };
 
+  const getProviderBadge = () => {
+    switch (settings.ttsProvider) {
+      case 'openai':
+        return { label: 'OpenAI TTS', color: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+      case 'google-cloud':
+        return { label: 'Google Cloud', color: 'bg-sky-50 text-sky-700 border-sky-200' };
+      case 'elevenlabs':
+        return { label: 'ElevenLabs', color: 'bg-purple-50 text-purple-700 border-purple-200' };
+      default:
+        return { label: '端末標準 (無料)', color: 'bg-blue-50 text-blue-600 border-blue-200' };
+    }
+  };
+
+  const badge = getProviderBadge();
   const openAIVoices = ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'];
 
   return (
-    <div className="space-y-5 pb-24 pt-2">
-      <div>
-        <h2 className="text-xl font-bold text-slate-900 tracking-tight">設定</h2>
-        <p className="text-xs text-slate-500">アカウント連携、TTS音声、FSRS定着率設定</p>
+    <div className="space-y-4 pb-28 pt-1">
+      {/* 画面見出し */}
+      <div className="px-1">
+        <h2 className="text-2xl font-black text-slate-900 tracking-tight">設定</h2>
       </div>
 
       {saveToast && (
-        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-semibold px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1 animate-fade-in">
-          <Check className="w-3.5 h-3.5" />
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-bold px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5 animate-fade-in">
+          <Check className="w-3.5 h-3.5 text-blue-400" />
           <span>設定を保存しました</span>
         </div>
       )}
 
-      {/* 1. Google アカウント連携 */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
-        <div className="flex items-center space-x-2.5 pb-2 border-b border-slate-100">
-          <div className="p-2 rounded-xl bg-slate-100 text-slate-800">
-            <UserIcon className="w-5 h-5" />
-          </div>
-          <div>
-            <h3 className="text-sm font-bold text-slate-900">アカウント連携 (クラウド同期)</h3>
-            <p className="text-[11px] text-slate-500">Googleログインで単語データと学習進度を安全に同期</p>
-          </div>
-        </div>
-
+      {/* 1. アカウント */}
+      <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs">
         {user ? (
-          <div className="flex items-center justify-between p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-            <div className="flex items-center space-x-3 min-w-0">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-3 min-w-0 pr-2">
               {user.user_metadata?.avatar_url ? (
                 <img
                   src={user.user_metadata.avatar_url}
                   alt="Avatar"
-                  className="w-10 h-10 rounded-full border border-slate-200"
+                  className="w-10 h-10 rounded-full object-cover border border-slate-200"
                 />
               ) : (
-                <div className="w-10 h-10 rounded-full bg-slate-200 text-slate-800 flex items-center justify-center font-bold">
+                <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center font-bold">
                   {user.email?.charAt(0).toUpperCase()}
                 </div>
               )}
               <div className="min-w-0">
-                <p className="text-xs font-bold text-slate-800 truncate">
+                <p className="text-sm font-bold text-slate-900 truncate">
                   {user.user_metadata?.full_name || 'ログイン中'}
                 </p>
-                <p className="text-[11px] text-slate-500 truncate">{user.email}</p>
+                <p className="text-xs text-slate-400 truncate">{user.email}</p>
               </div>
             </div>
 
             <button
               onClick={signOut}
-              className="py-2 px-3 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold flex items-center space-x-1 transition active:scale-95"
+              className="py-1.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold flex items-center space-x-1.5 transition active:scale-95 flex-shrink-0"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>ログアウト</span>
             </button>
           </div>
         ) : (
-          <div className="space-y-3">
-            <p className="text-xs text-slate-500 leading-relaxed">
-              Googleアカウントでログインすると、Row Level Security (RLS) により他者に閲覧されることなく、複数端末で学習データを自動共有できます。
-            </p>
-            <button
-              onClick={signInWithGoogle}
-              className="w-full py-3 px-4 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-800 font-bold text-xs flex items-center justify-center space-x-2.5 transition active:scale-98 shadow-sm"
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24">
-                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
-                <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
-              </svg>
-              <span>Google アカウントでログイン</span>
-            </button>
-          </div>
+          <button
+            onClick={signInWithGoogle}
+            className="w-full py-3 px-4 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 font-bold text-xs flex items-center justify-center space-x-2.5 transition active:scale-98 shadow-2xs"
+          >
+            <svg className="w-4 h-4" viewBox="0 0 24 24">
+              <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+              <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+              <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
+              <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
+            </svg>
+            <span>Google アカウントでログイン</span>
+          </button>
         )}
       </div>
 
-      {/* 2. TTS Provider */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
-        <div className="flex items-center space-x-2.5 pb-2 border-b border-slate-100">
-          <div className="p-2 rounded-xl bg-slate-100 text-slate-800">
-            <Volume2 className="w-5 h-5" />
-          </div>
-          <div>
-            <h3 className="text-sm font-bold text-slate-900">TTS (音声合成) & BYOK設定</h3>
-            <p className="text-[11px] text-slate-500">
-              無料ブラウザ音声 または 各社APIキー（BYOK）での高音質TTSを選択
-            </p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <div
-            onClick={() => handleProviderChange('web-speech')}
-            className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
-              settings.ttsProvider === 'web-speech'
-                ? 'bg-slate-100/90 border-slate-900 text-slate-900 shadow-sm ring-1 ring-slate-900/10'
-                : 'bg-slate-50/50 border-slate-200 text-slate-600 hover:border-slate-300'
-            }`}
-          >
-            <div className="flex items-center justify-between mb-1">
-              <span className="font-bold text-xs text-slate-900">ブラウザ標準音声</span>
-              <span className="text-[10px] bg-slate-200 text-slate-800 px-1.5 py-0.2 rounded font-semibold">
-                無料・オフライン
-              </span>
+      {/* 2. 音声 ＆ API設定（1行スマート入力） */}
+      <div className="bg-white border border-slate-200/80 rounded-3xl p-5 space-y-4 shadow-2xs">
+        {/* API設定（1行） */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-2">
+              <div className="w-7 h-7 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+                <Key className="w-3.5 h-3.5" />
+              </div>
+              <label className="text-xs font-bold text-slate-800">API設定</label>
             </div>
-            <p className="text-[11px] text-slate-500 leading-relaxed">
-              APIキー不要。MacBookおよびAndroidの内蔵音声で発音します。
-            </p>
+
+            {/* 判定結果バッジ */}
+            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${badge.color}`}>
+              {badge.label}
+            </span>
           </div>
 
-          <div
-            onClick={() => handleProviderChange('openai')}
-            className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
-              settings.ttsProvider === 'openai'
-                ? 'bg-slate-100/90 border-slate-900 text-slate-900 shadow-sm ring-1 ring-slate-900/10'
-                : 'bg-slate-50/50 border-slate-200 text-slate-600 hover:border-slate-300'
-            }`}
-          >
-            <div className="flex items-center justify-between mb-1">
-              <span className="font-bold text-xs text-slate-900">OpenAI TTS (BYOK)</span>
-              <span className="text-[10px] bg-slate-200 text-slate-700 px-1.5 py-0.2 rounded font-semibold">
-                高品位AI
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-500 leading-relaxed">
-              OpenAIの最先端TTS-1モデル。自然で表現力豊かなネイティブ音声。
-            </p>
-          </div>
-
-          <div
-            onClick={() => handleProviderChange('elevenlabs')}
-            className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
-              settings.ttsProvider === 'elevenlabs'
-                ? 'bg-slate-100/90 border-slate-900 text-slate-900 shadow-sm ring-1 ring-slate-900/10'
-                : 'bg-slate-50/50 border-slate-200 text-slate-600 hover:border-slate-300'
-            }`}
-          >
-            <div className="flex items-center justify-between mb-1">
-              <span className="font-bold text-xs text-slate-900">ElevenLabs (BYOK)</span>
-              <span className="text-[10px] bg-purple-100 text-purple-700 px-1.5 py-0.2 rounded font-semibold">
-                超高品質
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-500 leading-relaxed">
-              世界的評価の高いElevenLabs音声。カスタムVoice ID指定可能。
-            </p>
-          </div>
-
-          <div
-            onClick={() => handleProviderChange('google-cloud')}
-            className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
-              settings.ttsProvider === 'google-cloud'
-                ? 'bg-slate-100/90 border-slate-900 text-slate-900 shadow-sm ring-1 ring-slate-900/10'
-                : 'bg-slate-50/50 border-slate-200 text-slate-600 hover:border-slate-300'
-            }`}
-          >
-            <div className="flex items-center justify-between mb-1">
-              <span className="font-bold text-xs text-slate-900">Google Cloud (BYOK)</span>
-              <span className="text-[10px] bg-sky-100 text-sky-700 px-1.5 py-0.2 rounded font-semibold">
-                高精度・安定
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-500 leading-relaxed">
-              Google Cloud Text-to-Speech APIキーで英語発音を利用。
-            </p>
-          </div>
-        </div>
-
-        {/* APIキー入力 */}
-        {settings.ttsProvider === 'openai' && (
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
-            <div>
-              <div className="flex justify-between items-center mb-1">
-                <label className="text-xs font-bold text-slate-700 flex items-center space-x-1.5">
-                  <Key className="w-3.5 h-3.5 text-slate-700" />
-                  <span>OpenAI API Key (sk-...)</span>
-                </label>
+          <div className="relative flex items-center">
+            <input
+              type={showKey ? 'text' : 'password'}
+              placeholder="APIキーを貼り付け（未入力で端末標準音声）"
+              value={currentApiKey}
+              onChange={(e) => handleKeyInput(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 rounded-2xl pl-3.5 pr-20 py-2.5 text-xs font-mono text-slate-900 outline-none transition"
+            />
+            <div className="absolute right-2.5 flex items-center space-x-1.5">
+              {currentApiKey && (
                 <button
                   type="button"
-                  onClick={() => setShowKey(!showKey)}
-                  className="text-slate-500 hover:text-slate-700 text-xs flex items-center space-x-1"
+                  onClick={handleClearKey}
+                  className="p-1 text-slate-400 hover:text-rose-500 transition"
+                  title="キーを消去"
                 >
-                  {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  <span>{showKey ? '隠す' : '表示'}</span>
+                  <X className="w-3.5 h-3.5" />
                 </button>
-              </div>
-              <input
-                type={showKey ? 'text' : 'password'}
-                placeholder="sk-..."
-                value={settings.openaiApiKey}
-                onChange={(e) => handleKeyChange('openaiApiKey', e.target.value)}
-                className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-slate-800"
-              />
+              )}
+              <button
+                type="button"
+                onClick={() => setShowKey(!showKey)}
+                className="p-1 text-slate-400 hover:text-slate-600 transition"
+                title={showKey ? '隠す' : '表示'}
+              >
+                {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
             </div>
+          </div>
+        </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                音声キャラクター (Voice)
-              </label>
-              <div className="grid grid-cols-3 gap-1.5">
-                {openAIVoices.map((v) => (
-                  <button
-                    key={v}
-                    type="button"
-                    onClick={() => handleKeyChange('openaiVoice', v)}
-                    className={`py-1.5 px-2 rounded-lg text-xs capitalize border transition ${
-                      settings.openaiVoice === v
-                        ? 'bg-slate-900 text-white border-slate-900 font-bold'
-                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                    }`}
-                  >
-                    {v}
-                  </button>
-                ))}
-              </div>
+        {/* OpenAI選択時のみボイス切り替えを表示 */}
+        {settings.ttsProvider === 'openai' && (
+          <div className="pt-1">
+            <div className="grid grid-cols-6 gap-1 bg-slate-50 p-1 rounded-xl border border-slate-200/80">
+              {openAIVoices.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => handleSettingChange('openaiVoice', v)}
+                  className={`py-1 rounded-lg text-[11px] capitalize transition ${
+                    settings.openaiVoice === v
+                      ? 'bg-blue-600 text-white font-bold shadow-xs'
+                      : 'text-slate-600 hover:bg-slate-200/60'
+                  }`}
+                >
+                  {v}
+                </button>
+              ))}
             </div>
           </div>
         )}
 
-        {settings.ttsProvider === 'elevenlabs' && (
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
-            <div>
-              <label className="text-xs font-bold text-slate-700 block mb-1">
-                ElevenLabs API Key
-              </label>
-              <input
-                type={showKey ? 'text' : 'password'}
-                placeholder="xi-api-key..."
-                value={settings.elevenlabsApiKey}
-                onChange={(e) => handleKeyChange('elevenlabsApiKey', e.target.value)}
-                className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-slate-800"
-              />
+        {/* テスト再生ボタン */}
+        <div>
+          <button
+            type="button"
+            onClick={handleTestAudio}
+            disabled={isTesting}
+            className="w-full py-2 px-3 bg-slate-50 hover:bg-blue-50/50 hover:border-blue-200 border border-slate-200/80 text-slate-700 hover:text-blue-600 rounded-xl text-xs font-bold flex items-center justify-center space-x-1.5 transition active:scale-98"
+          >
+            <Volume2 className="w-3.5 h-3.5" />
+            <span>発音テスト (meticulous)</span>
+          </button>
+          {testResult && (
+            <div className="mt-1.5 text-xs text-center p-1.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 font-medium">
+              {testResult}
             </div>
-            <div>
-              <label className="text-xs font-bold text-slate-700 block mb-1">
-                Voice ID (任意)
-              </label>
-              <input
-                type="text"
-                placeholder="21m00Tcm4TlvDq8ikWAM"
-                value={settings.elevenlabsVoiceId}
-                onChange={(e) => handleKeyChange('elevenlabsVoiceId', e.target.value)}
-                className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-slate-800"
-              />
-            </div>
-          </div>
-        )}
+          )}
+        </div>
 
-        {settings.ttsProvider === 'google-cloud' && (
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
-            <div>
-              <label className="text-xs font-bold text-slate-700 block mb-1">
-                Google Cloud API Key
-              </label>
-              <input
-                type={showKey ? 'text' : 'password'}
-                placeholder="AIzaSy..."
-                value={settings.googleCloudApiKey}
-                onChange={(e) => handleKeyChange('googleCloudApiKey', e.target.value)}
-                className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-slate-800"
-              />
-            </div>
-          </div>
-        )}
-
-        {/* 速度 & 自動再生 & テスト */}
-        <div className="pt-2 border-t border-slate-100 space-y-3">
+        <div className="border-t border-slate-100 pt-3 space-y-3.5">
+          {/* 自動発音 */}
           <div className="flex items-center justify-between">
-            <div>
-              <span className="text-xs font-bold text-slate-700 block">
-                再生速度: {settings.speechRate}x
-              </span>
-              <span className="text-[11px] text-slate-400">標準は1.0xです</span>
-            </div>
+            <span className="text-xs font-bold text-slate-700">自動発音</span>
+            <input
+              type="checkbox"
+              checked={settings.autoPlayTTS}
+              onChange={(e) => handleSettingChange('autoPlayTTS', e.target.checked)}
+              className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 accent-blue-600 cursor-pointer"
+            />
+          </div>
+
+          {/* 再生速度 */}
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-slate-700">
+              再生速度: <span className="font-mono text-blue-600">{settings.speechRate}x</span>
+            </span>
             <input
               type="range"
               min="0.75"
               max="1.5"
               step="0.05"
               value={settings.speechRate}
-              onChange={(e) => handleKeyChange('speechRate', parseFloat(e.target.value))}
-              className="w-36 accent-slate-900 cursor-pointer"
+              onChange={(e) => handleSettingChange('speechRate', parseFloat(e.target.value))}
+              className="w-32 accent-blue-600 cursor-pointer"
             />
-          </div>
-
-          <div className="flex items-center justify-between">
-            <div>
-              <span className="text-xs font-bold text-slate-700 block">カード表示時の自動発音</span>
-              <span className="text-[11px] text-slate-400">カードが表示された瞬間に音声を再生</span>
-            </div>
-            <input
-              type="checkbox"
-              checked={settings.autoPlayTTS}
-              onChange={(e) => handleKeyChange('autoPlayTTS', e.target.checked)}
-              className="w-4 h-4 rounded border-slate-300 text-slate-900 focus:ring-slate-800"
-            />
-          </div>
-
-          <div className="pt-2">
-            <button
-              type="button"
-              onClick={handleTestAudio}
-              disabled={isTesting}
-              className="w-full py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 rounded-xl text-xs font-semibold flex items-center justify-center space-x-2 transition"
-            >
-              <Volume2 className="w-4 h-4 text-slate-700" />
-              <span>現在の設定で発音テスト (単語: meticulous)</span>
-            </button>
-            {testResult && (
-              <div className="mt-2 text-xs text-center p-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 font-medium">
-                {testResult}
-              </div>
-            )}
           </div>
         </div>
       </div>
 
-            {/* 3. FSRS設定 */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-5 shadow-sm">
-        <div className="flex items-center space-x-2.5 pb-2 border-b border-slate-100">
-          <div className="p-2 rounded-xl bg-slate-100 text-slate-800">
-            <Sliders className="w-5 h-5" />
+      {/* 3. 学習プラン (FSRS) */}
+      <div className="bg-white border border-slate-200/80 rounded-3xl p-5 space-y-4 shadow-2xs">
+        <div className="flex items-center space-x-2 pb-2 border-b border-slate-100">
+          <div className="w-7 h-7 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+            <Sliders className="w-3.5 h-3.5" />
           </div>
-          <div>
-            <h3 className="text-sm font-bold text-slate-900">FSRS スケジューラー設定</h3>
-            <p className="text-[11px] text-slate-500">1日の新規学習上限と目標記憶定着率を微調整</p>
-          </div>
+          <h3 className="text-sm font-bold text-slate-900">学習プラン</h3>
         </div>
 
-        {/* --- 新規カード枚数設定 --- */}
-        <div className="space-y-3">
+        {/* 1日の新規カード */}
+        <div className="space-y-2">
           <div className="flex justify-between items-center">
-            <div>
-              <label className="text-xs font-bold text-slate-700 block">
-                1日の新規カード追加枚数
-              </label>
-              <span className="text-[11px] text-slate-400">
-                FSRS学習にのみ適用（事前復習は常に全カード可能）
-              </span>
-            </div>
-            <span className="text-sm font-extrabold font-mono text-slate-900 px-2 py-0.5 bg-slate-100 rounded-md">
+            <label className="text-xs font-bold text-slate-700">1日の新規カード</label>
+            <span className="text-xs font-bold font-mono text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md">
               {settings.newCardsPerDay >= 9999 || settings.newCardsPerDay < 0
                 ? '無制限'
                 : settings.newCardsPerDay === 0
-                ? '0枚 (復習のみ)'
+                ? '復習のみ'
                 : `${settings.newCardsPerDay} 枚`}
             </span>
           </div>
@@ -2393,27 +2417,25 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             max="60"
             step="5"
             value={settings.newCardsPerDay >= 9999 ? 60 : Math.min(settings.newCardsPerDay, 60)}
-            onChange={(e) => handleKeyChange('newCardsPerDay', parseInt(e.target.value, 10))}
-            className="w-full accent-slate-900 cursor-pointer"
+            onChange={(e) => handleSettingChange('newCardsPerDay', parseInt(e.target.value, 10))}
+            className="w-full accent-blue-600 cursor-pointer"
           />
 
-          {/* クイック選択ボタン */}
           <div className="flex flex-wrap gap-1.5 pt-1">
             {[
-              { label: '0 (復習のみ)', value: 0 },
+              { label: '復習のみ', value: 0 },
               { label: '10枚', value: 10 },
-              { label: '20枚 (標準)', value: 20 },
+              { label: '20枚', value: 20 },
               { label: '30枚', value: 30 },
-              { label: '50枚', value: 50 },
               { label: '無制限', value: 9999 },
             ].map((preset) => (
               <button
                 key={preset.value}
                 type="button"
-                onClick={() => handleKeyChange('newCardsPerDay', preset.value)}
-                className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold border transition active:scale-95 ${
+                onClick={() => handleSettingChange('newCardsPerDay', preset.value)}
+                className={`py-1 px-2.5 rounded-lg text-xs font-semibold border transition active:scale-95 ${
                   settings.newCardsPerDay === preset.value
-                    ? 'bg-slate-900 text-white border-slate-900'
+                    ? 'bg-blue-600 text-white border-blue-600'
                     : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                 }`}
               >
@@ -2423,12 +2445,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </div>
         </div>
 
-        <div className="pt-2 border-t border-slate-100">
-          <div className="flex justify-between items-center mb-1.5">
-            <label className="text-xs font-bold text-slate-700">
-              目標定着率: {Math.round(settings.requestRetention * 100)}%
-            </label>
-            <span className="text-[10px] text-slate-600 font-bold font-mono">推奨: 90%</span>
+        {/* 目標定着率 */}
+        <div className="pt-2 border-t border-slate-100 space-y-2">
+          <div className="flex justify-between items-center">
+            <label className="text-xs font-bold text-slate-700">目標定着率</label>
+            <span className="text-xs font-bold font-mono text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md">
+              {Math.round(settings.requestRetention * 100)}%
+            </span>
           </div>
           <input
             type="range"
@@ -2436,8 +2459,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             max="0.95"
             step="0.01"
             value={settings.requestRetention}
-            onChange={(e) => handleKeyChange('requestRetention', parseFloat(e.target.value))}
-            className="w-full accent-slate-900 cursor-pointer"
+            onChange={(e) => handleSettingChange('requestRetention', parseFloat(e.target.value))}
+            className="w-full accent-blue-600 cursor-pointer"
           />
         </div>
       </div>
@@ -3209,6 +3232,7 @@ export function App() {
         dueCount={
           getFSRSDueCards(cards, settings.newCardsPerDay, getTodayNewCardsCount(cards)).dueCards.length
         }
+        user={user}
       />
 
 
