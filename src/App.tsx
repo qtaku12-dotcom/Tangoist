@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { Plus } from 'lucide-react';
+import { Menu } from 'lucide-react';
 import { supabase } from './services/supabase';
 import type { Deck, Flashcard, AppSettings, TabType, ReviewRating } from './types';
 import {
@@ -15,23 +15,24 @@ import {
   mapDBToCard,
   getTodayNewCardsCount,
 } from './services/storageService';
-import { isCardDue, createNewFSRSCard, getFSRSDueCards} from './services/fsrsService';
-import { Header } from './components/Header';
-import { BottomNav } from './components/BottomNav';
-import { HomeTab } from './components/HomeTab';
+import { createNewFSRSCard, getFSRSDueCards } from './services/fsrsService';
+import { Sidebar } from './components/Sidebar';
+import { FlashcardStudy } from './components/FlashcardStudy';
+import { ListeningTab } from './components/ListeningTab';
 import { LibraryTab } from './components/LibraryTab';
 import { AddModal } from './components/AddModal';
 import { SettingsTab } from './components/SettingsTab';
-import { FlashcardStudy } from './components/FlashcardStudy';
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [decks, setDecks] = useState<Deck[]>(getStoredDecks());
   const [cards, setCards] = useState<Flashcard[]>(getStoredCards());
   const [settings, setSettings] = useState<AppSettings>(getStoredSettings());
-  const [currentTab, setCurrentTab] = useState<TabType>('home');
-  const [activeStudyCards, setActiveStudyCards] = useState<Flashcard[] | null>(null);
-  const [activeStudyDeck, setActiveStudyDeck] = useState<Deck | undefined>(undefined);
+  const [currentTab, setCurrentTab] = useState<TabType>('study');
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+
+  // 練習モード（ライブラリから特定フォルダを選んだ時や全カード事前復習時）の状態
+  const [practiceDeckId, setPracticeDeckId] = useState<string | null>(null);
   const [isPracticeMode, setIsPracticeMode] = useState(false);
 
   // クラウドからユーザー自身のデータを取得
@@ -45,12 +46,12 @@ export function App() {
 
       if (decksErr || cardsErr) throw decksErr || cardsErr;
 
-      if (dbDecks && dbDecks.length > 0) {
+      if (dbDecks) {
         const mappedDecks = dbDecks.map(mapDBToDeck);
         setDecks(mappedDecks);
         saveDecks(mappedDecks);
       }
-      if (dbCards && dbCards.length > 0) {
+      if (dbCards) {
         const mappedCards = dbCards.map(mapDBToCard);
         setCards(mappedCards);
         saveCards(mappedCards);
@@ -60,25 +61,51 @@ export function App() {
     }
   }, []);
 
-  // 認証状態の監視
+  // 認証状態の監視 ＆ アプリ復帰時（拡張機能で追加後など）の自動同期
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setUser(session?.user ?? null);
-      if (session?.user) {
-        syncWithCloud();
-      }
+      if (session?.user) syncWithCloud();
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       const currentUser = session?.user ?? null;
       setUser(currentUser);
-      if (currentUser) {
-        syncWithCloud();
-      }
+      if (currentUser) syncWithCloud();
     });
 
-    return () => subscription.unsubscribe();
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        supabase.auth.getSession().then(({ data: { session } }) => {
+          if (session?.user) syncWithCloud();
+        });
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      subscription.unsubscribe();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [syncWithCloud]);
+
+  // 今日のFSRS復習カードを算出
+  const dailyDueCards = useMemo(() => {
+    const todayNewCount = getTodayNewCardsCount(cards);
+    return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount).dueCards;
+  }, [cards, settings.newCardsPerDay]);
+
+  // 現在「単語カード」画面に表示すべきカード一覧
+  const activeStudyCards = useMemo(() => {
+    if (isPracticeMode) {
+      return practiceDeckId ? cards.filter((c) => c.deckId === practiceDeckId) : cards;
+    }
+    return dailyDueCards;
+  }, [isPracticeMode, practiceDeckId, cards, dailyDueCards]);
+
+  const activePracticeDeck = useMemo(() => {
+    return practiceDeckId ? decks.find((d) => d.id === practiceDeckId) : undefined;
+  }, [practiceDeckId, decks]);
 
   const handleUpdateSettings = (newSettings: AppSettings) => {
     setSettings(newSettings);
@@ -89,44 +116,20 @@ export function App() {
     const newCards = cards.map((c) => (c.id === updatedCard.id ? updatedCard : c));
     setCards(newCards);
     saveCards(newCards);
-    if (activeStudyCards) {
-      setActiveStudyCards(activeStudyCards.map((c) => (c.id === updatedCard.id ? updatedCard : c)));
-    }
   };
 
-    const handleStartStudy = (deckId?: string, isPractice = false) => {
-    const candidateCards = deckId ? cards.filter((c) => c.deckId === deckId) : cards;
-    const selectedDeck = deckId ? decks.find((d) => d.id === deckId) : undefined;
-
-    let studyQueue: Flashcard[] = [];
-
-    if (isPractice) {
-      // 【事前復習 / 練習モード】
-      // 新規カード制限は一切かけず、対象の全単語をそのまま学習キューに投入
-      studyQueue = candidateCards;
-    } else {
-      // 【通常のFSRS学習】
-      // 1日の新規カード上限を考慮したカードのみを抽出
-      const todayNewCount = getTodayNewCardsCount(candidateCards);
-      const { dueCards } = getFSRSDueCards(candidateCards, settings.newCardsPerDay, todayNewCount);
-      studyQueue = dueCards;
-    }
-
-    if (studyQueue.length === 0) {
-      return alert(
-        isPractice
-          ? '学習対象の単語カードがありません。'
-          : '今日の復習・新規学習カードはありません。全単語を学習したい場合は事前復習をご利用ください。'
-      );
-    }
-
-    setActiveStudyCards([...studyQueue].sort(() => Math.random() - 0.5));
-    setActiveStudyDeck(selectedDeck);
+  // ライブラリ等から学習を開始した場合
+  const handleStartStudy = (deckId?: string, isPractice = true) => {
+    setPracticeDeckId(deckId || null);
     setIsPracticeMode(isPractice);
+    setCurrentTab('study');
   };
 
+  const handleReturnToDailyDue = () => {
+    setPracticeDeckId(null);
+    setIsPracticeMode(false);
+  };
 
-  // 学習後の記録・更新
   const handleCardReviewed = async (updatedCard: Flashcard, rating: ReviewRating) => {
     handleUpdateSingleCard(updatedCard);
     logReview({ cardId: updatedCard.id, deckId: updatedCard.deckId, rating });
@@ -148,7 +151,6 @@ export function App() {
     }
   };
 
-  // Quizlet風作成画面からの学習セット＆カード一括作成処理
   const handleCreateSet = async (
     deckInfo: { name: string; description: string; existingDeckId?: string },
     rawCards: { term: string; definition: string }[],
@@ -156,7 +158,6 @@ export function App() {
   ) => {
     let targetDeckId = deckInfo.existingDeckId;
 
-    // 新規セット作成の場合
     if (!targetDeckId) {
       const newDeckId = `deck-${Date.now()}`;
       const newDeck: Deck = {
@@ -183,7 +184,6 @@ export function App() {
       }
     }
 
-    // カード一括登録
     const now = Date.now();
     const newCards: Flashcard[] = rawCards.map((c, idx) => ({
       id: `card-${now}-${idx}`,
@@ -213,17 +213,19 @@ export function App() {
     }
 
     if (autoStudy) {
-      handleStartStudy(targetDeckId);
+      handleStartStudy(targetDeckId, false);
     } else {
       setCurrentTab('library');
     }
   };
 
   const handleDeleteDeck = async (deckId: string) => {
-    setDecks(decks.filter((d) => d.id !== deckId));
-    setCards(cards.filter((c) => c.deckId !== deckId));
-    saveDecks(decks.filter((d) => d.id !== deckId));
-    saveCards(cards.filter((c) => c.deckId !== deckId));
+    const nextDecks = decks.filter((d) => d.id !== deckId);
+    const nextCards = cards.filter((c) => c.deckId !== deckId);
+    setDecks(nextDecks);
+    setCards(nextCards);
+    saveDecks(nextDecks);
+    saveCards(nextCards);
 
     if (user) {
       await supabase.from('decks').delete().eq('id', deckId).eq('user_id', user.id);
@@ -243,21 +245,21 @@ export function App() {
 
   const handleResetCard = async (cardId: string) => {
     const freshFSRS = createNewFSRSCard();
-    const nextCards = cards.map((c) => c.id === cardId ? { ...c, fsrs: freshFSRS } : c);
+    const nextCards = cards.map((c) => (c.id === cardId ? { ...c, fsrs: freshFSRS } : c));
     setCards(nextCards);
     saveCards(nextCards);
 
     if (user) {
       await supabase
-      .from('cards')
-      .update({ fsrs: freshFSRS })
-      .eq('id', cardId)
-      .eq('user_id', user.id);
+        .from('cards')
+        .update({ fsrs: freshFSRS })
+        .eq('id', cardId)
+        .eq('user_id', user.id);
     }
   };
-  
+
   const handleResetDeck = async (deckId: string) => {
-    const nextCards = cards.map((c) => c.deckId === deckId ? { ...c, fsrs: createNewFSRSCard() } : c);
+    const nextCards = cards.map((c) => (c.deckId === deckId ? { ...c, fsrs: createNewFSRSCard() } : c));
     setCards(nextCards);
     saveCards(nextCards);
 
@@ -271,84 +273,92 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-blue-600 selection:text-white relative">
-      <Header />
-      <main className="flex-1 max-w-xl mx-auto w-full px-4 pt-2">
-        {currentTab === 'home' && (
-          <HomeTab
-            decks={decks}
-            cards={cards}
-            settings={settings}
-            onStartStudy={handleStartStudy}
-            onSelectTab={setCurrentTab}
-          />
-        )}
-        {currentTab === 'library' && (
-          <LibraryTab
-            decks={decks}
-            cards={cards}
-            settings={settings}
-            onStartStudy={handleStartStudy}
-            onCardUpdated={handleUpdateSingleCard}
-            onAddCardToDeck={() => setCurrentTab('add')}
-            onDeleteDeck={handleDeleteDeck}
-            onDeleteCard={handleDeleteCard}
-            onResetCard={handleResetCard}
-            onResetDeck={handleResetDeck}
-          />
-        )}
-        {currentTab === 'add' && (
-          <AddModal
-            decks={decks}
-            settings={settings}
-            onCreateSet={handleCreateSet}
-            onUpdateSettings={handleUpdateSettings}
-          />
-        )}
-        {currentTab === 'settings' && (
-          <SettingsTab
-            settings={settings}
-            user={user}
-            onUpdateSettings={handleUpdateSettings}
-          />
-        )}
-      </main>
-
-      {(currentTab === 'home' || currentTab === 'library') && (
-        <button
-          onClick={() => setCurrentTab('add')}
-          className="fixed bottom-20 right-5 z-40 w-14 h-14 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-xl shadow-blue-600/30 flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 active:scale-90"
-          aria-label="コンテンツを追加"
-        >
-          <Plus className="w-7 h-7 stroke-[2.5]" />
-        </button>
-      )}
-
-            {/* 画面下のBottomNav */}
-      <BottomNav
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex font-sans selection:bg-blue-600 selection:text-white">
+      {/* 左サイドバー（PC常設 / モバイルドロワー） */}
+      <Sidebar
+        isOpen={isSidebarOpen}
+        onClose={() => setIsSidebarOpen(false)}
         currentTab={currentTab}
         onTabChange={setCurrentTab}
-        dueCount={
-          getFSRSDueCards(cards, settings.newCardsPerDay, getTodayNewCardsCount(cards)).dueCards.length
-        }
+        dueCount={dailyDueCards.length}
+        totalDecks={decks.length}
         user={user}
       />
 
+      {/* 右側メイン領域 */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {currentTab === 'study' ? (
+          <FlashcardStudy
+            cards={activeStudyCards}
+            totalCardCount={cards.length}
+            deck={activePracticeDeck}
+            settings={settings}
+            isPracticeMode={isPracticeMode}
+            onCardReviewed={handleCardReviewed}
+            onCardUpdated={handleUpdateSingleCard}
+            onOpenSidebar={() => setIsSidebarOpen(true)}
+            onStartPracticeAll={() => handleStartStudy(undefined, true)}
+            onReturnToDailyDue={handleReturnToDailyDue}
+            onNavigateToAdd={() => setCurrentTab('add')}
+          />
+        ) : (
+          <>
+            {/* サブ画面用のモバイルヘッダー（サイドバーボタンのみ） */}
+            <header className="md:hidden sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md px-4 py-2.5 flex items-center">
+              <button
+                type="button"
+                onClick={() => setIsSidebarOpen(true)}
+                className="p-2 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95"
+                aria-label="サイドバーを開く"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+            </header>
 
-      {activeStudyCards && (
-        <FlashcardStudy
-          cards={activeStudyCards}
-          deck={activeStudyDeck}
-          settings={settings}
-          isPracticeMode={isPracticeMode}
-          onCardReviewed={handleCardReviewed}
-          onCardUpdated={handleUpdateSingleCard}
-          onClose={() => setActiveStudyCards(null)}
-        />
-      )}
+            <main className="flex-1 max-w-2xl mx-auto w-full px-4 pt-2 md:pt-6">
+              {currentTab === 'listening' && (
+                <ListeningTab
+                  decks={decks}
+                  cards={cards}
+                  dueCount={dailyDueCards.length}
+                />
+              )}
+              {currentTab === 'library' && (
+                <LibraryTab
+                  decks={decks}
+                  cards={cards}
+                  settings={settings}
+                  onStartStudy={(deckId) => handleStartStudy(deckId, true)}
+                  onCardUpdated={handleUpdateSingleCard}
+                  onAddCardToDeck={() => setCurrentTab('add')}
+                  onDeleteDeck={handleDeleteDeck}
+                  onDeleteCard={handleDeleteCard}
+                  onResetCard={handleResetCard}
+                  onResetDeck={handleResetDeck}
+                />
+              )}
+              {currentTab === 'add' && (
+                <AddModal
+                  decks={decks}
+                  settings={settings}
+                  onCreateSet={handleCreateSet}
+                  onUpdateSettings={handleUpdateSettings}
+                />
+              )}
+              {currentTab === 'settings' && (
+                <SettingsTab
+                  settings={settings}
+                  cards={cards}
+                  user={user}
+                  onUpdateSettings={handleUpdateSettings}
+                />
+              )}
+            </main>
+          </>
+        )}
+      </div>
     </div>
   );
 }
 
 export default App;
-
