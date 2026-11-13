@@ -17,7 +17,7 @@ import {
 } from './services/storageService';
 import { createNewFSRSCard, getFSRSDueCards } from './services/fsrsService';
 import { Sidebar } from './components/Sidebar';
-import { FlashcardStudy } from './components/FlashcardStudy';
+import { FlashcardStudy, type StudyModeType } from './components/FlashcardStudy';
 import { ListeningTab } from './components/ListeningTab';
 import { LibraryTab } from './components/LibraryTab';
 import { AddModal } from './components/AddModal';
@@ -31,11 +31,10 @@ export function App() {
   const [currentTab, setCurrentTab] = useState<TabType>('study');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
-  // 練習モード（ライブラリから特定フォルダを選んだ時や全カード事前復習時）の状態
+  // 練習モード状態
   const [practiceDeckId, setPracticeDeckId] = useState<string | null>(null);
   const [isPracticeMode, setIsPracticeMode] = useState(false);
 
-  // クラウドからユーザー自身のデータを取得
   const syncWithCloud = useCallback(async () => {
     try {
       const [{ data: dbDecks, error: decksErr }, { data: dbCards, error: cardsErr }] =
@@ -61,7 +60,6 @@ export function App() {
     }
   }, []);
 
-  // 認証状態の監視 ＆ アプリ復帰時（拡張機能で追加後など）の自動同期
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setUser(session?.user ?? null);
@@ -89,13 +87,11 @@ export function App() {
     };
   }, [syncWithCloud]);
 
-  // 今日のFSRS復習カードを算出
   const dailyDueCards = useMemo(() => {
     const todayNewCount = getTodayNewCardsCount(cards);
     return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount).dueCards;
   }, [cards, settings.newCardsPerDay]);
 
-  // 現在「単語カード」画面に表示すべきカード一覧
   const activeStudyCards = useMemo(() => {
     if (isPracticeMode) {
       return practiceDeckId ? cards.filter((c) => c.deckId === practiceDeckId) : cards;
@@ -118,16 +114,19 @@ export function App() {
     saveCards(newCards);
   };
 
-  // ライブラリ等から学習を開始した場合
-  const handleStartStudy = (deckId?: string, isPractice = true) => {
-    setPracticeDeckId(deckId || null);
-    setIsPracticeMode(isPractice);
+  // ドロップダウンまたはライブラリからのモード切替ハンドラ
+  const handleSelectStudyMode = (mode: StudyModeType, deckId?: string) => {
+    if (mode === 'daily') {
+      setPracticeDeckId(null);
+      setIsPracticeMode(false);
+    } else if (mode === 'practice-all') {
+      setPracticeDeckId(null);
+      setIsPracticeMode(true);
+    } else if (mode === 'practice-deck' && deckId) {
+      setPracticeDeckId(deckId);
+      setIsPracticeMode(true);
+    }
     setCurrentTab('study');
-  };
-
-  const handleReturnToDailyDue = () => {
-    setPracticeDeckId(null);
-    setIsPracticeMode(false);
   };
 
   const handleCardReviewed = async (updatedCard: Flashcard, rating: ReviewRating) => {
@@ -213,7 +212,7 @@ export function App() {
     }
 
     if (autoStudy) {
-      handleStartStudy(targetDeckId, false);
+      handleSelectStudyMode('daily');
     } else {
       setCurrentTab('library');
     }
@@ -226,6 +225,11 @@ export function App() {
     setCards(nextCards);
     saveDecks(nextDecks);
     saveCards(nextCards);
+
+    if (practiceDeckId === deckId) {
+      setPracticeDeckId(null);
+      setIsPracticeMode(false);
+    }
 
     if (user) {
       await supabase.from('decks').delete().eq('id', deckId).eq('user_id', user.id);
@@ -274,7 +278,6 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex font-sans selection:bg-blue-600 selection:text-white">
-      {/* 左サイドバー（PC常設 / モバイルドロワー） */}
       <Sidebar
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
@@ -285,25 +288,24 @@ export function App() {
         user={user}
       />
 
-      {/* 右側メイン領域 */}
       <div className="flex-1 flex flex-col min-w-0">
         {currentTab === 'study' ? (
           <FlashcardStudy
             cards={activeStudyCards}
-            totalCardCount={cards.length}
+            allCards={cards}
+            decks={decks}
+            dailyDueCount={dailyDueCards.length}
             deck={activePracticeDeck}
             settings={settings}
             isPracticeMode={isPracticeMode}
             onCardReviewed={handleCardReviewed}
             onCardUpdated={handleUpdateSingleCard}
             onOpenSidebar={() => setIsSidebarOpen(true)}
-            onStartPracticeAll={() => handleStartStudy(undefined, true)}
-            onReturnToDailyDue={handleReturnToDailyDue}
+            onSelectMode={handleSelectStudyMode}
             onNavigateToAdd={() => setCurrentTab('add')}
           />
         ) : (
           <>
-            {/* サブ画面用のモバイルヘッダー（サイドバーボタンのみ） */}
             <header className="md:hidden sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md px-4 py-2.5 flex items-center">
               <button
                 type="button"
@@ -328,7 +330,7 @@ export function App() {
                   decks={decks}
                   cards={cards}
                   settings={settings}
-                  onStartStudy={(deckId) => handleStartStudy(deckId, true)}
+                  onStartStudy={(deckId) => handleSelectStudyMode('practice-deck', deckId)}
                   onCardUpdated={handleUpdateSingleCard}
                   onAddCardToDeck={() => setCurrentTab('add')}
                   onDeleteDeck={handleDeleteDeck}

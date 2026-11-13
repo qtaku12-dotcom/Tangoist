@@ -6,44 +6,54 @@ import {
   Sparkles,
   Shuffle,
   Menu,
-  RotateCcw,
   Layers,
   Plus,
+  ChevronDown,
+  Check,
+  BookOpen,
+  Clock,
 } from 'lucide-react';
 import type { Flashcard, AppSettings, Deck, ReviewRating } from '../types';
 import { reviewCard, getNextIntervalPreviews } from '../services/fsrsService';
 import { playTTS } from '../services/ttsService';
 
+export type StudyModeType = 'daily' | 'practice-all' | 'practice-deck';
+
 interface FlashcardStudyProps {
   cards: Flashcard[];
-  totalCardCount: number;
+  allCards: Flashcard[];
+  decks: Deck[];
+  dailyDueCount: number;
   deck?: Deck;
   settings: AppSettings;
   isPracticeMode?: boolean;
   onCardReviewed: (card: Flashcard, rating: ReviewRating) => void;
   onCardUpdated: (card: Flashcard) => void;
   onOpenSidebar: () => void;
-  onStartPracticeAll: () => void;
-  onReturnToDailyDue: () => void;
+  onSelectMode: (mode: StudyModeType, deckId?: string) => void;
   onNavigateToAdd: () => void;
 }
 
 export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   cards,
-  totalCardCount,
+  allCards,
+  decks,
+  dailyDueCount,
   deck,
   settings,
   isPracticeMode = false,
   onCardReviewed,
   onOpenSidebar,
-  onStartPracticeAll,
-  onReturnToDailyDue,
+  onSelectMode,
   onNavigateToAdd,
 }) => {
   const [studyQueue, setStudyQueue] = useState<Flashcard[]>([...cards]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
+
+  // モード切り替えドロップダウンの開閉
+  const [isModeMenuOpen, setIsModeMenuOpen] = useState(false);
 
   // シャッフル演出用ステート
   const [isShuffling, setIsShuffling] = useState(false);
@@ -58,19 +68,22 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const [isExiting, setIsExiting] = useState(false);
   const [exitRating, setExitRating] = useState<ReviewRating | null>(null);
 
-  // キューが外部から切り替わったとき（例：ライブラリからフォルダ学習を開始した時）にリセット
+  // モードや対象デッキが切り替わったときにキューをリセット
   const sessionSignature = `${isPracticeMode ? 'practice' : 'daily'}-${deck?.id || 'all'}-${cards.length}`;
   const prevSignatureRef = useRef(sessionSignature);
 
   useEffect(() => {
     if (prevSignatureRef.current !== sessionSignature) {
       prevSignatureRef.current = sessionSignature;
-      setStudyQueue([...cards]);
+      const nextQueue = isPracticeMode
+        ? [...cards].sort(() => Math.random() - 0.5)
+        : [...cards];
+      setStudyQueue(nextQueue);
       setCurrentIndex(0);
       setIsFlipped(false);
       setDragOffset({ x: 0, y: 0 });
     }
-  }, [sessionSignature, cards]);
+  }, [sessionSignature, cards, isPracticeMode]);
 
   const currentCard = studyQueue[currentIndex];
 
@@ -78,6 +91,13 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const remainingCards = studyQueue.slice(currentIndex);
   const remainingNewCount = remainingCards.filter((c) => c.fsrs.state === State.New).length;
   const remainingReviewCount = remainingCards.length - remainingNewCount;
+
+  // 現在のモード名（ボタン表示用）
+  const currentModeLabel = !isPracticeMode
+    ? '今日のFSRS復習'
+    : deck
+    ? deck.name
+    : '全カードを事前復習';
 
   // シャッフル処理
   const handleShuffle = useCallback(() => {
@@ -186,7 +206,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   // MacBook / PC向けキーボードショートカット
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!currentCard || isExiting) return;
+      if (!currentCard || isExiting || isModeMenuOpen) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 
       if (e.code === 'Space') {
@@ -208,7 +228,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [currentCard, isExiting, isFlipped, isPracticeMode, handlePlayAudio, handleRate]);
+  }, [currentCard, isExiting, isModeMenuOpen, isFlipped, isPracticeMode, handlePlayAudio, handleRate]);
 
   // スワイプ距離による判定
   const getSwipeRating = (dx: number): ReviewRating | null => {
@@ -232,7 +252,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
   // ポインター操作
   const handlePointerDown = (e: React.PointerEvent) => {
-    if (isExiting) return;
+    if (isExiting || isModeMenuOpen) return;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
     setIsDragging(true);
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
@@ -364,8 +384,21 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     ? `${ratingConfig.bg} shadow-md`
     : 'bg-white border-slate-200 text-slate-900 shadow-sm';
 
+  const handleChooseMode = (mode: StudyModeType, targetDeckId?: string) => {
+    setIsModeMenuOpen(false);
+    onSelectMode(mode, targetDeckId);
+  };
+
   return (
-    <div className="h-[100dvh] flex flex-col justify-between bg-slate-50 select-none overflow-hidden">
+    <div className="h-[100dvh] flex flex-col justify-between bg-slate-50 select-none overflow-hidden relative">
+      {/* ドロップダウン展開時の背面タップ検知オーバーレイ */}
+      {isModeMenuOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-transparent"
+          onClick={() => setIsModeMenuOpen(false)}
+        />
+      )}
+
       {/* シャッフル完了トースト */}
       {showShuffleToast && (
         <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-slate-900/90 backdrop-blur-sm text-white text-xs font-bold px-3.5 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5 animate-fade-in pointer-events-none">
@@ -374,65 +407,197 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         </div>
       )}
 
-      {/* 上部ミニマルバー（AIチャット風トップバー） */}
-      <div className="px-4 pt-3 pb-2 max-w-2xl mx-auto w-full flex-shrink-0">
-        <div className="flex items-center justify-between mb-2.5">
-          {/* 左：サイドバー開閉ボタン */}
-          <button
-            type="button"
-            onClick={onOpenSidebar}
-            className="md:hidden p-2.5 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95"
-            aria-label="サイドバーを開く"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
-          <div className="hidden md:block w-9" />
-
-          {/* 中央：モード＆残り枚数 */}
-          <div className="flex flex-col items-center">
-            {isPracticeMode ? (
-              <div className="flex items-center space-x-2">
-                <span className="text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-full truncate max-w-[180px]">
-                  {deck ? deck.name : '事前復習モード'}
-                </span>
-                <button
-                  type="button"
-                  onClick={onReturnToDailyDue}
-                  className="text-[11px] font-bold text-slate-500 hover:text-slate-800 flex items-center space-x-0.5 bg-white border border-slate-200 px-2 py-0.5 rounded-full shadow-2xs"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>通常へ</span>
-                </button>
-              </div>
-            ) : !isCompleted ? (
-              <div className="flex items-center space-x-2 text-xs font-bold text-slate-600 font-mono">
-                <span className="text-blue-600">新規 {remainingNewCount}</span>
-                <span className="text-slate-300">•</span>
-                <span>復習 {remainingReviewCount}</span>
-              </div>
-            ) : (
-              <span className="text-xs font-bold text-slate-500">今日の学習完了</span>
-            )}
-          </div>
-
-          {/* 右：シャッフルボタン */}
-          {!isCompleted && studyQueue.length > 1 ? (
+      {/* 上部ミニマルバー */}
+      <div className="px-4 pt-3 pb-2 max-w-2xl mx-auto w-full flex-shrink-0 z-40">
+        <div className="flex items-center justify-between mb-2.5 gap-2">
+          {/* 左側：サイドバーボタン ＋ すぐ横のモード切り替えドロップダウン */}
+          <div className="flex items-center space-x-1 min-w-0 relative">
             <button
               type="button"
-              onClick={handleShuffle}
-              className="p-2.5 -mr-2 rounded-xl text-slate-400 hover:text-slate-800 hover:bg-slate-200/60 transition active:scale-90"
-              title="残りカードをシャッフル"
-              aria-label="残りカードをシャッフル"
+              onClick={() => {
+                setIsModeMenuOpen(false);
+                onOpenSidebar();
+              }}
+              className="md:hidden p-2.5 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
+              aria-label="サイドバーを開く"
             >
-              <Shuffle
-                className={`w-4 h-4 transition-transform duration-300 ${
-                  isShuffling ? 'rotate-180 text-blue-600' : ''
+              <Menu className="w-5 h-5" />
+            </button>
+
+            {/* モード切り替えトリガーボタン */}
+            <button
+              type="button"
+              onClick={() => setIsModeMenuOpen((prev) => !prev)}
+              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-sm font-extrabold transition-all active:scale-[0.98] min-w-0 ${
+                isModeMenuOpen
+                  ? 'bg-slate-200/80 text-slate-900'
+                  : 'hover:bg-slate-200/60 text-slate-800'
+              }`}
+            >
+              <span className="truncate max-w-[160px] sm:max-w-[220px]">
+                {currentModeLabel}
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
+                  isModeMenuOpen ? 'rotate-180 text-slate-700' : ''
                 }`}
               />
             </button>
-          ) : (
-            <div className="w-9" />
-          )}
+
+            {/* モード選択ドロップダウンメニュー */}
+            {isModeMenuOpen && (
+              <div className="absolute left-0 md:left-0 top-full mt-1.5 w-72 bg-white border border-slate-200/90 rounded-2xl shadow-xl shadow-slate-900/10 p-1.5 z-50 animate-fade-in">
+                <div className="px-3 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                  学習モードを選択
+                </div>
+
+                {/* 1. 今日のFSRS復習 */}
+                <button
+                  type="button"
+                  onClick={() => handleChooseMode('daily')}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition ${
+                    !isPracticeMode
+                      ? 'bg-blue-50 text-blue-700'
+                      : 'hover:bg-slate-100 text-slate-800'
+                  }`}
+                >
+                  <div className="flex items-start space-x-2.5 min-w-0 pr-2">
+                    <Clock
+                      className={`w-4 h-4 mt-0.5 flex-shrink-0 ${
+                        !isPracticeMode ? 'text-blue-600' : 'text-slate-400'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold">今日のFSRS復習</div>
+                      <div className="text-[10px] text-slate-400 truncate">
+                        記憶定着スケジュールに沿って出題
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center space-x-1.5 flex-shrink-0">
+                    <span className="text-[11px] font-mono font-bold bg-blue-600 text-white px-2 py-0.5 rounded-full">
+                      {dailyDueCount}
+                    </span>
+                    {!isPracticeMode && <Check className="w-4 h-4 text-blue-600" />}
+                  </div>
+                </button>
+
+                {/* 2. 全カードを事前復習 */}
+                <button
+                  type="button"
+                  onClick={() => handleChooseMode('practice-all')}
+                  disabled={allCards.length === 0}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition mt-0.5 ${
+                    isPracticeMode && !deck
+                      ? 'bg-blue-50 text-blue-700'
+                      : allCards.length === 0
+                      ? 'opacity-40 cursor-not-allowed text-slate-400'
+                      : 'hover:bg-slate-100 text-slate-800'
+                  }`}
+                >
+                  <div className="flex items-start space-x-2.5 min-w-0 pr-2">
+                    <Layers
+                      className={`w-4 h-4 mt-0.5 flex-shrink-0 ${
+                        isPracticeMode && !deck ? 'text-blue-600' : 'text-slate-400'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold">全カードを事前復習</div>
+                      <div className="text-[10px] text-slate-400 truncate">
+                        スケジュールに影響せず全単語を練習
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center space-x-1.5 flex-shrink-0">
+                    <span className="text-[11px] font-mono font-semibold text-slate-500">
+                      {allCards.length}枚
+                    </span>
+                    {isPracticeMode && !deck && <Check className="w-4 h-4 text-blue-600" />}
+                  </div>
+                </button>
+
+                {/* 3. フォルダ別の練習モード */}
+                {decks.length > 0 && (
+                  <>
+                    <div className="my-1.5 border-t border-slate-100" />
+                    <div className="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                      フォルダ別で練習
+                    </div>
+                    <div className="max-h-48 overflow-y-auto space-y-0.5">
+                      {decks.map((d) => {
+                        const count = allCards.filter((c) => c.deckId === d.id).length;
+                        const isSelected = isPracticeMode && deck?.id === d.id;
+
+                        return (
+                          <button
+                            key={d.id}
+                            type="button"
+                            disabled={count === 0}
+                            onClick={() => handleChooseMode('practice-deck', d.id)}
+                            className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-left transition ${
+                              isSelected
+                                ? 'bg-blue-50 text-blue-700 font-bold'
+                                : count === 0
+                                ? 'opacity-40 cursor-not-allowed text-slate-400'
+                                : 'hover:bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            <div className="flex items-center space-x-2.5 min-w-0 pr-2">
+                              <BookOpen
+                                className={`w-3.5 h-3.5 flex-shrink-0 ${
+                                  isSelected ? 'text-blue-600' : 'text-slate-400'
+                                }`}
+                              />
+                              <span className="text-xs truncate">{d.name}</span>
+                            </div>
+                            <div className="flex items-center space-x-1.5 flex-shrink-0">
+                              <span className="text-[11px] font-mono text-slate-400">
+                                {count}
+                              </span>
+                              {isSelected && <Check className="w-3.5 h-3.5 text-blue-600" />}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 右側：残り枚数インジケーター ＋ シャッフルボタン */}
+          <div className="flex items-center space-x-2 flex-shrink-0">
+            {!isCompleted && (
+              isPracticeMode ? (
+                <span className="text-xs font-bold text-slate-500 font-mono">
+                  {currentIndex + 1} / {studyQueue.length}
+                </span>
+              ) : (
+                <div className="flex items-center space-x-1.5 text-xs font-bold text-slate-600 font-mono">
+                  <span className="text-blue-600">新規 {remainingNewCount}</span>
+                  <span className="text-slate-300">•</span>
+                  <span>復習 {remainingReviewCount}</span>
+                </div>
+              )
+            )}
+
+            {!isCompleted && studyQueue.length > 1 && (
+              <button
+                type="button"
+                onClick={handleShuffle}
+                className="p-2 -mr-1.5 rounded-xl text-slate-400 hover:text-slate-800 hover:bg-slate-200/60 transition active:scale-90"
+                title="残りカードをシャッフル"
+                aria-label="残りカードをシャッフル"
+              >
+                <Shuffle
+                  className={`w-4 h-4 transition-transform duration-300 ${
+                    isShuffling ? 'rotate-180 text-blue-600' : ''
+                  }`}
+                />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* プログレスバー */}
@@ -453,7 +618,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </div>
 
             <h2 className="text-2xl font-black text-slate-900 mb-2 tracking-tight">
-              {totalCardCount === 0
+              {allCards.length === 0
                 ? 'まずは単語を追加しましょう'
                 : isPracticeMode
                 ? '練習セッション完了！'
@@ -461,15 +626,15 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </h2>
 
             <p className="text-slate-500 max-w-xs mb-8 text-xs leading-relaxed">
-              {totalCardCount === 0
+              {allCards.length === 0
                 ? '新しい学習セットを作成すると、ここにFSRSスケジュールに沿った単語カードが表示されます。'
                 : deck
                 ? `「${deck.name}」の学習が終わりました。`
-                : 'FSRSアルゴリズムにより、次回の最適なタイミングで再び出題されます。'}
+                : '左上のメニューから別のモードやフォルダに切り替えて練習することもできます。'}
             </p>
 
             <div className="w-full max-w-xs space-y-2.5">
-              {totalCardCount === 0 ? (
+              {allCards.length === 0 ? (
                 <button
                   type="button"
                   onClick={onNavigateToAdd}
@@ -483,7 +648,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   {isPracticeMode && (
                     <button
                       type="button"
-                      onClick={onReturnToDailyDue}
+                      onClick={() => onSelectMode('daily')}
                       className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 transition active:scale-95"
                     >
                       今日のFSRS復習に戻る
@@ -491,11 +656,11 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   )}
                   <button
                     type="button"
-                    onClick={onStartPracticeAll}
+                    onClick={() => onSelectMode('practice-all')}
                     className="w-full py-3.5 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 flex items-center justify-center space-x-2 transition active:scale-95"
                   >
                     <Layers className="w-4 h-4 text-slate-500" />
-                    <span>全カードを事前復習する ({totalCardCount}枚)</span>
+                    <span>全カードを事前復習する ({allCards.length}枚)</span>
                   </button>
                 </>
               )}
@@ -632,6 +797,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     </div>
   );
 };
+
 
 
 
