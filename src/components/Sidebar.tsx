@@ -53,11 +53,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: <Plus className="w-4 h-4" />,
     },
     {
-      id: 'calendar',
-      label: 'スケジュール',
-      icon: <Calendar className="w-4 h-4" />,
-    },
-    {
       id: 'study',
       label: '単語カード',
       icon: <Layers className="w-4 h-4" />,
@@ -75,6 +70,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: <Library className="w-4 h-4" />,
       badge: totalDecks > 0 ? totalDecks : undefined,
     },
+    {
+      id: 'calendar',
+      label: 'スケジュール',
+      icon: <Calendar className="w-4 h-4" />,
+    },
   ];
 
   const sidebarContent = (
@@ -86,9 +86,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={() => handleSelect('study')}
           className="flex items-center space-x-2.5 text-left group"
         >
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center text-white shadow-sm shadow-blue-500/20 group-hover:scale-105 transition-transform">
-            <Sparkles className="w-4 h-4" />
-          </div>
           <span className="text-lg font-extrabold tracking-tight text-slate-900">
             Tangoist
           </span>
@@ -107,9 +104,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* 2. メインナビゲーション */}
       <div className="flex-1 px-3 py-1 space-y-1 overflow-y-auto">
-        <div className="px-2.5 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-          メニュー
-        </div>
 
         {navItems.map((item) => {
           const isActive = currentTab === item.id;
