@@ -28,6 +28,24 @@ interface SidebarProps {
   user?: User | null;
 }
 
+function formatRelativeDate(isoString: string): string {
+  const date = new Date(isoString);
+  if (isNaN(date.getTime())) return '';
+
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.floor((startOfToday - startOfTarget) / (1000 * 60 * 60 * 24));
+
+  if (diffDays <= 0) return '今日';
+  if (diffDays === 1) return '昨日';
+  if (diffDays < 7) return `${diffDays}日前`;
+  if (date.getFullYear() === now.getFullYear()) {
+    return `${date.getMonth() + 1}月${date.getDate()}日`;
+  }
+  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
+}
+
 export const Sidebar: React.FC<SidebarProps> = ({
   isOpen,
   onClose,
@@ -48,14 +66,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   useEffect(() => {
     if (isSearching) {
-      searchInputRef.current?.focus();
+      const timer = setTimeout(() => {
+        searchInputRef.current?.focus();
+      }, 50);
+      return () => clearTimeout(timer);
     }
   }, [isSearching]);
 
-  // ドロワーが閉じたときに検索・フィルタメニューをリセット
+  // ドロワーが閉じたときに状態をリセット
   useEffect(() => {
     if (!isOpen) {
       setIsFilterOpen(false);
+      setIsSearching(false);
+      setSearchQuery('');
     }
   }, [isOpen]);
 
@@ -69,9 +92,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setSearchQuery('');
   };
 
-  // 追加日時が新しい順の単語履歴（検索・フォルダ絞り込み対応）
-  const filteredHistoryCards = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
+  // 通常サイドバー下部用の履歴リスト（フォルダ絞り込み対応）
+  const historyCards = useMemo(() => {
     return [...cards]
       .sort(
         (a, b) =>
@@ -79,13 +101,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )
       .filter((card) => {
         if (filterDeckId && card.deckId !== filterDeckId) return false;
+        return true;
+      });
+  }, [cards, filterDeckId]);
+
+  // 検索画面用のリスト（全単語から検索）
+  const searchResultCards = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return [...cards]
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      )
+      .filter((card) => {
         if (!query) return true;
         return (
           card.term.toLowerCase().includes(query) ||
           card.definition.toLowerCase().includes(query)
         );
       });
-  }, [cards, searchQuery, filterDeckId]);
+  }, [cards, searchQuery]);
 
   const selectedFilterDeck = useMemo(
     () => decks.find((d) => d.id === filterDeckId),
@@ -132,56 +167,107 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
   ];
 
-  const sidebarContent = (
-    <div className="flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-72 select-none">
-      {/* 1. ブランドヘッダー（右上のバツボタンを検索ボタンに変更） */}
-      <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
-        {isSearching ? (
-          <div className="flex items-center w-full bg-white border border-slate-200 focus-within:border-blue-600 rounded-xl px-2.5 py-1.5 shadow-2xs">
-            <Search className="w-4 h-4 text-slate-400 flex-shrink-0 mr-2" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="単語や意味を検索..."
-              className="w-full bg-transparent text-xs text-slate-900 placeholder-slate-400 outline-none select-text"
-            />
-            <button
-              type="button"
-              onClick={handleCloseSearch}
-              className="p-1 text-slate-400 hover:text-slate-700 rounded-lg transition flex-shrink-0"
-              aria-label="検索を閉じる"
-            >
-              <X className="w-4 h-4" />
-            </button>
+  // 検索ボタン押下時の専用ビュー（写真レイアウト）
+  const searchViewContent = (
+    <div className="flex flex-col h-full bg-slate-50 border-r border-slate-200/80 w-screen md:w-72 select-none">
+      {/* 上部見出し */}
+      <div className="px-5 pt-5 pb-2 flex-shrink-0">
+        <span className="text-xs font-bold text-slate-500">
+          {searchQuery.trim() ? '検索結果' : '最近'}
+        </span>
+      </div>
+
+      {/* 単語リスト */}
+      <div className="flex-1 overflow-y-auto px-2.5 space-y-0.5">
+        {searchResultCards.length === 0 ? (
+          <div className="px-4 py-12 text-center text-xs text-slate-400">
+            一致する単語が見つかりません
           </div>
         ) : (
-          <>
+          searchResultCards.map((card) => (
             <button
+              key={card.id}
               type="button"
-              onClick={() => handleSelectTab('study')}
-              className="text-left group px-1"
+              onClick={() => {
+                onSelectHistoryCard?.(card);
+                handleCloseSearch();
+                onClose();
+              }}
+              className="w-full flex items-center justify-between px-3 py-3.5 rounded-2xl text-left hover:bg-slate-200/60 active:bg-slate-200/80 transition"
             >
-              <span className="text-lg font-extrabold tracking-tight text-slate-900">
-                Tangoist
+              <div className="flex items-center space-x-3.5 min-w-0 pr-3">
+                <Layers className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                <div className="min-w-0 flex items-baseline space-x-2">
+                  <span className="text-[14px] text-slate-800 font-normal truncate">
+                    {card.term}
+                  </span>
+                  <span className="text-xs text-slate-400 truncate">
+                    {card.definition}
+                  </span>
+                </div>
+              </div>
+
+              <span className="text-xs text-slate-400 flex-shrink-0">
+                {formatRelativeDate(card.createdAt)}
               </span>
             </button>
-
-            <button
-              type="button"
-              onClick={() => setIsSearching(true)}
-              className="p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95"
-              aria-label="単語を検索"
-              title="単語を検索"
-            >
-              <Search className="w-5 h-5" />
-            </button>
-          </>
+          ))
         )}
       </div>
 
-      {/* 2. メインナビゲーション（「メニュー」見出しなし） */}
+      {/* 下部検索バー ＋ 丸型閉じるボタン */}
+      <div className="p-3 pb-4 bg-slate-50 flex items-center space-x-2.5 flex-shrink-0">
+        <div className="flex-1 flex items-center bg-slate-200/70 rounded-full px-4 py-3">
+          <Search className="w-5 h-5 text-slate-500 mr-3 flex-shrink-0" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="検索"
+            className="w-full bg-transparent text-sm text-slate-900 placeholder-slate-500 outline-none select-text"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={handleCloseSearch}
+          className="w-11 h-11 rounded-full bg-slate-200/70 hover:bg-slate-200 active:scale-95 flex items-center justify-center text-slate-700 transition flex-shrink-0"
+          aria-label="検索を閉じる"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+    </div>
+  );
+
+  // 通常のサイドバービュー
+  const defaultSidebarContent = (
+    <div className="flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-72 select-none">
+      {/* 1. ブランドヘッダー */}
+      <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
+        <button
+          type="button"
+          onClick={() => handleSelectTab('study')}
+          className="text-left group px-1"
+        >
+          <span className="text-lg font-extrabold tracking-tight text-slate-900">
+            Tangoist
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setIsSearching(true)}
+          className="p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95"
+          aria-label="単語を検索"
+          title="単語を検索"
+        >
+          <Search className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* 2. メインナビゲーション（選択項目はグレー） */}
       <div className="px-3 py-1 space-y-0.5 flex-shrink-0">
         {navItems.map((item) => {
           const isActive = currentTab === item.id;
@@ -192,12 +278,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onClick={() => handleSelectTab(item.id)}
               className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-all ${
                 isActive
-                  ? 'bg-blue-600/10 text-blue-700 font-bold'
+                  ? 'bg-slate-200/80 text-slate-900 font-bold'
                   : 'text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 font-medium'
               }`}
             >
               <div className="flex items-center space-x-3">
-                <span className={isActive ? 'text-blue-600' : 'text-slate-400'}>
+                <span className={isActive ? 'text-slate-900' : 'text-slate-400'}>
                   {item.icon}
                 </span>
                 <span>{item.label}</span>
@@ -207,7 +293,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <span
                   className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full ${
                     item.badgeHighlight
-                      ? 'bg-blue-600 text-white shadow-2xs'
+                      ? 'bg-slate-700 text-white shadow-2xs'
                       : 'bg-slate-200/80 text-slate-600'
                   }`}
                 >
@@ -221,7 +307,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* 3. 下部スペース：追加した単語の履歴エリア */}
       <div className="flex-1 flex flex-col min-h-0 mt-3 pt-3 border-t border-slate-200/70 relative">
-        {/* 履歴ヘッダー（「すべて」＋ フォルダ絞り込みボタン） */}
         <div className="flex items-center justify-between px-5 pb-1.5 flex-shrink-0 relative">
           <span className="text-xs font-bold text-slate-500 truncate pr-2">
             {selectedFilterDeck ? selectedFilterDeck.name : 'すべて'}
@@ -234,7 +319,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={() => setIsFilterOpen((prev) => !prev)}
                 className={`p-1.5 rounded-lg transition ${
                   filterDeckId
-                    ? 'text-blue-600 bg-blue-50'
+                    ? 'text-slate-900 bg-slate-200/80'
                     : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/60'
                 }`}
                 title="フォルダで絞り込み"
@@ -253,7 +338,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     }}
                     className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
                       filterDeckId === null
-                        ? 'bg-blue-50 text-blue-700 font-bold'
+                        ? 'bg-slate-200/80 text-slate-900 font-bold'
                         : 'text-slate-700 hover:bg-slate-100'
                     }`}
                   >
@@ -270,7 +355,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       }}
                       className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
                         filterDeckId === d.id
-                          ? 'bg-blue-50 text-blue-700 font-bold'
+                          ? 'bg-slate-200/80 text-slate-900 font-bold'
                           : 'text-slate-700 hover:bg-slate-100'
                       }`}
                     >
@@ -286,16 +371,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        {/* スクロール可能な単語履歴リスト */}
         <div className="flex-1 overflow-y-auto px-3 pb-6 space-y-0.5">
-          {filteredHistoryCards.length === 0 ? (
+          {historyCards.length === 0 ? (
             <div className="px-3 py-6 text-center text-xs text-slate-400">
-              {searchQuery
-                ? '一致する単語がありません'
-                : '追加した単語がここに表示されます'}
+              追加した単語がここに表示されます
             </div>
           ) : (
-            filteredHistoryCards.map((card) => (
+            historyCards.map((card) => (
               <button
                 key={card.id}
                 type="button"
@@ -316,7 +398,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        {/* 下部のフェードグラデーション */}
         <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-6 bg-gradient-to-t from-slate-50 to-transparent" />
       </div>
 
@@ -340,7 +421,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   className="w-8 h-8 rounded-full object-cover border border-slate-200 flex-shrink-0"
                 />
               ) : (
-                <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs font-bold flex-shrink-0">
+                <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center text-xs font-bold flex-shrink-0">
                   {initial || 'U'}
                 </div>
               )
@@ -366,14 +447,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
     </div>
   );
 
+  const activeContent = isSearching ? searchViewContent : defaultSidebarContent;
+
   return (
     <>
       {/* PC用：常設左サイドバー */}
       <aside className="hidden md:block h-screen sticky top-0 flex-shrink-0 z-30">
-        {sidebarContent}
+        {activeContent}
       </aside>
 
-      {/* モバイル用：スライドドロワー */}
+      {/* モバイル用：スライドドロワー（検索時は全画面） */}
       {isOpen && (
         <div className="fixed inset-0 z-50 md:hidden flex">
           <div
@@ -381,10 +464,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={onClose}
           />
           <div className="relative z-10 h-full animate-fade-in">
-            {sidebarContent}
+            {activeContent}
           </div>
         </div>
       )}
     </>
   );
 };
+
