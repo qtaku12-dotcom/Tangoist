@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Rating, State } from 'ts-fsrs';
+import { Rating } from 'ts-fsrs';
 import confetti from 'canvas-confetti';
 import {
   Volume2,
@@ -125,13 +125,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   }, [decks, allCards, settings.newCardsPerDay, todayNewCount]);
 
   const currentCard = studyQueue[currentIndex];
-
-  // 残り枚数の内訳（新規 / 学習・復習）
-  const remainingCards = studyQueue.slice(currentIndex);
-  const remainingNewCount = remainingCards.filter(
-    (c) => c.fsrs.state === State.New
-  ).length;
-  const remainingReviewCount = remainingCards.length - remainingNewCount;
 
   // シャッフル処理
   const handleShuffle = useCallback(() => {
@@ -523,18 +516,11 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
           {/* 右側：残り枚数インジケーター ＋ シャッフルボタン */}
           <div className="flex items-center space-x-2 flex-shrink-0">
-            {!isCompleted &&
-              (isNormalMode ? (
-                <span className="text-xs font-bold text-slate-500 font-mono">
-                  {currentIndex + 1} / {studyQueue.length}
-                </span>
-              ) : (
-                <div className="flex items-center space-x-1.5 text-xs font-bold text-slate-600 font-mono">
-                  <span className="text-blue-600">新規 {remainingNewCount}</span>
-                  <span className="text-slate-300">•</span>
-                  <span>復習 {remainingReviewCount}</span>
-                </div>
-              ))}
+            {!isCompleted && isNormalMode && (
+              <span className="text-xs font-bold text-slate-500 font-mono">
+                {currentIndex + 1} / {studyQueue.length}
+              </span>
+            )}
 
             {!isCompleted && studyQueue.length > 1 && (
               <button
@@ -552,6 +538,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
               </button>
             )}
           </div>
+
         </div>
 
         {/* プログレスバー */}

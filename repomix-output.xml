@@ -95,27 +95,6 @@ This section contains the contents of the repository's files.
 </svg>
 </file>
 
-<file path="public/manifest.json">
-{
-  "name": "Tangoist - FSRS 英単語",
-  "short_name": "Tangoist",
-  "description": "Anki FSRS x Quizlet風UIの英単語学習アプリ",
-  "start_url": "/",
-  "display": "standalone",
-  "background_color": "#020617",
-  "theme_color": "#4f46e5",
-  "orientation": "portrait",
-  "icons": [
-    {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
-    }
-  ]
-}
-</file>
-
 <file path="src/components/CalendarTab.tsx">
 import React, { useState, useMemo } from 'react';
 import { State } from 'ts-fsrs';
@@ -679,224 +658,25 @@ npm run preview
 }
 </file>
 
-<file path="src/components/Sidebar.tsx">
-import React from 'react';
-import type { User } from '@supabase/supabase-js';
-import {
-  Layers,
-  Headphones,
-  Library,
-  Settings,
-  Plus,
-  X,
-  Sparkles,
-  User as UserIcon,
-  Calendar,
-} from 'lucide-react';
-import type { TabType } from '../types';
-
-interface SidebarProps {
-  isOpen: boolean;
-  onClose: () => void;
-  currentTab: TabType;
-  onTabChange: (tab: TabType) => void;
-  dueCount: number;
-  totalDecks: number;
-  user?: User | null;
+<file path="public/manifest.json">
+{
+  "name": "Tangoist - FSRS 英単語",
+  "short_name": "Tangoist",
+  "description": "Anki FSRS x Quizlet風UIの英単語学習アプリ",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc", 
+  "theme_color": "#f8fafc",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }
-
-export const Sidebar: React.FC<SidebarProps> = ({
-  isOpen,
-  onClose,
-  currentTab,
-  onTabChange,
-  dueCount,
-  totalDecks,
-  user,
-}) => {
-  const handleSelect = (tab: TabType) => {
-    onTabChange(tab);
-    onClose();
-  };
-
-  const avatarUrl = user?.user_metadata?.avatar_url;
-  const initial = user?.email?.charAt(0).toUpperCase();
-
-  const navItems: {
-    id: TabType;
-    label: string;
-    icon: React.ReactNode;
-    badge?: string | number;
-    badgeHighlight?: boolean;
-  }[] = [
-    {
-      id: 'add',
-      label: '新しい単語セットを作成',
-      icon: <Plus className="w-4 h-4" />,
-    },
-    {
-      id: 'calendar',
-      label: 'スケジュール',
-      icon: <Calendar className="w-4 h-4" />,
-    },
-    {
-      id: 'study',
-      label: '単語カード',
-      icon: <Layers className="w-4 h-4" />,
-      badge: dueCount > 0 ? (dueCount > 99 ? '99+' : dueCount) : undefined,
-      badgeHighlight: true,
-    },
-    {
-      id: 'listening',
-      label: 'リスニング',
-      icon: <Headphones className="w-4 h-4" />,
-    },
-    {
-      id: 'library',
-      label: 'ライブラリ',
-      icon: <Library className="w-4 h-4" />,
-      badge: totalDecks > 0 ? totalDecks : undefined,
-    },
-  ];
-
-  const sidebarContent = (
-    <div className="flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-72 select-none">
-      {/* 1. ブランドヘッダー */}
-      <div className="flex items-center justify-between px-4 pt-4 pb-3">
-        <button
-          type="button"
-          onClick={() => handleSelect('study')}
-          className="flex items-center space-x-2.5 text-left group"
-        >
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center text-white shadow-sm shadow-blue-500/20 group-hover:scale-105 transition-transform">
-            <Sparkles className="w-4 h-4" />
-          </div>
-          <span className="text-lg font-extrabold tracking-tight text-slate-900">
-            Tangoist
-          </span>
-        </button>
-
-        {/* モバイル用閉じるボタン */}
-        <button
-          type="button"
-          onClick={onClose}
-          className="md:hidden p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition"
-          aria-label="メニューを閉じる"
-        >
-          <X className="w-5 h-5" />
-        </button>
-      </div>
-
-      {/* 2. メインナビゲーション */}
-      <div className="flex-1 px-3 py-1 space-y-1 overflow-y-auto">
-        <div className="px-2.5 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-          メニュー
-        </div>
-
-        {navItems.map((item) => {
-          const isActive = currentTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleSelect(item.id)}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-all ${
-                isActive
-                  ? 'bg-blue-600/10 text-blue-700 font-bold'
-                  : 'text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 font-medium'
-              }`}
-            >
-              <div className="flex items-center space-x-3">
-                <span className={isActive ? 'text-blue-600' : 'text-slate-400'}>
-                  {item.icon}
-                </span>
-                <span>{item.label}</span>
-              </div>
-
-              {item.badge !== undefined && (
-                <span
-                  className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full ${
-                    item.badgeHighlight
-                      ? 'bg-blue-600 text-white shadow-2xs'
-                      : 'bg-slate-200/80 text-slate-600'
-                  }`}
-                >
-                  {item.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* 3. 下部アカウント＆設定エリア */}
-      <div className="p-3 border-t border-slate-200/80">
-        <button
-          type="button"
-          onClick={() => handleSelect('settings')}
-          className={`w-full flex items-center justify-between p-2.5 rounded-xl transition-all ${
-            currentTab === 'settings'
-              ? 'bg-slate-200/80 text-slate-900 font-bold'
-              : 'hover:bg-slate-200/50 text-slate-700'
-          }`}
-        >
-          <div className="flex items-center space-x-2.5 min-w-0 pr-2">
-            {user ? (
-              avatarUrl ? (
-                <img
-                  src={avatarUrl}
-                  alt="Avatar"
-                  className="w-8 h-8 rounded-full object-cover border border-slate-200 flex-shrink-0"
-                />
-              ) : (
-                <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs font-bold flex-shrink-0">
-                  {initial || 'U'}
-                </div>
-              )
-            ) : (
-              <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-600 flex items-center justify-center flex-shrink-0">
-                <UserIcon className="w-4 h-4" />
-              </div>
-            )}
-
-            <div className="text-left min-w-0">
-              <div className="text-xs font-bold text-slate-900 truncate">
-                {user ? user.user_metadata?.full_name || 'ログイン中' : 'ゲストユーザー'}
-              </div>
-              <div className="text-[10px] text-slate-400 truncate">
-                設定・学習カレンダー
-              </div>
-            </div>
-          </div>
-
-          <Settings className="w-4 h-4 text-slate-400 flex-shrink-0" />
-        </button>
-      </div>
-    </div>
-  );
-
-  return (
-    <>
-      {/* PC用：常設左サイドバー */}
-      <aside className="hidden md:block h-screen sticky top-0 flex-shrink-0 z-30">
-        {sidebarContent}
-      </aside>
-
-      {/* モバイル用：スライドドロワー */}
-      {isOpen && (
-        <div className="fixed inset-0 z-50 md:hidden flex">
-          <div
-            className="fixed inset-0 bg-slate-900/30 backdrop-blur-xs transition-opacity"
-            onClick={onClose}
-          />
-          <div className="relative z-10 h-full animate-fade-in">
-            {sidebarContent}
-          </div>
-        </div>
-      )}
-    </>
-  );
-};
 </file>
 
 <file path="src/services/fsrsService.ts">
@@ -1111,29 +891,6 @@ dist
 /.env
 </file>
 
-<file path="index.html">
-<!DOCTYPE html>
-<html lang="ja" class="h-full">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#2563eb" /> <!-- Blue-600 -->
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="Tangoist" />
-    <meta name="description" content="Anki FSRS x Quizlet-style UI 英単語学習アプリ" />
-    <link rel="manifest" href="/manifest.json" />
-    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="apple-touch-icon" href="/icon.svg" />
-    <title>Tangoist - FSRS 英単語カード</title>
-  </head>
-  <body class="h-full bg-slate-50 text-slate-900 select-none overflow-x-hidden font-sans antialiased">
-    <div id="root" class="h-full"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
-</html>
-</file>
-
 <file path="vercel.json">
 {
   "headers": [
@@ -1324,6 +1081,29 @@ export async function playCardAudio(
     return { success: true, usedFallback: true, errorMessage: e.message };
   }
 }
+</file>
+
+<file path="index.html">
+<!DOCTYPE html>
+<html lang="ja" class="h-full">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#f8fafc" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Tangoist" />
+    <meta name="description" content="Anki FSRS x Quizlet-style UI 英単語学習アプリ" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/icon.svg" />
+    <title>Tangoist - FSRS 英単語カード</title>
+  </head>
+  <body class="h-full bg-slate-50 text-slate-900 select-none overflow-x-hidden font-sans antialiased">
+    <div id="root" class="h-full"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
 </file>
 
 <file path="src/components/AddModal.tsx">
@@ -1910,6 +1690,482 @@ export const AddModal: React.FC<AddModalProps> = ({
 };
 </file>
 
+<file path="src/components/Sidebar.tsx">
+import React, { useState, useMemo, useRef, useEffect } from 'react';
+import type { User } from '@supabase/supabase-js';
+import {
+  Layers,
+  Headphones,
+  Library,
+  Settings,
+  Plus,
+  Search,
+  X,
+  User as UserIcon,
+  Calendar,
+  ListFilter,
+  Check,
+} from 'lucide-react';
+import type { TabType, Flashcard, Deck } from '../types';
+
+interface SidebarProps {
+  isOpen: boolean;
+  onClose: () => void;
+  currentTab: TabType;
+  onTabChange: (tab: TabType) => void;
+  dueCount: number;
+  totalDecks: number;
+  cards: Flashcard[];
+  decks: Deck[];
+  onSelectHistoryCard?: (card: Flashcard) => void;
+  user?: User | null;
+}
+
+function formatRelativeDate(isoString: string): string {
+  const date = new Date(isoString);
+  if (isNaN(date.getTime())) return '';
+
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.floor((startOfToday - startOfTarget) / (1000 * 60 * 60 * 24));
+
+  if (diffDays <= 0) return '今日';
+  if (diffDays === 1) return '昨日';
+  if (diffDays < 7) return `${diffDays}日前`;
+  if (date.getFullYear() === now.getFullYear()) {
+    return `${date.getMonth() + 1}月${date.getDate()}日`;
+  }
+  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+export const Sidebar: React.FC<SidebarProps> = ({
+  isOpen,
+  onClose,
+  currentTab,
+  onTabChange,
+  dueCount,
+  totalDecks,
+  cards,
+  decks,
+  onSelectHistoryCard,
+  user,
+}) => {
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterDeckId, setFilterDeckId] = useState<string | null>(null);
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isSearching) {
+      const timer = setTimeout(() => {
+        searchInputRef.current?.focus();
+      }, 50);
+      return () => clearTimeout(timer);
+    }
+  }, [isSearching]);
+
+  // ドロワーが閉じたときに状態をリセット
+  useEffect(() => {
+    if (!isOpen) {
+      setIsFilterOpen(false);
+      setIsSearching(false);
+      setSearchQuery('');
+    }
+  }, [isOpen]);
+
+  const handleSelectTab = (tab: TabType) => {
+    onTabChange(tab);
+    onClose();
+  };
+
+  const handleCloseSearch = () => {
+    setIsSearching(false);
+    setSearchQuery('');
+  };
+
+  // 通常サイドバー下部用の履歴リスト（フォルダ絞り込み対応）
+  const historyCards = useMemo(() => {
+    return [...cards]
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      )
+      .filter((card) => {
+        if (filterDeckId && card.deckId !== filterDeckId) return false;
+        return true;
+      });
+  }, [cards, filterDeckId]);
+
+  // 検索画面用のリスト（全単語から検索）
+  const searchResultCards = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return [...cards]
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      )
+      .filter((card) => {
+        if (!query) return true;
+        return (
+          card.term.toLowerCase().includes(query) ||
+          card.definition.toLowerCase().includes(query)
+        );
+      });
+  }, [cards, searchQuery]);
+
+  const selectedFilterDeck = useMemo(
+    () => decks.find((d) => d.id === filterDeckId),
+    [decks, filterDeckId]
+  );
+
+  const avatarUrl = user?.user_metadata?.avatar_url;
+  const initial = user?.email?.charAt(0).toUpperCase();
+
+  const navItems: {
+    id: TabType;
+    label: string;
+    icon: React.ReactNode;
+    badge?: string | number;
+    badgeHighlight?: boolean;
+  }[] = [
+    {
+      id: 'add',
+      label: '新しい単語セットを作成',
+      icon: <Plus className="w-4 h-4" />,
+    },
+    {
+      id: 'study',
+      label: '単語カード',
+      icon: <Layers className="w-4 h-4" />,
+      badge: dueCount > 0 ? (dueCount > 99 ? '99+' : dueCount) : undefined,
+      badgeHighlight: true,
+    },
+    {
+      id: 'listening',
+      label: 'リスニング',
+      icon: <Headphones className="w-4 h-4" />,
+    },
+    {
+      id: 'library',
+      label: 'ライブラリ',
+      icon: <Library className="w-4 h-4" />,
+      badge: totalDecks > 0 ? totalDecks : undefined,
+    },
+    {
+      id: 'calendar',
+      label: 'スケジュール',
+      icon: <Calendar className="w-4 h-4" />,
+    },
+  ];
+
+  // 検索ボタン押下時の専用ビュー（写真レイアウト）
+  const searchViewContent = (
+    <div className="flex flex-col h-full bg-slate-50 border-r border-slate-200/80 w-screen md:w-72 select-none">
+      {/* 上部見出し */}
+      <div className="px-5 pt-5 pb-2 flex-shrink-0">
+        <span className="text-xs font-bold text-slate-500">
+          {searchQuery.trim() ? '検索結果' : '最近'}
+        </span>
+      </div>
+
+      {/* 単語リスト */}
+      <div className="flex-1 overflow-y-auto px-2.5 space-y-0.5">
+        {searchResultCards.length === 0 ? (
+          <div className="px-4 py-12 text-center text-xs text-slate-400">
+            一致する単語が見つかりません
+          </div>
+        ) : (
+          searchResultCards.map((card) => (
+            <button
+              key={card.id}
+              type="button"
+              onClick={() => {
+                onSelectHistoryCard?.(card);
+                handleCloseSearch();
+                onClose();
+              }}
+              className="w-full flex items-center justify-between px-3 py-3.5 rounded-2xl text-left hover:bg-slate-200/60 active:bg-slate-200/80 transition"
+            >
+              <div className="flex items-center space-x-3.5 min-w-0 pr-3">
+                <Layers className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                <div className="min-w-0 flex items-baseline space-x-2">
+                  <span className="text-[14px] text-slate-800 font-normal truncate">
+                    {card.term}
+                  </span>
+                  <span className="text-xs text-slate-400 truncate">
+                    {card.definition}
+                  </span>
+                </div>
+              </div>
+
+              <span className="text-xs text-slate-400 flex-shrink-0">
+                {formatRelativeDate(card.createdAt)}
+              </span>
+            </button>
+          ))
+        )}
+      </div>
+
+      {/* 下部検索バー ＋ 丸型閉じるボタン */}
+      <div className="p-3 pb-4 bg-slate-50 flex items-center space-x-2.5 flex-shrink-0">
+        <div className="flex-1 flex items-center bg-slate-200/70 rounded-full px-4 py-3">
+          <Search className="w-5 h-5 text-slate-500 mr-3 flex-shrink-0" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="検索"
+            className="w-full bg-transparent text-sm text-slate-900 placeholder-slate-500 outline-none select-text"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={handleCloseSearch}
+          className="w-11 h-11 rounded-full bg-slate-200/70 hover:bg-slate-200 active:scale-95 flex items-center justify-center text-slate-700 transition flex-shrink-0"
+          aria-label="検索を閉じる"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+    </div>
+  );
+
+  // 通常のサイドバービュー
+  const defaultSidebarContent = (
+    <div className="flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-72 select-none">
+      {/* 1. ブランドヘッダー */}
+      <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
+        <button
+          type="button"
+          onClick={() => handleSelectTab('study')}
+          className="text-left group px-1"
+        >
+          <span className="text-lg font-extrabold tracking-tight text-slate-900">
+            Tangoist
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setIsSearching(true)}
+          className="p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95"
+          aria-label="単語を検索"
+          title="単語を検索"
+        >
+          <Search className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* 2. メインナビゲーション（選択項目はグレー） */}
+      <div className="px-3 py-1 space-y-0.5 flex-shrink-0">
+        {navItems.map((item) => {
+          const isActive = currentTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleSelectTab(item.id)}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-all ${
+                isActive
+                  ? 'bg-slate-200/80 text-slate-900 font-bold'
+                  : 'text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 font-medium'
+              }`}
+            >
+              <div className="flex items-center space-x-3">
+                <span className={isActive ? 'text-slate-900' : 'text-slate-400'}>
+                  {item.icon}
+                </span>
+                <span>{item.label}</span>
+              </div>
+
+              {item.badge !== undefined && (
+                <span
+                  className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full ${
+                    item.badgeHighlight
+                      ? 'bg-slate-700 text-white shadow-2xs'
+                      : 'bg-slate-200/80 text-slate-600'
+                  }`}
+                >
+                  {item.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 3. 下部スペース：追加した単語の履歴エリア */}
+      <div className="flex-1 flex flex-col min-h-0 mt-3 pt-3 border-t border-slate-200/70 relative">
+        <div className="flex items-center justify-between px-5 pb-1.5 flex-shrink-0 relative">
+          <span className="text-xs font-bold text-slate-500 truncate pr-2">
+            {selectedFilterDeck ? selectedFilterDeck.name : 'すべて'}
+          </span>
+
+          {decks.length > 0 && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setIsFilterOpen((prev) => !prev)}
+                className={`p-1.5 rounded-lg transition ${
+                  filterDeckId
+                    ? 'text-slate-900 bg-slate-200/80'
+                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/60'
+                }`}
+                title="フォルダで絞り込み"
+                aria-label="フォルダで絞り込み"
+              >
+                <ListFilter className="w-4 h-4" />
+              </button>
+
+              {isFilterOpen && (
+                <div className="absolute right-0 top-full mt-1 w-48 bg-white border border-slate-200 rounded-2xl shadow-lg p-1 z-30">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilterDeckId(null);
+                      setIsFilterOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
+                      filterDeckId === null
+                        ? 'bg-slate-200/80 text-slate-900 font-bold'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>すべて</span>
+                    {filterDeckId === null && <Check className="w-3.5 h-3.5" />}
+                  </button>
+                  {decks.map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => {
+                        setFilterDeckId(d.id);
+                        setIsFilterOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
+                        filterDeckId === d.id
+                          ? 'bg-slate-200/80 text-slate-900 font-bold'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span className="truncate pr-2">{d.name}</span>
+                      {filterDeckId === d.id && (
+                        <Check className="w-3.5 h-3.5 flex-shrink-0" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-3 pb-6 space-y-0.5">
+          {historyCards.length === 0 ? (
+            <div className="px-3 py-6 text-center text-xs text-slate-400">
+              追加した単語がここに表示されます
+            </div>
+          ) : (
+            historyCards.map((card) => (
+              <button
+                key={card.id}
+                type="button"
+                onClick={() => {
+                  onSelectHistoryCard?.(card);
+                  onClose();
+                }}
+                className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-left text-slate-700 hover:bg-slate-200/70 active:bg-slate-200 transition group"
+              >
+                <span className="text-[13px] font-medium text-slate-800 truncate pr-2">
+                  {card.term}
+                </span>
+                <span className="text-[11px] text-slate-400 truncate max-w-[45%] flex-shrink-0 group-hover:text-slate-600">
+                  {card.definition}
+                </span>
+              </button>
+            ))
+          )}
+        </div>
+
+        <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-6 bg-gradient-to-t from-slate-50 to-transparent" />
+      </div>
+
+      {/* 4. 下部アカウント＆設定エリア */}
+      <div className="p-3 border-t border-slate-200/80 flex-shrink-0">
+        <button
+          type="button"
+          onClick={() => handleSelectTab('settings')}
+          className={`w-full flex items-center justify-between p-2.5 rounded-xl transition-all ${
+            currentTab === 'settings'
+              ? 'bg-slate-200/80 text-slate-900 font-bold'
+              : 'hover:bg-slate-200/50 text-slate-700'
+          }`}
+        >
+          <div className="flex items-center space-x-2.5 min-w-0 pr-2">
+            {user ? (
+              avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt="Avatar"
+                  className="w-8 h-8 rounded-full object-cover border border-slate-200 flex-shrink-0"
+                />
+              ) : (
+                <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center text-xs font-bold flex-shrink-0">
+                  {initial || 'U'}
+                </div>
+              )
+            ) : (
+              <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-600 flex items-center justify-center flex-shrink-0">
+                <UserIcon className="w-4 h-4" />
+              </div>
+            )}
+
+            <div className="text-left min-w-0">
+              <div className="text-xs font-bold text-slate-900 truncate">
+                {user ? user.user_metadata?.full_name || 'ログイン中' : 'ゲストユーザー'}
+              </div>
+              <div className="text-[10px] text-slate-400 truncate">
+                設定・アカウント
+              </div>
+            </div>
+          </div>
+
+          <Settings className="w-4 h-4 text-slate-400 flex-shrink-0" />
+        </button>
+      </div>
+    </div>
+  );
+
+  const activeContent = isSearching ? searchViewContent : defaultSidebarContent;
+
+  return (
+    <>
+      {/* PC用：常設左サイドバー */}
+      <aside className="hidden md:block h-screen sticky top-0 flex-shrink-0 z-30">
+        {activeContent}
+      </aside>
+
+      {/* モバイル用：スライドドロワー（検索時は全画面） */}
+      {isOpen && (
+        <div className="fixed inset-0 z-50 md:hidden flex">
+          <div
+            className="fixed inset-0 bg-slate-900/30 backdrop-blur-xs transition-opacity"
+            onClick={onClose}
+          />
+          <div className="relative z-10 h-full animate-fade-in">
+            {activeContent}
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+</file>
+
 <file path="src/services/storageService.ts">
 import type { Deck, Flashcard, AppSettings, ReviewHistory } from '../types';
 
@@ -2071,8 +2327,63 @@ export function getTodayNewCardsCount(cards: Flashcard[]): number {
 }
 </file>
 
+<file path="src/types/index.ts">
+import type { Card as FSRSCard, Grade } from 'ts-fsrs';
+
+export type ReviewRating = Grade;
+
+export type TTSProvider = 'web-speech' | 'openai' | 'elevenlabs' | 'google-cloud';
+
+export interface Deck {
+  id: string;
+  name: string;
+  description: string;
+  color: string;
+  icon: string;
+  createdAt: string;
+}
+
+export interface Flashcard {
+  id: string;
+  deckId: string;
+  term: string;
+  definition: string;
+  frontAudioUrl?: string;
+  backAudioUrl?: string;
+  fsrs: FSRSCard;
+  createdAt: string;
+}
+
+export interface ReviewHistory {
+  id: string;
+  cardId: string;
+  deckId: string;
+  rating: ReviewRating;
+  reviewedAt: string;
+}
+
+export interface AppSettings {
+  ttsProvider: TTSProvider;
+  openaiApiKey: string;
+  openaiVoice: string;
+  elevenlabsApiKey: string;
+  elevenlabsVoiceId: string;
+  googleCloudApiKey: string;
+  speechRate: number;
+  autoPlayTTS: boolean;
+  enableFrontTTS: boolean;
+  enableBackTTS: boolean;
+  requestRetention: number;
+  maximumInterval: number;
+  syncKey: string;
+  newCardsPerDay: number;
+}
+
+export type TabType = 'study' | 'listening' | 'library' | 'add' | 'settings' | 'calendar' ;
+</file>
+
 <file path="src/components/LibraryTab.tsx">
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Search,
   Play,
@@ -2092,6 +2403,8 @@ interface LibraryTabProps {
   decks: Deck[];
   cards: Flashcard[];
   settings: AppSettings;
+  initialDeckId?: string | null;
+  initialSearchQuery?: string;
   onStartStudy: (deckId: string, isPractice?: boolean) => void;
   onAddCardToDeck: (deckId: string) => void;
   onDeleteDeck: (deckId: string) => void;
@@ -2108,19 +2421,32 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   decks,
   cards,
   settings,
+  initialDeckId,
+  initialSearchQuery,
   onStartStudy,
   onDeleteDeck,
   onDeleteCard,
   onResetDeck,
 }) => {
-  const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedDeckId, setSelectedDeckId] = useState<string | null>(
+    initialDeckId ?? null
+  );
+  const [searchQuery, setSearchQuery] = useState(initialSearchQuery ?? '');
   const [activeFilter, setActiveFilter] = useState<FilterType>('all');
   const [sortBy, setSortBy] = useState<SortType>('newest');
   const [playingCardId, setPlayingCardId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (initialDeckId !== undefined) {
+      setSelectedDeckId(initialDeckId);
+      setSearchQuery(initialSearchQuery ?? '');
+    }
+  }, [initialDeckId, initialSearchQuery]);
+
   const selectedDeck = decks.find((d) => d.id === selectedDeckId);
-  const deckCards = selectedDeckId ? cards.filter((c) => c.deckId === selectedDeckId) : [];
+  const deckCards = selectedDeckId
+    ? cards.filter((c) => c.deckId === selectedDeckId)
+    : [];
 
   const handlePlayWord = async (text: string, cardId: string) => {
     setPlayingCardId(cardId);
@@ -2149,7 +2475,8 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     const result = decksWithStats.filter((deck) => {
       const matchSearch =
         deck.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (deck.description && deck.description.toLowerCase().includes(searchQuery.toLowerCase()));
+        (deck.description &&
+          deck.description.toLowerCase().includes(searchQuery.toLowerCase()));
 
       if (!matchSearch) return false;
       if (activeFilter === 'due') return deck.dueCount > 0;
@@ -2170,12 +2497,17 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
     filteredDecks.forEach((deck) => {
       const d = new Date(deck.createdAt);
-      const diffDays = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60 * 24));
+      const diffDays = Math.floor(
+        (now.getTime() - d.getTime()) / (1000 * 60 * 60 * 24)
+      );
 
       let section = '以前';
       if (diffDays <= 7) {
         section = '今週';
-      } else if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()) {
+      } else if (
+        d.getFullYear() === now.getFullYear() &&
+        d.getMonth() === now.getMonth()
+      ) {
         section = '今月';
       } else if (!isNaN(d.getFullYear())) {
         section = `${d.getFullYear()}年 ${d.getMonth() + 1}月`;
@@ -2233,7 +2565,11 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
             <div className="flex items-center space-x-1">
               <button
                 onClick={() => {
-                  if (confirm(`${selectedDeck.name}内の全単語の学習進捗をリセットしますか？`)) {
+                  if (
+                    confirm(
+                      `${selectedDeck.name}内の全単語の学習進捗をリセットしますか？`
+                    )
+                  ) {
                     onResetDeck(selectedDeck.id);
                   }
                 }}
@@ -2258,9 +2594,15 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           </div>
 
           <div className="flex items-center space-x-3 text-xs text-slate-500 mb-5 font-medium border-t border-slate-100 pt-3">
-            <span>全 <strong className="text-slate-800">{deckCards.length}</strong> 用語</span>
+            <span>
+              全 <strong className="text-slate-800">{deckCards.length}</strong> 用語
+            </span>
             <span>•</span>
-            <span className={dueCount > 0 ? 'text-blue-600 font-bold' : 'text-slate-500'}>
+            <span
+              className={
+                dueCount > 0 ? 'text-blue-600 font-bold' : 'text-slate-500'
+              }
+            >
               復習待ち {dueCount} 語
             </span>
           </div>
@@ -2309,12 +2651,18 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                 >
                   <div className="flex-1 min-w-0 pr-3">
                     <div className="flex items-center space-x-2 mb-1">
-                      <span className="font-bold text-slate-900 text-sm">{card.term}</span>
-                      <span className={`text-[10px] px-2 py-0.2 rounded-full border font-medium ${stateBadge.color}`}>
+                      <span className="font-bold text-slate-900 text-sm">
+                        {card.term}
+                      </span>
+                      <span
+                        className={`text-[10px] px-2 py-0.2 rounded-full border font-medium ${stateBadge.color}`}
+                      >
                         {stateBadge.label}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500 truncate">{card.definition}</p>
+                    <p className="text-xs text-slate-500 truncate">
+                      {card.definition}
+                    </p>
                   </div>
 
                   <div className="flex items-center space-x-1 flex-shrink-0">
@@ -2353,7 +2701,9 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     <div className="space-y-4 pb-28 pt-1">
       {/* 1. ヘッダー (大見出しのみ) */}
       <div className="px-1">
-        <h2 className="text-2xl font-black text-slate-900 tracking-tight">ライブラリー</h2>
+        <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+          ライブラリー
+        </h2>
       </div>
 
       {/* 2. ピル型タブバー */}
@@ -2382,7 +2732,9 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
       <div className="flex items-center justify-between px-1 pt-1">
         <button
           onClick={() => {
-            setSortBy((prev) => (prev === 'newest' ? 'due' : prev === 'due' ? 'count' : 'newest'));
+            setSortBy((prev) =>
+              prev === 'newest' ? 'due' : prev === 'due' ? 'count' : 'newest'
+            );
           }}
           className="flex items-center space-x-1.5 text-xs font-bold text-slate-600 hover:text-blue-600 transition"
         >
@@ -2414,7 +2766,9 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
         <div className="text-center py-16 bg-white rounded-3xl border border-dashed border-slate-200 p-6">
           <Layers className="w-10 h-10 text-slate-300 mx-auto mb-2" />
           <p className="text-sm font-bold text-slate-700">セットがありません</p>
-          <p className="text-xs text-slate-400 mt-1">右下の「＋」ボタンから新しい単語帳を作成できます</p>
+          <p className="text-xs text-slate-400 mt-1">
+            サイドバーの「新しい単語セットを作成」から作成できます
+          </p>
         </div>
       ) : (
         <div className="space-y-5">
@@ -2475,61 +2829,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     </div>
   );
 };
-</file>
-
-<file path="src/types/index.ts">
-import type { Card as FSRSCard, Grade } from 'ts-fsrs';
-
-export type ReviewRating = Grade;
-
-export type TTSProvider = 'web-speech' | 'openai' | 'elevenlabs' | 'google-cloud';
-
-export interface Deck {
-  id: string;
-  name: string;
-  description: string;
-  color: string;
-  icon: string;
-  createdAt: string;
-}
-
-export interface Flashcard {
-  id: string;
-  deckId: string;
-  term: string;
-  definition: string;
-  frontAudioUrl?: string;
-  backAudioUrl?: string;
-  fsrs: FSRSCard;
-  createdAt: string;
-}
-
-export interface ReviewHistory {
-  id: string;
-  cardId: string;
-  deckId: string;
-  rating: ReviewRating;
-  reviewedAt: string;
-}
-
-export interface AppSettings {
-  ttsProvider: TTSProvider;
-  openaiApiKey: string;
-  openaiVoice: string;
-  elevenlabsApiKey: string;
-  elevenlabsVoiceId: string;
-  googleCloudApiKey: string;
-  speechRate: number;
-  autoPlayTTS: boolean;
-  enableFrontTTS: boolean;
-  enableBackTTS: boolean;
-  requestRetention: number;
-  maximumInterval: number;
-  syncKey: string;
-  newCardsPerDay: number;
-}
-
-export type TabType = 'study' | 'listening' | 'library' | 'add' | 'settings' | 'calendar' ;
 </file>
 
 <file path="src/components/SettingsTab.tsx">
@@ -3410,9 +3709,15 @@ export function App() {
   const [currentTab, setCurrentTab] = useState<TabType>('study');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
-  // 練習モード状態
-  const [practiceDeckId, setPracticeDeckId] = useState<string | null>(null);
-  const [isPracticeMode, setIsPracticeMode] = useState(false);
+  // 学習モード（'fsrs' | 'normal'）と対象フォルダ（null = すべての単語帳）
+  const [studyMode, setStudyMode] = useState<StudyModeType>('fsrs');
+  const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
+
+  // サイドバーの履歴からライブラリ内の対象単語へジャンプするための状態
+  const [libraryJumpTarget, setLibraryJumpTarget] = useState<{
+    deckId: string | null;
+    query: string;
+  }>({ deckId: null, query: '' });
 
   const syncWithCloud = useCallback(async () => {
     try {
@@ -3466,21 +3771,29 @@ export function App() {
     };
   }, [syncWithCloud]);
 
+  // サイドバーのバッジ表示用（FSRS復習の全件数）
   const dailyDueCards = useMemo(() => {
     const todayNewCount = getTodayNewCardsCount(cards);
     return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount).dueCards;
   }, [cards, settings.newCardsPerDay]);
 
+  // 学習画面に渡す現在のカード配列
   const activeStudyCards = useMemo(() => {
-    if (isPracticeMode) {
-      return practiceDeckId ? cards.filter((c) => c.deckId === practiceDeckId) : cards;
-    }
-    return dailyDueCards;
-  }, [isPracticeMode, practiceDeckId, cards, dailyDueCards]);
+    const targetCards = selectedDeckId
+      ? cards.filter((c) => c.deckId === selectedDeckId)
+      : cards;
 
-  const activePracticeDeck = useMemo(() => {
-    return practiceDeckId ? decks.find((d) => d.id === practiceDeckId) : undefined;
-  }, [practiceDeckId, decks]);
+    if (studyMode === 'normal') {
+      return targetCards;
+    }
+
+    const todayNewCount = getTodayNewCardsCount(cards);
+    return getFSRSDueCards(targetCards, settings.newCardsPerDay, todayNewCount).dueCards;
+  }, [studyMode, selectedDeckId, cards, settings.newCardsPerDay]);
+
+  const activeDeck = useMemo(() => {
+    return selectedDeckId ? decks.find((d) => d.id === selectedDeckId) : undefined;
+  }, [selectedDeckId, decks]);
 
   const handleUpdateSettings = (newSettings: AppSettings) => {
     setSettings(newSettings);
@@ -3493,18 +3806,24 @@ export function App() {
     saveCards(newCards);
   };
 
-  // ドロップダウンまたはライブラリからのモード切替ハンドラ
-  const handleSelectStudyMode = (mode: StudyModeType, deckId?: string) => {
-    if (mode === 'daily') {
-      setPracticeDeckId(null);
-      setIsPracticeMode(false);
-    } else if (mode === 'practice-all') {
-      setPracticeDeckId(null);
-      setIsPracticeMode(true);
-    } else if (mode === 'practice-deck' && deckId) {
-      setPracticeDeckId(deckId);
-      setIsPracticeMode(true);
+  // サイドバーのタブ切替ハンドラ
+  const handleTabChange = (tab: TabType) => {
+    if (tab === 'library') {
+      setLibraryJumpTarget({ deckId: null, query: '' });
     }
+    setCurrentTab(tab);
+  };
+
+  // サイドバーの履歴単語タップ時のジャンプハンドラ
+  const handleSelectHistoryCard = (card: Flashcard) => {
+    setLibraryJumpTarget({ deckId: card.deckId, query: card.term });
+    setCurrentTab('library');
+  };
+
+  // モード・対象フォルダ切替ハンドラ
+  const handleSelectStudyTarget = (mode: StudyModeType, deckId: string | null) => {
+    setStudyMode(mode);
+    setSelectedDeckId(deckId);
     setCurrentTab('study');
   };
 
@@ -3591,9 +3910,9 @@ export function App() {
     }
 
     if (autoStudy) {
-      handleSelectStudyMode('daily');
+      handleSelectStudyTarget('fsrs', null);
     } else {
-      setCurrentTab('library');
+      handleTabChange('library');
     }
   };
 
@@ -3605,9 +3924,8 @@ export function App() {
     saveDecks(nextDecks);
     saveCards(nextCards);
 
-    if (practiceDeckId === deckId) {
-      setPracticeDeckId(null);
-      setIsPracticeMode(false);
+    if (selectedDeckId === deckId) {
+      setSelectedDeckId(null);
     }
 
     if (user) {
@@ -3661,9 +3979,12 @@ export function App() {
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
         currentTab={currentTab}
-        onTabChange={setCurrentTab}
+        onTabChange={handleTabChange}
         dueCount={dailyDueCards.length}
         totalDecks={decks.length}
+        cards={cards}
+        decks={decks}
+        onSelectHistoryCard={handleSelectHistoryCard}
         user={user}
       />
 
@@ -3673,14 +3994,14 @@ export function App() {
             cards={activeStudyCards}
             allCards={cards}
             decks={decks}
-            dailyDueCount={dailyDueCards.length}
-            deck={activePracticeDeck}
+            deck={activeDeck}
+            studyMode={studyMode}
+            selectedDeckId={selectedDeckId}
             settings={settings}
-            isPracticeMode={isPracticeMode}
             onCardReviewed={handleCardReviewed}
             onCardUpdated={handleUpdateSingleCard}
             onOpenSidebar={() => setIsSidebarOpen(true)}
-            onSelectMode={handleSelectStudyMode}
+            onSelectTarget={handleSelectStudyTarget}
             onNavigateToAdd={() => setCurrentTab('add')}
           />
         ) : (
@@ -3709,7 +4030,9 @@ export function App() {
                   decks={decks}
                   cards={cards}
                   settings={settings}
-                  onStartStudy={(deckId) => handleSelectStudyMode('practice-deck', deckId)}
+                  initialDeckId={libraryJumpTarget.deckId}
+                  initialSearchQuery={libraryJumpTarget.query}
+                  onStartStudy={(deckId) => handleSelectStudyTarget('normal', deckId)}
                   onCardUpdated={handleUpdateSingleCard}
                   onAddCardToDeck={() => setCurrentTab('add')}
                   onDeleteDeck={handleDeleteDeck}
@@ -3735,7 +4058,7 @@ export function App() {
                 />
               )}
               {currentTab === 'calendar' && (
-                <CalendarTab cards={cards}  />
+                <CalendarTab cards={cards} />
               )}
             </main>
           </>
@@ -3749,7 +4072,7 @@ export default App;
 </file>
 
 <file path="src/components/FlashcardStudy.tsx">
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Rating, State } from 'ts-fsrs';
 import confetti from 'canvas-confetti';
 import {
@@ -3762,26 +4085,30 @@ import {
   ChevronDown,
   Check,
   BookOpen,
-  Clock,
 } from 'lucide-react';
 import type { Flashcard, AppSettings, Deck, ReviewRating } from '../types';
-import { reviewCard, getNextIntervalPreviews } from '../services/fsrsService';
+import {
+  reviewCard,
+  getNextIntervalPreviews,
+  getFSRSDueCards,
+} from '../services/fsrsService';
+import { getTodayNewCardsCount } from '../services/storageService';
 import { playTTS } from '../services/ttsService';
 
-export type StudyModeType = 'daily' | 'practice-all' | 'practice-deck';
+export type StudyModeType = 'fsrs' | 'normal';
 
 interface FlashcardStudyProps {
   cards: Flashcard[];
   allCards: Flashcard[];
   decks: Deck[];
-  dailyDueCount: number;
   deck?: Deck;
+  studyMode: StudyModeType;
+  selectedDeckId: string | null;
   settings: AppSettings;
-  isPracticeMode?: boolean;
   onCardReviewed: (card: Flashcard, rating: ReviewRating) => void;
   onCardUpdated: (card: Flashcard) => void;
   onOpenSidebar: () => void;
-  onSelectMode: (mode: StudyModeType, deckId?: string) => void;
+  onSelectTarget: (mode: StudyModeType, deckId: string | null) => void;
   onNavigateToAdd: () => void;
 }
 
@@ -3789,22 +4116,27 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   cards,
   allCards,
   decks,
-  dailyDueCount,
   deck,
+  studyMode,
+  selectedDeckId,
   settings,
-  isPracticeMode = false,
   onCardReviewed,
   onOpenSidebar,
-  onSelectMode,
+  onSelectTarget,
   onNavigateToAdd,
 }) => {
-  const [studyQueue, setStudyQueue] = useState<Flashcard[]>([...cards]);
+  const isNormalMode = studyMode === 'normal';
+
+  const [studyQueue, setStudyQueue] = useState<Flashcard[]>(() =>
+    isNormalMode ? [...cards].sort(() => Math.random() - 0.5) : [...cards]
+  );
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
 
-  // モード切り替えドロップダウンの開閉
+  // ドロップダウン＆フォルダアコーディオンの開閉
   const [isModeMenuOpen, setIsModeMenuOpen] = useState(false);
+  const [isFolderListOpen, setIsFolderListOpen] = useState(false);
 
   // シャッフル演出用ステート
   const [isShuffling, setIsShuffling] = useState(false);
@@ -3819,14 +4151,22 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const [isExiting, setIsExiting] = useState(false);
   const [exitRating, setExitRating] = useState<ReviewRating | null>(null);
 
+  // メニューを閉じる共通処理
+  const closeMenu = useCallback(() => {
+    setIsModeMenuOpen(false);
+    setIsFolderListOpen(false);
+  }, []);
+
   // モードや対象デッキが切り替わったときにキューをリセット
-  const sessionSignature = `${isPracticeMode ? 'practice' : 'daily'}-${deck?.id || 'all'}-${cards.length}`;
+  const sessionSignature = `${studyMode}-${selectedDeckId || 'all'}-${
+    cards.length === 0 ? 'empty' : 'active'
+  }`;
   const prevSignatureRef = useRef(sessionSignature);
 
   useEffect(() => {
     if (prevSignatureRef.current !== sessionSignature) {
       prevSignatureRef.current = sessionSignature;
-      const nextQueue = isPracticeMode
+      const nextQueue = isNormalMode
         ? [...cards].sort(() => Math.random() - 0.5)
         : [...cards];
       setStudyQueue(nextQueue);
@@ -3834,21 +4174,38 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       setIsFlipped(false);
       setDragOffset({ x: 0, y: 0 });
     }
-  }, [sessionSignature, cards, isPracticeMode]);
+  }, [sessionSignature, cards, isNormalMode]);
+
+  // ドロップダウン内の枚数表示用データ
+  const todayNewCount = useMemo(() => getTodayNewCardsCount(allCards), [allCards]);
+
+  const allFsrsDueCount = useMemo(() => {
+    return getFSRSDueCards(allCards, settings.newCardsPerDay, todayNewCount)
+      .dueCards.length;
+  }, [allCards, settings.newCardsPerDay, todayNewCount]);
+
+  const deckCountsMap = useMemo(() => {
+    const map: Record<string, { total: number; fsrsDue: number }> = {};
+    for (const d of decks) {
+      const dCards = allCards.filter((c) => c.deckId === d.id);
+      const fsrsDue = getFSRSDueCards(
+        dCards,
+        settings.newCardsPerDay,
+        todayNewCount
+      ).dueCards.length;
+      map[d.id] = { total: dCards.length, fsrsDue };
+    }
+    return map;
+  }, [decks, allCards, settings.newCardsPerDay, todayNewCount]);
 
   const currentCard = studyQueue[currentIndex];
 
   // 残り枚数の内訳（新規 / 学習・復習）
   const remainingCards = studyQueue.slice(currentIndex);
-  const remainingNewCount = remainingCards.filter((c) => c.fsrs.state === State.New).length;
+  const remainingNewCount = remainingCards.filter(
+    (c) => c.fsrs.state === State.New
+  ).length;
   const remainingReviewCount = remainingCards.length - remainingNewCount;
-
-  // 現在のモード名（ボタン表示用）
-  const currentModeLabel = !isPracticeMode
-    ? '今日のFSRS復習'
-    : deck
-    ? deck.name
-    : '全カードを事前復習';
 
   // シャッフル処理
   const handleShuffle = useCallback(() => {
@@ -3891,21 +4248,33 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     if (currentCard && settings.autoPlayTTS && settings.enableFrontTTS) {
       handlePlayAudio(currentCard.term);
     }
-  }, [currentCard?.id, currentIndex, settings.autoPlayTTS, settings.enableFrontTTS, handlePlayAudio]);
+  }, [
+    currentCard?.id,
+    currentIndex,
+    settings.autoPlayTTS,
+    settings.enableFrontTTS,
+    handlePlayAudio,
+  ]);
 
   // 裏面反転時の自動再生
   useEffect(() => {
     if (isFlipped && currentCard && settings.autoPlayTTS && settings.enableBackTTS) {
       handlePlayAudio(currentCard.definition);
     }
-  }, [isFlipped, currentCard?.id, settings.autoPlayTTS, settings.enableBackTTS, handlePlayAudio]);
+  }, [
+    isFlipped,
+    currentCard?.id,
+    settings.autoPlayTTS,
+    settings.enableBackTTS,
+    handlePlayAudio,
+  ]);
 
   // 評価処理
   const handleRate = useCallback(
     (rating: ReviewRating) => {
       if (!currentCard) return;
 
-      if (isPracticeMode) {
+      if (isNormalMode) {
         setIsFlipped(false);
         setDragOffset({ x: 0, y: 0 });
         if (rating === Rating.Again) {
@@ -3951,14 +4320,25 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       }
       setCurrentIndex(nextIndex);
     },
-    [currentCard, currentIndex, onCardReviewed, settings.requestRetention, studyQueue.length, isPracticeMode]
+    [
+      currentCard,
+      currentIndex,
+      onCardReviewed,
+      settings.requestRetention,
+      studyQueue.length,
+      isNormalMode,
+    ]
   );
 
   // MacBook / PC向けキーボードショートカット
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!currentCard || isExiting || isModeMenuOpen) return;
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      )
+        return;
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -3968,22 +4348,30 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         handlePlayAudio(isFlipped ? currentCard.definition : currentCard.term);
       } else if (e.key === '1') {
         handleRate(Rating.Again);
-      } else if (e.key === '2' && !isPracticeMode) {
+      } else if (e.key === '2' && !isNormalMode) {
         handleRate(Rating.Hard);
       } else if (e.key === '3') {
         handleRate(Rating.Good);
-      } else if (e.key === '4' && !isPracticeMode) {
+      } else if (e.key === '4' && !isNormalMode) {
         handleRate(Rating.Easy);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [currentCard, isExiting, isModeMenuOpen, isFlipped, isPracticeMode, handlePlayAudio, handleRate]);
+  }, [
+    currentCard,
+    isExiting,
+    isModeMenuOpen,
+    isFlipped,
+    isNormalMode,
+    handlePlayAudio,
+    handleRate,
+  ]);
 
   // スワイプ距離による判定
   const getSwipeRating = (dx: number): ReviewRating | null => {
-    if (isPracticeMode) {
+    if (isNormalMode) {
       if (dx <= -80) return Rating.Again;
       if (dx >= 80) return Rating.Good;
       return null;
@@ -4028,7 +4416,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       setIsExiting(true);
       setExitRating(rating);
 
-      const exitDistance = typeof window !== 'undefined' ? window.innerWidth * 1.2 : 600;
+      const exitDistance =
+        typeof window !== 'undefined' ? window.innerWidth * 1.2 : 600;
       const targetX = dx > 0 ? exitDistance : -exitDistance;
       const targetY = dy * 1.8;
       setDragOffset({ x: targetX, y: targetY });
@@ -4050,11 +4439,15 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   };
 
   const intervals = currentCard
-    ? getNextIntervalPreviews(currentCard.fsrs, new Date(), settings.requestRetention)
+    ? getNextIntervalPreviews(
+        currentCard.fsrs,
+        new Date(),
+        settings.requestRetention
+      )
     : null;
 
   const getRatingCardConfig = (rating: ReviewRating | null) => {
-    if (isPracticeMode) {
+    if (isNormalMode) {
       switch (rating) {
         case Rating.Again:
           return {
@@ -4129,24 +4522,21 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const ratingConfig = getRatingCardConfig(activeSwipeRating);
   const isCompleted = currentIndex >= studyQueue.length || !currentCard;
   const progressPercent =
-    studyQueue.length > 0 ? Math.min(100, Math.round((currentIndex / studyQueue.length) * 100)) : 100;
+    studyQueue.length > 0
+      ? Math.min(100, Math.round((currentIndex / studyQueue.length) * 100))
+      : 100;
 
   const cardContainerStyle = ratingConfig
     ? `${ratingConfig.bg} shadow-md`
     : 'bg-white border-slate-200 text-slate-900 shadow-sm';
-
-  const handleChooseMode = (mode: StudyModeType, targetDeckId?: string) => {
-    setIsModeMenuOpen(false);
-    onSelectMode(mode, targetDeckId);
-  };
 
   return (
     <div className="h-[100dvh] flex flex-col justify-between bg-slate-50 select-none overflow-hidden relative">
       {/* ドロップダウン展開時の背面タップ検知オーバーレイ */}
       {isModeMenuOpen && (
         <div
-          className="fixed inset-0 z-30 bg-transparent"
-          onClick={() => setIsModeMenuOpen(false)}
+          className="fixed inset-0 z-30 bg-slate-900/5"
+          onClick={closeMenu}
         />
       )}
 
@@ -4159,14 +4549,14 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       )}
 
       {/* 上部ミニマルバー */}
-      <div className="px-4 pt-3 pb-2 max-w-2xl mx-auto w-full flex-shrink-0 z-40">
+      <div className="px-4 pt-3 pb-2 max-w-2xl mx-auto w-full flex-shrink-0 z-40 relative">
         <div className="flex items-center justify-between mb-2.5 gap-2">
-          {/* 左側：サイドバーボタン ＋ すぐ横のモード切り替えドロップダウン */}
-          <div className="flex items-center space-x-1 min-w-0 relative">
+          {/* 左側：サイドバーボタン ＋ モード・フォルダ切り替えトリガー */}
+          <div className="flex items-center space-x-1 min-w-0">
             <button
               type="button"
               onClick={() => {
-                setIsModeMenuOpen(false);
+                closeMenu();
                 onOpenSidebar();
               }}
               className="md:hidden p-2.5 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
@@ -4175,18 +4565,27 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
               <Menu className="w-5 h-5" />
             </button>
 
-            {/* モード切り替えトリガーボタン */}
+            {/* トリガーボタン */}
             <button
               type="button"
-              onClick={() => setIsModeMenuOpen((prev) => !prev)}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-sm font-extrabold transition-all active:scale-[0.98] min-w-0 ${
+              onClick={() => {
+                if (isModeMenuOpen) {
+                  closeMenu();
+                } else {
+                  setIsModeMenuOpen(true);
+                }
+              }}
+              className={`flex items-center space-x-2 px-3 py-1.5 rounded-xl text-sm font-extrabold transition-all active:scale-[0.98] min-w-0 ${
                 isModeMenuOpen
                   ? 'bg-slate-200/80 text-slate-900'
                   : 'hover:bg-slate-200/60 text-slate-800'
               }`}
             >
-              <span className="truncate max-w-[160px] sm:max-w-[220px]">
-                {currentModeLabel}
+              <span className="truncate max-w-[140px] sm:max-w-[220px]">
+                {deck ? deck.name : 'すべての単語帳'}
+              </span>
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 bg-slate-200/80 text-slate-700">
+                {studyMode === 'fsrs' ? 'FSRS' : '通常'}
               </span>
               <ChevronDown
                 className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
@@ -4194,133 +4593,12 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 }`}
               />
             </button>
-
-            {/* モード選択ドロップダウンメニュー */}
-            {isModeMenuOpen && (
-              <div className="absolute left-0 md:left-0 top-full mt-1.5 w-72 bg-white border border-slate-200/90 rounded-2xl shadow-xl shadow-slate-900/10 p-1.5 z-50 animate-fade-in">
-                <div className="px-3 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                  学習モードを選択
-                </div>
-
-                {/* 1. 今日のFSRS復習 */}
-                <button
-                  type="button"
-                  onClick={() => handleChooseMode('daily')}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition ${
-                    !isPracticeMode
-                      ? 'bg-blue-50 text-blue-700'
-                      : 'hover:bg-slate-100 text-slate-800'
-                  }`}
-                >
-                  <div className="flex items-start space-x-2.5 min-w-0 pr-2">
-                    <Clock
-                      className={`w-4 h-4 mt-0.5 flex-shrink-0 ${
-                        !isPracticeMode ? 'text-blue-600' : 'text-slate-400'
-                      }`}
-                    />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold">今日のFSRS復習</div>
-                      <div className="text-[10px] text-slate-400 truncate">
-                        記憶定着スケジュールに沿って出題
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center space-x-1.5 flex-shrink-0">
-                    <span className="text-[11px] font-mono font-bold bg-blue-600 text-white px-2 py-0.5 rounded-full">
-                      {dailyDueCount}
-                    </span>
-                    {!isPracticeMode && <Check className="w-4 h-4 text-blue-600" />}
-                  </div>
-                </button>
-
-                {/* 2. 全カードを事前復習 */}
-                <button
-                  type="button"
-                  onClick={() => handleChooseMode('practice-all')}
-                  disabled={allCards.length === 0}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition mt-0.5 ${
-                    isPracticeMode && !deck
-                      ? 'bg-blue-50 text-blue-700'
-                      : allCards.length === 0
-                      ? 'opacity-40 cursor-not-allowed text-slate-400'
-                      : 'hover:bg-slate-100 text-slate-800'
-                  }`}
-                >
-                  <div className="flex items-start space-x-2.5 min-w-0 pr-2">
-                    <Layers
-                      className={`w-4 h-4 mt-0.5 flex-shrink-0 ${
-                        isPracticeMode && !deck ? 'text-blue-600' : 'text-slate-400'
-                      }`}
-                    />
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold">全カードを事前復習</div>
-                      <div className="text-[10px] text-slate-400 truncate">
-                        スケジュールに影響せず全単語を練習
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center space-x-1.5 flex-shrink-0">
-                    <span className="text-[11px] font-mono font-semibold text-slate-500">
-                      {allCards.length}枚
-                    </span>
-                    {isPracticeMode && !deck && <Check className="w-4 h-4 text-blue-600" />}
-                  </div>
-                </button>
-
-                {/* 3. フォルダ別の練習モード */}
-                {decks.length > 0 && (
-                  <>
-                    <div className="my-1.5 border-t border-slate-100" />
-                    <div className="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                      フォルダ別で練習
-                    </div>
-                    <div className="max-h-48 overflow-y-auto space-y-0.5">
-                      {decks.map((d) => {
-                        const count = allCards.filter((c) => c.deckId === d.id).length;
-                        const isSelected = isPracticeMode && deck?.id === d.id;
-
-                        return (
-                          <button
-                            key={d.id}
-                            type="button"
-                            disabled={count === 0}
-                            onClick={() => handleChooseMode('practice-deck', d.id)}
-                            className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-left transition ${
-                              isSelected
-                                ? 'bg-blue-50 text-blue-700 font-bold'
-                                : count === 0
-                                ? 'opacity-40 cursor-not-allowed text-slate-400'
-                                : 'hover:bg-slate-100 text-slate-700'
-                            }`}
-                          >
-                            <div className="flex items-center space-x-2.5 min-w-0 pr-2">
-                              <BookOpen
-                                className={`w-3.5 h-3.5 flex-shrink-0 ${
-                                  isSelected ? 'text-blue-600' : 'text-slate-400'
-                                }`}
-                              />
-                              <span className="text-xs truncate">{d.name}</span>
-                            </div>
-                            <div className="flex items-center space-x-1.5 flex-shrink-0">
-                              <span className="text-[11px] font-mono text-slate-400">
-                                {count}
-                              </span>
-                              {isSelected && <Check className="w-3.5 h-3.5 text-blue-600" />}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
           </div>
 
           {/* 右側：残り枚数インジケーター ＋ シャッフルボタン */}
           <div className="flex items-center space-x-2 flex-shrink-0">
-            {!isCompleted && (
-              isPracticeMode ? (
+            {!isCompleted &&
+              (isNormalMode ? (
                 <span className="text-xs font-bold text-slate-500 font-mono">
                   {currentIndex + 1} / {studyQueue.length}
                 </span>
@@ -4330,8 +4608,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   <span className="text-slate-300">•</span>
                   <span>復習 {remainingReviewCount}</span>
                 </div>
-              )
-            )}
+              ))}
 
             {!isCompleted && studyQueue.length > 1 && (
               <button
@@ -4343,7 +4620,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
               >
                 <Shuffle
                   className={`w-4 h-4 transition-transform duration-300 ${
-                    isShuffling ? 'rotate-180 text-blue-600' : ''
+                    isShuffling ? 'rotate-180 text-slate-900' : ''
                   }`}
                 />
               </button>
@@ -4358,6 +4635,150 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             style={{ width: `${progressPercent}%` }}
           />
         </div>
+
+        {/* 中央配置の大きめフローティングパネル */}
+        {isModeMenuOpen && (
+          <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[290px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
+            {/* 1. モード選択（チェックマーク＋短い詳細、青ハイライトなし） */}
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={() => onSelectTarget('fsrs', selectedDeckId)}
+                className="w-full flex items-start space-x-3 px-3.5 py-3 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
+              >
+                <span className="w-5 flex items-center justify-center pt-0.5 flex-shrink-0">
+                  {studyMode === 'fsrs' && (
+                    <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                  )}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[15px] font-bold text-slate-900 leading-snug">
+                    FSRSモード
+                  </div>
+                  <div className="text-[10px] text-slate-500 mt-0.5 leading-tight whitespace-nowrap">
+                    忘却曲線に合わせて復習期日の単語を出題
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSelectTarget('normal', selectedDeckId)}
+                className="w-full flex items-start space-x-3 px-3.5 py-3 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
+              >
+                <span className="w-5 flex items-center justify-center pt-0.5 flex-shrink-0">
+                  {studyMode === 'normal' && (
+                    <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                  )}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[15px] font-bold text-slate-900 leading-snug">
+                    通常モード
+                  </div>
+                  <div className="text-[10px] text-slate-500 mt-0.5 leading-tight whitespace-nowrap">
+                    スケジュールに影響せず全カードを練習
+                  </div>
+                </div>
+              </button>
+            </div>
+
+            {/* 区切り線 */}
+            <div className="my-2 border-t border-slate-100" />
+
+            {/* 2. 対象フォルダ 🔽 */}
+            <button
+              type="button"
+              onClick={() => setIsFolderListOpen((prev) => !prev)}
+              className="w-full flex items-center justify-between px-4 py-3 rounded-2xl text-sm font-bold text-slate-800 hover:bg-slate-100/70 active:bg-slate-100 transition"
+            >
+              <div className="flex items-center space-x-2 min-w-0 pr-2">
+                <span className="flex-shrink-0">対象フォルダ</span>
+                <span className="text-xs font-normal text-slate-400 truncate">
+                  ({deck ? deck.name : 'すべて'})
+                </span>
+              </div>
+              <ChevronDown
+                className={`w-4 h-4 text-slate-500 flex-shrink-0 transition-transform duration-200 ${
+                  isFolderListOpen ? 'rotate-180 text-slate-800' : ''
+                }`}
+              />
+            </button>
+
+            {/* 展開されるフォルダ一覧（青ハイライトなし、チェックマークのみ） */}
+            {isFolderListOpen && (
+              <div className="mt-1 pt-1.5 border-t border-slate-100 max-h-56 overflow-y-auto space-y-0.5">
+                {/* すべての単語帳 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectTarget(studyMode, null);
+                    closeMenu();
+                  }}
+                  className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
+                >
+                  <div className="flex items-center space-x-3 min-w-0 pr-2">
+                    <span className="w-5 flex items-center justify-center flex-shrink-0">
+                      {selectedDeckId === null && (
+                        <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                      )}
+                    </span>
+                    <Layers className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                    <span className="text-[13px] font-medium text-slate-800 truncate">
+                      すべての単語帳
+                    </span>
+                  </div>
+
+                  <span className="text-xs font-mono text-slate-400 flex-shrink-0">
+                    {studyMode === 'fsrs'
+                      ? `${allFsrsDueCount}語`
+                      : `${allCards.length}枚`}
+                  </span>
+                </button>
+
+                {/* 各フォルダ一覧 */}
+                {decks.map((d) => {
+                  const counts = deckCountsMap[d.id] || {
+                    total: 0,
+                    fsrsDue: 0,
+                  };
+                  const isSelected = selectedDeckId === d.id;
+                  const displayCount =
+                    studyMode === 'fsrs' ? counts.fsrsDue : counts.total;
+
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectTarget(studyMode, d.id);
+                        closeMenu();
+                      }}
+                      className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
+                    >
+                      <div className="flex items-center space-x-3 min-w-0 pr-2">
+                        <span className="w-5 flex items-center justify-center flex-shrink-0">
+                          {isSelected && (
+                            <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                          )}
+                        </span>
+                        <BookOpen className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                        <span className="text-[13px] font-medium text-slate-800 truncate">
+                          {d.name}
+                        </span>
+                      </div>
+
+                      <span className="text-xs font-mono text-slate-400 flex-shrink-0">
+                        {studyMode === 'fsrs'
+                          ? `${displayCount}語`
+                          : `${displayCount}枚`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* メインエリア：カード表示 または 完了画面 */}
@@ -4371,17 +4792,19 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             <h2 className="text-2xl font-black text-slate-900 mb-2 tracking-tight">
               {allCards.length === 0
                 ? 'まずは単語を追加しましょう'
-                : isPracticeMode
-                ? '練習セッション完了！'
-                : '今日の復習はすべて完了！'}
+                : isNormalMode
+                ? '通常モードの練習完了！'
+                : 'FSRS復習はすべて完了！'}
             </h2>
 
             <p className="text-slate-500 max-w-xs mb-8 text-xs leading-relaxed">
               {allCards.length === 0
-                ? '新しい学習セットを作成すると、ここにFSRSスケジュールに沿った単語カードが表示されます。'
+                ? '新しい学習セットを作成すると、ここに単語カードが表示されます。'
                 : deck
-                ? `「${deck.name}」の学習が終わりました。`
-                : '左上のメニューから別のモードやフォルダに切り替えて練習することもできます。'}
+                ? `「${deck.name}」の${
+                    studyMode === 'fsrs' ? '今日のFSRS復習' : '練習'
+                  }が終わりました。`
+                : '上部のメニューからモードや対象フォルダを切り替えて学習を続けることもできます。'}
             </p>
 
             <div className="w-full max-w-xs space-y-2.5">
@@ -4396,23 +4819,26 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 </button>
               ) : (
                 <>
-                  {isPracticeMode && (
+                  {isNormalMode ? (
                     <button
                       type="button"
-                      onClick={() => onSelectMode('daily')}
+                      onClick={() => onSelectTarget('fsrs', selectedDeckId)}
                       className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 transition active:scale-95"
                     >
-                      今日のFSRS復習に戻る
+                      FSRSモードに戻る
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onSelectTarget('normal', selectedDeckId)}
+                      className="w-full py-3.5 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 flex items-center justify-center space-x-2 transition active:scale-95"
+                    >
+                      <Layers className="w-4 h-4 text-slate-500" />
+                      <span>
+                        {deck ? `「${deck.name}」を` : '全カードを'}通常モードで練習する
+                      </span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => onSelectMode('practice-all')}
-                    className="w-full py-3.5 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 flex items-center justify-center space-x-2 transition active:scale-95"
-                  >
-                    <Layers className="w-4 h-4 text-slate-500" />
-                    <span>全カードを事前復習する ({allCards.length}枚)</span>
-                  </button>
                 </>
               )}
             </div>
@@ -4427,7 +4853,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
               style={{
-                transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) rotate(${dragOffset.x * 0.07}deg)`,
+                transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) rotate(${
+                  dragOffset.x * 0.07
+                }deg)`,
                 opacity: isExiting ? 0 : 1,
                 transition: isDragging
                   ? 'none'
@@ -4447,14 +4875,20 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 >
                   {ratingConfig ? (
                     <div className="flex flex-col items-center justify-center text-center my-auto w-full select-none">
-                      <div className={`text-3xl sm:text-5xl font-black tracking-tight mb-1 ${ratingConfig.text}`}>
+                      <div
+                        className={`text-3xl sm:text-5xl font-black tracking-tight mb-1 ${ratingConfig.text}`}
+                      >
                         {ratingConfig.label}
                       </div>
-                      <div className={`text-sm font-semibold tracking-widest uppercase mb-4 font-mono ${ratingConfig.subText}`}>
+                      <div
+                        className={`text-sm font-semibold tracking-widest uppercase mb-4 font-mono ${ratingConfig.subText}`}
+                      >
                         {ratingConfig.subLabel}
                       </div>
-                      {!isPracticeMode && (
-                        <div className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}>
+                      {!isNormalMode && (
+                        <div
+                          className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}
+                        >
                           次回: {ratingConfig.interval}
                         </div>
                       )}
@@ -4484,7 +4918,11 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                               : 'bg-blue-50 hover:bg-blue-100 text-blue-600 border-blue-200 shadow-sm active:scale-95'
                           }`}
                         >
-                          <Volume2 className={`w-5 h-5 ${isPlayingAudio ? 'animate-bounce' : ''}`} />
+                          <Volume2
+                            className={`w-5 h-5 ${
+                              isPlayingAudio ? 'animate-bounce' : ''
+                            }`}
+                          />
                         </button>
                       )}
                     </div>
@@ -4497,14 +4935,20 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 >
                   {ratingConfig ? (
                     <div className="flex flex-col items-center justify-center text-center my-auto w-full select-none">
-                      <div className={`text-3xl sm:text-5xl font-black tracking-tight mb-1 ${ratingConfig.text}`}>
+                      <div
+                        className={`text-3xl sm:text-5xl font-black tracking-tight mb-1 ${ratingConfig.text}`}
+                      >
                         {ratingConfig.label}
                       </div>
-                      <div className={`text-sm font-semibold tracking-widest uppercase mb-4 font-mono ${ratingConfig.subText}`}>
+                      <div
+                        className={`text-sm font-semibold tracking-widest uppercase mb-4 font-mono ${ratingConfig.subText}`}
+                      >
                         {ratingConfig.subLabel}
                       </div>
-                      {!isPracticeMode && (
-                        <div className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}>
+                      {!isNormalMode && (
+                        <div
+                          className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}
+                        >
                           次回: {ratingConfig.interval}
                         </div>
                       )}
@@ -4534,7 +4978,11 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                               : 'bg-blue-50 hover:bg-blue-100 text-blue-600 border-blue-200 shadow-sm active:scale-95'
                           }`}
                         >
-                          <Volume2 className={`w-5 h-5 ${isPlayingAudio ? 'animate-bounce' : ''}`} />
+                          <Volume2
+                            className={`w-5 h-5 ${
+                              isPlayingAudio ? 'animate-bounce' : ''
+                            }`}
+                          />
                         </button>
                       )}
                     </div>
