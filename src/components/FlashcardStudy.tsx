@@ -581,7 +581,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   <div className="text-[15px] font-bold text-slate-900 leading-snug">
                     FSRSモード
                   </div>
-                  <div className="text-xs text-slate-500 mt-0.5 leading-snug">
+                  <div className="text-[10px] text-slate-500 mt-0.5 leading-tight whitespace-nowrap">
                     忘却曲線に合わせて復習期日の単語を出題
                   </div>
                 </div>
@@ -601,7 +601,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   <div className="text-[15px] font-bold text-slate-900 leading-snug">
                     通常モード
                   </div>
-                  <div className="text-xs text-slate-500 mt-0.5 leading-snug">
+                  <div className="text-[10px] text-slate-500 mt-0.5 leading-tight whitespace-nowrap">
                     スケジュールに影響せず全カードを練習
                   </div>
                 </div>
