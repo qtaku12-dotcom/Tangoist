@@ -681,7 +681,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
         {/* 進捗率（％） ＋ 太めプログレスバー */}
         {studyQueue.length > 0 && (
-          <div className="mt-5 max-w-xl mx-auto w-full">
+          <div className="mt-8 max-w-xl mx-auto w-full">
             <div className="flex justify-end items-center mb-1.5 px-0.5">
               <span className="text-xs font-bold text-slate-500 font-mono">
                 {progressPercent}%
