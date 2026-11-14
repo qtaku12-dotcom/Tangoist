@@ -49,5 +49,5 @@ export interface AppSettings {
   newCardsPerDay: number;
 }
 
-export type TabType = 'study' | 'listening' | 'library' | 'add' | 'settings';
+export type TabType = 'study' | 'listening' | 'library' | 'add' | 'settings' | 'calendar' ;
 

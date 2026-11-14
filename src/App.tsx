@@ -22,6 +22,7 @@ import { ListeningTab } from './components/ListeningTab';
 import { LibraryTab } from './components/LibraryTab';
 import { AddModal } from './components/AddModal';
 import { SettingsTab } from './components/SettingsTab';
+import { CalendarTab } from './components/CalendarTab';
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -354,6 +355,9 @@ export function App() {
                   user={user}
                   onUpdateSettings={handleUpdateSettings}
                 />
+              )}
+              {currentTab === 'calendar' && (
+                <CalendarTab cards={cards}  />
               )}
             </main>
           </>

@@ -9,6 +9,7 @@ import {
   X,
   Sparkles,
   User as UserIcon,
+  Calendar,
 } from 'lucide-react';
 import type { TabType } from '../types';
 
@@ -46,6 +47,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
     badge?: string | number;
     badgeHighlight?: boolean;
   }[] = [
+    {
+      id: 'add',
+      label: '新しい単語セットを作成',
+      icon: <Plus className="w-4 h-4" />,
+    },
+    {
+      id: 'calendar',
+      label: 'スケジュール',
+      icon: <Calendar className="w-4 h-4" />,
+    },
     {
       id: 'study',
       label: '単語カード',
@@ -94,23 +105,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
       </div>
 
-      {/* 2. 新規作成ボタン（ChatGPTの「新しいチャット」位置） */}
-      <div className="px-3 pb-3">
-        <button
-          type="button"
-          onClick={() => handleSelect('add')}
-          className={`w-full flex items-center space-x-2.5 px-3.5 py-2.5 rounded-xl text-xs font-bold border transition-all active:scale-[0.98] ${
-            currentTab === 'add'
-              ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
-              : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-200/90 shadow-2xs'
-          }`}
-        >
-          <Plus className="w-4 h-4 stroke-[2.5]" />
-          <span>新しい単語セットを作成</span>
-        </button>
-      </div>
-
-      {/* 3. メインナビゲーション */}
+      {/* 2. メインナビゲーション */}
       <div className="flex-1 px-3 py-1 space-y-1 overflow-y-auto">
         <div className="px-2.5 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
           メニュー
@@ -152,7 +147,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </div>
 
-      {/* 4. 下部アカウント＆設定エリア */}
+      {/* 3. 下部アカウント＆設定エリア */}
       <div className="p-3 border-t border-slate-200/80">
         <button
           type="button"
