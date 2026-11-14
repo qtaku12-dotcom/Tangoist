@@ -435,9 +435,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="text-xs font-bold text-slate-900 truncate">
                 {user ? user.user_metadata?.full_name || 'ログイン中' : 'ゲストユーザー'}
               </div>
-              <div className="text-[10px] text-slate-400 truncate">
-                設定・アカウント
-              </div>
             </div>
           </div>
 
