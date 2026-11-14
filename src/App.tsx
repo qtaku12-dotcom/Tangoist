@@ -32,9 +32,9 @@ export function App() {
   const [currentTab, setCurrentTab] = useState<TabType>('study');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
-  // 練習モード状態
-  const [practiceDeckId, setPracticeDeckId] = useState<string | null>(null);
-  const [isPracticeMode, setIsPracticeMode] = useState(false);
+  // 学習モード（'fsrs' | 'normal'）と対象フォルダ（null = すべての単語帳）
+  const [studyMode, setStudyMode] = useState<StudyModeType>('fsrs');
+  const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
 
   const syncWithCloud = useCallback(async () => {
     try {
@@ -88,21 +88,29 @@ export function App() {
     };
   }, [syncWithCloud]);
 
+  // サイドバーのバッジ表示用（FSRS復習の全件数）
   const dailyDueCards = useMemo(() => {
     const todayNewCount = getTodayNewCardsCount(cards);
     return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount).dueCards;
   }, [cards, settings.newCardsPerDay]);
 
+  // 学習画面に渡す現在のカード配列
   const activeStudyCards = useMemo(() => {
-    if (isPracticeMode) {
-      return practiceDeckId ? cards.filter((c) => c.deckId === practiceDeckId) : cards;
-    }
-    return dailyDueCards;
-  }, [isPracticeMode, practiceDeckId, cards, dailyDueCards]);
+    const targetCards = selectedDeckId
+      ? cards.filter((c) => c.deckId === selectedDeckId)
+      : cards;
 
-  const activePracticeDeck = useMemo(() => {
-    return practiceDeckId ? decks.find((d) => d.id === practiceDeckId) : undefined;
-  }, [practiceDeckId, decks]);
+    if (studyMode === 'normal') {
+      return targetCards;
+    }
+
+    const todayNewCount = getTodayNewCardsCount(cards);
+    return getFSRSDueCards(targetCards, settings.newCardsPerDay, todayNewCount).dueCards;
+  }, [studyMode, selectedDeckId, cards, settings.newCardsPerDay]);
+
+  const activeDeck = useMemo(() => {
+    return selectedDeckId ? decks.find((d) => d.id === selectedDeckId) : undefined;
+  }, [selectedDeckId, decks]);
 
   const handleUpdateSettings = (newSettings: AppSettings) => {
     setSettings(newSettings);
@@ -115,18 +123,10 @@ export function App() {
     saveCards(newCards);
   };
 
-  // ドロップダウンまたはライブラリからのモード切替ハンドラ
-  const handleSelectStudyMode = (mode: StudyModeType, deckId?: string) => {
-    if (mode === 'daily') {
-      setPracticeDeckId(null);
-      setIsPracticeMode(false);
-    } else if (mode === 'practice-all') {
-      setPracticeDeckId(null);
-      setIsPracticeMode(true);
-    } else if (mode === 'practice-deck' && deckId) {
-      setPracticeDeckId(deckId);
-      setIsPracticeMode(true);
-    }
+  // モード・対象フォルダ切替ハンドラ
+  const handleSelectStudyTarget = (mode: StudyModeType, deckId: string | null) => {
+    setStudyMode(mode);
+    setSelectedDeckId(deckId);
     setCurrentTab('study');
   };
 
@@ -213,7 +213,7 @@ export function App() {
     }
 
     if (autoStudy) {
-      handleSelectStudyMode('daily');
+      handleSelectStudyTarget('fsrs', null);
     } else {
       setCurrentTab('library');
     }
@@ -227,9 +227,8 @@ export function App() {
     saveDecks(nextDecks);
     saveCards(nextCards);
 
-    if (practiceDeckId === deckId) {
-      setPracticeDeckId(null);
-      setIsPracticeMode(false);
+    if (selectedDeckId === deckId) {
+      setSelectedDeckId(null);
     }
 
     if (user) {
@@ -295,14 +294,14 @@ export function App() {
             cards={activeStudyCards}
             allCards={cards}
             decks={decks}
-            dailyDueCount={dailyDueCards.length}
-            deck={activePracticeDeck}
+            deck={activeDeck}
+            studyMode={studyMode}
+            selectedDeckId={selectedDeckId}
             settings={settings}
-            isPracticeMode={isPracticeMode}
             onCardReviewed={handleCardReviewed}
             onCardUpdated={handleUpdateSingleCard}
             onOpenSidebar={() => setIsSidebarOpen(true)}
-            onSelectMode={handleSelectStudyMode}
+            onSelectTarget={handleSelectStudyTarget}
             onNavigateToAdd={() => setCurrentTab('add')}
           />
         ) : (
@@ -331,7 +330,7 @@ export function App() {
                   decks={decks}
                   cards={cards}
                   settings={settings}
-                  onStartStudy={(deckId) => handleSelectStudyMode('practice-deck', deckId)}
+                  onStartStudy={(deckId) => handleSelectStudyTarget('normal', deckId)}
                   onCardUpdated={handleUpdateSingleCard}
                   onAddCardToDeck={() => setCurrentTab('add')}
                   onDeleteDeck={handleDeleteDeck}
@@ -357,7 +356,7 @@ export function App() {
                 />
               )}
               {currentTab === 'calendar' && (
-                <CalendarTab cards={cards}  />
+                <CalendarTab cards={cards} />
               )}
             </main>
           </>
@@ -368,3 +367,4 @@ export function App() {
 }
 
 export default App;
+
