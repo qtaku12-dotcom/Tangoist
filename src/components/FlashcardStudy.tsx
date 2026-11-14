@@ -678,13 +678,13 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </div>
           )}
         </div>
-
-        {/* 枚数進捗 ＋ 太めプログレスバー（下に余白をとって配置） */}
+        
+        {/* 進捗率（％） ＋ 太めプログレスバー */}
         {studyQueue.length > 0 && (
           <div className="mt-5 max-w-xl mx-auto w-full">
             <div className="flex justify-end items-center mb-1.5 px-0.5">
               <span className="text-xs font-bold text-slate-500 font-mono">
-                {Math.min(currentIndex + 1, studyQueue.length)} / {studyQueue.length}
+                {progressPercent}%
               </span>
             </div>
             <div className="w-full bg-slate-200/80 h-2.5 sm:h-3 rounded-full overflow-hidden">
@@ -695,6 +695,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </div>
           </div>
         )}
+
       </div>
 
       {/* メインエリア：カード表示 または 完了画面 */}
