@@ -564,7 +564,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
         {/* 中央配置の大きめフローティングパネル */}
         {isModeMenuOpen && (
-          <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[calc(100%-2rem)] max-w-sm bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
+          <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[290px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
             {/* 1. モード選択（チェックマーク＋短い詳細、青ハイライトなし） */}
             <div className="space-y-1">
               <button
