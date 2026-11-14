@@ -467,9 +467,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         </div>
       )}
 
-      {/* 上部ミニマルバー */}
-      <div className="px-4 pt-3 pb-2 max-w-2xl mx-auto w-full flex-shrink-0 z-40 relative">
-        <div className="flex items-center justify-between mb-2.5 gap-2">
+            {/* 上部ミニマルバー */}
+      <div className="px-4 pt-3 pb-1 max-w-2xl mx-auto w-full flex-shrink-0 z-40">
+        {/* ヘッダー行（モード切替メニューの基準位置） */}
+        <div className="flex items-center justify-between gap-2 relative">
           {/* 左側：サイドバーボタン ＋ モード・フォルダ切り替えトリガー */}
           <div className="flex items-center space-x-1 min-w-0">
             <button
@@ -514,14 +515,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </button>
           </div>
 
-          {/* 右側：残り枚数インジケーター ＋ シャッフルボタン */}
+          {/* 右側：シャッフルボタン */}
           <div className="flex items-center space-x-2 flex-shrink-0">
-            {!isCompleted && isNormalMode && (
-              <span className="text-xs font-bold text-slate-500 font-mono">
-                {currentIndex + 1} / {studyQueue.length}
-              </span>
-            )}
-
             {!isCompleted && studyQueue.length > 1 && (
               <button
                 type="button"
@@ -539,157 +534,165 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             )}
           </div>
 
-        </div>
-
-        {/* プログレスバー */}
-        <div className="w-full bg-slate-200/80 h-1.5 rounded-full overflow-hidden">
-          <div
-            className="bg-blue-600 h-full transition-all duration-300"
-            style={{ width: `${progressPercent}%` }}
-          />
-        </div>
-
-        {/* 中央配置の大きめフローティングパネル */}
-        {isModeMenuOpen && (
-          <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[290px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
-            {/* 1. モード選択（チェックマーク＋短い詳細、青ハイライトなし） */}
-            <div className="space-y-1">
-              <button
-                type="button"
-                onClick={() => onSelectTarget('fsrs', selectedDeckId)}
-                className="w-full flex items-start space-x-3 px-3.5 py-3 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
-              >
-                <span className="w-5 flex items-center justify-center pt-0.5 flex-shrink-0">
-                  {studyMode === 'fsrs' && (
-                    <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
-                  )}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[15px] font-bold text-slate-900 leading-snug">
-                    FSRSモード
-                  </div>
-                  <div className="text-[10px] text-slate-500 mt-0.5 leading-tight whitespace-nowrap">
-                    忘却曲線に合わせて復習期日の単語を出題
-                  </div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onSelectTarget('normal', selectedDeckId)}
-                className="w-full flex items-start space-x-3 px-3.5 py-3 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
-              >
-                <span className="w-5 flex items-center justify-center pt-0.5 flex-shrink-0">
-                  {studyMode === 'normal' && (
-                    <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
-                  )}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[15px] font-bold text-slate-900 leading-snug">
-                    通常モード
-                  </div>
-                  <div className="text-[10px] text-slate-500 mt-0.5 leading-tight whitespace-nowrap">
-                    スケジュールに影響せず全カードを練習
-                  </div>
-                </div>
-              </button>
-            </div>
-
-            {/* 区切り線 */}
-            <div className="my-2 border-t border-slate-100" />
-
-            {/* 2. 対象フォルダ 🔽 */}
-            <button
-              type="button"
-              onClick={() => setIsFolderListOpen((prev) => !prev)}
-              className="w-full flex items-center justify-between px-4 py-3 rounded-2xl text-sm font-bold text-slate-800 hover:bg-slate-100/70 active:bg-slate-100 transition"
-            >
-              <div className="flex items-center space-x-2 min-w-0 pr-2">
-                <span className="flex-shrink-0">対象フォルダ</span>
-                <span className="text-xs font-normal text-slate-400 truncate">
-                  ({deck ? deck.name : 'すべて'})
-                </span>
-              </div>
-              <ChevronDown
-                className={`w-4 h-4 text-slate-500 flex-shrink-0 transition-transform duration-200 ${
-                  isFolderListOpen ? 'rotate-180 text-slate-800' : ''
-                }`}
-              />
-            </button>
-
-            {/* 展開されるフォルダ一覧（青ハイライトなし、チェックマークのみ） */}
-            {isFolderListOpen && (
-              <div className="mt-1 pt-1.5 border-t border-slate-100 max-h-56 overflow-y-auto space-y-0.5">
-                {/* すべての単語帳 */}
+          {/* 中央配置の大きめフローティングパネル */}
+          {isModeMenuOpen && (
+            <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[290px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
+              {/* 1. モード選択（チェックマーク＋短い詳細、青ハイライトなし） */}
+              <div className="space-y-1">
                 <button
                   type="button"
-                  onClick={() => {
-                    onSelectTarget(studyMode, null);
-                    closeMenu();
-                  }}
-                  className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
+                  onClick={() => onSelectTarget('fsrs', selectedDeckId)}
+                  className="w-full flex items-start space-x-3 px-3.5 py-3 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
                 >
-                  <div className="flex items-center space-x-3 min-w-0 pr-2">
-                    <span className="w-5 flex items-center justify-center flex-shrink-0">
-                      {selectedDeckId === null && (
-                        <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
-                      )}
-                    </span>
-                    <Layers className="w-4 h-4 text-slate-400 flex-shrink-0" />
-                    <span className="text-[13px] font-medium text-slate-800 truncate">
-                      すべての単語帳
-                    </span>
-                  </div>
-
-                  <span className="text-xs font-mono text-slate-400 flex-shrink-0">
-                    {studyMode === 'fsrs'
-                      ? `${allFsrsDueCount}語`
-                      : `${allCards.length}枚`}
+                  <span className="w-5 flex items-center justify-center pt-0.5 flex-shrink-0">
+                    {studyMode === 'fsrs' && (
+                      <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                    )}
                   </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[15px] font-bold text-slate-900 leading-snug">
+                      FSRSモード
+                    </div>
+                    <div className="text-[10px] text-slate-500 mt-0.5 leading-tight whitespace-nowrap">
+                      忘却曲線に合わせて復習期日の単語を出題
+                    </div>
+                  </div>
                 </button>
 
-                {/* 各フォルダ一覧 */}
-                {decks.map((d) => {
-                  const counts = deckCountsMap[d.id] || {
-                    total: 0,
-                    fsrsDue: 0,
-                  };
-                  const isSelected = selectedDeckId === d.id;
-                  const displayCount =
-                    studyMode === 'fsrs' ? counts.fsrsDue : counts.total;
-
-                  return (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() => {
-                        onSelectTarget(studyMode, d.id);
-                        closeMenu();
-                      }}
-                      className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
-                    >
-                      <div className="flex items-center space-x-3 min-w-0 pr-2">
-                        <span className="w-5 flex items-center justify-center flex-shrink-0">
-                          {isSelected && (
-                            <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
-                          )}
-                        </span>
-                        <BookOpen className="w-4 h-4 text-slate-400 flex-shrink-0" />
-                        <span className="text-[13px] font-medium text-slate-800 truncate">
-                          {d.name}
-                        </span>
-                      </div>
-
-                      <span className="text-xs font-mono text-slate-400 flex-shrink-0">
-                        {studyMode === 'fsrs'
-                          ? `${displayCount}語`
-                          : `${displayCount}枚`}
-                      </span>
-                    </button>
-                  );
-                })}
+                <button
+                  type="button"
+                  onClick={() => onSelectTarget('normal', selectedDeckId)}
+                  className="w-full flex items-start space-x-3 px-3.5 py-3 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
+                >
+                  <span className="w-5 flex items-center justify-center pt-0.5 flex-shrink-0">
+                    {studyMode === 'normal' && (
+                      <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[15px] font-bold text-slate-900 leading-snug">
+                      通常モード
+                    </div>
+                    <div className="text-[10px] text-slate-500 mt-0.5 leading-tight whitespace-nowrap">
+                      スケジュールに影響せず全カードを練習
+                    </div>
+                  </div>
+                </button>
               </div>
-            )}
+
+              {/* 区切り線 */}
+              <div className="my-2 border-t border-slate-100" />
+
+              {/* 2. 対象フォルダ */}
+              <button
+                type="button"
+                onClick={() => setIsFolderListOpen((prev) => !prev)}
+                className="w-full flex items-center justify-between px-4 py-3 rounded-2xl text-sm font-bold text-slate-800 hover:bg-slate-100/70 active:bg-slate-100 transition"
+              >
+                <div className="flex items-center space-x-2 min-w-0 pr-2">
+                  <span className="flex-shrink-0">対象フォルダ</span>
+                  <span className="text-xs font-normal text-slate-400 truncate">
+                    ({deck ? deck.name : 'すべて'})
+                  </span>
+                </div>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-500 flex-shrink-0 transition-transform duration-200 ${
+                    isFolderListOpen ? 'rotate-180 text-slate-800' : ''
+                  }`}
+                />
+              </button>
+
+              {/* 展開されるフォルダ一覧（青ハイライトなし、チェックマークのみ） */}
+              {isFolderListOpen && (
+                <div className="mt-1 pt-1.5 border-t border-slate-100 max-h-56 overflow-y-auto space-y-0.5">
+                  {/* すべての単語帳 */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectTarget(studyMode, null);
+                      closeMenu();
+                    }}
+                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
+                  >
+                    <div className="flex items-center space-x-3 min-w-0 pr-2">
+                      <span className="w-5 flex items-center justify-center flex-shrink-0">
+                        {selectedDeckId === null && (
+                          <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                        )}
+                      </span>
+                      <Layers className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                      <span className="text-[13px] font-medium text-slate-800 truncate">
+                        すべての単語帳
+                      </span>
+                    </div>
+
+                    <span className="text-xs font-mono text-slate-400 flex-shrink-0">
+                      {studyMode === 'fsrs'
+                        ? `${allFsrsDueCount}語`
+                        : `${allCards.length}枚`}
+                    </span>
+                  </button>
+
+                  {/* 各フォルダ一覧 */}
+                  {decks.map((d) => {
+                    const counts = deckCountsMap[d.id] || {
+                      total: 0,
+                      fsrsDue: 0,
+                    };
+                    const isSelected = selectedDeckId === d.id;
+                    const displayCount =
+                      studyMode === 'fsrs' ? counts.fsrsDue : counts.total;
+
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectTarget(studyMode, d.id);
+                          closeMenu();
+                        }}
+                        className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
+                      >
+                        <div className="flex items-center space-x-3 min-w-0 pr-2">
+                          <span className="w-5 flex items-center justify-center flex-shrink-0">
+                            {isSelected && (
+                              <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                            )}
+                          </span>
+                          <BookOpen className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                          <span className="text-[13px] font-medium text-slate-800 truncate">
+                            {d.name}
+                          </span>
+                        </div>
+
+                        <span className="text-xs font-mono text-slate-400 flex-shrink-0">
+                          {studyMode === 'fsrs'
+                            ? `${displayCount}語`
+                            : `${displayCount}枚`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 枚数進捗 ＋ 太めプログレスバー（下に余白をとって配置） */}
+        {studyQueue.length > 0 && (
+          <div className="mt-5 max-w-xl mx-auto w-full">
+            <div className="flex justify-end items-center mb-1.5 px-0.5">
+              <span className="text-xs font-bold text-slate-500 font-mono">
+                {Math.min(currentIndex + 1, studyQueue.length)} / {studyQueue.length}
+              </span>
+            </div>
+            <div className="w-full bg-slate-200/80 h-2.5 sm:h-3 rounded-full overflow-hidden">
+              <div
+                className="bg-blue-600 h-full rounded-full transition-all duration-300"
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
           </div>
         )}
       </div>
