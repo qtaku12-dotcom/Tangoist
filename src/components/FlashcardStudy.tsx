@@ -442,7 +442,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const isCompleted = currentIndex >= studyQueue.length || !currentCard;
   const progressPercent =
     studyQueue.length > 0
-      ? Math.min(100, Math.round((currentIndex / studyQueue.length) * 100))
+      ? Math.min(100, Math.round((currentIndex / studyQueue.length) * 1000) / 10)
       : 100;
 
   const cardContainerStyle = ratingConfig
@@ -678,16 +678,15 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </div>
           )}
         </div>
-
         {/* 進捗率（％） ＋ 太めプログレスバー */}
         {studyQueue.length > 0 && (
-          <div className="mt-8 max-w-xl mx-auto w-full">
+          <div className="mt-5 max-w-xl mx-auto w-full">
             <div className="flex justify-end items-center mb-1.5 px-0.5">
               <span className="text-xs font-bold text-slate-500 font-mono">
-                {progressPercent}%
+                {progressPercent.toFixed(1)}%
               </span>
             </div>
-            <div className="w-full bg-slate-200/80 h-3.5 sm:h-3 rounded-full overflow-hidden">
+            <div className="w-full bg-slate-200/80 h-2.5 sm:h-3 rounded-full overflow-hidden">
               <div
                 className="bg-blue-600 h-full rounded-full transition-all duration-300"
                 style={{ width: `${progressPercent}%` }}
@@ -695,7 +694,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </div>
           </div>
         )}
-
       </div>
 
       {/* メインエリア：カード表示 または 完了画面 */}
