@@ -14,6 +14,7 @@ import {
   Check,
 } from 'lucide-react';
 import type { TabType, Flashcard, Deck } from '../types';
+import { FlashcardIcon } from './icons/FlashcardIcon';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -145,7 +146,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       id: 'study',
       label: '単語カード',
-      icon: <Layers className="w-4 h-4" />,
+      icon: <FlashcardIcon size={18} />,
       badge: dueCount > 0 ? (dueCount > 99 ? '99+' : dueCount) : undefined,
       badgeHighlight: true,
     },

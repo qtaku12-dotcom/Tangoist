@@ -13,6 +13,7 @@ import {
 import type { Deck, Flashcard, AppSettings } from '../types';
 import { isCardDue, getStateBadge } from '../services/fsrsService';
 import { playTTS } from '../services/ttsService';
+import { FlashcardIcon } from './icons/FlashcardIcon';
 
 interface LibraryTabProps {
   decks: Deck[];
