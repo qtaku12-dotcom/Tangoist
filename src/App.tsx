@@ -36,6 +36,12 @@ export function App() {
   const [studyMode, setStudyMode] = useState<StudyModeType>('fsrs');
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
 
+  // サイドバーの履歴からライブラリ内の対象単語へジャンプするための状態
+  const [libraryJumpTarget, setLibraryJumpTarget] = useState<{
+    deckId: string | null;
+    query: string;
+  }>({ deckId: null, query: '' });
+
   const syncWithCloud = useCallback(async () => {
     try {
       const [{ data: dbDecks, error: decksErr }, { data: dbCards, error: cardsErr }] =
@@ -121,6 +127,20 @@ export function App() {
     const newCards = cards.map((c) => (c.id === updatedCard.id ? updatedCard : c));
     setCards(newCards);
     saveCards(newCards);
+  };
+
+  // サイドバーのタブ切替ハンドラ
+  const handleTabChange = (tab: TabType) => {
+    if (tab === 'library') {
+      setLibraryJumpTarget({ deckId: null, query: '' });
+    }
+    setCurrentTab(tab);
+  };
+
+  // サイドバーの履歴単語タップ時のジャンプハンドラ
+  const handleSelectHistoryCard = (card: Flashcard) => {
+    setLibraryJumpTarget({ deckId: card.deckId, query: card.term });
+    setCurrentTab('library');
   };
 
   // モード・対象フォルダ切替ハンドラ
@@ -215,7 +235,7 @@ export function App() {
     if (autoStudy) {
       handleSelectStudyTarget('fsrs', null);
     } else {
-      setCurrentTab('library');
+      handleTabChange('library');
     }
   };
 
@@ -282,9 +302,12 @@ export function App() {
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
         currentTab={currentTab}
-        onTabChange={setCurrentTab}
+        onTabChange={handleTabChange}
         dueCount={dailyDueCards.length}
         totalDecks={decks.length}
+        cards={cards}
+        decks={decks}
+        onSelectHistoryCard={handleSelectHistoryCard}
         user={user}
       />
 
@@ -330,6 +353,8 @@ export function App() {
                   decks={decks}
                   cards={cards}
                   settings={settings}
+                  initialDeckId={libraryJumpTarget.deckId}
+                  initialSearchQuery={libraryJumpTarget.query}
                   onStartStudy={(deckId) => handleSelectStudyTarget('normal', deckId)}
                   onCardUpdated={handleUpdateSingleCard}
                   onAddCardToDeck={() => setCurrentTab('add')}

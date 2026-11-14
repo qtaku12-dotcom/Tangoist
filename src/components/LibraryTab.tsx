@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Search,
   Play,
@@ -18,6 +18,8 @@ interface LibraryTabProps {
   decks: Deck[];
   cards: Flashcard[];
   settings: AppSettings;
+  initialDeckId?: string | null;
+  initialSearchQuery?: string;
   onStartStudy: (deckId: string, isPractice?: boolean) => void;
   onAddCardToDeck: (deckId: string) => void;
   onDeleteDeck: (deckId: string) => void;
@@ -34,19 +36,32 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   decks,
   cards,
   settings,
+  initialDeckId,
+  initialSearchQuery,
   onStartStudy,
   onDeleteDeck,
   onDeleteCard,
   onResetDeck,
 }) => {
-  const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedDeckId, setSelectedDeckId] = useState<string | null>(
+    initialDeckId ?? null
+  );
+  const [searchQuery, setSearchQuery] = useState(initialSearchQuery ?? '');
   const [activeFilter, setActiveFilter] = useState<FilterType>('all');
   const [sortBy, setSortBy] = useState<SortType>('newest');
   const [playingCardId, setPlayingCardId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (initialDeckId !== undefined) {
+      setSelectedDeckId(initialDeckId);
+      setSearchQuery(initialSearchQuery ?? '');
+    }
+  }, [initialDeckId, initialSearchQuery]);
+
   const selectedDeck = decks.find((d) => d.id === selectedDeckId);
-  const deckCards = selectedDeckId ? cards.filter((c) => c.deckId === selectedDeckId) : [];
+  const deckCards = selectedDeckId
+    ? cards.filter((c) => c.deckId === selectedDeckId)
+    : [];
 
   const handlePlayWord = async (text: string, cardId: string) => {
     setPlayingCardId(cardId);
@@ -75,7 +90,8 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     const result = decksWithStats.filter((deck) => {
       const matchSearch =
         deck.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (deck.description && deck.description.toLowerCase().includes(searchQuery.toLowerCase()));
+        (deck.description &&
+          deck.description.toLowerCase().includes(searchQuery.toLowerCase()));
 
       if (!matchSearch) return false;
       if (activeFilter === 'due') return deck.dueCount > 0;
@@ -96,12 +112,17 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
     filteredDecks.forEach((deck) => {
       const d = new Date(deck.createdAt);
-      const diffDays = Math.floor((now.getTime() - d.getTime()) / (1000 * 60 * 60 * 24));
+      const diffDays = Math.floor(
+        (now.getTime() - d.getTime()) / (1000 * 60 * 60 * 24)
+      );
 
       let section = '以前';
       if (diffDays <= 7) {
         section = '今週';
-      } else if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()) {
+      } else if (
+        d.getFullYear() === now.getFullYear() &&
+        d.getMonth() === now.getMonth()
+      ) {
         section = '今月';
       } else if (!isNaN(d.getFullYear())) {
         section = `${d.getFullYear()}年 ${d.getMonth() + 1}月`;
@@ -159,7 +180,11 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
             <div className="flex items-center space-x-1">
               <button
                 onClick={() => {
-                  if (confirm(`${selectedDeck.name}内の全単語の学習進捗をリセットしますか？`)) {
+                  if (
+                    confirm(
+                      `${selectedDeck.name}内の全単語の学習進捗をリセットしますか？`
+                    )
+                  ) {
                     onResetDeck(selectedDeck.id);
                   }
                 }}
@@ -184,9 +209,15 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           </div>
 
           <div className="flex items-center space-x-3 text-xs text-slate-500 mb-5 font-medium border-t border-slate-100 pt-3">
-            <span>全 <strong className="text-slate-800">{deckCards.length}</strong> 用語</span>
+            <span>
+              全 <strong className="text-slate-800">{deckCards.length}</strong> 用語
+            </span>
             <span>•</span>
-            <span className={dueCount > 0 ? 'text-blue-600 font-bold' : 'text-slate-500'}>
+            <span
+              className={
+                dueCount > 0 ? 'text-blue-600 font-bold' : 'text-slate-500'
+              }
+            >
               復習待ち {dueCount} 語
             </span>
           </div>
@@ -235,12 +266,18 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                 >
                   <div className="flex-1 min-w-0 pr-3">
                     <div className="flex items-center space-x-2 mb-1">
-                      <span className="font-bold text-slate-900 text-sm">{card.term}</span>
-                      <span className={`text-[10px] px-2 py-0.2 rounded-full border font-medium ${stateBadge.color}`}>
+                      <span className="font-bold text-slate-900 text-sm">
+                        {card.term}
+                      </span>
+                      <span
+                        className={`text-[10px] px-2 py-0.2 rounded-full border font-medium ${stateBadge.color}`}
+                      >
                         {stateBadge.label}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500 truncate">{card.definition}</p>
+                    <p className="text-xs text-slate-500 truncate">
+                      {card.definition}
+                    </p>
                   </div>
 
                   <div className="flex items-center space-x-1 flex-shrink-0">
@@ -279,7 +316,9 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     <div className="space-y-4 pb-28 pt-1">
       {/* 1. ヘッダー (大見出しのみ) */}
       <div className="px-1">
-        <h2 className="text-2xl font-black text-slate-900 tracking-tight">ライブラリー</h2>
+        <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+          ライブラリー
+        </h2>
       </div>
 
       {/* 2. ピル型タブバー */}
@@ -308,7 +347,9 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
       <div className="flex items-center justify-between px-1 pt-1">
         <button
           onClick={() => {
-            setSortBy((prev) => (prev === 'newest' ? 'due' : prev === 'due' ? 'count' : 'newest'));
+            setSortBy((prev) =>
+              prev === 'newest' ? 'due' : prev === 'due' ? 'count' : 'newest'
+            );
           }}
           className="flex items-center space-x-1.5 text-xs font-bold text-slate-600 hover:text-blue-600 transition"
         >
@@ -340,7 +381,9 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
         <div className="text-center py-16 bg-white rounded-3xl border border-dashed border-slate-200 p-6">
           <Layers className="w-10 h-10 text-slate-300 mx-auto mb-2" />
           <p className="text-sm font-bold text-slate-700">セットがありません</p>
-          <p className="text-xs text-slate-400 mt-1">右下の「＋」ボタンから新しい単語帳を作成できます</p>
+          <p className="text-xs text-slate-400 mt-1">
+            サイドバーの「新しい単語セットを作成」から作成できます
+          </p>
         </div>
       ) : (
         <div className="space-y-5">
