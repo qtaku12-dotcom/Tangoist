@@ -279,17 +279,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // 通常のサイドバービュー
   const defaultSidebarContent = (
     <div className="flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-72 select-none">
-    {/* 1. ブランドヘッダー */}
+          {/* 1. ブランドヘッダー */}
       <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
         <button
           type="button"
           onClick={() => handleSelectTab('study')}
-          className="flex items-center space-x-2 text-left group px-1"
+          className="flex items-center space-x-2.5 text-left group px-1"
         >
           <img
             src="/icon.png"
             alt="Tangoist"
-            className="w-7 h-7 object-contain mix-blend-multiply scale-125 flex-shrink-0"
+            className="w-7 h-7 rounded-lg bg-white border border-slate-200/80 object-contain p-0.5 shadow-2xs flex-shrink-0"
           />
           <span className="text-lg font-extrabold tracking-tight text-slate-900">
             Tangoist
