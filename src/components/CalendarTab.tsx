@@ -121,13 +121,14 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ cards }) => {
   return (
     <div className="space-y-5 pb-16 pt-1">
       <div className="px-1">
-        <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-          スケジュール
-        </h2>
-        <p className="text-xs text-slate-500 mt-1">
-          連続達成記録と今後の復習予定を確認できます
-        </p>
-      </div>
+  <h2 className="hidden md:block text-2xl font-black text-slate-900 tracking-tight">
+    スケジュール
+  </h2>
+  <p className="text-xs text-slate-500 md:mt-1">
+    連続達成記録と今後の復習予定を確認できます
+  </p>
+</div>
+
 
       <div className="bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-sm space-y-4">
         <div className="flex items-center justify-between pb-1">

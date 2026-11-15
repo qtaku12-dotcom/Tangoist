@@ -316,11 +316,12 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   return (
     <div className="space-y-4 pb-28 pt-1">
       {/* 1. ヘッダー (大見出しのみ) */}
-      <div className="px-1">
-        <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-          ライブラリー
-        </h2>
-      </div>
+      <div className="hidden md:block px-1">
+  <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+    ライブラリー
+  </h2>
+</div>
+
 
       {/* 2. ピル型タブバー */}
       <div className="flex items-center space-x-2 overflow-x-auto no-scrollbar py-1">

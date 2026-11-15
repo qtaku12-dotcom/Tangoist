@@ -16,11 +16,14 @@ export const ListeningTab: React.FC<ListeningTabProps> = ({
   return (
     <div className="space-y-5 pb-16 pt-1">
       <div className="px-1">
-        <h2 className="text-2xl font-black text-slate-900 tracking-tight">リスニング</h2>
-        <p className="text-xs text-slate-500 mt-1">
-          登録した単語からポッドキャスト風ラジオや長文音声を生成して聴き流せます
-        </p>
-      </div>
+  <h2 className="hidden md:block text-2xl font-black text-slate-900 tracking-tight">
+    リスニング
+  </h2>
+  <p className="text-xs text-slate-500 md:mt-1">
+    登録した単語からポッドキャスト風ラジオや長文音声を生成して聴き流せます
+  </p>
+</div>
+
 
       {/* 準備中カード（今後のBYOK生成機能用プレースホルダー） */}
       <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-2xs space-y-4">

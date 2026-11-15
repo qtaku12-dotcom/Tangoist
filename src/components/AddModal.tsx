@@ -223,13 +223,14 @@ export const AddModal: React.FC<AddModalProps> = ({
     <div className="space-y-6 pb-28 pt-1 max-w-3xl mx-auto">
       {/* 1. タイトルヘッダー */}
       <div className="pb-2 border-b border-slate-200">
-        <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-          新しい学習セットを作成する
-        </h2>
-        <p className="text-xs text-slate-500 mt-0.5">
-          入力済み: <span className="font-bold text-slate-900 font-mono">{validCardCount}</span> 枚のカード
-        </p>
-      </div>
+  <h2 className="hidden md:block text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+    新しい学習セットを作成する
+  </h2>
+  <p className="text-xs text-slate-500 md:mt-0.5">
+    入力済み: <span className="font-bold text-slate-900 font-mono">{validCardCount}</span> 枚のカード
+  </p>
+</div>
+
 
       {/* 2. セット情報入力 */}
       <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
@@ -422,7 +423,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               setCardRows([{ id: '1', term: '', definition: '' }]);
             }
           }}
-          
+
           className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all"
           title="すべてのカード入力を消去"
         >

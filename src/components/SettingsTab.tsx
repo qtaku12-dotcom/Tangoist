@@ -109,7 +109,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   // 共通トップヘッダー
   const renderHeader = (title: string, onArrowClick?: () => void) => (
-    <div className="relative flex items-center justify-center py-2.5 mb-3">
+    <div
+  className={`relative items-center justify-center py-2.5 mb-3 ${
+    onArrowClick ? 'flex' : 'hidden md:flex'
+  }`}
+>
       {onArrowClick && (
         <button
           type="button"

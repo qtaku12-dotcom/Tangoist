@@ -296,6 +296,16 @@ export function App() {
     }
   };
 
+  // タブごとの表示タイトル（Appコンポーネント内などに定義）
+  const TAB_TITLES: Record<Exclude<TabType, 'study'>, string> = {
+    add: '新しい学習セットを作成',
+    listening: 'リスニング',
+    library: 'ライブラリー',
+    calendar: 'スケジュール',
+    settings: '設定',
+  };
+
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex font-sans selection:bg-blue-600 selection:text-white">
       <Sidebar
@@ -329,22 +339,31 @@ export function App() {
           />
         ) : (
           <>
-            <header className="md:hidden sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md px-4 py-2.5 flex items-center">
-              <button
-                type="button"
-                onClick={() => setIsSidebarOpen(true)}
-                className="p-2 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95"
-                aria-label="サイドバーを開く"
-              >
-                <Menu className="w-5 h-5" />
-              </button>
-            </header>
+            <header
+  className={`md:hidden sticky top-0 z-30 backdrop-blur-md px-4 py-2.5 flex items-center space-x-2 ${
+    currentTab === 'settings'
+      ? 'bg-white/95 border-b border-slate-100'
+      : 'bg-slate-50/90'
+  }`}
+>
+  <button
+    type="button"
+    onClick={() => setIsSidebarOpen(true)}
+    className="p-2 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
+    aria-label="サイドバーを開く"
+  >
+    <Menu className="w-5 h-5" />
+  </button>
+  <h1 className="text-base font-extrabold text-slate-900 tracking-tight truncate">
+    {TAB_TITLES[currentTab]}
+  </h1>
+</header>
 
-            <main
-              className={`flex-1 max-w-2xl mx-auto w-full px-4 ${
-                 currentTab === 'settings' ? 'pt-0 md:pt-6' : 'pt-2 md:pt-6'
-              }`}
-            >
+<main
+  className={`flex-1 max-w-2xl mx-auto w-full px-4 ${
+    currentTab === 'settings' ? 'pt-3 md:pt-6' : 'pt-2 md:pt-6'
+  }`}
+>
 
               {currentTab === 'listening' && (
                 <ListeningTab
