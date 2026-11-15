@@ -279,7 +279,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   // 通常のサイドバービュー
   const defaultSidebarContent = (
     <div className="flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-72 select-none">
-            {/* 1. ブランドヘッダー */}
+    {/* 1. ブランドヘッダー */}
       <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
         <button
           type="button"
@@ -295,7 +295,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             Tangoist
           </span>
         </button>
-
 
         <button
           type="button"
