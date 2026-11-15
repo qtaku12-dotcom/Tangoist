@@ -4,15 +4,15 @@
   "description": "Anki FSRS x Quizlet風UIの英単語学習アプリ",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f8fafc", 
+  "background_color": "#f8fafc",
   "theme_color": "#f8fafc",
   "orientation": "portrait",
   "icons": [
-   {
+    {
       "src": "/icon.png",
-      "sizes": "512x512",
+      "sizes": "1024x1024",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ]
 }
