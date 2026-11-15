@@ -340,7 +340,12 @@ export function App() {
               </button>
             </header>
 
-            <main className="flex-1 max-w-2xl mx-auto w-full px-4 pt-2 md:pt-6">
+            <main
+              className={`flex-1 max-w-2xl mx-auto w-full px-4 ${
+                 currentTab === 'settings' ? 'pt-0 md:pt-6' : 'pt-2 md:pt-6'
+              }`}
+            >
+
               {currentTab === 'listening' && (
                 <ListeningTab
                   decks={decks}

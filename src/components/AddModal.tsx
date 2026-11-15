@@ -50,12 +50,8 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [description, setDescription] = useState('');
 
   const [cardRows, setCardRows] = useState<CardRow[]>([
-    { id: '1', term: '', definition: '' },
-    { id: '2', term: '', definition: '' },
-    { id: '3', term: '', definition: '' },
-    { id: '4', term: '', definition: '' },
-    { id: '5', term: '', definition: '' },
-  ]);
+  { id: '1', term: '', definition: '' },
+]);
 
   const [showImportModal, setShowImportModal] = useState(false);
   const [importText, setImportText] = useState('');
@@ -288,7 +284,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             <div>
               <input
                 type="text"
-                placeholder='タイトル（例: "TOEIC 800+ 頻出単語" など）'
+                placeholder='タイトル'
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 className="w-full bg-slate-50/70 border border-slate-200 focus:border-slate-800 rounded-xl px-4 py-3 text-base text-slate-900 placeholder-slate-400 font-bold outline-none transition-all"
@@ -423,13 +419,10 @@ export const AddModal: React.FC<AddModalProps> = ({
           type="button"
           onClick={() => {
             if (confirm('すべてのカード入力をリセットしますか？')) {
-              setCardRows([
-                { id: '1', term: '', definition: '' },
-                { id: '2', term: '', definition: '' },
-                { id: '3', term: '', definition: '' },
-              ]);
+              setCardRows([{ id: '1', term: '', definition: '' }]);
             }
           }}
+          
           className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all"
           title="すべてのカード入力を消去"
         >
@@ -496,7 +489,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               {/* 表の入力 */}
               <div>
                 <div className="flex items-center justify-between mb-1 pl-1">
-                  <span className="text-[11px] font-bold text-slate-600">表</span>
+                  <span className="text-[11px] font-bold text-slate-600">表面</span>
                   {settings.enableFrontTTS && row.term.trim() && (
                     <button
                       type="button"
@@ -522,7 +515,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               {/* 裏の入力 */}
               <div>
                 <div className="flex items-center justify-between mb-1 pl-1">
-                  <span className="text-[11px] font-bold text-slate-600">裏</span>
+                  <span className="text-[11px] font-bold text-slate-600">裏面</span>
                   {settings.enableBackTTS && row.definition.trim() && (
                     <button
                       type="button"
