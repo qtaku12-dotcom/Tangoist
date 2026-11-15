@@ -107,35 +107,41 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   const openAIVoices = ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'];
 
-  // 共通トップヘッダー
-  const renderHeader = (title: string, onArrowClick?: () => void) => (
-    <div
-  className={`relative items-center justify-center py-2.5 mb-3 ${
-    onArrowClick ? 'flex' : 'hidden md:flex'
-  }`}
->
-      {onArrowClick && (
-        <button
-          type="button"
-          onClick={onArrowClick}
-          className="absolute left-0 p-2 -ml-2 rounded-full text-slate-800 hover:bg-slate-100 active:bg-slate-200/70 transition"
-          aria-label="戻る"
-        >
-          <ArrowLeft className="w-5 h-5 stroke-[2]" />
-        </button>
-      )}
-      <h2 className="text-[17px] font-medium text-slate-900 tracking-tight">
-        {title}
-      </h2>
-    </div>
-  );
+  // 共通トップヘッダー（サブ画面は戻るボタン付き、トップ画面は他タブと同じ見出し）
+  const renderHeader = (title: string, onArrowClick?: () => void) => {
+    if (onArrowClick) {
+      return (
+        <div className="relative flex items-center justify-center py-2 mb-4">
+          <button
+            type="button"
+            onClick={onArrowClick}
+            className="absolute left-0 p-2 -ml-2 rounded-xl text-slate-700 hover:bg-slate-200/60 active:bg-slate-200 transition"
+            aria-label="戻る"
+          >
+            <ArrowLeft className="w-5 h-5 stroke-[2]" />
+          </button>
+          <h2 className="text-base font-extrabold text-slate-900 tracking-tight">
+            {title}
+          </h2>
+        </div>
+      );
+    }
+
+    return (
+      <div className="hidden md:block px-1 mb-5">
+        <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+          {title}
+        </h2>
+      </div>
+    );
+  };
 
   // ==========================================
   // 1. トップメニュー画面
   // ==========================================
   if (subView === 'menu') {
     return (
-      <div className="bg-white min-h-[calc(100dvh-48px)] md:min-h-0 -mx-4 px-4 md:mx-0 md:rounded-3xl md:p-6 pb-20 pt-1">
+      <div className="pb-20 pt-1">
         {saveToast && (
           <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
             <Check className="w-3.5 h-3.5 text-emerald-400" />
@@ -145,17 +151,17 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
         {renderHeader('設定', onBack)}
 
-        <div className="space-y-6">
+        <div className="space-y-5">
           {/* トップ単独カード：アカウントを管理 */}
-          <div className="bg-[#F6F7F9] rounded-[24px] overflow-hidden">
+          <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs overflow-hidden">
             <button
               type="button"
               onClick={() => setSubView('account')}
-              className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-200/50 active:bg-slate-200/70 transition text-left"
+              className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
             >
-              <div className="flex items-center space-x-4 min-w-0 pr-2">
-                <UserIcon className="w-[22px] h-[22px] text-slate-800 stroke-[1.75] flex-shrink-0" />
-                <span className="text-[15px] font-normal text-slate-900 truncate">
+              <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                <UserIcon className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                <span className="text-[15px] font-medium text-slate-900 truncate">
                   アカウントを管理
                 </span>
               </div>
@@ -165,54 +171,54 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                     {user.user_metadata?.full_name || '連携中'}
                   </span>
                 )}
-                <ChevronRight className="w-5 h-5 text-slate-500 stroke-[1.75]" />
+                <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
               </div>
             </button>
           </div>
 
           {/* セクション1：設定 */}
           <div>
-            <h3 className="px-2 mb-2 text-xs font-medium text-slate-500">
+            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
               設定
             </h3>
-            <div className="bg-[#F6F7F9] rounded-[24px] overflow-hidden">
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs divide-y divide-slate-100 overflow-hidden">
               {/* 音声 */}
               <button
                 type="button"
                 onClick={() => setSubView('tts')}
-                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-200/50 active:bg-slate-200/70 transition text-left"
+                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
               >
-                <div className="flex items-center space-x-4 min-w-0 pr-2">
-                  <Volume2 className="w-[22px] h-[22px] text-slate-800 stroke-[1.75] flex-shrink-0" />
-                  <span className="text-[15px] font-normal text-slate-900">
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <Volume2 className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
                     音声
                   </span>
                 </div>
                 <div className="flex items-center space-x-2 flex-shrink-0">
-                  <span className="text-sm text-slate-500">
+                  <span className="text-xs font-medium text-slate-500">
                     {getProviderLabel()}
                   </span>
-                  <ChevronRight className="w-5 h-5 text-slate-500 stroke-[1.75]" />
+                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
                 </div>
               </button>
 
               {/* 1日の新規上限（インライン選択行） */}
-              <div className="relative w-full flex items-center justify-between px-5 py-4 hover:bg-slate-200/50 transition">
-                <div className="flex items-center space-x-4 min-w-0 pr-2">
-                  <Layers className="w-[22px] h-[22px] text-slate-800 stroke-[1.75] flex-shrink-0" />
-                  <span className="text-[15px] font-normal text-slate-900">
+              <div className="relative w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 transition">
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <Layers className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
                     1日の新規上限
                   </span>
                 </div>
                 <div className="flex items-center space-x-1.5 text-slate-500 flex-shrink-0 pointer-events-none">
-                  <span className="text-sm">
+                  <span className="text-xs font-medium">
                     {settings.newCardsPerDay >= 9999 || settings.newCardsPerDay < 0
                       ? '無制限'
                       : settings.newCardsPerDay === 0
                       ? '復習のみ'
                       : `${settings.newCardsPerDay}枚`}
                   </span>
-                  <ChevronsUpDown className="w-4 h-4 stroke-[1.75]" />
+                  <ChevronsUpDown className="w-4 h-4 stroke-[1.85]" />
                 </div>
                 <select
                   aria-label="1日の新規上限"
@@ -242,19 +248,19 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <button
                 type="button"
                 onClick={() => setSubView('fsrs')}
-                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-200/50 active:bg-slate-200/70 transition text-left"
+                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
               >
-                <div className="flex items-center space-x-4 min-w-0 pr-2">
-                  <Sliders className="w-[22px] h-[22px] text-slate-800 stroke-[1.75] flex-shrink-0" />
-                  <span className="text-[15px] font-normal text-slate-900">
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <Sliders className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
                     学習プラン (FSRS)
                   </span>
                 </div>
                 <div className="flex items-center space-x-2 flex-shrink-0">
-                  <span className="text-sm text-slate-500">
+                  <span className="text-xs font-mono font-medium text-slate-500">
                     {Math.round(settings.requestRetention * 100)}%
                   </span>
-                  <ChevronRight className="w-5 h-5 text-slate-500 stroke-[1.75]" />
+                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
                 </div>
               </button>
             </div>
@@ -262,26 +268,26 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
           {/* セクション2：データとプライバシー */}
           <div>
-            <h3 className="px-2 mb-2 text-xs font-medium text-slate-500">
+            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
               データとプライバシー
             </h3>
-            <div className="bg-[#F6F7F9] rounded-[24px] overflow-hidden">
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs overflow-hidden">
               <button
                 type="button"
                 onClick={() => setSubView('account')}
-                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-200/50 active:bg-slate-200/70 transition text-left"
+                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
               >
-                <div className="flex items-center space-x-4 min-w-0 pr-2">
-                  <RefreshCw className="w-[22px] h-[22px] text-slate-800 stroke-[1.75] flex-shrink-0" />
-                  <span className="text-[15px] font-normal text-slate-900">
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <RefreshCw className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
                     クラウド同期とバックアップ
                   </span>
                 </div>
                 <div className="flex items-center space-x-2 flex-shrink-0">
-                  <span className="text-sm text-slate-500">
+                  <span className="text-xs font-medium text-slate-500">
                     {user ? '同期中' : '未連携'}
                   </span>
-                  <ChevronRight className="w-5 h-5 text-slate-500 stroke-[1.75]" />
+                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
                 </div>
               </button>
             </div>
@@ -289,22 +295,22 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
           {/* セクション3：サポートを利用する */}
           <div>
-            <h3 className="px-2 mb-2 text-xs font-medium text-slate-500">
+            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
               サポートを利用する
             </h3>
-            <div className="bg-[#F6F7F9] rounded-[24px] overflow-hidden">
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs overflow-hidden">
               <button
                 type="button"
                 onClick={() => setSubView('about')}
-                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-200/50 active:bg-slate-200/70 transition text-left"
+                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
               >
-                <div className="flex items-center space-x-4 min-w-0 pr-2">
-                  <CircleHelp className="w-[22px] h-[22px] text-slate-800 stroke-[1.75] flex-shrink-0" />
-                  <span className="text-[15px] font-normal text-slate-900">
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <CircleHelp className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
                     ヘルプ・アプリ情報
                   </span>
                 </div>
-                <ChevronRight className="w-5 h-5 text-slate-500 stroke-[1.75] flex-shrink-0" />
+                <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2] flex-shrink-0" />
               </button>
             </div>
           </div>
@@ -318,23 +324,23 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   // ==========================================
   if (subView === 'tts') {
     return (
-      <div className="bg-white min-h-[calc(100dvh-48px)] md:min-h-0 -mx-4 px-4 md:mx-0 md:rounded-3xl md:p-6 pb-20 pt-1">
+      <div className="pb-20 pt-1">
         {renderHeader('音声', () => setSubView('menu'))}
 
         <div className="space-y-5">
           <div>
-            <h3 className="px-2 mb-2 text-xs font-medium text-slate-500">
+            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
               音声エンジン
             </h3>
-            <div className="bg-[#F6F7F9] rounded-[24px] p-5 space-y-4">
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center space-x-3">
-                  <Key className="w-5 h-5 text-slate-800 stroke-[1.75]" />
-                  <label className="text-[15px] font-normal text-slate-900">
+                  <Key className="w-5 h-5 text-slate-700 stroke-[1.85]" />
+                  <label className="text-[15px] font-medium text-slate-900">
                     TTS APIキー
                   </label>
                 </div>
-                <span className="text-xs font-medium text-slate-600 bg-white px-2.5 py-1 rounded-full">
+                <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-full">
                   {getProviderLabel()}
                 </span>
               </div>
@@ -345,7 +351,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   placeholder="APIキーを貼り付け（未入力で端末標準音声）"
                   value={currentApiKey}
                   onChange={(e) => handleKeyInput(e.target.value)}
-                  className="w-full bg-white rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none focus:ring-2 focus:ring-slate-900/10 transition"
+                  className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
                 />
                 <div className="absolute right-3 flex items-center space-x-1.5">
                   {currentApiKey && (
@@ -375,10 +381,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
               {settings.ttsProvider === 'openai' && (
                 <div className="pt-1 space-y-2">
-                  <span className="text-xs font-medium text-slate-600 block">
+                  <span className="text-xs font-bold text-slate-600 block">
                     OpenAI ボイス
                   </span>
-                  <div className="grid grid-cols-6 gap-1 bg-white p-1 rounded-2xl">
+                  <div className="grid grid-cols-6 gap-1 bg-slate-100 border border-slate-200/80 p-1 rounded-2xl">
                     {openAIVoices.map((v) => (
                       <button
                         key={v}
@@ -386,8 +392,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                         onClick={() => handleSettingChange('openaiVoice', v)}
                         className={`py-1.5 rounded-xl text-[11px] capitalize transition ${
                           settings.openaiVoice === v
-                            ? 'bg-slate-900 text-white font-medium'
-                            : 'text-slate-600 hover:bg-slate-100'
+                            ? 'bg-slate-900 text-white font-bold shadow-2xs'
+                            : 'text-slate-600 hover:bg-white/70'
                         }`}
                       >
                         {v}
@@ -400,13 +406,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </div>
 
           <div>
-            <h3 className="px-2 mb-2 text-xs font-medium text-slate-500">
+            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
               再生オプション
             </h3>
-            <div className="bg-[#F6F7F9] rounded-[24px] p-5 space-y-4">
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
               <label className="flex items-center justify-between cursor-pointer">
                 <div>
-                  <span className="text-[15px] font-normal text-slate-900 block">
+                  <span className="text-[15px] font-medium text-slate-900 block">
                     カード表示時の自動発音
                   </span>
                   <span className="text-xs text-slate-500">
@@ -423,8 +429,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 />
               </label>
 
-              <div className="flex items-center justify-between pt-2">
-                <span className="text-[15px] font-normal text-slate-900">
+              <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                <span className="text-[15px] font-medium text-slate-900">
                   再生速度:{' '}
                   <span className="font-mono text-slate-600">
                     {settings.speechRate}x
@@ -454,21 +460,21 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   // ==========================================
   if (subView === 'fsrs') {
     return (
-      <div className="bg-white min-h-[calc(100dvh-48px)] md:min-h-0 -mx-4 px-4 md:mx-0 md:rounded-3xl md:p-6 pb-20 pt-1">
+      <div className="pb-20 pt-1">
         {renderHeader('学習プラン (FSRS)', () => setSubView('menu'))}
 
-        <div className="bg-[#F6F7F9] rounded-[24px] p-5 space-y-6">
+        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-6">
           <div className="space-y-2.5">
             <div className="flex justify-between items-center">
               <div>
-                <label className="text-[15px] font-normal text-slate-900 block">
+                <label className="text-[15px] font-medium text-slate-900 block">
                   目標記憶定着率
                 </label>
                 <span className="text-xs text-slate-500">
                   FSRSアルゴリズムの復習間隔を調整
                 </span>
               </div>
-              <span className="text-xs font-medium font-mono text-slate-800 bg-white px-2.5 py-1 rounded-full">
+              <span className="text-xs font-bold font-mono text-slate-800 bg-slate-100 px-2.5 py-1 rounded-full">
                 {Math.round(settings.requestRetention * 100)}%
               </span>
             </div>
@@ -497,10 +503,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   // ==========================================
   if (subView === 'account') {
     return (
-      <div className="bg-white min-h-[calc(100dvh-48px)] md:min-h-0 -mx-4 px-4 md:mx-0 md:rounded-3xl md:p-6 pb-20 pt-1">
+      <div className="pb-20 pt-1">
         {renderHeader('アカウントを管理', () => setSubView('menu'))}
 
-        <div className="bg-[#F6F7F9] rounded-[24px] p-5 space-y-4">
+        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
           {user ? (
             <div className="space-y-4">
               <div className="flex items-center space-x-3.5">
@@ -508,15 +514,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   <img
                     src={user.user_metadata.avatar_url}
                     alt="Avatar"
-                    className="w-12 h-12 rounded-full object-cover"
+                    className="w-12 h-12 rounded-full object-cover border border-slate-200"
                   />
                 ) : (
-                  <div className="w-12 h-12 rounded-full bg-white text-slate-800 flex items-center justify-center font-semibold text-base">
+                  <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-800 flex items-center justify-center font-bold text-base">
                     {user.email?.charAt(0).toUpperCase()}
                   </div>
                 )}
                 <div className="min-w-0">
-                  <p className="text-[15px] font-medium text-slate-900 truncate">
+                  <p className="text-[15px] font-bold text-slate-900 truncate">
                     {user.user_metadata?.full_name || 'ログイン中'}
                   </p>
                   <p className="text-xs text-slate-500 truncate">{user.email}</p>
@@ -529,9 +535,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
               <button
                 onClick={signOut}
-                className="w-full py-3 px-4 rounded-2xl bg-white hover:bg-rose-50 text-slate-700 hover:text-rose-600 text-xs font-medium flex items-center justify-center space-x-2 transition active:scale-[0.99]"
+                className="w-full py-3 px-4 rounded-2xl bg-slate-50 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-700 hover:text-rose-600 text-xs font-bold flex items-center justify-center space-x-2 transition active:scale-[0.99]"
               >
-                <LogOut className="w-4 h-4 stroke-[1.75]" />
+                <LogOut className="w-4 h-4 stroke-[1.85]" />
                 <span>ログアウトする</span>
               </button>
             </div>
@@ -542,7 +548,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               </p>
               <button
                 onClick={signInWithGoogle}
-                className="w-full py-3 px-4 rounded-2xl bg-white hover:bg-slate-50 text-slate-900 font-medium text-xs flex items-center justify-center space-x-2.5 transition active:scale-[0.99]"
+                className="w-full py-3 px-4 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-900 font-bold text-xs flex items-center justify-center space-x-2.5 transition active:scale-[0.99]"
               >
                 <svg className="w-4 h-4" viewBox="0 0 24 24">
                   <path
@@ -575,13 +581,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   // 5. ヘルプ・アプリ情報 詳細画面
   // ==========================================
   return (
-    <div className="bg-white min-h-[calc(100dvh-48px)] md:min-h-0 -mx-4 px-4 md:mx-0 md:rounded-3xl md:p-6 pb-20 pt-1">
+    <div className="pb-20 pt-1">
       {renderHeader('ヘルプ・アプリ情報', () => setSubView('menu'))}
 
       <div className="space-y-5">
-        <div className="bg-[#F6F7F9] rounded-[24px] p-5 space-y-3">
+        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-2.5">
           <div>
-            <h4 className="text-[15px] font-medium text-slate-900">
+            <h4 className="text-[15px] font-bold text-slate-900">
               Tangoist (単語イスト)
             </h4>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -593,15 +599,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </p>
         </div>
 
-        <div className="bg-[#F6F7F9] rounded-[24px] overflow-hidden">
+        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs divide-y divide-slate-100 overflow-hidden">
           <div className="flex items-center justify-between px-5 py-4">
-            <span className="text-[15px] font-normal text-slate-900">
+            <span className="text-[15px] font-medium text-slate-900">
               バージョン
             </span>
             <span className="text-sm font-mono text-slate-500">1.0.0</span>
           </div>
           <div className="flex items-center justify-between px-5 py-4">
-            <span className="text-[15px] font-normal text-slate-900">
+            <span className="text-[15px] font-medium text-slate-900">
               FSRS エンジン
             </span>
             <span className="text-sm font-mono text-slate-500">v6.0</span>
@@ -611,6 +617,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     </div>
   );
 };
+
 
 
 
