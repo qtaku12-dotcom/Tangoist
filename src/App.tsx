@@ -339,13 +339,8 @@ export function App() {
           />
         ) : (
           <>
-            <header
-  className={`md:hidden sticky top-0 z-30 backdrop-blur-md px-4 py-2.5 flex items-center space-x-2 ${
-    currentTab === 'settings'
-      ? 'bg-white/95 border-b border-slate-100'
-      : 'bg-slate-50/90'
-  }`}
->
+
+<header className="md:hidden sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md px-4 py-2.5 flex items-center space-x-2">
   <button
     type="button"
     onClick={() => setIsSidebarOpen(true)}
@@ -359,19 +354,15 @@ export function App() {
   </h1>
 </header>
 
-<main
-  className={`flex-1 max-w-2xl mx-auto w-full px-4 ${
-    currentTab === 'settings' ? 'pt-3 md:pt-6' : 'pt-2 md:pt-6'
-  }`}
->
+<main className="flex-1 max-w-2xl mx-auto w-full px-4 pt-2 md:pt-6">
+  {currentTab === 'listening' && (
+    <ListeningTab
+      decks={decks}
+      cards={cards}
+      dueCount={dailyDueCards.length}
+    />
+  )}
 
-              {currentTab === 'listening' && (
-                <ListeningTab
-                  decks={decks}
-                  cards={cards}
-                  dueCount={dailyDueCards.length}
-                />
-              )}
               {currentTab === 'library' && (
                 <LibraryTab
                   decks={decks}
