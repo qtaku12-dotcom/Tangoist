@@ -818,28 +818,25 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         {currentCard.term}
                       </h3>
                       {settings.enableFrontTTS && (
-                        <button
-                          type="button"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onPointerUp={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handlePlayAudio(currentCard.term);
-                          }}
-                          aria-label="表面の発音を再生"
-                          className={`p-3.5 rounded-full border transition-all duration-200 ${
-                            isPlayingAudio
-                              ? 'bg-blue-600 text-white border-blue-600 ring-4 ring-blue-600/20'
-                              : 'bg-blue-50 hover:bg-blue-100 text-blue-600 border-blue-200 shadow-sm active:scale-95'
-                          }`}
-                        >
-                          <Volume2
-                            className={`w-5 h-5 ${
-                              isPlayingAudio ? 'animate-bounce' : ''
-                            }`}
-                          />
-                        </button>
-                      )}
+  <button
+    type="button"
+    onPointerDown={(e) => e.stopPropagation()}
+    onPointerUp={(e) => e.stopPropagation()}
+    onClick={(e) => {
+      e.stopPropagation();
+      handlePlayAudio(currentCard.term);
+    }}
+    aria-label="表面の発音を再生"
+    className={`p-3.5 rounded-full border border-slate-200 text-slate-700 transition-colors duration-150 ${
+      isPlayingAudio
+        ? 'bg-slate-200'
+        : 'bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200'
+    }`}
+  >
+    <Volume2 className="w-5 h-5" />
+  </button>
+)}
+
                     </div>
                   )}
                 </div>
@@ -878,28 +875,25 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         {currentCard.definition}
                       </h4>
                       {settings.enableBackTTS && (
-                        <button
-                          type="button"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onPointerUp={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handlePlayAudio(currentCard.definition);
-                          }}
-                          aria-label="裏面の発音を再生"
-                          className={`p-3.5 rounded-full border transition-all duration-200 ${
-                            isPlayingAudio
-                              ? 'bg-blue-600 text-white border-blue-600 ring-4 ring-blue-600/20'
-                              : 'bg-blue-50 hover:bg-blue-100 text-blue-600 border-blue-200 shadow-sm active:scale-95'
-                          }`}
-                        >
-                          <Volume2
-                            className={`w-5 h-5 ${
-                              isPlayingAudio ? 'animate-bounce' : ''
-                            }`}
-                          />
-                        </button>
-                      )}
+  <button
+    type="button"
+    onPointerDown={(e) => e.stopPropagation()}
+    onPointerUp={(e) => e.stopPropagation()}
+    onClick={(e) => {
+      e.stopPropagation();
+      handlePlayAudio(currentCard.definition);
+    }}
+    aria-label="裏面の発音を再生"
+    className={`p-3.5 rounded-full border border-slate-200 text-slate-700 transition-colors duration-150 ${
+      isPlayingAudio
+        ? 'bg-slate-200'
+        : 'bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200'
+    }`}
+  >
+    <Volume2 className="w-5 h-5" />
+  </button>
+)}
+
                     </div>
                   )}
                 </div>
