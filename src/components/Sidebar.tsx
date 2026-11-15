@@ -63,6 +63,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [filterDeckId, setFilterDeckId] = useState<string | null>(null);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [viewportStyle, setViewportStyle] = useState<{
+    height: number;
+    offsetTop: number;
+  } | null>(null);
+
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -73,6 +78,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
       return () => clearTimeout(timer);
     }
   }, [isSearching]);
+
+  // スマホのキーボード開閉・スクロールに合わせて実際の表示領域（visualViewport）に追従
+  useEffect(() => {
+    if (!isOpen || !isSearching) {
+      setViewportStyle(null);
+      return;
+    }
+
+    const updateViewport = () => {
+      const vv = window.visualViewport;
+      if (vv) {
+        setViewportStyle({
+          height: vv.height,
+          offsetTop: vv.offsetTop,
+        });
+      }
+      if (window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+    };
+
+    updateViewport();
+    window.visualViewport?.addEventListener('resize', updateViewport);
+    window.visualViewport?.addEventListener('scroll', updateViewport);
+    return () => {
+      window.visualViewport?.removeEventListener('resize', updateViewport);
+      window.visualViewport?.removeEventListener('scroll', updateViewport);
+    };
+  }, [isOpen, isSearching]);
 
   // ドロワーが閉じたときに状態をリセット
   useEffect(() => {
@@ -168,18 +202,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
   ];
 
-  // 検索ボタン押下時の専用ビュー（写真レイアウト）
+  // 検索ボタン押下時の専用ビュー（キーボード真上に検索バーをオーバーレイ固定）
   const searchViewContent = (
-    <div className="flex flex-col h-full bg-slate-50 border-r border-slate-200/80 w-screen md:w-72 select-none">
+    <div className="relative flex flex-col h-full bg-slate-50 border-r border-slate-200/80 w-screen md:w-72 select-none overflow-hidden">
       {/* 上部見出し */}
-      <div className="px-5 pt-5 pb-2 flex-shrink-0">
+      <div className="px-5 pt-4 pb-2 bg-slate-50/90 backdrop-blur-xs flex-shrink-0 z-10">
         <span className="text-xs font-bold text-slate-500">
           {searchQuery.trim() ? '検索結果' : '最近'}
         </span>
       </div>
 
-      {/* 単語リスト */}
-      <div className="flex-1 overflow-y-auto px-2.5 space-y-0.5">
+      {/* 単語リスト（最下部まで広がり、検索バーの後ろを通過する） */}
+      <div className="flex-1 overflow-y-auto overscroll-contain px-2.5 pb-24 space-y-0.5">
         {searchResultCards.length === 0 ? (
           <div className="px-4 py-12 text-center text-xs text-slate-400">
             一致する単語が見つかりません
@@ -216,9 +250,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
 
-      {/* 下部検索バー ＋ 丸型閉じるボタン */}
-      <div className="p-3 pb-4 bg-slate-50 flex items-center space-x-2.5 flex-shrink-0">
-        <div className="flex-1 flex items-center bg-slate-200/70 rounded-full px-4 py-3">
+      {/* キーボード真上に固定されるオーバーレイ検索バー */}
+      <div className="absolute bottom-0 left-0 right-0 z-20 px-3 pt-6 pb-3 bg-gradient-to-t from-slate-50 via-slate-50/85 to-transparent pointer-events-none flex items-center space-x-2.5">
+        <div className="pointer-events-auto flex-1 flex items-center bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg shadow-slate-900/5 rounded-full px-4 py-2.5">
           <Search className="w-5 h-5 text-slate-500 mr-3 flex-shrink-0" />
           <input
             ref={searchInputRef}
@@ -226,14 +260,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="検索"
-            className="w-full bg-transparent text-sm text-slate-900 placeholder-slate-500 outline-none select-text"
+            className="w-full bg-transparent text-[16px] md:text-sm text-slate-900 placeholder-slate-400 outline-none select-text"
           />
         </div>
 
         <button
           type="button"
           onClick={handleCloseSearch}
-          className="w-11 h-11 rounded-full bg-slate-200/70 hover:bg-slate-200 active:scale-95 flex items-center justify-center text-slate-700 transition flex-shrink-0"
+          className="pointer-events-auto w-11 h-11 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg shadow-slate-900/5 hover:bg-slate-100 active:scale-95 flex items-center justify-center text-slate-700 transition flex-shrink-0"
           aria-label="検索を閉じる"
         >
           <X className="w-5 h-5" />
@@ -456,7 +490,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* モバイル用：スライドドロワー（検索時は全画面） */}
       {isOpen && (
-        <div className="fixed inset-0 z-50 md:hidden flex">
+        <div
+          className="fixed left-0 right-0 z-50 md:hidden flex overflow-hidden"
+          style={{
+            top: viewportStyle ? `${viewportStyle.offsetTop}px` : '0px',
+            height: viewportStyle ? `${viewportStyle.height}px` : '100dvh',
+          }}
+        >
           <div
             className="fixed inset-0 bg-slate-900/30 backdrop-blur-xs transition-opacity"
             onClick={onClose}
@@ -469,4 +509,3 @@ export const Sidebar: React.FC<SidebarProps> = ({
     </>
   );
 };
-
