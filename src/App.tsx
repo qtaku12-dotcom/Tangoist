@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { Menu } from 'lucide-react';
 import { supabase } from './services/supabase';
-import type { Deck, Flashcard, AppSettings, TabType, ReviewRating } from './types';
+import type { Deck, Flashcard, AppSettings, TabType, ReviewRating, StudyModeType } from './types';
 import {
   getStoredDecks,
   saveDecks,
@@ -14,10 +14,12 @@ import {
   mapDBToDeck,
   mapDBToCard,
   getTodayNewCardsCount,
+  getStoredStudyTarget,
+  saveStudyTarget,
 } from './services/storageService';
 import { createNewFSRSCard, getFSRSDueCards } from './services/fsrsService';
 import { Sidebar } from './components/Sidebar';
-import { FlashcardStudy, type StudyModeType } from './components/FlashcardStudy';
+import { FlashcardStudy } from './components/FlashcardStudy';
 import { ListeningTab } from './components/ListeningTab';
 import { LibraryTab } from './components/LibraryTab';
 import { AddModal } from './components/AddModal';
@@ -40,9 +42,13 @@ export function App() {
   const [currentTab, setCurrentTab] = useState<TabType>('study');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
-  // 学習モード（'fsrs' | 'normal'）と対象フォルダ（null = すべての単語帳）
-  const [studyMode, setStudyMode] = useState<StudyModeType>('fsrs');
-  const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
+  // 学習モード（'fsrs' | 'normal'）と対象フォルダ（null = すべての単語帳）をローカルストレージから復元
+  const [studyMode, setStudyMode] = useState<StudyModeType>(
+    () => getStoredStudyTarget().studyMode
+  );
+  const [selectedDeckId, setSelectedDeckId] = useState<string | null>(
+    () => getStoredStudyTarget().selectedDeckId
+  );
 
   // サイドバーの履歴からライブラリ内の対象単語へジャンプするための状態
   const [libraryJumpTarget, setLibraryJumpTarget] = useState<{
@@ -64,6 +70,15 @@ export function App() {
         const mappedDecks = dbDecks.map(mapDBToDeck);
         setDecks(mappedDecks);
         saveDecks(mappedDecks);
+
+        // 選択していたフォルダが別端末で削除済みなら「すべての単語帳」にフォールバック
+        setSelectedDeckId((prevId) => {
+          if (prevId && !mappedDecks.some((d) => d.id === prevId)) {
+            saveStudyTarget(getStoredStudyTarget().studyMode, null);
+            return null;
+          }
+          return prevId;
+        });
       }
       if (dbCards) {
         const mappedCards = dbCards.map(mapDBToCard);
@@ -151,10 +166,11 @@ export function App() {
     setCurrentTab('library');
   };
 
-  // モード・対象フォルダ切替ハンドラ
+  // モード・対象フォルダ切替ハンドラ（ローカルストレージにも永続化）
   const handleSelectStudyTarget = (mode: StudyModeType, deckId: string | null) => {
     setStudyMode(mode);
     setSelectedDeckId(deckId);
+    saveStudyTarget(mode, deckId);
     setCurrentTab('study');
   };
 
@@ -257,6 +273,7 @@ export function App() {
 
     if (selectedDeckId === deckId) {
       setSelectedDeckId(null);
+      saveStudyTarget(studyMode, null);
     }
 
     if (user) {

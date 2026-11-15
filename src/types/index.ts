@@ -50,4 +50,6 @@ export interface AppSettings {
 }
 
 export type TabType = 'study' | 'listening' | 'library' | 'add' | 'settings' | 'calendar' ;
+export type StudyModeType = 'fsrs' | 'normal';
+
 

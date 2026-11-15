@@ -12,7 +12,7 @@ import {
   Check,
   BookOpen,
 } from 'lucide-react';
-import type { Flashcard, AppSettings, Deck, ReviewRating } from '../types';
+import type { Flashcard, AppSettings, Deck, ReviewRating, StudyModeType } from '../types';
 import {
   reviewCard,
   getNextIntervalPreviews,
@@ -21,7 +21,7 @@ import {
 import { getTodayNewCardsCount } from '../services/storageService';
 import { playTTS } from '../services/ttsService';
 
-export type StudyModeType = 'fsrs' | 'normal';
+export type { StudyModeType };
 
 interface FlashcardStudyProps {
   cards: Flashcard[];
@@ -467,7 +467,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         </div>
       )}
 
-            {/* 上部ミニマルバー */}
+      {/* 上部ミニマルバー */}
       <div className="px-4 pt-3 pb-1 max-w-2xl mx-auto w-full flex-shrink-0 z-40">
         {/* ヘッダー行（モード切替メニューの基準位置） */}
         <div className="flex items-center justify-between gap-2 relative">
@@ -678,6 +678,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </div>
           )}
         </div>
+
         {/* 進捗率（％） ＋ 太めプログレスバー */}
         {studyQueue.length > 0 && (
           <div className="mt-8 max-w-xl mx-auto w-full">
@@ -818,25 +819,24 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         {currentCard.term}
                       </h3>
                       {settings.enableFrontTTS && (
-  <button
-    type="button"
-    onPointerDown={(e) => e.stopPropagation()}
-    onPointerUp={(e) => e.stopPropagation()}
-    onClick={(e) => {
-      e.stopPropagation();
-      handlePlayAudio(currentCard.term);
-    }}
-    aria-label="表面の発音を再生"
-    className={`p-3.5 rounded-full border border-slate-200 text-slate-700 transition-colors duration-150 ${
-      isPlayingAudio
-        ? 'bg-slate-200'
-        : 'bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200'
-    }`}
-  >
-    <Volume2 className="w-5 h-5" />
-  </button>
-)}
-
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onPointerUp={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handlePlayAudio(currentCard.term);
+                          }}
+                          aria-label="表面の発音を再生"
+                          className={`p-3.5 rounded-full border border-slate-200 text-slate-700 transition-colors duration-150 ${
+                            isPlayingAudio
+                              ? 'bg-slate-200'
+                              : 'bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200'
+                          }`}
+                        >
+                          <Volume2 className="w-5 h-5" />
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -875,25 +875,24 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         {currentCard.definition}
                       </h4>
                       {settings.enableBackTTS && (
-  <button
-    type="button"
-    onPointerDown={(e) => e.stopPropagation()}
-    onPointerUp={(e) => e.stopPropagation()}
-    onClick={(e) => {
-      e.stopPropagation();
-      handlePlayAudio(currentCard.definition);
-    }}
-    aria-label="裏面の発音を再生"
-    className={`p-3.5 rounded-full border border-slate-200 text-slate-700 transition-colors duration-150 ${
-      isPlayingAudio
-        ? 'bg-slate-200'
-        : 'bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200'
-    }`}
-  >
-    <Volume2 className="w-5 h-5" />
-  </button>
-)}
-
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onPointerUp={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handlePlayAudio(currentCard.definition);
+                          }}
+                          aria-label="裏面の発音を再生"
+                          className={`p-3.5 rounded-full border border-slate-200 text-slate-700 transition-colors duration-150 ${
+                            isPlayingAudio
+                              ? 'bg-slate-200'
+                              : 'bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200'
+                          }`}
+                        >
+                          <Volume2 className="w-5 h-5" />
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -905,10 +904,3 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     </div>
   );
 };
-
-
-
-
-
-
-

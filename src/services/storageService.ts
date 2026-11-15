@@ -1,9 +1,10 @@
-import type { Deck, Flashcard, AppSettings, ReviewHistory } from '../types';
+import type { Deck, Flashcard, AppSettings, ReviewHistory, StudyModeType} from '../types';
 
 const DECKS_KEY = 'tangoist_decks';
 const CARDS_KEY = 'tangoist_cards';
 const SETTINGS_KEY = 'tangoist_settings';
 const LOGS_KEY = 'tangoist_review_logs';
+const STUDY_TARGET_KEY = 'tangoist_study_target';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   ttsProvider: 'web-speech',
@@ -155,4 +156,32 @@ export function getTodayNewCardsCount(cards: Flashcard[]): number {
   });
 
   return count;
+}
+
+export interface StoredStudyTarget {
+  studyMode: StudyModeType;
+  selectedDeckId: string | null;
+}
+
+export function getStoredStudyTarget(): StoredStudyTarget {
+  if (typeof window === 'undefined') {
+    return { studyMode: 'fsrs', selectedDeckId: null };
+  }
+  const raw = localStorage.getItem(STUDY_TARGET_KEY);
+  if (!raw) {
+    return { studyMode: 'fsrs', selectedDeckId: null };
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      studyMode: parsed.studyMode === 'normal' ? 'normal' : 'fsrs',
+      selectedDeckId: typeof parsed.selectedDeckId === 'string' ? parsed.selectedDeckId : null,
+    };
+  } catch {
+    return { studyMode: 'fsrs', selectedDeckId: null };
+  }
+}
+
+export function saveStudyTarget(studyMode: StudyModeType, selectedDeckId: string | null): void {
+  localStorage.setItem(STUDY_TARGET_KEY, JSON.stringify({ studyMode, selectedDeckId }));
 }
