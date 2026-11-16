@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { TabType, Flashcard, Deck } from '../types';
 import { FlashcardIcon } from './icons/FlashcardIcon';
+import { State } from 'ts-fsrs';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -61,7 +62,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const [isSearching, setIsSearching] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterDeckId, setFilterDeckId] = useState<string | null>(null);
+  const [filterState, setFilterState] = useState<State | null>(null);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [viewportStyle, setViewportStyle] = useState<{
     height: number;
@@ -129,16 +130,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   // 通常サイドバー下部用の履歴リスト（フォルダ絞り込み対応）
   const historyCards = useMemo(() => {
-    return [...cards]
-      .sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      )
-      .filter((card) => {
-        if (filterDeckId && card.deckId !== filterDeckId) return false;
-        return true;
-      });
-  }, [cards, filterDeckId]);
+  return [...cards]
+    .sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    )
+    .filter((card) => {
+      if (filterState !== null && card.fsrs.state !== filterState) return false;
+      return true;
+    });
+}, [cards, filterState]);
 
   // 検索画面用のリスト（全単語から検索）
   const searchResultCards = useMemo(() => {
@@ -157,13 +158,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
       });
   }, [cards, searchQuery]);
 
-  const selectedFilterDeck = useMemo(
-    () => decks.find((d) => d.id === filterDeckId),
-    [decks, filterDeckId]
+  const selectedStateLabel = useMemo(() => {
+  if (filterState === null) return 'すべて';
+  return (
+    STATE_FILTER_OPTIONS.find((opt) => opt.value === filterState)?.label ?? 'すべて'
   );
+}, [filterState]);
 
   const avatarUrl = user?.user_metadata?.avatar_url;
   const initial = user?.email?.charAt(0).toUpperCase();
+
+  // コンポーネント上部：絞り込み対象の選択肢を定義
+ const STATE_FILTER_OPTIONS: { value: State; label: string }[] = [
+  { value: State.New, label: '新規' },
+  { value: State.Learning, label: '学習中' },
+  { value: State.Review, label: '復習' },
+  { value: State.Relearning, label: '再学習' },
+ ];
 
   const navItems: {
     id: TabType;
@@ -343,69 +354,69 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* 3. 下部スペース：追加した単語の履歴エリア */}
       <div className="flex-1 flex flex-col min-h-0 mt-3 pt-3 border-t border-slate-200/70 relative">
-        <div className="flex items-center justify-between px-5 pb-1.5 flex-shrink-0 relative">
-          <span className="text-xs font-bold text-slate-500 truncate pr-2">
-            {selectedFilterDeck ? selectedFilterDeck.name : 'すべて'}
-          </span>
+<div className="flex items-center justify-between px-5 pb-1.5 flex-shrink-0 relative">
+  <span className="text-xs font-bold text-slate-500 truncate pr-2">
+    {selectedStateLabel}
+  </span>
 
-          {decks.length > 0 && (
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setIsFilterOpen((prev) => !prev)}
-                className={`p-1.5 rounded-lg transition ${
-                  filterDeckId
-                    ? 'text-slate-900 bg-slate-200/80'
-                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/60'
-                }`}
-                title="フォルダで絞り込み"
-                aria-label="フォルダで絞り込み"
-              >
-                <ListFilter className="w-4 h-4" />
-              </button>
+  <div className="relative">
+    <button
+      type="button"
+      onClick={() => setIsFilterOpen((prev) => !prev)}
+      className={`p-1.5 rounded-lg transition ${
+        filterState !== null
+          ? 'text-slate-900 bg-slate-200/80'
+          : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/60'
+      }`}
+      title="ステータスで絞り込み"
+      aria-label="ステータスで絞り込み"
+    >
+      <ListFilter className="w-4 h-4" />
+    </button>
 
-              {isFilterOpen && (
-                <div className="absolute right-0 top-full mt-1 w-48 bg-white border border-slate-200 rounded-2xl shadow-lg p-1 z-30">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFilterDeckId(null);
-                      setIsFilterOpen(false);
-                    }}
-                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
-                      filterDeckId === null
-                        ? 'bg-slate-200/80 text-slate-900 font-bold'
-                        : 'text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <span>すべて</span>
-                    {filterDeckId === null && <Check className="w-3.5 h-3.5" />}
-                  </button>
-                  {decks.map((d) => (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() => {
-                        setFilterDeckId(d.id);
-                        setIsFilterOpen(false);
-                      }}
-                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
-                        filterDeckId === d.id
-                          ? 'bg-slate-200/80 text-slate-900 font-bold'
-                          : 'text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      <span className="truncate pr-2">{d.name}</span>
-                      {filterDeckId === d.id && (
-                        <Check className="w-3.5 h-3.5 flex-shrink-0" />
-                      )}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+    {isFilterOpen && (
+      <div className="absolute right-0 top-full mt-1 w-44 bg-white border border-slate-200 rounded-2xl shadow-lg p-1 z-30">
+        <button
+          type="button"
+          onClick={() => {
+            setFilterState(null);
+            setIsFilterOpen(false);
+          }}
+          className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
+            filterState === null
+              ? 'bg-slate-200/80 text-slate-900 font-bold'
+              : 'text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          <span>すべて</span>
+          {filterState === null && <Check className="w-3.5 h-3.5" />}
+        </button>
+
+        {STATE_FILTER_OPTIONS.map((opt) => (
+          <button
+            key={opt.value}
+            type="button"
+            onClick={() => {
+              setFilterState(opt.value);
+              setIsFilterOpen(false);
+            }}
+            className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
+              filterState === opt.value
+                ? 'bg-slate-200/80 text-slate-900 font-bold'
+                : 'text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <span>{opt.label}</span>
+            {filterState === opt.value && (
+              <Check className="w-3.5 h-3.5 flex-shrink-0" />
+            )}
+          </button>
+        ))}
+      </div>
+    )}
+  </div>
+</div>
+
 
         <div className="flex-1 overflow-y-auto px-3 pb-6 space-y-0.5">
           {historyCards.length === 0 ? (

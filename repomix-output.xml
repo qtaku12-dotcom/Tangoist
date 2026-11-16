@@ -1104,13 +1104,35 @@ export async function playCardAudio(
 </html>
 </file>
 
+<file path="public/manifest.json">
+{
+  "name": "Tangoist - FSRS 英単語",
+  "short_name": "Tangoist",
+  "description": "Anki FSRS x Quizlet風UIの英単語学習アプリ",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#f8fafc",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
+</file>
+
 <file path="src/services/storageService.ts">
-import type { Deck, Flashcard, AppSettings, ReviewHistory } from '../types';
+import type { Deck, Flashcard, AppSettings, ReviewHistory, StudyModeType} from '../types';
 
 const DECKS_KEY = 'tangoist_decks';
 const CARDS_KEY = 'tangoist_cards';
 const SETTINGS_KEY = 'tangoist_settings';
 const LOGS_KEY = 'tangoist_review_logs';
+const STUDY_TARGET_KEY = 'tangoist_study_target';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   ttsProvider: 'web-speech',
@@ -1263,26 +1285,33 @@ export function getTodayNewCardsCount(cards: Flashcard[]): number {
 
   return count;
 }
-</file>
 
-<file path="public/manifest.json">
-{
-  "name": "Tangoist - FSRS 英単語",
-  "short_name": "Tangoist",
-  "description": "Anki FSRS x Quizlet風UIの英単語学習アプリ",
-  "start_url": "/",
-  "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#f8fafc",
-  "orientation": "portrait",
-  "icons": [
-    {
-      "src": "/icon.png",
-      "sizes": "1024x1024",
-      "type": "image/png",
-      "purpose": "any"
-    }
-  ]
+export interface StoredStudyTarget {
+  studyMode: StudyModeType;
+  selectedDeckId: string | null;
+}
+
+export function getStoredStudyTarget(): StoredStudyTarget {
+  if (typeof window === 'undefined') {
+    return { studyMode: 'fsrs', selectedDeckId: null };
+  }
+  const raw = localStorage.getItem(STUDY_TARGET_KEY);
+  if (!raw) {
+    return { studyMode: 'fsrs', selectedDeckId: null };
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      studyMode: parsed.studyMode === 'normal' ? 'normal' : 'fsrs',
+      selectedDeckId: typeof parsed.selectedDeckId === 'string' ? parsed.selectedDeckId : null,
+    };
+  } catch {
+    return { studyMode: 'fsrs', selectedDeckId: null };
+  }
+}
+
+export function saveStudyTarget(studyMode: StudyModeType, selectedDeckId: string | null): void {
+  localStorage.setItem(STUDY_TARGET_KEY, JSON.stringify({ studyMode, selectedDeckId }));
 }
 </file>
 
@@ -1917,6 +1946,7 @@ export interface AppSettings {
 }
 
 export type TabType = 'study' | 'listening' | 'library' | 'add' | 'settings' | 'calendar' ;
+export type StudyModeType = 'fsrs' | 'normal';
 </file>
 
 <file path="src/components/LibraryTab.tsx">
@@ -3512,7 +3542,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { Menu } from 'lucide-react';
 import { supabase } from './services/supabase';
-import type { Deck, Flashcard, AppSettings, TabType, ReviewRating } from './types';
+import type { Deck, Flashcard, AppSettings, TabType, ReviewRating, StudyModeType } from './types';
 import {
   getStoredDecks,
   saveDecks,
@@ -3524,10 +3554,12 @@ import {
   mapDBToDeck,
   mapDBToCard,
   getTodayNewCardsCount,
+  getStoredStudyTarget,
+  saveStudyTarget,
 } from './services/storageService';
 import { createNewFSRSCard, getFSRSDueCards } from './services/fsrsService';
 import { Sidebar } from './components/Sidebar';
-import { FlashcardStudy, type StudyModeType } from './components/FlashcardStudy';
+import { FlashcardStudy } from './components/FlashcardStudy';
 import { ListeningTab } from './components/ListeningTab';
 import { LibraryTab } from './components/LibraryTab';
 import { AddModal } from './components/AddModal';
@@ -3550,9 +3582,13 @@ export function App() {
   const [currentTab, setCurrentTab] = useState<TabType>('study');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
-  // 学習モード（'fsrs' | 'normal'）と対象フォルダ（null = すべての単語帳）
-  const [studyMode, setStudyMode] = useState<StudyModeType>('fsrs');
-  const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
+  // 学習モード（'fsrs' | 'normal'）と対象フォルダ（null = すべての単語帳）をローカルストレージから復元
+  const [studyMode, setStudyMode] = useState<StudyModeType>(
+    () => getStoredStudyTarget().studyMode
+  );
+  const [selectedDeckId, setSelectedDeckId] = useState<string | null>(
+    () => getStoredStudyTarget().selectedDeckId
+  );
 
   // サイドバーの履歴からライブラリ内の対象単語へジャンプするための状態
   const [libraryJumpTarget, setLibraryJumpTarget] = useState<{
@@ -3574,6 +3610,15 @@ export function App() {
         const mappedDecks = dbDecks.map(mapDBToDeck);
         setDecks(mappedDecks);
         saveDecks(mappedDecks);
+
+        // 選択していたフォルダが別端末で削除済みなら「すべての単語帳」にフォールバック
+        setSelectedDeckId((prevId) => {
+          if (prevId && !mappedDecks.some((d) => d.id === prevId)) {
+            saveStudyTarget(getStoredStudyTarget().studyMode, null);
+            return null;
+          }
+          return prevId;
+        });
       }
       if (dbCards) {
         const mappedCards = dbCards.map(mapDBToCard);
@@ -3661,10 +3706,11 @@ export function App() {
     setCurrentTab('library');
   };
 
-  // モード・対象フォルダ切替ハンドラ
+  // モード・対象フォルダ切替ハンドラ（ローカルストレージにも永続化）
   const handleSelectStudyTarget = (mode: StudyModeType, deckId: string | null) => {
     setStudyMode(mode);
     setSelectedDeckId(deckId);
+    saveStudyTarget(mode, deckId);
     setCurrentTab('study');
   };
 
@@ -3767,6 +3813,7 @@ export function App() {
 
     if (selectedDeckId === deckId) {
       setSelectedDeckId(null);
+      saveStudyTarget(studyMode, null);
     }
 
     if (user) {
@@ -3930,7 +3977,7 @@ import {
   Check,
   BookOpen,
 } from 'lucide-react';
-import type { Flashcard, AppSettings, Deck, ReviewRating } from '../types';
+import type { Flashcard, AppSettings, Deck, ReviewRating, StudyModeType } from '../types';
 import {
   reviewCard,
   getNextIntervalPreviews,
@@ -3939,7 +3986,7 @@ import {
 import { getTodayNewCardsCount } from '../services/storageService';
 import { playTTS } from '../services/ttsService';
 
-export type StudyModeType = 'fsrs' | 'normal';
+export type { StudyModeType };
 
 interface FlashcardStudyProps {
   cards: Flashcard[];
@@ -4385,7 +4432,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         </div>
       )}
 
-            {/* 上部ミニマルバー */}
+      {/* 上部ミニマルバー */}
       <div className="px-4 pt-3 pb-1 max-w-2xl mx-auto w-full flex-shrink-0 z-40">
         {/* ヘッダー行（モード切替メニューの基準位置） */}
         <div className="flex items-center justify-between gap-2 relative">
@@ -4596,6 +4643,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </div>
           )}
         </div>
+
         {/* 進捗率（％） ＋ 太めプログレスバー */}
         {studyQueue.length > 0 && (
           <div className="mt-8 max-w-xl mx-auto w-full">
@@ -4736,25 +4784,24 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         {currentCard.term}
                       </h3>
                       {settings.enableFrontTTS && (
-  <button
-    type="button"
-    onPointerDown={(e) => e.stopPropagation()}
-    onPointerUp={(e) => e.stopPropagation()}
-    onClick={(e) => {
-      e.stopPropagation();
-      handlePlayAudio(currentCard.term);
-    }}
-    aria-label="表面の発音を再生"
-    className={`p-3.5 rounded-full border border-slate-200 text-slate-700 transition-colors duration-150 ${
-      isPlayingAudio
-        ? 'bg-slate-200'
-        : 'bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200'
-    }`}
-  >
-    <Volume2 className="w-5 h-5" />
-  </button>
-)}
-
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onPointerUp={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handlePlayAudio(currentCard.term);
+                          }}
+                          aria-label="表面の発音を再生"
+                          className={`p-3.5 rounded-full border border-slate-200 text-slate-700 transition-colors duration-150 ${
+                            isPlayingAudio
+                              ? 'bg-slate-200'
+                              : 'bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200'
+                          }`}
+                        >
+                          <Volume2 className="w-5 h-5" />
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -4793,25 +4840,24 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         {currentCard.definition}
                       </h4>
                       {settings.enableBackTTS && (
-  <button
-    type="button"
-    onPointerDown={(e) => e.stopPropagation()}
-    onPointerUp={(e) => e.stopPropagation()}
-    onClick={(e) => {
-      e.stopPropagation();
-      handlePlayAudio(currentCard.definition);
-    }}
-    aria-label="裏面の発音を再生"
-    className={`p-3.5 rounded-full border border-slate-200 text-slate-700 transition-colors duration-150 ${
-      isPlayingAudio
-        ? 'bg-slate-200'
-        : 'bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200'
-    }`}
-  >
-    <Volume2 className="w-5 h-5" />
-  </button>
-)}
-
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onPointerUp={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handlePlayAudio(currentCard.definition);
+                          }}
+                          aria-label="裏面の発音を再生"
+                          className={`p-3.5 rounded-full border border-slate-200 text-slate-700 transition-colors duration-150 ${
+                            isPlayingAudio
+                              ? 'bg-slate-200'
+                              : 'bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200'
+                          }`}
+                        >
+                          <Volume2 className="w-5 h-5" />
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
