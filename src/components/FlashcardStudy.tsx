@@ -659,7 +659,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                       周回モード
                     </div>
                     <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
-                      1周ごとに間違えた単語を反復し全問正解まで周回
+                      全問正解になるまで周回
                     </div>
                   </div>
                 </button>
