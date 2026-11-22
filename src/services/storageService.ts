@@ -1,4 +1,4 @@
-import type { Deck, Flashcard, AppSettings, ReviewHistory, StudyModeType} from '../types';
+import type { Deck, Flashcard, AppSettings, ReviewHistory, StudyModeType } from '../types';
 
 const DECKS_KEY = 'tangoist_decks';
 const CARDS_KEY = 'tangoist_cards';
@@ -80,17 +80,69 @@ export function saveSettings(settings: AppSettings): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 
+// クラウドに保存する設定項目のみを抽出（APIキー等の機密情報は除外）
+export function extractCloudSettings(settings: AppSettings): Partial<AppSettings> {
+  return {
+    ttsProvider: settings.ttsProvider,
+    openaiVoice: settings.openaiVoice,
+    elevenlabsVoiceId: settings.elevenlabsVoiceId,
+    speechRate: settings.speechRate,
+    autoPlayTTS: settings.autoPlayTTS,
+    enableFrontTTS: settings.enableFrontTTS,
+    enableBackTTS: settings.enableBackTTS,
+    requestRetention: settings.requestRetention,
+    maximumInterval: settings.maximumInterval,
+    newCardsPerDay: settings.newCardsPerDay,
+  };
+}
+
+// クラウドの設定とローカルのAPIキーを安全に統合
+export function mergeCloudSettings(
+  localSettings: AppSettings,
+  cloudSettings: Partial<AppSettings>
+): AppSettings {
+  const merged: AppSettings = {
+    ...localSettings,
+    ...cloudSettings,
+    openaiApiKey: localSettings.openaiApiKey,
+    elevenlabsApiKey: localSettings.elevenlabsApiKey,
+    googleCloudApiKey: localSettings.googleCloudApiKey,
+    syncKey: localSettings.syncKey,
+  };
+
+  // この端末にAPIキーが未設定の場合は端末標準音声にフォールバック
+  if (merged.ttsProvider === 'openai' && !merged.openaiApiKey) {
+    merged.ttsProvider = 'web-speech';
+  } else if (merged.ttsProvider === 'elevenlabs' && !merged.elevenlabsApiKey) {
+    merged.ttsProvider = 'web-speech';
+  } else if (merged.ttsProvider === 'google-cloud' && !merged.googleCloudApiKey) {
+    merged.ttsProvider = 'web-speech';
+  }
+
+  return merged;
+}
+
 export function getReviewLogs(): ReviewHistory[] {
   if (typeof window === 'undefined') return [];
   const raw = localStorage.getItem(LOGS_KEY);
   return raw ? JSON.parse(raw) : [];
 }
 
-export function logReview(log: Omit<ReviewHistory, 'id' | 'reviewedAt'>): void {
+export function saveReviewLogs(logs: ReviewHistory[]): void {
+  const trimmed = logs.length > 10000 ? logs.slice(logs.length - 10000) : logs;
+  localStorage.setItem(LOGS_KEY, JSON.stringify(trimmed));
+}
+
+export function logReview(log: Omit<ReviewHistory, 'id' | 'reviewedAt'>): ReviewHistory {
   const logs = getReviewLogs();
-  logs.push({ ...log, id: `log-${Date.now()}`, reviewedAt: new Date().toISOString() });
-  if (logs.length > 10000) logs.splice(0, logs.length - 10000);
-  localStorage.setItem(LOGS_KEY, JSON.stringify(logs));
+  const entry: ReviewHistory = {
+    ...log,
+    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    reviewedAt: new Date().toISOString(),
+  };
+  logs.push(entry);
+  saveReviewLogs(logs);
+  return entry;
 }
 
 // --- クラウドDBデータ変換ヘルパー ---
@@ -122,13 +174,26 @@ export function mapDBToCard(row: any): Flashcard {
   };
 }
 
-export function getTodayNewCardsCount(cards: Flashcard[]): number {
+export function mapDBToReviewLog(row: any): ReviewHistory {
+  return {
+    id: row.id,
+    cardId: row.card_id,
+    deckId: row.deck_id,
+    rating: row.rating,
+    reviewedAt: row.reviewed_at || row.created_at || new Date().toISOString(),
+  };
+}
+
+export function getTodayNewCardsCount(
+  cards: Flashcard[],
+  customLogs?: ReviewHistory[]
+): number {
   const startOfToday = new Date();
   startOfToday.setHours(0, 0, 0, 0);
   const startOfTodayMs = startOfToday.getTime();
 
   // レビューログから今日初めてレビューされたカードIDを集計
-  const logs = getReviewLogs();
+  const logs = customLogs ?? getReviewLogs();
   const firstReviewTimes = new Map<string, number>();
   logs.forEach((log) => {
     const time = new Date(log.reviewedAt).getTime();
@@ -185,7 +250,6 @@ export function getStoredStudyTarget(): StoredStudyTarget {
     return { studyMode: 'fsrs', selectedDeckId: null };
   }
 }
-
 
 export function saveStudyTarget(studyMode: StudyModeType, selectedDeckId: string | null): void {
   localStorage.setItem(STUDY_TARGET_KEY, JSON.stringify({ studyMode, selectedDeckId }));

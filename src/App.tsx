@@ -2,7 +2,15 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { Menu } from 'lucide-react';
 import { supabase } from './services/supabase';
-import type { Deck, Flashcard, AppSettings, TabType, ReviewRating, StudyModeType } from './types';
+import type {
+  Deck,
+  Flashcard,
+  AppSettings,
+  TabType,
+  ReviewRating,
+  StudyModeType,
+  ReviewHistory,
+} from './types';
 import {
   getStoredDecks,
   saveDecks,
@@ -10,9 +18,14 @@ import {
   saveCards,
   getStoredSettings,
   saveSettings,
+  extractCloudSettings,
+  mergeCloudSettings,
+  getReviewLogs,
+  saveReviewLogs,
   logReview,
   mapDBToDeck,
   mapDBToCard,
+  mapDBToReviewLog,
   getTodayNewCardsCount,
   getStoredStudyTarget,
   saveStudyTarget,
@@ -34,15 +47,65 @@ const TAB_TITLES: Record<Exclude<TabType, 'study'>, string> = {
   settings: '設定',
 };
 
+// Supabaseの1,000件制限を回避してカードを全件取得するヘルパー
+async function fetchAllCards() {
+  const PAGE_SIZE = 1000;
+  let allRows: any[] = [];
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('cards')
+      .select('*')
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (error) throw error;
+    if (!data || data.length === 0) break;
+
+    allRows = allRows.concat(data);
+    if (data.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return allRows;
+}
+
+// Supabaseの1,000件制限を回避して学習履歴を全件取得するヘルパー
+async function fetchAllReviewLogs() {
+  const PAGE_SIZE = 1000;
+  let allRows: any[] = [];
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('review_logs')
+      .select('*')
+      .order('id', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (error) throw error;
+    if (!data || data.length === 0) break;
+
+    allRows = allRows.concat(data);
+    if (data.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return allRows;
+}
+
 export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [decks, setDecks] = useState<Deck[]>(getStoredDecks());
   const [cards, setCards] = useState<Flashcard[]>(getStoredCards());
+  const [reviewLogs, setReviewLogs] = useState<ReviewHistory[]>(getReviewLogs());
   const [settings, setSettings] = useState<AppSettings>(getStoredSettings());
   const [currentTab, setCurrentTab] = useState<TabType>('study');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
-  // 学習モード（'fsrs' | 'normal'）と対象フォルダ（null = すべての単語帳）をローカルストレージから復元
+  // 学習モード（'fsrs' | 'loop'）と対象フォルダ（null = すべての単語帳）をローカルストレージから復元
   const [studyMode, setStudyMode] = useState<StudyModeType>(
     () => getStoredStudyTarget().studyMode
   );
@@ -56,16 +119,54 @@ export function App() {
     query: string;
   }>({ deckId: null, query: '' });
 
-  const syncWithCloud = useCallback(async () => {
+  const syncWithCloud = useCallback(async (userId?: string) => {
     try {
-      const [{ data: dbDecks, error: decksErr }, { data: dbCards, error: cardsErr }] =
-        await Promise.all([
-          supabase.from('decks').select('*'),
-          supabase.from('cards').select('*'),
-        ]);
+      const [
+        { data: dbDecks, error: decksErr },
+        dbCards,
+        dbLogs,
+        dbSettingsRes,
+      ] = await Promise.all([
+        supabase.from('decks').select('*'),
+        fetchAllCards(),
+        fetchAllReviewLogs(),
+        userId
+          ? supabase
+              .from('user_settings')
+              .select('settings')
+              .eq('user_id', userId)
+              .maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+      ]);
 
-      if (decksErr || cardsErr) throw decksErr || cardsErr;
+      if (decksErr) throw decksErr;
+      if (dbSettingsRes.error) throw dbSettingsRes.error;
 
+      // 1. 学習履歴の反映（カードの再計算より先にキャッシュを更新）
+      if (dbLogs) {
+        const mappedLogs = dbLogs.map(mapDBToReviewLog);
+        saveReviewLogs(mappedLogs);
+        setReviewLogs(mappedLogs);
+      }
+
+      // 2. 学習設定の反映
+      if (dbSettingsRes.data?.settings) {
+        const merged = mergeCloudSettings(
+          getStoredSettings(),
+          dbSettingsRes.data.settings
+        );
+        saveSettings(merged);
+        setSettings(merged);
+      } else if (userId) {
+        // 初回同期時にクラウドへ現在の設定を初期アップロード
+        await supabase.from('user_settings').upsert({
+          user_id: userId,
+          settings: extractCloudSettings(getStoredSettings()),
+          updated_at: new Date().toISOString(),
+        });
+      }
+
+      // 3. フォルダの反映
       if (dbDecks) {
         const mappedDecks = dbDecks.map(mapDBToDeck);
         setDecks(mappedDecks);
@@ -80,6 +181,8 @@ export function App() {
           return prevId;
         });
       }
+
+      // 4. カードの反映
       if (dbCards) {
         const mappedCards = dbCards.map(mapDBToCard);
         setCards(mappedCards);
@@ -92,20 +195,21 @@ export function App() {
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
-      if (session?.user) syncWithCloud();
+      const currentUser = session?.user ?? null;
+      setUser(currentUser);
+      if (currentUser) syncWithCloud(currentUser.id);
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       const currentUser = session?.user ?? null;
       setUser(currentUser);
-      if (currentUser) syncWithCloud();
+      if (currentUser) syncWithCloud(currentUser.id);
     });
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         supabase.auth.getSession().then(({ data: { session } }) => {
-          if (session?.user) syncWithCloud();
+          if (session?.user) syncWithCloud(session.user.id);
         });
       }
     };
@@ -119,12 +223,11 @@ export function App() {
 
   // サイドバーのバッジ表示用（FSRS復習の全件数）
   const dailyDueCards = useMemo(() => {
-    const todayNewCount = getTodayNewCardsCount(cards);
+    const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
     return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount).dueCards;
-  }, [cards, settings.newCardsPerDay]);
+  }, [cards, reviewLogs, settings.newCardsPerDay]);
 
   // 学習画面に渡す現在のカード配列
-  // activeStudyCards 内の判定を変更
   const activeStudyCards = useMemo(() => {
     const targetCards = selectedDeckId
       ? cards.filter((c) => c.deckId === selectedDeckId)
@@ -134,18 +237,28 @@ export function App() {
       return targetCards;
     }
 
-    const todayNewCount = getTodayNewCardsCount(cards);
+    const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
     return getFSRSDueCards(targetCards, settings.newCardsPerDay, todayNewCount).dueCards;
-  }, [studyMode, selectedDeckId, cards, settings.newCardsPerDay]);
-
+  }, [studyMode, selectedDeckId, cards, reviewLogs, settings.newCardsPerDay]);
 
   const activeDeck = useMemo(() => {
     return selectedDeckId ? decks.find((d) => d.id === selectedDeckId) : undefined;
   }, [selectedDeckId, decks]);
 
-  const handleUpdateSettings = (newSettings: AppSettings) => {
+  const handleUpdateSettings = async (newSettings: AppSettings) => {
     setSettings(newSettings);
     saveSettings(newSettings);
+
+    if (user) {
+      const { error } = await supabase.from('user_settings').upsert({
+        user_id: user.id,
+        settings: extractCloudSettings(newSettings),
+        updated_at: new Date().toISOString(),
+      });
+      if (error) {
+        console.error('設定同期エラー:', error);
+      }
+    }
   };
 
   const handleUpdateSingleCard = (updatedCard: Flashcard) => {
@@ -178,7 +291,12 @@ export function App() {
 
   const handleCardReviewed = async (updatedCard: Flashcard, rating: ReviewRating) => {
     handleUpdateSingleCard(updatedCard);
-    logReview({ cardId: updatedCard.id, deckId: updatedCard.deckId, rating });
+    const newLog = logReview({
+      cardId: updatedCard.id,
+      deckId: updatedCard.deckId,
+      rating,
+    });
+    setReviewLogs((prev) => [...prev, newLog]);
 
     if (user) {
       await supabase
@@ -188,10 +306,11 @@ export function App() {
         .eq('user_id', user.id);
 
       await supabase.from('review_logs').insert({
-        id: `log-${Date.now()}`,
-        card_id: updatedCard.id,
-        deck_id: updatedCard.deckId,
-        rating,
+        id: newLog.id,
+        card_id: newLog.cardId,
+        deck_id: newLog.deckId,
+        rating: newLog.rating,
+        reviewed_at: newLog.reviewedAt,
         user_id: user.id,
       });
     }
@@ -412,7 +531,7 @@ export function App() {
                 />
               )}
               {currentTab === 'calendar' && (
-                <CalendarTab cards={cards} />
+                <CalendarTab cards={cards} reviewLogs={reviewLogs} />
               )}
             </main>
           </>

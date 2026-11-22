@@ -1,14 +1,15 @@
 import React, { useState, useMemo } from 'react';
 import { State } from 'ts-fsrs';
 import { ChevronRight, ChevronLeft, Check } from 'lucide-react';
-import type { Flashcard } from '../types';
+import type { Flashcard, ReviewHistory } from '../types';
 import { getReviewLogs } from '../services/storageService';
 
 interface CalendarTabProps {
   cards: Flashcard[];
+  reviewLogs?: ReviewHistory[];
 }
 
-export const CalendarTab: React.FC<CalendarTabProps> = ({ cards }) => {
+export const CalendarTab: React.FC<CalendarTabProps> = ({ cards, reviewLogs }) => {
   const today = useMemo(() => new Date(), []);
   const todayKey = useMemo(() => {
     return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
@@ -20,7 +21,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ cards }) => {
   const activeDays = useMemo(() => {
     const days = new Set<string>();
     try {
-      const logs = getReviewLogs();
+      const logs = reviewLogs ?? getReviewLogs();
       logs.forEach((log) => {
         const d = new Date(log.reviewedAt);
         days.add(
@@ -31,7 +32,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ cards }) => {
       console.error(e);
     }
     return days;
-  }, []);
+  }, [reviewLogs]);
 
   const dueCountByDate = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -121,14 +122,13 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ cards }) => {
   return (
     <div className="space-y-5 pb-16 pt-1">
       <div className="px-1">
-  <h2 className="hidden md:block text-2xl font-black text-slate-900 tracking-tight">
-    スケジュール
-  </h2>
-  <p className="text-xs text-slate-500 md:mt-1">
-    連続達成記録と今後の復習予定を確認できます
-  </p>
-</div>
-
+        <h2 className="hidden md:block text-2xl font-black text-slate-900 tracking-tight">
+          スケジュール
+        </h2>
+        <p className="text-xs text-slate-500 md:mt-1">
+          連続達成記録と今後の復習予定を確認できます
+        </p>
+      </div>
 
       <div className="bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-sm space-y-4">
         <div className="flex items-center justify-between pb-1">
