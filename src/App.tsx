@@ -142,11 +142,36 @@ export function App() {
       if (decksErr) throw decksErr;
       if (dbSettingsRes.error) throw dbSettingsRes.error;
 
-      // 1. 学習履歴の反映（カードの再計算より先にキャッシュを更新）
+      // 1. 学習履歴の反映（クラウドが空でローカルに履歴がある場合は初回アップロード）
       if (dbLogs) {
-        const mappedLogs = dbLogs.map(mapDBToReviewLog);
-        saveReviewLogs(mappedLogs);
-        setReviewLogs(mappedLogs);
+        if (dbLogs.length === 0 && userId) {
+          const localLogs = getReviewLogs();
+          if (localLogs.length > 0) {
+            const { error: uploadLogsErr } = await supabase
+              .from('review_logs')
+              .upsert(
+                localLogs.map((l) => ({
+                  id: l.id,
+                  card_id: l.cardId,
+                  deck_id: l.deckId,
+                  rating: l.rating,
+                  reviewed_at: l.reviewedAt,
+                  user_id: userId,
+                }))
+              );
+            if (uploadLogsErr) {
+              console.error('履歴初回アップロードエラー:', uploadLogsErr);
+            }
+            setReviewLogs(localLogs);
+          } else {
+            saveReviewLogs([]);
+            setReviewLogs([]);
+          }
+        } else {
+          const mappedLogs = dbLogs.map(mapDBToReviewLog);
+          saveReviewLogs(mappedLogs);
+          setReviewLogs(mappedLogs);
+        }
       }
 
       // 2. 学習設定の反映
@@ -159,11 +184,16 @@ export function App() {
         setSettings(merged);
       } else if (userId) {
         // 初回同期時にクラウドへ現在の設定を初期アップロード
-        await supabase.from('user_settings').upsert({
-          user_id: userId,
-          settings: extractCloudSettings(getStoredSettings()),
-          updated_at: new Date().toISOString(),
-        });
+        const { error: initSettingsErr } = await supabase
+          .from('user_settings')
+          .upsert({
+            user_id: userId,
+            settings: extractCloudSettings(getStoredSettings()),
+            updated_at: new Date().toISOString(),
+          });
+        if (initSettingsErr) {
+          console.error('設定初回アップロードエラー:', initSettingsErr);
+        }
       }
 
       // 3. フォルダの反映
@@ -299,13 +329,17 @@ export function App() {
     setReviewLogs((prev) => [...prev, newLog]);
 
     if (user) {
-      await supabase
+      const { error: cardErr } = await supabase
         .from('cards')
         .update({ fsrs: updatedCard.fsrs })
         .eq('id', updatedCard.id)
         .eq('user_id', user.id);
 
-      await supabase.from('review_logs').insert({
+      if (cardErr) {
+        console.error('カード更新エラー:', cardErr);
+      }
+
+      const { error: logErr } = await supabase.from('review_logs').insert({
         id: newLog.id,
         card_id: newLog.cardId,
         deck_id: newLog.deckId,
@@ -313,6 +347,10 @@ export function App() {
         reviewed_at: newLog.reviewedAt,
         user_id: user.id,
       });
+
+      if (logErr) {
+        console.error('学習履歴保存エラー:', logErr);
+      }
     }
   };
 
