@@ -11,6 +11,8 @@ import {
   ChevronDown,
   Check,
   BookOpen,
+  RotateCcw,
+  ArrowRight,
 } from 'lucide-react';
 import type { Flashcard, AppSettings, Deck, ReviewRating, StudyModeType } from '../types';
 import {
@@ -38,6 +40,23 @@ interface FlashcardStudyProps {
   onNavigateToAdd: () => void;
 }
 
+const SHUFFLE_PREF_KEY = 'tangoist_shuffle_enabled';
+
+function shuffleCards(list: Flashcard[]): Flashcard[] {
+  const arr = [...list];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function sortByAddedOrder(list: Flashcard[]): Flashcard[] {
+  return [...list].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  );
+}
+
 export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   cards,
   allCards,
@@ -51,22 +70,30 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   onSelectTarget,
   onNavigateToAdd,
 }) => {
-  const isNormalMode = studyMode === 'normal';
+  const isLoopMode = studyMode === 'loop';
+
+  // 2段階シャッフル状態（OFF: 追加順 / ON: シャッフル）
+  const [isShuffleEnabled, setIsShuffleEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return localStorage.getItem(SHUFFLE_PREF_KEY) === 'true';
+  });
 
   const [studyQueue, setStudyQueue] = useState<Flashcard[]>(() =>
-    isNormalMode ? [...cards].sort(() => Math.random() - 0.5) : [...cards]
+    isShuffleEnabled ? shuffleCards(cards) : sortByAddedOrder(cards)
   );
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
 
+  // ラウンド制周回モード用ステート
+  const [roundNumber, setRoundNumber] = useState(1);
+  const [missedCards, setMissedCards] = useState<Flashcard[]>([]);
+  const [isRoundSummary, setIsRoundSummary] = useState(false);
+  const [restartKey, setRestartKey] = useState(0);
+
   // ドロップダウン＆フォルダアコーディオンの開閉
   const [isModeMenuOpen, setIsModeMenuOpen] = useState(false);
   const [isFolderListOpen, setIsFolderListOpen] = useState(false);
-
-  // シャッフル演出用ステート
-  const [isShuffling, setIsShuffling] = useState(false);
-  const [showShuffleToast, setShowShuffleToast] = useState(false);
 
   // スワイプ・ドラッグの物理動作
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
@@ -77,30 +104,52 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const [isExiting, setIsExiting] = useState(false);
   const [exitRating, setExitRating] = useState<ReviewRating | null>(null);
 
-  // メニューを閉じる共通処理
   const closeMenu = useCallback(() => {
     setIsModeMenuOpen(false);
     setIsFolderListOpen(false);
   }, []);
 
-  // モードや対象デッキが切り替わったときにキューをリセット
+  // モードや対象デッキが切り替わったときにセッション全体をリセット
   const sessionSignature = `${studyMode}-${selectedDeckId || 'all'}-${
     cards.length === 0 ? 'empty' : 'active'
-  }`;
+  }-${restartKey}`;
   const prevSignatureRef = useRef(sessionSignature);
 
   useEffect(() => {
     if (prevSignatureRef.current !== sessionSignature) {
       prevSignatureRef.current = sessionSignature;
-      const nextQueue = isNormalMode
-        ? [...cards].sort(() => Math.random() - 0.5)
-        : [...cards];
+      const nextQueue = isShuffleEnabled
+        ? shuffleCards(cards)
+        : sortByAddedOrder(cards);
       setStudyQueue(nextQueue);
       setCurrentIndex(0);
+      setRoundNumber(1);
+      setMissedCards([]);
+      setIsRoundSummary(false);
       setIsFlipped(false);
       setDragOffset({ x: 0, y: 0 });
     }
-  }, [sessionSignature, cards, isNormalMode]);
+  }, [sessionSignature, cards, isShuffleEnabled]);
+
+  // 次の周を開始する（現在のシャッフル状態を維持）
+  const handleStartNextRound = useCallback(() => {
+    if (missedCards.length === 0) return;
+    const nextQueue = isShuffleEnabled
+      ? shuffleCards(missedCards)
+      : sortByAddedOrder(missedCards);
+    setStudyQueue(nextQueue);
+    setRoundNumber((prev) => prev + 1);
+    setMissedCards([]);
+    setCurrentIndex(0);
+    setIsFlipped(false);
+    setDragOffset({ x: 0, y: 0 });
+    setIsRoundSummary(false);
+  }, [missedCards, isShuffleEnabled]);
+
+  // 第1周からやり直す
+  const handleRestartLoop = useCallback(() => {
+    setRestartKey((prev) => prev + 1);
+  }, []);
 
   // ドロップダウン内の枚数表示用データ
   const todayNewCount = useMemo(() => getTodayNewCardsCount(allCards), [allCards]);
@@ -126,25 +175,24 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
   const currentCard = studyQueue[currentIndex];
 
-  // シャッフル処理
-  const handleShuffle = useCallback(() => {
-    if (studyQueue.length <= 1) return;
-    setIsShuffling(true);
+  // シャッフル2段階トグル処理（OFF: 追加順 ⇄ ON: シャッフル）
+  const handleToggleShuffle = useCallback(() => {
+    const nextEnabled = !isShuffleEnabled;
+    setIsShuffleEnabled(nextEnabled);
+    localStorage.setItem(SHUFFLE_PREF_KEY, String(nextEnabled));
 
-    const remaining = studyQueue.slice(currentIndex);
-    for (let i = remaining.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [remaining[i], remaining[j]] = [remaining[j], remaining[i]];
+    if (studyQueue.length > 0 && currentIndex < studyQueue.length) {
+      const done = studyQueue.slice(0, currentIndex);
+      const remaining = studyQueue.slice(currentIndex);
+      const reordered = nextEnabled
+        ? shuffleCards(remaining)
+        : sortByAddedOrder(remaining);
+
+      setStudyQueue([...done, ...reordered]);
+      setIsFlipped(false);
+      setDragOffset({ x: 0, y: 0 });
     }
-
-    setStudyQueue([...studyQueue.slice(0, currentIndex), ...remaining]);
-    setIsFlipped(false);
-    setDragOffset({ x: 0, y: 0 });
-
-    setShowShuffleToast(true);
-    setTimeout(() => setShowShuffleToast(false), 1200);
-    setTimeout(() => setIsShuffling(false), 400);
-  }, [studyQueue, currentIndex]);
+  }, [isShuffleEnabled, studyQueue, currentIndex]);
 
   // 音声再生
   const handlePlayAudio = useCallback(
@@ -164,12 +212,19 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
   // 表面表示時の自動再生
   useEffect(() => {
-    if (currentCard && settings.autoPlayTTS && settings.enableFrontTTS) {
+    if (
+      currentCard &&
+      !isRoundSummary &&
+      settings.autoPlayTTS &&
+      settings.enableFrontTTS
+    ) {
       handlePlayAudio(currentCard.term);
     }
   }, [
     currentCard?.id,
     currentIndex,
+    roundNumber,
+    isRoundSummary,
     settings.autoPlayTTS,
     settings.enableFrontTTS,
     handlePlayAudio,
@@ -177,12 +232,19 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
   // 裏面反転時の自動再生
   useEffect(() => {
-    if (isFlipped && currentCard && settings.autoPlayTTS && settings.enableBackTTS) {
+    if (
+      isFlipped &&
+      currentCard &&
+      !isRoundSummary &&
+      settings.autoPlayTTS &&
+      settings.enableBackTTS
+    ) {
       handlePlayAudio(currentCard.definition);
     }
   }, [
     isFlipped,
     currentCard?.id,
+    isRoundSummary,
     settings.autoPlayTTS,
     settings.enableBackTTS,
     handlePlayAudio,
@@ -193,20 +255,30 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     (rating: ReviewRating) => {
       if (!currentCard) return;
 
-      if (isNormalMode) {
+      if (isLoopMode) {
         setIsFlipped(false);
         setDragOffset({ x: 0, y: 0 });
+
+        const nextMissed =
+          rating === Rating.Again ? [...missedCards, currentCard] : missedCards;
         if (rating === Rating.Again) {
-          setStudyQueue((prev) => [...prev, currentCard]);
+          setMissedCards(nextMissed);
         }
 
         const nextIndex = currentIndex + 1;
-        if (nextIndex >= studyQueue.length && rating !== Rating.Again) {
-          try {
-            confetti({ particleCount: 70, spread: 60, origin: { y: 0.6 } });
-          } catch {}
+        if (nextIndex >= studyQueue.length) {
+          if (nextMissed.length === 0) {
+            try {
+              confetti({ particleCount: 70, spread: 60, origin: { y: 0.6 } });
+            } catch {}
+            setCurrentIndex(nextIndex);
+          } else {
+            setCurrentIndex(nextIndex);
+            setIsRoundSummary(true);
+          }
+        } else {
+          setCurrentIndex(nextIndex);
         }
-        setCurrentIndex(nextIndex);
         return;
       }
 
@@ -242,22 +314,33 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     [
       currentCard,
       currentIndex,
+      missedCards,
       onCardReviewed,
       settings.requestRetention,
       studyQueue.length,
-      isNormalMode,
+      isLoopMode,
     ]
   );
 
   // MacBook / PC向けキーボードショートカット
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!currentCard || isExiting || isModeMenuOpen) return;
+      if (isExiting || isModeMenuOpen) return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement
       )
         return;
+
+      if (isRoundSummary) {
+        if (e.code === 'Space' || e.code === 'Enter') {
+          e.preventDefault();
+          handleStartNextRound();
+        }
+        return;
+      }
+
+      if (!currentCard) return;
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -267,11 +350,11 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         handlePlayAudio(isFlipped ? currentCard.definition : currentCard.term);
       } else if (e.key === '1') {
         handleRate(Rating.Again);
-      } else if (e.key === '2' && !isNormalMode) {
+      } else if (e.key === '2' && !isLoopMode) {
         handleRate(Rating.Hard);
       } else if (e.key === '3') {
         handleRate(Rating.Good);
-      } else if (e.key === '4' && !isNormalMode) {
+      } else if (e.key === '4' && !isLoopMode) {
         handleRate(Rating.Easy);
       }
     };
@@ -282,15 +365,17 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     currentCard,
     isExiting,
     isModeMenuOpen,
+    isRoundSummary,
     isFlipped,
-    isNormalMode,
+    isLoopMode,
     handlePlayAudio,
     handleRate,
+    handleStartNextRound,
   ]);
 
   // スワイプ距離による判定
   const getSwipeRating = (dx: number): ReviewRating | null => {
-    if (isNormalMode) {
+    if (isLoopMode) {
       if (dx <= -80) return Rating.Again;
       if (dx >= 80) return Rating.Good;
       return null;
@@ -310,7 +395,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
   // ポインター操作
   const handlePointerDown = (e: React.PointerEvent) => {
-    if (isExiting || isModeMenuOpen) return;
+    if (isExiting || isModeMenuOpen || isRoundSummary) return;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
     setIsDragging(true);
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
@@ -366,7 +451,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     : null;
 
   const getRatingCardConfig = (rating: ReviewRating | null) => {
-    if (isNormalMode) {
+    if (isLoopMode) {
       switch (rating) {
         case Rating.Again:
           return {
@@ -375,7 +460,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             subText: 'text-rose-400',
             badge: 'bg-white text-rose-700 border-rose-200',
             label: '分からない',
-            subLabel: '',
+            subLabel: '次周へ持ち越し',
             interval: '',
           };
         case Rating.Good:
@@ -385,7 +470,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             subText: 'text-blue-500',
             badge: 'bg-white text-blue-800 border-blue-200',
             label: '分かる',
-            subLabel: '',
+            subLabel: 'クリア',
             interval: '',
           };
         default:
@@ -439,7 +524,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   };
 
   const ratingConfig = getRatingCardConfig(activeSwipeRating);
-  const isCompleted = currentIndex >= studyQueue.length || !currentCard;
+  const isCompleted = !isRoundSummary && (currentIndex >= studyQueue.length || !currentCard);
   const progressPercent =
     studyQueue.length > 0
       ? Math.min(100, Math.round((currentIndex / studyQueue.length) * 1000) / 10)
@@ -457,14 +542,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           className="fixed inset-0 z-30 bg-slate-900/5"
           onClick={closeMenu}
         />
-      )}
-
-      {/* シャッフル完了トースト */}
-      {showShuffleToast && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-slate-900/90 backdrop-blur-sm text-white text-xs font-bold px-3.5 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5 animate-fade-in pointer-events-none">
-          <Shuffle className="w-3.5 h-3.5 text-blue-400" />
-          <span>カードをシャッフルしました</span>
-        </div>
       )}
 
       {/* 上部ミニマルバー */}
@@ -501,11 +578,11 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   : 'hover:bg-slate-200/60 text-slate-800'
               }`}
             >
-              <span className="truncate max-w-[140px] sm:max-w-[220px]">
+              <span className="truncate max-w-[130px] sm:max-w-[220px]">
                 {deck ? deck.name : 'すべての単語帳'}
               </span>
               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 bg-slate-200/80 text-slate-700">
-                {studyMode === 'fsrs' ? 'FSRS' : '通常'}
+                {studyMode === 'fsrs' ? 'FSRS' : `周回 · 第${roundNumber}周`}
               </span>
               <ChevronDown
                 className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
@@ -515,21 +592,29 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </button>
           </div>
 
-          {/* 右側：シャッフルボタン */}
+          {/* 右側：2段階トグル式シャッフルボタン（ON時は上に黒い点） */}
           <div className="flex items-center space-x-2 flex-shrink-0">
-            {!isCompleted && studyQueue.length > 1 && (
+            {!isCompleted && !isRoundSummary && studyQueue.length > 1 && (
               <button
                 type="button"
-                onClick={handleShuffle}
-                className="p-2 -mr-1.5 rounded-xl text-slate-400 hover:text-slate-800 hover:bg-slate-200/60 transition active:scale-90"
-                title="残りカードをシャッフル"
-                aria-label="残りカードをシャッフル"
+                onClick={handleToggleShuffle}
+                aria-pressed={isShuffleEnabled}
+                title={
+                  isShuffleEnabled
+                    ? 'シャッフルON（タップで追加順に戻す）'
+                    : '追加順（タップでシャッフル）'
+                }
+                aria-label={isShuffleEnabled ? 'シャッフルON' : 'シャッフルOFF'}
+                className={`relative p-2 -mr-1.5 rounded-xl transition active:scale-90 ${
+                  isShuffleEnabled
+                    ? 'text-slate-900 bg-slate-200/70'
+                    : 'text-slate-400 hover:text-slate-800 hover:bg-slate-200/60'
+                }`}
               >
-                <Shuffle
-                  className={`w-4 h-4 transition-transform duration-300 ${
-                    isShuffling ? 'rotate-180 text-slate-900' : ''
-                  }`}
-                />
+                {isShuffleEnabled && (
+                  <span className="absolute top-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-slate-900" />
+                )}
+                <Shuffle className="w-4 h-4" />
               </button>
             )}
           </div>
@@ -537,7 +622,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           {/* 中央配置の大きめフローティングパネル */}
           {isModeMenuOpen && (
             <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[290px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
-              {/* 1. モード選択（チェックマーク＋短い詳細、青ハイライトなし） */}
+              {/* 1. モード選択 */}
               <div className="space-y-1">
                 <button
                   type="button"
@@ -561,20 +646,20 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => onSelectTarget('normal', selectedDeckId)}
+                  onClick={() => onSelectTarget('loop', selectedDeckId)}
                   className="w-full flex items-start space-x-3 px-3.5 py-3 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
                 >
                   <span className="w-5 flex items-center justify-center pt-0.5 flex-shrink-0">
-                    {studyMode === 'normal' && (
+                    {studyMode === 'loop' && (
                       <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
                     )}
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="text-[15px] font-bold text-slate-900 leading-snug">
-                      通常モード
+                      周回モード
                     </div>
-                    <div className="text-[10px] text-slate-500 mt-0.5 leading-tight whitespace-nowrap">
-                      スケジュールに影響せず全カードを練習
+                    <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                      1周ごとに間違えた単語を反復し全問正解まで周回
                     </div>
                   </div>
                 </button>
@@ -602,10 +687,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 />
               </button>
 
-              {/* 展開されるフォルダ一覧（青ハイライトなし、チェックマークのみ） */}
+              {/* 展開されるフォルダ一覧 */}
               {isFolderListOpen && (
                 <div className="mt-1 pt-1.5 border-t border-slate-100 max-h-56 overflow-y-auto space-y-0.5">
-                  {/* すべての単語帳 */}
                   <button
                     type="button"
                     onClick={() => {
@@ -633,7 +717,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                     </span>
                   </button>
 
-                  {/* 各フォルダ一覧 */}
                   {decks.map((d) => {
                     const counts = deckCountsMap[d.id] || {
                       total: 0,
@@ -682,7 +765,21 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         {/* 進捗率（％） ＋ 太めプログレスバー */}
         {studyQueue.length > 0 && (
           <div className="mt-8 max-w-xl mx-auto w-full">
-            <div className="flex justify-end items-center mb-1.5 px-0.5">
+            <div className="flex justify-between items-center mb-1.5 px-0.5">
+              <div className="flex items-center space-x-2 text-xs font-bold text-slate-500 font-mono">
+                {isLoopMode && (
+                  <>
+                    <span>
+                      {Math.min(currentIndex, studyQueue.length)} / {studyQueue.length}枚
+                    </span>
+                    {missedCards.length > 0 && (
+                      <span className="text-rose-500 font-sans">
+                        (次周持ち越し {missedCards.length}枚)
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
               <span className="text-xs font-bold text-slate-500 font-mono">
                 {progressPercent.toFixed(1)}%
               </span>
@@ -697,9 +794,64 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         )}
       </div>
 
-      {/* メインエリア：カード表示 または 完了画面 */}
+      {/* メインエリア：ラウンド区切り画面 / 完了画面 / カード表示 */}
       <div className="flex-1 flex items-center justify-center px-4 pb-6 pt-2 max-w-xl mx-auto w-full relative touch-none overflow-hidden">
-        {isCompleted ? (
+        {isRoundSummary ? (
+          <div className="w-full bg-white border border-slate-200/90 rounded-3xl p-8 text-center shadow-sm flex flex-col items-center justify-center animate-fade-in">
+            <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-600 mb-5">
+              <RotateCcw className="w-8 h-8" />
+            </div>
+
+            <span className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200/70 px-3 py-0.5 rounded-full mb-2">
+              第 {roundNumber} 周 完了
+            </span>
+
+            <h2 className="text-2xl font-black text-slate-900 mb-2 tracking-tight">
+              あと {missedCards.length} 枚で完璧です！
+            </h2>
+
+            <p className="text-slate-500 max-w-xs mb-6 text-xs leading-relaxed">
+              第{roundNumber}周で分からなかった単語だけで、第{roundNumber + 1}周を始めます。
+            </p>
+
+            {/* ラウンド成績サマリー */}
+            <div className="w-full max-w-xs grid grid-cols-2 gap-2.5 mb-7">
+              <div className="bg-blue-50/70 border border-blue-100 rounded-2xl p-3">
+                <div className="text-[11px] font-bold text-blue-600">クリア</div>
+                <div className="text-xl font-black text-blue-900 font-mono mt-0.5">
+                  {studyQueue.length - missedCards.length}
+                  <span className="text-xs font-bold ml-0.5">枚</span>
+                </div>
+              </div>
+              <div className="bg-rose-50/70 border border-rose-100 rounded-2xl p-3">
+                <div className="text-[11px] font-bold text-rose-600">次周へ持ち越し</div>
+                <div className="text-xl font-black text-rose-900 font-mono mt-0.5">
+                  {missedCards.length}
+                  <span className="text-xs font-bold ml-0.5">枚</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="w-full max-w-xs space-y-2.5">
+              <button
+                type="button"
+                onClick={handleStartNextRound}
+                className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
+              >
+                <span>間違えた {missedCards.length} 枚で第{roundNumber + 1}周へ</span>
+                <ArrowRight className="w-4 h-4 stroke-[2.5]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleRestartLoop}
+                className="w-full py-3 px-6 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-2xl border border-slate-200 transition active:scale-95"
+              >
+                第1周（全 {cards.length} 枚）からやり直す
+              </button>
+            </div>
+          </div>
+        ) : isCompleted ? (
           <div className="w-full bg-white border border-slate-200/90 rounded-3xl p-8 text-center shadow-sm flex flex-col items-center justify-center animate-fade-in">
             <div className="w-16 h-16 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 mb-5">
               <Sparkles className="w-8 h-8" />
@@ -708,18 +860,20 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             <h2 className="text-2xl font-black text-slate-900 mb-2 tracking-tight">
               {allCards.length === 0
                 ? 'まずは単語を追加しましょう'
-                : isNormalMode
-                ? '通常モードの練習完了！'
+                : isLoopMode
+                ? `全 ${cards.length} 枚を完璧にしました！`
                 : 'FSRS復習はすべて完了！'}
             </h2>
 
             <p className="text-slate-500 max-w-xs mb-8 text-xs leading-relaxed">
               {allCards.length === 0
                 ? '新しい学習セットを作成すると、ここに単語カードが表示されます。'
+                : isLoopMode
+                ? `${
+                    deck ? `「${deck.name}」の` : ''
+                  }周回モードを ${roundNumber} 周で制覇しました。`
                 : deck
-                ? `「${deck.name}」の${
-                    studyMode === 'fsrs' ? '今日のFSRS復習' : '練習'
-                  }が終わりました。`
+                ? `「${deck.name}」の今日のFSRS復習が終わりました。`
                 : '上部のメニューからモードや対象フォルダを切り替えて学習を続けることもできます。'}
             </p>
 
@@ -735,23 +889,33 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 </button>
               ) : (
                 <>
-                  {isNormalMode ? (
-                    <button
-                      type="button"
-                      onClick={() => onSelectTarget('fsrs', selectedDeckId)}
-                      className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 transition active:scale-95"
-                    >
-                      FSRSモードに戻る
-                    </button>
+                  {isLoopMode ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleRestartLoop}
+                        className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
+                      >
+                        <RotateCcw className="w-4 h-4 stroke-[2.5]" />
+                        <span>もう一度最初から周回する</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSelectTarget('fsrs', selectedDeckId)}
+                        className="w-full py-3 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 transition active:scale-95"
+                      >
+                        FSRSモードに戻る
+                      </button>
+                    </>
                   ) : (
                     <button
                       type="button"
-                      onClick={() => onSelectTarget('normal', selectedDeckId)}
+                      onClick={() => onSelectTarget('loop', selectedDeckId)}
                       className="w-full py-3.5 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 flex items-center justify-center space-x-2 transition active:scale-95"
                     >
                       <Layers className="w-4 h-4 text-slate-500" />
                       <span>
-                        {deck ? `「${deck.name}」を` : '全カードを'}通常モードで練習する
+                        {deck ? `「${deck.name}」を` : '全カードを'}周回モードで特訓する
                       </span>
                     </button>
                   )}
@@ -762,7 +926,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         ) : (
           <div className="w-full h-full max-h-[640px] relative">
             <div
-              key={`${currentCard.id}-${currentIndex}`}
+              key={`${currentCard.id}-${roundNumber}-${currentIndex}`}
               className="w-full h-full perspective-1000 cursor-pointer relative z-10"
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
@@ -801,7 +965,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                       >
                         {ratingConfig.subLabel}
                       </div>
-                      {!isNormalMode && (
+                      {!isLoopMode && (
                         <div
                           className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}
                         >
@@ -857,7 +1021,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                       >
                         {ratingConfig.subLabel}
                       </div>
-                      {!isNormalMode && (
+                      {!isLoopMode && (
                         <div
                           className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}
                         >

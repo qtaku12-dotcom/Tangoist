@@ -124,18 +124,20 @@ export function App() {
   }, [cards, settings.newCardsPerDay]);
 
   // 学習画面に渡す現在のカード配列
+  // activeStudyCards 内の判定を変更
   const activeStudyCards = useMemo(() => {
     const targetCards = selectedDeckId
       ? cards.filter((c) => c.deckId === selectedDeckId)
       : cards;
 
-    if (studyMode === 'normal') {
+    if (studyMode === 'loop') {
       return targetCards;
     }
 
     const todayNewCount = getTodayNewCardsCount(cards);
     return getFSRSDueCards(targetCards, settings.newCardsPerDay, todayNewCount).dueCards;
   }, [studyMode, selectedDeckId, cards, settings.newCardsPerDay]);
+
 
   const activeDeck = useMemo(() => {
     return selectedDeckId ? decks.find((d) => d.id === selectedDeckId) : undefined;
@@ -383,7 +385,7 @@ export function App() {
                   settings={settings}
                   initialDeckId={libraryJumpTarget.deckId}
                   initialSearchQuery={libraryJumpTarget.query}
-                  onStartStudy={(deckId) => handleSelectStudyTarget('normal', deckId)}
+                  onStartStudy={(deckId) => handleSelectStudyTarget('loop', deckId)}
                   onCardUpdated={handleUpdateSingleCard}
                   onAddCardToDeck={() => setCurrentTab('add')}
                   onDeleteDeck={handleDeleteDeck}
@@ -392,6 +394,7 @@ export function App() {
                   onResetDeck={handleResetDeck}
                 />
               )}
+
               {currentTab === 'add' && (
                 <AddModal
                   decks={decks}
