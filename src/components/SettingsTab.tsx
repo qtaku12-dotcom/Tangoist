@@ -14,8 +14,10 @@ import {
   X,
   LogOut,
   Layers,
-  RefreshCw,
   CircleHelp,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
 } from 'lucide-react';
 import type { AppSettings, TTSProvider, Flashcard } from '../types';
 import { signInWithGoogle, signOut } from '../services/supabase';
@@ -28,7 +30,7 @@ interface SettingsTabProps {
   onBack?: () => void;
 }
 
-type SubViewType = 'menu' | 'tts' | 'fsrs' | 'account' | 'about';
+type SubViewType = 'menu' | 'tts' | 'fsrs' | 'llm' | 'account' | 'about';
 
 function detectTTSProvider(key: string): TTSProvider {
   const trimmed = key.trim();
@@ -47,6 +49,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [subView, setSubView] = useState<SubViewType>('menu');
   const [showKey, setShowKey] = useState(false);
   const [saveToast, setSaveToast] = useState(false);
+
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [llmTestStatus, setLlmTestStatus] = useState<
+    'idle' | 'testing' | 'success' | 'error'
+  >('idle');
+  const [llmTestMessage, setLlmTestMessage] = useState('');
 
   const currentApiKey =
     settings.ttsProvider === 'openai'
@@ -81,6 +89,53 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       elevenlabsApiKey: '',
     });
     showSaved();
+  };
+
+  const handleClearGeminiKey = () => {
+    setLlmTestStatus('idle');
+    setLlmTestMessage('');
+    onUpdateSettings({
+      ...settings,
+      geminiApiKey: '',
+    });
+    showSaved();
+  };
+
+  const handleTestGeminiKey = async () => {
+    const apiKey = settings.geminiApiKey?.trim();
+    if (!apiKey) {
+      setLlmTestStatus('error');
+      setLlmTestMessage('Gemini APIキーを入力してください');
+      return;
+    }
+
+    setLlmTestStatus('testing');
+    setLlmTestMessage('');
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
+          }),
+        }
+      );
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(
+          errData?.error?.message || `HTTPエラー (${res.status})`
+        );
+      }
+
+      setLlmTestStatus('success');
+      setLlmTestMessage('接続成功：Gemini 2.5 Flash が利用可能です');
+    } catch (err: any) {
+      setLlmTestStatus('error');
+      setLlmTestMessage(err?.message || '接続に失敗しました');
+    }
   };
 
   const handleSettingChange = (field: keyof AppSettings, value: any) => {
@@ -263,29 +318,22 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
                 </div>
               </button>
-            </div>
-          </div>
 
-          {/* セクション2：データとプライバシー */}
-          <div>
-            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              データとプライバシー
-            </h3>
-            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs overflow-hidden">
+              {/* Gemini APIキー（語源マップ解析用） */}
               <button
                 type="button"
-                onClick={() => setSubView('account')}
+                onClick={() => setSubView('llm')}
                 className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
               >
                 <div className="flex items-center space-x-3.5 min-w-0 pr-2">
-                  <RefreshCw className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <Key className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
                   <span className="text-[15px] font-medium text-slate-900">
-                    クラウド同期とバックアップ
+                    Gemini APIキー
                   </span>
                 </div>
                 <div className="flex items-center space-x-2 flex-shrink-0">
                   <span className="text-xs font-medium text-slate-500">
-                    {user ? '同期中' : '未連携'}
+                    {settings.geminiApiKey?.trim() ? '設定済み' : '未設定'}
                   </span>
                   <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
                 </div>
@@ -293,7 +341,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </div>
           </div>
 
-          {/* セクション3：サポートを利用する */}
+          {/* セクション2：サポートを利用する */}
           <div>
             <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
               サポートを利用する
@@ -499,7 +547,142 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   }
 
   // ==========================================
-  // 4. アカウントを管理 詳細画面
+  // 4. Gemini APIキー 詳細画面
+  // ==========================================
+  if (subView === 'llm') {
+    return (
+      <div className="pb-20 pt-1">
+        {saveToast && (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
+            <Check className="w-3.5 h-3.5 text-emerald-400" />
+            <span>設定を保存しました</span>
+          </div>
+        )}
+
+        {renderHeader('Gemini APIキー', () => setSubView('menu'))}
+
+        <div className="space-y-5">
+          <div>
+            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+              語源マップ解析エンジン
+            </h3>
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center space-x-3">
+                  <Key className="w-5 h-5 text-slate-700 stroke-[1.85]" />
+                  <label
+                    htmlFor="gemini-api-key-input"
+                    className="text-[15px] font-medium text-slate-900"
+                  >
+                    Gemini APIキー
+                  </label>
+                </div>
+                <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-full">
+                  Gemini 2.5 Flash
+                </span>
+              </div>
+
+              <div className="relative flex items-center">
+                <input
+                  id="gemini-api-key-input"
+                  type={showGeminiKey ? 'text' : 'password'}
+                  placeholder="AIzaSy...（Google AI StudioのAPIキー）"
+                  value={settings.geminiApiKey || ''}
+                  onChange={(e) => {
+                    setLlmTestStatus('idle');
+                    onUpdateSettings({
+                      ...settings,
+                      llmProvider: 'gemini',
+                      geminiApiKey: e.target.value,
+                    });
+                  }}
+                  className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
+                />
+                <div className="absolute right-3 flex items-center space-x-1.5">
+                  {settings.geminiApiKey && (
+                    <button
+                      type="button"
+                      onClick={handleClearGeminiKey}
+                      className="p-1 text-slate-400 hover:text-rose-500 transition"
+                      title="キーを消去"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowGeminiKey(!showGeminiKey)}
+                    className="p-1 text-slate-400 hover:text-slate-700 transition"
+                    title={showGeminiKey ? '隠す' : '表示'}
+                  >
+                    {showGeminiKey ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-bold text-blue-600 hover:underline"
+                >
+                  Google AI Studio でキーを取得 ↗
+                </a>
+
+                <button
+                  type="button"
+                  onClick={handleTestGeminiKey}
+                  disabled={llmTestStatus === 'testing'}
+                  className="px-4 py-2 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold flex items-center space-x-1.5 transition active:scale-95"
+                >
+                  {llmTestStatus === 'testing' ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>確認中...</span>
+                    </>
+                  ) : (
+                    <span>接続テスト</span>
+                  )}
+                </button>
+              </div>
+
+              {llmTestStatus !== 'idle' && llmTestMessage && (
+                <div
+                  className={`flex items-center space-x-1.5 text-xs font-medium px-3.5 py-2.5 rounded-2xl ${
+                    llmTestStatus === 'success'
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : llmTestStatus === 'error'
+                      ? 'bg-rose-50 text-rose-700'
+                      : 'bg-slate-50 text-slate-600'
+                  }`}
+                >
+                  {llmTestStatus === 'success' && (
+                    <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                  )}
+                  {llmTestStatus === 'error' && (
+                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  )}
+                  <span>{llmTestMessage}</span>
+                </div>
+              )}
+
+              <p className="text-xs text-slate-500 leading-relaxed pt-1 border-t border-slate-100">
+                単語の接頭辞・語根・接尾辞の自動分解に使用します。APIキーはこの端末のブラウザ内にのみ保存され、クラウドには送信されません。
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // 5. アカウントを管理 詳細画面
   // ==========================================
   if (subView === 'account') {
     return (
@@ -578,7 +761,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   }
 
   // ==========================================
-  // 5. ヘルプ・アプリ情報 詳細画面
+  // 6. ヘルプ・アプリ情報 詳細画面
   // ==========================================
   return (
     <div className="pb-20 pt-1">
@@ -617,9 +800,4 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     </div>
   );
 };
-
-
-
-
-
 

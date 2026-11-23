@@ -13,6 +13,7 @@ import {
   Calendar,
   ListFilter,
   Check,
+  Network,
 } from 'lucide-react';
 import type { TabType, Flashcard, Deck } from '../types';
 import { FlashcardIcon } from './icons/FlashcardIcon';
@@ -197,8 +198,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: 'listening',
-      label: 'リスニング',
-      icon: <Headphones className="w-4 h-4" />,
+      label: '語源マップ',
+      icon: <Network className="w-4 h-4" />,
     },
     {
       id: 'library',

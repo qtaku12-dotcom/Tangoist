@@ -337,283 +337,6 @@ npm run preview
 }
 </file>
 
-<file path="src/components/CalendarTab.tsx">
-import React, { useState, useMemo } from 'react';
-import { State } from 'ts-fsrs';
-import { ChevronRight, ChevronLeft, Check } from 'lucide-react';
-import type { Flashcard } from '../types';
-import { getReviewLogs } from '../services/storageService';
-
-interface CalendarTabProps {
-  cards: Flashcard[];
-}
-
-export const CalendarTab: React.FC<CalendarTabProps> = ({ cards }) => {
-  const today = useMemo(() => new Date(), []);
-  const todayKey = useMemo(() => {
-    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-  }, [today]);
-  const [viewDate, setViewDate] = useState<Date>(
-    new Date(today.getFullYear(), today.getMonth(), 1)
-  );
-
-  const activeDays = useMemo(() => {
-    const days = new Set<string>();
-    try {
-      const logs = getReviewLogs();
-      logs.forEach((log) => {
-        const d = new Date(log.reviewedAt);
-        days.add(
-          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-        );
-      });
-    } catch (e) {
-      console.error(e);
-    }
-    return days;
-  }, []);
-
-  const dueCountByDate = useMemo(() => {
-    const counts: Record<string, number> = {};
-    const startOfToday = new Date(
-      today.getFullYear(),
-      today.getMonth(),
-      today.getDate()
-    ).getTime();
-
-    cards.forEach((card) => {
-      if (card.fsrs.state === State.New) return;
-      const dueDate = new Date(card.fsrs.due);
-      const startOfDue = new Date(
-        dueDate.getFullYear(),
-        dueDate.getMonth(),
-        dueDate.getDate()
-      ).getTime();
-      const targetDate = startOfDue <= startOfToday ? today : dueDate;
-      const key = `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}-${String(targetDate.getDate()).padStart(2, '0')}`;
-      counts[key] = (counts[key] || 0) + 1;
-    });
-
-    return counts;
-  }, [cards, today]);
-
-  const calendarDays = useMemo(() => {
-    const year = viewDate.getFullYear();
-    const month = viewDate.getMonth();
-    const firstDayIndex = new Date(year, month, 1).getDay();
-    const lastDate = new Date(year, month + 1, 0).getDate();
-    const prevMonthLastDate = new Date(year, month, 0).getDate();
-
-    const days: {
-      key: string;
-      dayNumber: number;
-      isCurrentMonth: boolean;
-      isToday: boolean;
-      count: number;
-    }[] = [];
-
-    for (let i = firstDayIndex - 1; i >= 0; i--) {
-      const d = prevMonthLastDate - i;
-      const date = new Date(year, month - 1, d);
-      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      days.push({
-        key,
-        dayNumber: d,
-        isCurrentMonth: false,
-        isToday: false,
-        count: dueCountByDate[key] || 0,
-      });
-    }
-
-    for (let d = 1; d <= lastDate; d++) {
-      const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      const isToday =
-        today.getFullYear() === year &&
-        today.getMonth() === month &&
-        today.getDate() === d;
-      days.push({
-        key,
-        dayNumber: d,
-        isCurrentMonth: true,
-        isToday,
-        count: dueCountByDate[key] || 0,
-      });
-    }
-
-    const remainingDays = 7 - (days.length % 7);
-    if (remainingDays < 7) {
-      for (let d = 1; d <= remainingDays; d++) {
-        const date = new Date(year, month + 1, d);
-        const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-        days.push({
-          key,
-          dayNumber: d,
-          isCurrentMonth: false,
-          isToday: false,
-          count: dueCountByDate[key] || 0,
-        });
-      }
-    }
-
-    return days;
-  }, [viewDate, dueCountByDate, today]);
-
-  return (
-    <div className="space-y-5 pb-16 pt-1">
-      <div className="px-1">
-  <h2 className="hidden md:block text-2xl font-black text-slate-900 tracking-tight">
-    スケジュール
-  </h2>
-  <p className="text-xs text-slate-500 md:mt-1">
-    連続達成記録と今後の復習予定を確認できます
-  </p>
-</div>
-
-
-      <div className="bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-sm space-y-4">
-        <div className="flex items-center justify-between pb-1">
-          <span className="text-base font-bold text-slate-800 font-mono px-1">
-            {viewDate.getFullYear()}年 {viewDate.getMonth() + 1}月
-          </span>
-          <div className="flex items-center space-x-1">
-            <button
-              type="button"
-              onClick={() =>
-                setViewDate(new Date(today.getFullYear(), today.getMonth(), 1))
-              }
-              className="px-2 py-1 text-xs font-bold text-blue-600 hover:bg-blue-50 rounded-lg transition"
-            >
-              今月
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setViewDate(
-                  new Date(viewDate.getFullYear(), viewDate.getMonth() - 1, 1)
-                )
-              }
-              className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
-              aria-label="前月"
-            >
-              <ChevronLeft className="w-5 h-5" />
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setViewDate(
-                  new Date(viewDate.getFullYear(), viewDate.getMonth() + 1, 1)
-                )
-              }
-              className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
-              aria-label="次月"
-            >
-              <ChevronRight className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-slate-400">
-          <span className="text-rose-400">日</span>
-          <span>月</span>
-          <span>火</span>
-          <span>水</span>
-          <span>木</span>
-          <span>金</span>
-          <span className="text-blue-500">土</span>
-        </div>
-
-        <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
-          {calendarDays.map((day, index) => {
-            const isCompleted =
-              day.count === 0 &&
-              (day.isToday || (day.key < todayKey && activeDays.has(day.key)));
-
-            const prevDay = index > 0 ? calendarDays[index - 1] : null;
-            const nextDay =
-              index < calendarDays.length - 1 ? calendarDays[index + 1] : null;
-
-            const isPrevCompleted = prevDay
-              ? prevDay.count === 0 &&
-                (prevDay.isToday ||
-                  (prevDay.key < todayKey && activeDays.has(prevDay.key)))
-              : false;
-            const isNextCompleted = nextDay
-              ? nextDay.count === 0 &&
-                (nextDay.isToday ||
-                  (nextDay.key < todayKey && activeDays.has(nextDay.key)))
-              : false;
-
-            const connectsPrev =
-              isCompleted && isPrevCompleted && index % 7 !== 0;
-            const connectsNext =
-              isCompleted && isNextCompleted && index % 7 !== 6;
-
-            const roundedClass = isCompleted
-              ? connectsPrev && connectsNext
-                ? 'rounded-none'
-                : connectsPrev
-                ? 'rounded-r-xl rounded-l-none'
-                : connectsNext
-                ? 'rounded-l-xl rounded-r-none'
-                : 'rounded-xl'
-              : 'rounded-xl';
-
-            const borderClass = isCompleted
-              ? `border-t border-b border-emerald-300 bg-emerald-50 ${
-                  connectsPrev ? 'border-l-0' : 'border-l border-emerald-300'
-                } ${connectsNext ? 'border-r-0' : 'border-r border-emerald-300'}`
-              : day.isToday
-              ? 'bg-blue-50/50 border-2 border-blue-600 shadow-xs'
-              : day.isCurrentMonth
-              ? 'bg-slate-50 text-slate-800 border-transparent hover:border-slate-200'
-              : 'bg-slate-50/30 text-slate-300 border-transparent';
-
-            return (
-              <div
-                key={day.key}
-                className={`relative flex flex-col items-center justify-between p-1 sm:p-1.5 min-h-[58px] sm:min-h-[64px] border transition-all ${roundedClass} ${borderClass}`}
-              >
-                {connectsNext && (
-                  <div className="absolute -right-1 sm:-right-1.5 top-[-1px] bottom-[-1px] w-1 sm:w-1.5 bg-emerald-50 border-t border-b border-emerald-300 z-10 pointer-events-none" />
-                )}
-
-                <span
-                  className={`text-[11px] font-mono font-bold leading-tight ${
-                    isCompleted
-                      ? day.isToday
-                        ? 'text-emerald-900 font-extrabold underline decoration-2 decoration-emerald-500 underline-offset-2'
-                        : 'text-emerald-700'
-                      : day.isToday
-                      ? 'text-blue-600'
-                      : day.isCurrentMonth
-                      ? 'text-slate-700'
-                      : 'text-slate-300'
-                  }`}
-                >
-                  {day.dayNumber}
-                </span>
-
-                <div className="w-full flex justify-center mt-auto min-h-[18px]">
-                  {day.count > 0 ? (
-                    <span className="text-[9px] sm:text-[10px] font-mono font-extrabold px-1.5 py-0.5 rounded-md whitespace-nowrap leading-none bg-blue-600 text-white shadow-xs">
-                      {day.count}個
-                    </span>
-                  ) : isCompleted ? (
-                    <span className="text-emerald-600 drop-shadow-sm mb-0.5">
-                      <Check className="w-4 h-4 sm:w-5 sm:h-5 stroke-[3]" />
-                    </span>
-                  ) : null}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
-};
-</file>
-
 <file path="src/components/ListeningTab.tsx">
 import React from 'react';
 import { Headphones, Sparkles, BookOpen } from 'lucide-react';
@@ -933,6 +656,283 @@ export default defineConfig({
     chunkSizeWarningLimit: 1000,
   },
 });
+</file>
+
+<file path="src/components/CalendarTab.tsx">
+import React, { useState, useMemo } from 'react';
+import { State } from 'ts-fsrs';
+import { ChevronRight, ChevronLeft, Check } from 'lucide-react';
+import type { Flashcard, ReviewHistory } from '../types';
+import { getReviewLogs } from '../services/storageService';
+
+interface CalendarTabProps {
+  cards: Flashcard[];
+  reviewLogs?: ReviewHistory[];
+}
+
+export const CalendarTab: React.FC<CalendarTabProps> = ({ cards, reviewLogs }) => {
+  const today = useMemo(() => new Date(), []);
+  const todayKey = useMemo(() => {
+    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  }, [today]);
+  const [viewDate, setViewDate] = useState<Date>(
+    new Date(today.getFullYear(), today.getMonth(), 1)
+  );
+
+  const activeDays = useMemo(() => {
+    const days = new Set<string>();
+    try {
+      const logs = reviewLogs ?? getReviewLogs();
+      logs.forEach((log) => {
+        const d = new Date(log.reviewedAt);
+        days.add(
+          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+        );
+      });
+    } catch (e) {
+      console.error(e);
+    }
+    return days;
+  }, [reviewLogs]);
+
+  const dueCountByDate = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const startOfToday = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate()
+    ).getTime();
+
+    cards.forEach((card) => {
+      if (card.fsrs.state === State.New) return;
+      const dueDate = new Date(card.fsrs.due);
+      const startOfDue = new Date(
+        dueDate.getFullYear(),
+        dueDate.getMonth(),
+        dueDate.getDate()
+      ).getTime();
+      const targetDate = startOfDue <= startOfToday ? today : dueDate;
+      const key = `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}-${String(targetDate.getDate()).padStart(2, '0')}`;
+      counts[key] = (counts[key] || 0) + 1;
+    });
+
+    return counts;
+  }, [cards, today]);
+
+  const calendarDays = useMemo(() => {
+    const year = viewDate.getFullYear();
+    const month = viewDate.getMonth();
+    const firstDayIndex = new Date(year, month, 1).getDay();
+    const lastDate = new Date(year, month + 1, 0).getDate();
+    const prevMonthLastDate = new Date(year, month, 0).getDate();
+
+    const days: {
+      key: string;
+      dayNumber: number;
+      isCurrentMonth: boolean;
+      isToday: boolean;
+      count: number;
+    }[] = [];
+
+    for (let i = firstDayIndex - 1; i >= 0; i--) {
+      const d = prevMonthLastDate - i;
+      const date = new Date(year, month - 1, d);
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      days.push({
+        key,
+        dayNumber: d,
+        isCurrentMonth: false,
+        isToday: false,
+        count: dueCountByDate[key] || 0,
+      });
+    }
+
+    for (let d = 1; d <= lastDate; d++) {
+      const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const isToday =
+        today.getFullYear() === year &&
+        today.getMonth() === month &&
+        today.getDate() === d;
+      days.push({
+        key,
+        dayNumber: d,
+        isCurrentMonth: true,
+        isToday,
+        count: dueCountByDate[key] || 0,
+      });
+    }
+
+    const remainingDays = 7 - (days.length % 7);
+    if (remainingDays < 7) {
+      for (let d = 1; d <= remainingDays; d++) {
+        const date = new Date(year, month + 1, d);
+        const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        days.push({
+          key,
+          dayNumber: d,
+          isCurrentMonth: false,
+          isToday: false,
+          count: dueCountByDate[key] || 0,
+        });
+      }
+    }
+
+    return days;
+  }, [viewDate, dueCountByDate, today]);
+
+  return (
+    <div className="space-y-5 pb-16 pt-1">
+      <div className="px-1">
+        <h2 className="hidden md:block text-2xl font-black text-slate-900 tracking-tight">
+          スケジュール
+        </h2>
+        <p className="text-xs text-slate-500 md:mt-1">
+          連続達成記録と今後の復習予定を確認できます
+        </p>
+      </div>
+
+      <div className="bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-sm space-y-4">
+        <div className="flex items-center justify-between pb-1">
+          <span className="text-base font-bold text-slate-800 font-mono px-1">
+            {viewDate.getFullYear()}年 {viewDate.getMonth() + 1}月
+          </span>
+          <div className="flex items-center space-x-1">
+            <button
+              type="button"
+              onClick={() =>
+                setViewDate(new Date(today.getFullYear(), today.getMonth(), 1))
+              }
+              className="px-2 py-1 text-xs font-bold text-blue-600 hover:bg-blue-50 rounded-lg transition"
+            >
+              今月
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setViewDate(
+                  new Date(viewDate.getFullYear(), viewDate.getMonth() - 1, 1)
+                )
+              }
+              className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
+              aria-label="前月"
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setViewDate(
+                  new Date(viewDate.getFullYear(), viewDate.getMonth() + 1, 1)
+                )
+              }
+              className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
+              aria-label="次月"
+            >
+              <ChevronRight className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-slate-400">
+          <span className="text-rose-400">日</span>
+          <span>月</span>
+          <span>火</span>
+          <span>水</span>
+          <span>木</span>
+          <span>金</span>
+          <span className="text-blue-500">土</span>
+        </div>
+
+        <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
+          {calendarDays.map((day, index) => {
+            const isCompleted =
+              day.count === 0 &&
+              (day.isToday || (day.key < todayKey && activeDays.has(day.key)));
+
+            const prevDay = index > 0 ? calendarDays[index - 1] : null;
+            const nextDay =
+              index < calendarDays.length - 1 ? calendarDays[index + 1] : null;
+
+            const isPrevCompleted = prevDay
+              ? prevDay.count === 0 &&
+                (prevDay.isToday ||
+                  (prevDay.key < todayKey && activeDays.has(prevDay.key)))
+              : false;
+            const isNextCompleted = nextDay
+              ? nextDay.count === 0 &&
+                (nextDay.isToday ||
+                  (nextDay.key < todayKey && activeDays.has(nextDay.key)))
+              : false;
+
+            const connectsPrev =
+              isCompleted && isPrevCompleted && index % 7 !== 0;
+            const connectsNext =
+              isCompleted && isNextCompleted && index % 7 !== 6;
+
+            const roundedClass = isCompleted
+              ? connectsPrev && connectsNext
+                ? 'rounded-none'
+                : connectsPrev
+                ? 'rounded-r-xl rounded-l-none'
+                : connectsNext
+                ? 'rounded-l-xl rounded-r-none'
+                : 'rounded-xl'
+              : 'rounded-xl';
+
+            const borderClass = isCompleted
+              ? `border-t border-b border-emerald-300 bg-emerald-50 ${
+                  connectsPrev ? 'border-l-0' : 'border-l border-emerald-300'
+                } ${connectsNext ? 'border-r-0' : 'border-r border-emerald-300'}`
+              : day.isToday
+              ? 'bg-blue-50/50 border-2 border-blue-600 shadow-xs'
+              : day.isCurrentMonth
+              ? 'bg-slate-50 text-slate-800 border-transparent hover:border-slate-200'
+              : 'bg-slate-50/30 text-slate-300 border-transparent';
+
+            return (
+              <div
+                key={day.key}
+                className={`relative flex flex-col items-center justify-between p-1 sm:p-1.5 min-h-[58px] sm:min-h-[64px] border transition-all ${roundedClass} ${borderClass}`}
+              >
+                {connectsNext && (
+                  <div className="absolute -right-1 sm:-right-1.5 top-[-1px] bottom-[-1px] w-1 sm:w-1.5 bg-emerald-50 border-t border-b border-emerald-300 z-10 pointer-events-none" />
+                )}
+
+                <span
+                  className={`text-[11px] font-mono font-bold leading-tight ${
+                    isCompleted
+                      ? day.isToday
+                        ? 'text-emerald-900 font-extrabold underline decoration-2 decoration-emerald-500 underline-offset-2'
+                        : 'text-emerald-700'
+                      : day.isToday
+                      ? 'text-blue-600'
+                      : day.isCurrentMonth
+                      ? 'text-slate-700'
+                      : 'text-slate-300'
+                  }`}
+                >
+                  {day.dayNumber}
+                </span>
+
+                <div className="w-full flex justify-center mt-auto min-h-[18px]">
+                  {day.count > 0 ? (
+                    <span className="text-[9px] sm:text-[10px] font-mono font-extrabold px-1.5 py-0.5 rounded-md whitespace-nowrap leading-none bg-blue-600 text-white shadow-xs">
+                      {day.count}個
+                    </span>
+                  ) : isCompleted ? (
+                    <span className="text-emerald-600 drop-shadow-sm mb-0.5">
+                      <Check className="w-4 h-4 sm:w-5 sm:h-5 stroke-[3]" />
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};
 </file>
 
 <file path="src/services/ttsService.ts">
@@ -1704,7 +1704,7 @@ export const AddModal: React.FC<AddModalProps> = ({
 </file>
 
 <file path="src/services/storageService.ts">
-import type { Deck, Flashcard, AppSettings, ReviewHistory, StudyModeType} from '../types';
+import type { Deck, Flashcard, AppSettings, ReviewHistory, StudyModeType } from '../types';
 
 const DECKS_KEY = 'tangoist_decks';
 const CARDS_KEY = 'tangoist_cards';
@@ -1786,17 +1786,69 @@ export function saveSettings(settings: AppSettings): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 
+// クラウドに保存する設定項目のみを抽出（APIキー等の機密情報は除外）
+export function extractCloudSettings(settings: AppSettings): Partial<AppSettings> {
+  return {
+    ttsProvider: settings.ttsProvider,
+    openaiVoice: settings.openaiVoice,
+    elevenlabsVoiceId: settings.elevenlabsVoiceId,
+    speechRate: settings.speechRate,
+    autoPlayTTS: settings.autoPlayTTS,
+    enableFrontTTS: settings.enableFrontTTS,
+    enableBackTTS: settings.enableBackTTS,
+    requestRetention: settings.requestRetention,
+    maximumInterval: settings.maximumInterval,
+    newCardsPerDay: settings.newCardsPerDay,
+  };
+}
+
+// クラウドの設定とローカルのAPIキーを安全に統合
+export function mergeCloudSettings(
+  localSettings: AppSettings,
+  cloudSettings: Partial<AppSettings>
+): AppSettings {
+  const merged: AppSettings = {
+    ...localSettings,
+    ...cloudSettings,
+    openaiApiKey: localSettings.openaiApiKey,
+    elevenlabsApiKey: localSettings.elevenlabsApiKey,
+    googleCloudApiKey: localSettings.googleCloudApiKey,
+    syncKey: localSettings.syncKey,
+  };
+
+  // この端末にAPIキーが未設定の場合は端末標準音声にフォールバック
+  if (merged.ttsProvider === 'openai' && !merged.openaiApiKey) {
+    merged.ttsProvider = 'web-speech';
+  } else if (merged.ttsProvider === 'elevenlabs' && !merged.elevenlabsApiKey) {
+    merged.ttsProvider = 'web-speech';
+  } else if (merged.ttsProvider === 'google-cloud' && !merged.googleCloudApiKey) {
+    merged.ttsProvider = 'web-speech';
+  }
+
+  return merged;
+}
+
 export function getReviewLogs(): ReviewHistory[] {
   if (typeof window === 'undefined') return [];
   const raw = localStorage.getItem(LOGS_KEY);
   return raw ? JSON.parse(raw) : [];
 }
 
-export function logReview(log: Omit<ReviewHistory, 'id' | 'reviewedAt'>): void {
+export function saveReviewLogs(logs: ReviewHistory[]): void {
+  const trimmed = logs.length > 10000 ? logs.slice(logs.length - 10000) : logs;
+  localStorage.setItem(LOGS_KEY, JSON.stringify(trimmed));
+}
+
+export function logReview(log: Omit<ReviewHistory, 'id' | 'reviewedAt'>): ReviewHistory {
   const logs = getReviewLogs();
-  logs.push({ ...log, id: `log-${Date.now()}`, reviewedAt: new Date().toISOString() });
-  if (logs.length > 10000) logs.splice(0, logs.length - 10000);
-  localStorage.setItem(LOGS_KEY, JSON.stringify(logs));
+  const entry: ReviewHistory = {
+    ...log,
+    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    reviewedAt: new Date().toISOString(),
+  };
+  logs.push(entry);
+  saveReviewLogs(logs);
+  return entry;
 }
 
 // --- クラウドDBデータ変換ヘルパー ---
@@ -1828,13 +1880,26 @@ export function mapDBToCard(row: any): Flashcard {
   };
 }
 
-export function getTodayNewCardsCount(cards: Flashcard[]): number {
+export function mapDBToReviewLog(row: any): ReviewHistory {
+  return {
+    id: row.id,
+    cardId: row.card_id,
+    deckId: row.deck_id,
+    rating: row.rating,
+    reviewedAt: row.reviewed_at || row.created_at || new Date().toISOString(),
+  };
+}
+
+export function getTodayNewCardsCount(
+  cards: Flashcard[],
+  customLogs?: ReviewHistory[]
+): number {
   const startOfToday = new Date();
   startOfToday.setHours(0, 0, 0, 0);
   const startOfTodayMs = startOfToday.getTime();
 
   // レビューログから今日初めてレビューされたカードIDを集計
-  const logs = getReviewLogs();
+  const logs = customLogs ?? getReviewLogs();
   const firstReviewTimes = new Map<string, number>();
   logs.forEach((log) => {
     const time = new Date(log.reviewedAt).getTime();
@@ -1891,7 +1956,6 @@ export function getStoredStudyTarget(): StoredStudyTarget {
     return { studyMode: 'fsrs', selectedDeckId: null };
   }
 }
-
 
 export function saveStudyTarget(studyMode: StudyModeType, selectedDeckId: string | null): void {
   localStorage.setItem(STUDY_TARGET_KEY, JSON.stringify({ studyMode, selectedDeckId }));
@@ -3557,7 +3621,15 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { Menu } from 'lucide-react';
 import { supabase } from './services/supabase';
-import type { Deck, Flashcard, AppSettings, TabType, ReviewRating, StudyModeType } from './types';
+import type {
+  Deck,
+  Flashcard,
+  AppSettings,
+  TabType,
+  ReviewRating,
+  StudyModeType,
+  ReviewHistory,
+} from './types';
 import {
   getStoredDecks,
   saveDecks,
@@ -3565,9 +3637,14 @@ import {
   saveCards,
   getStoredSettings,
   saveSettings,
+  extractCloudSettings,
+  mergeCloudSettings,
+  getReviewLogs,
+  saveReviewLogs,
   logReview,
   mapDBToDeck,
   mapDBToCard,
+  mapDBToReviewLog,
   getTodayNewCardsCount,
   getStoredStudyTarget,
   saveStudyTarget,
@@ -3589,15 +3666,65 @@ const TAB_TITLES: Record<Exclude<TabType, 'study'>, string> = {
   settings: '設定',
 };
 
+// Supabaseの1,000件制限を回避してカードを全件取得するヘルパー
+async function fetchAllCards() {
+  const PAGE_SIZE = 1000;
+  let allRows: any[] = [];
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('cards')
+      .select('*')
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (error) throw error;
+    if (!data || data.length === 0) break;
+
+    allRows = allRows.concat(data);
+    if (data.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return allRows;
+}
+
+// Supabaseの1,000件制限を回避して学習履歴を全件取得するヘルパー
+async function fetchAllReviewLogs() {
+  const PAGE_SIZE = 1000;
+  let allRows: any[] = [];
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('review_logs')
+      .select('*')
+      .order('id', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (error) throw error;
+    if (!data || data.length === 0) break;
+
+    allRows = allRows.concat(data);
+    if (data.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return allRows;
+}
+
 export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [decks, setDecks] = useState<Deck[]>(getStoredDecks());
   const [cards, setCards] = useState<Flashcard[]>(getStoredCards());
+  const [reviewLogs, setReviewLogs] = useState<ReviewHistory[]>(getReviewLogs());
   const [settings, setSettings] = useState<AppSettings>(getStoredSettings());
   const [currentTab, setCurrentTab] = useState<TabType>('study');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
-  // 学習モード（'fsrs' | 'normal'）と対象フォルダ（null = すべての単語帳）をローカルストレージから復元
+  // 学習モード（'fsrs' | 'loop'）と対象フォルダ（null = すべての単語帳）をローカルストレージから復元
   const [studyMode, setStudyMode] = useState<StudyModeType>(
     () => getStoredStudyTarget().studyMode
   );
@@ -3611,16 +3738,84 @@ export function App() {
     query: string;
   }>({ deckId: null, query: '' });
 
-  const syncWithCloud = useCallback(async () => {
+  const syncWithCloud = useCallback(async (userId?: string) => {
     try {
-      const [{ data: dbDecks, error: decksErr }, { data: dbCards, error: cardsErr }] =
-        await Promise.all([
-          supabase.from('decks').select('*'),
-          supabase.from('cards').select('*'),
-        ]);
+      const [
+        { data: dbDecks, error: decksErr },
+        dbCards,
+        dbLogs,
+        dbSettingsRes,
+      ] = await Promise.all([
+        supabase.from('decks').select('*'),
+        fetchAllCards(),
+        fetchAllReviewLogs(),
+        userId
+          ? supabase
+              .from('user_settings')
+              .select('settings')
+              .eq('user_id', userId)
+              .maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+      ]);
 
-      if (decksErr || cardsErr) throw decksErr || cardsErr;
+      if (decksErr) throw decksErr;
+      if (dbSettingsRes.error) throw dbSettingsRes.error;
 
+      // 1. 学習履歴の反映（クラウドが空でローカルに履歴がある場合は初回アップロード）
+      if (dbLogs) {
+        if (dbLogs.length === 0 && userId) {
+          const localLogs = getReviewLogs();
+          if (localLogs.length > 0) {
+            const { error: uploadLogsErr } = await supabase
+              .from('review_logs')
+              .upsert(
+                localLogs.map((l) => ({
+                  id: l.id,
+                  card_id: l.cardId,
+                  deck_id: l.deckId,
+                  rating: l.rating,
+                  reviewed_at: l.reviewedAt,
+                  user_id: userId,
+                }))
+              );
+            if (uploadLogsErr) {
+              console.error('履歴初回アップロードエラー:', uploadLogsErr);
+            }
+            setReviewLogs(localLogs);
+          } else {
+            saveReviewLogs([]);
+            setReviewLogs([]);
+          }
+        } else {
+          const mappedLogs = dbLogs.map(mapDBToReviewLog);
+          saveReviewLogs(mappedLogs);
+          setReviewLogs(mappedLogs);
+        }
+      }
+
+      // 2. 学習設定の反映
+      if (dbSettingsRes.data?.settings) {
+        const merged = mergeCloudSettings(
+          getStoredSettings(),
+          dbSettingsRes.data.settings
+        );
+        saveSettings(merged);
+        setSettings(merged);
+      } else if (userId) {
+        // 初回同期時にクラウドへ現在の設定を初期アップロード
+        const { error: initSettingsErr } = await supabase
+          .from('user_settings')
+          .upsert({
+            user_id: userId,
+            settings: extractCloudSettings(getStoredSettings()),
+            updated_at: new Date().toISOString(),
+          });
+        if (initSettingsErr) {
+          console.error('設定初回アップロードエラー:', initSettingsErr);
+        }
+      }
+
+      // 3. フォルダの反映
       if (dbDecks) {
         const mappedDecks = dbDecks.map(mapDBToDeck);
         setDecks(mappedDecks);
@@ -3635,6 +3830,8 @@ export function App() {
           return prevId;
         });
       }
+
+      // 4. カードの反映
       if (dbCards) {
         const mappedCards = dbCards.map(mapDBToCard);
         setCards(mappedCards);
@@ -3647,20 +3844,21 @@ export function App() {
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
-      if (session?.user) syncWithCloud();
+      const currentUser = session?.user ?? null;
+      setUser(currentUser);
+      if (currentUser) syncWithCloud(currentUser.id);
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       const currentUser = session?.user ?? null;
       setUser(currentUser);
-      if (currentUser) syncWithCloud();
+      if (currentUser) syncWithCloud(currentUser.id);
     });
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         supabase.auth.getSession().then(({ data: { session } }) => {
-          if (session?.user) syncWithCloud();
+          if (session?.user) syncWithCloud(session.user.id);
         });
       }
     };
@@ -3674,12 +3872,11 @@ export function App() {
 
   // サイドバーのバッジ表示用（FSRS復習の全件数）
   const dailyDueCards = useMemo(() => {
-    const todayNewCount = getTodayNewCardsCount(cards);
+    const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
     return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount).dueCards;
-  }, [cards, settings.newCardsPerDay]);
+  }, [cards, reviewLogs, settings.newCardsPerDay]);
 
   // 学習画面に渡す現在のカード配列
-  // activeStudyCards 内の判定を変更
   const activeStudyCards = useMemo(() => {
     const targetCards = selectedDeckId
       ? cards.filter((c) => c.deckId === selectedDeckId)
@@ -3689,18 +3886,28 @@ export function App() {
       return targetCards;
     }
 
-    const todayNewCount = getTodayNewCardsCount(cards);
+    const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
     return getFSRSDueCards(targetCards, settings.newCardsPerDay, todayNewCount).dueCards;
-  }, [studyMode, selectedDeckId, cards, settings.newCardsPerDay]);
-
+  }, [studyMode, selectedDeckId, cards, reviewLogs, settings.newCardsPerDay]);
 
   const activeDeck = useMemo(() => {
     return selectedDeckId ? decks.find((d) => d.id === selectedDeckId) : undefined;
   }, [selectedDeckId, decks]);
 
-  const handleUpdateSettings = (newSettings: AppSettings) => {
+  const handleUpdateSettings = async (newSettings: AppSettings) => {
     setSettings(newSettings);
     saveSettings(newSettings);
+
+    if (user) {
+      const { error } = await supabase.from('user_settings').upsert({
+        user_id: user.id,
+        settings: extractCloudSettings(newSettings),
+        updated_at: new Date().toISOString(),
+      });
+      if (error) {
+        console.error('設定同期エラー:', error);
+      }
+    }
   };
 
   const handleUpdateSingleCard = (updatedCard: Flashcard) => {
@@ -3733,22 +3940,36 @@ export function App() {
 
   const handleCardReviewed = async (updatedCard: Flashcard, rating: ReviewRating) => {
     handleUpdateSingleCard(updatedCard);
-    logReview({ cardId: updatedCard.id, deckId: updatedCard.deckId, rating });
+    const newLog = logReview({
+      cardId: updatedCard.id,
+      deckId: updatedCard.deckId,
+      rating,
+    });
+    setReviewLogs((prev) => [...prev, newLog]);
 
     if (user) {
-      await supabase
+      const { error: cardErr } = await supabase
         .from('cards')
         .update({ fsrs: updatedCard.fsrs })
         .eq('id', updatedCard.id)
         .eq('user_id', user.id);
 
-      await supabase.from('review_logs').insert({
-        id: `log-${Date.now()}`,
-        card_id: updatedCard.id,
-        deck_id: updatedCard.deckId,
-        rating,
+      if (cardErr) {
+        console.error('カード更新エラー:', cardErr);
+      }
+
+      const { error: logErr } = await supabase.from('review_logs').insert({
+        id: newLog.id,
+        card_id: newLog.cardId,
+        deck_id: newLog.deckId,
+        rating: newLog.rating,
+        reviewed_at: newLog.reviewedAt,
         user_id: user.id,
       });
+
+      if (logErr) {
+        console.error('学習履歴保存エラー:', logErr);
+      }
     }
   };
 
@@ -3967,7 +4188,7 @@ export function App() {
                 />
               )}
               {currentTab === 'calendar' && (
-                <CalendarTab cards={cards} />
+                <CalendarTab cards={cards} reviewLogs={reviewLogs} />
               )}
             </main>
           </>

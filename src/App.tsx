@@ -10,6 +10,7 @@ import type {
   ReviewRating,
   StudyModeType,
   ReviewHistory,
+  CustomStudySession,
 } from './types';
 import {
   getStoredDecks,
@@ -31,9 +32,10 @@ import {
   saveStudyTarget,
 } from './services/storageService';
 import { createNewFSRSCard, getFSRSDueCards } from './services/fsrsService';
+import { enrichCardWithEtymology } from './services/etymologyService';
 import { Sidebar } from './components/Sidebar';
 import { FlashcardStudy } from './components/FlashcardStudy';
-import { ListeningTab } from './components/ListeningTab';
+import { EtymologyTab } from './components/EtymologyTab';
 import { LibraryTab } from './components/LibraryTab';
 import { AddModal } from './components/AddModal';
 import { SettingsTab } from './components/SettingsTab';
@@ -41,7 +43,7 @@ import { CalendarTab } from './components/CalendarTab';
 
 const TAB_TITLES: Record<Exclude<TabType, 'study'>, string> = {
   add: '新しい学習セットを作成',
-  listening: 'リスニング',
+  listening: '語源マップ',
   library: 'ライブラリー',
   calendar: 'スケジュール',
   settings: '設定',
@@ -111,6 +113,11 @@ export function App() {
   );
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(
     () => getStoredStudyTarget().selectedDeckId
+  );
+
+  // 語源マップからの逆引き3D特訓セッション
+  const [customSession, setCustomSession] = useState<CustomStudySession | null>(
+    null
   );
 
   // サイドバーの履歴からライブラリ内の対象単語へジャンプするための状態
@@ -230,7 +237,9 @@ export function App() {
       if (currentUser) syncWithCloud(currentUser.id);
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
       const currentUser = session?.user ?? null;
       setUser(currentUser);
       if (currentUser) syncWithCloud(currentUser.id);
@@ -254,11 +263,16 @@ export function App() {
   // サイドバーのバッジ表示用（FSRS復習の全件数）
   const dailyDueCards = useMemo(() => {
     const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
-    return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount).dueCards;
+    return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount)
+      .dueCards;
   }, [cards, reviewLogs, settings.newCardsPerDay]);
 
-  // 学習画面に渡す現在のカード配列
+  // 学習画面に渡す現在のカード配列（カスタム特訓セッションを最優先）
   const activeStudyCards = useMemo(() => {
+    if (customSession) {
+      return customSession.cards;
+    }
+
     const targetCards = selectedDeckId
       ? cards.filter((c) => c.deckId === selectedDeckId)
       : cards;
@@ -268,11 +282,24 @@ export function App() {
     }
 
     const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
-    return getFSRSDueCards(targetCards, settings.newCardsPerDay, todayNewCount).dueCards;
-  }, [studyMode, selectedDeckId, cards, reviewLogs, settings.newCardsPerDay]);
+    return getFSRSDueCards(
+      targetCards,
+      settings.newCardsPerDay,
+      todayNewCount
+    ).dueCards;
+  }, [
+    customSession,
+    studyMode,
+    selectedDeckId,
+    cards,
+    reviewLogs,
+    settings.newCardsPerDay,
+  ]);
 
   const activeDeck = useMemo(() => {
-    return selectedDeckId ? decks.find((d) => d.id === selectedDeckId) : undefined;
+    return selectedDeckId
+      ? decks.find((d) => d.id === selectedDeckId)
+      : undefined;
   }, [selectedDeckId, decks]);
 
   const handleUpdateSettings = async (newSettings: AppSettings) => {
@@ -291,16 +318,24 @@ export function App() {
     }
   };
 
-  const handleUpdateSingleCard = (updatedCard: Flashcard) => {
-    const newCards = cards.map((c) => (c.id === updatedCard.id ? updatedCard : c));
-    setCards(newCards);
-    saveCards(newCards);
-  };
+  // 非同期バッチ解析でも古いステートで上書きしないよう関数型アップデートを使用
+  const handleUpdateSingleCard = useCallback((updatedCard: Flashcard) => {
+    setCards((prev) => {
+      const newCards = prev.map((c) =>
+        c.id === updatedCard.id ? updatedCard : c
+      );
+      saveCards(newCards);
+      return newCards;
+    });
+  }, []);
 
   // サイドバーのタブ切替ハンドラ
   const handleTabChange = (tab: TabType) => {
     if (tab === 'library') {
       setLibraryJumpTarget({ deckId: null, query: '' });
+    }
+    if (tab === 'study') {
+      setCustomSession(null);
     }
     setCurrentTab(tab);
   };
@@ -312,14 +347,21 @@ export function App() {
   };
 
   // モード・対象フォルダ切替ハンドラ（ローカルストレージにも永続化）
-  const handleSelectStudyTarget = (mode: StudyModeType, deckId: string | null) => {
+  const handleSelectStudyTarget = (
+    mode: StudyModeType,
+    deckId: string | null
+  ) => {
+    setCustomSession(null);
     setStudyMode(mode);
     setSelectedDeckId(deckId);
     saveStudyTarget(mode, deckId);
     setCurrentTab('study');
   };
 
-  const handleCardReviewed = async (updatedCard: Flashcard, rating: ReviewRating) => {
+  const handleCardReviewed = async (
+    updatedCard: Flashcard,
+    rating: ReviewRating
+  ) => {
     handleUpdateSingleCard(updatedCard);
     const newLog = logReview({
       cardId: updatedCard.id,
@@ -420,6 +462,25 @@ export function App() {
     } else {
       handleTabChange('library');
     }
+
+    // バックグラウンドでLLM語源解析を実行して順次DB・ローカル状態を更新
+    const hasLlmKey = Boolean(
+      settings.geminiApiKey?.trim() ||
+        settings.googleCloudApiKey?.trim() ||
+        settings.openaiApiKey?.trim()
+    );
+    if (hasLlmKey) {
+      (async () => {
+        for (const card of newCards) {
+          try {
+            const enriched = await enrichCardWithEtymology(card, settings);
+            handleUpdateSingleCard(enriched);
+          } catch (err) {
+            console.error('語源解析スキップ:', card.term, err);
+          }
+        }
+      })();
+    }
   };
 
   const handleDeleteDeck = async (deckId: string) => {
@@ -436,8 +497,16 @@ export function App() {
     }
 
     if (user) {
-      await supabase.from('decks').delete().eq('id', deckId).eq('user_id', user.id);
-      await supabase.from('cards').delete().eq('deck_id', deckId).eq('user_id', user.id);
+      await supabase
+        .from('decks')
+        .delete()
+        .eq('id', deckId)
+        .eq('user_id', user.id);
+      await supabase
+        .from('cards')
+        .delete()
+        .eq('deck_id', deckId)
+        .eq('user_id', user.id);
     }
   };
 
@@ -447,13 +516,19 @@ export function App() {
     saveCards(nextCards);
 
     if (user) {
-      await supabase.from('cards').delete().eq('id', cardId).eq('user_id', user.id);
+      await supabase
+        .from('cards')
+        .delete()
+        .eq('id', cardId)
+        .eq('user_id', user.id);
     }
   };
 
   const handleResetCard = async (cardId: string) => {
     const freshFSRS = createNewFSRSCard();
-    const nextCards = cards.map((c) => (c.id === cardId ? { ...c, fsrs: freshFSRS } : c));
+    const nextCards = cards.map((c) =>
+      c.id === cardId ? { ...c, fsrs: freshFSRS } : c
+    );
     setCards(nextCards);
     saveCards(nextCards);
 
@@ -467,7 +542,9 @@ export function App() {
   };
 
   const handleResetDeck = async (deckId: string) => {
-    const nextCards = cards.map((c) => (c.deckId === deckId ? { ...c, fsrs: createNewFSRSCard() } : c));
+    const nextCards = cards.map((c) =>
+      c.deckId === deckId ? { ...c, fsrs: createNewFSRSCard() } : c
+    );
     setCards(nextCards);
     saveCards(nextCards);
 
@@ -504,11 +581,16 @@ export function App() {
             deck={activeDeck}
             studyMode={studyMode}
             selectedDeckId={selectedDeckId}
+            customSession={customSession}
             settings={settings}
             onCardReviewed={handleCardReviewed}
             onCardUpdated={handleUpdateSingleCard}
             onOpenSidebar={() => setIsSidebarOpen(true)}
             onSelectTarget={handleSelectStudyTarget}
+            onExitCustomSession={() => {
+              setCustomSession(null);
+              setCurrentTab('listening');
+            }}
             onNavigateToAdd={() => setCurrentTab('add')}
           />
         ) : (
@@ -529,10 +611,15 @@ export function App() {
 
             <main className="flex-1 max-w-2xl mx-auto w-full px-4 pt-2 md:pt-6">
               {currentTab === 'listening' && (
-                <ListeningTab
-                  decks={decks}
+                <EtymologyTab
                   cards={cards}
-                  dueCount={dailyDueCards.length}
+                  settings={settings}
+                  onCardUpdated={handleUpdateSingleCard}
+                  onStartCustomStudy={(session) => {
+                    setCustomSession(session);
+                    setCurrentTab('study');
+                  }}
+                  onNavigateToSettings={() => setCurrentTab('settings')}
                 />
               )}
               {currentTab === 'library' && (
@@ -542,7 +629,9 @@ export function App() {
                   settings={settings}
                   initialDeckId={libraryJumpTarget.deckId}
                   initialSearchQuery={libraryJumpTarget.query}
-                  onStartStudy={(deckId) => handleSelectStudyTarget('loop', deckId)}
+                  onStartStudy={(deckId) =>
+                    handleSelectStudyTarget('loop', deckId)
+                  }
                   onCardUpdated={handleUpdateSingleCard}
                   onAddCardToDeck={() => setCurrentTab('add')}
                   onDeleteDeck={handleDeleteDeck}

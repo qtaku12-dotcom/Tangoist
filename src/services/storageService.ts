@@ -165,6 +165,7 @@ export function mapDBToCard(row: any): Flashcard {
     definition: row.definition,
     frontAudioUrl: row.front_audio_url,
     backAudioUrl: row.back_audio_url,
+    etymology: row.etymology ?? undefined,
     createdAt: row.created_at,
     fsrs: {
       ...row.fsrs,

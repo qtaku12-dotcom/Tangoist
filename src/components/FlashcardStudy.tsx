@@ -13,8 +13,16 @@ import {
   BookOpen,
   RotateCcw,
   ArrowRight,
+  ArrowLeft,
 } from 'lucide-react';
-import type { Flashcard, AppSettings, Deck, ReviewRating, StudyModeType } from '../types';
+import type {
+  Flashcard,
+  AppSettings,
+  Deck,
+  ReviewRating,
+  StudyModeType,
+  CustomStudySession,
+} from '../types';
 import {
   reviewCard,
   getNextIntervalPreviews,
@@ -32,11 +40,13 @@ interface FlashcardStudyProps {
   deck?: Deck;
   studyMode: StudyModeType;
   selectedDeckId: string | null;
+  customSession?: CustomStudySession | null;
   settings: AppSettings;
   onCardReviewed: (card: Flashcard, rating: ReviewRating) => void;
   onCardUpdated: (card: Flashcard) => void;
   onOpenSidebar: () => void;
   onSelectTarget: (mode: StudyModeType, deckId: string | null) => void;
+  onExitCustomSession?: () => void;
   onNavigateToAdd: () => void;
 }
 
@@ -64,13 +74,16 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   deck,
   studyMode,
   selectedDeckId,
+  customSession,
   settings,
   onCardReviewed,
   onOpenSidebar,
   onSelectTarget,
+  onExitCustomSession,
   onNavigateToAdd,
 }) => {
-  const isLoopMode = studyMode === 'loop';
+  const isLoopMode = studyMode === 'loop' || Boolean(customSession);
+  const isReverse = Boolean(customSession?.reverseCard);
 
   // 2段階シャッフル状態（OFF: 追加順 / ON: シャッフル）
   const [isShuffleEnabled, setIsShuffleEnabled] = useState<boolean>(() => {
@@ -109,10 +122,12 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     setIsFolderListOpen(false);
   }, []);
 
-  // モードや対象デッキが切り替わったときにセッション全体をリセット
-  const sessionSignature = `${studyMode}-${selectedDeckId || 'all'}-${
-    cards.length === 0 ? 'empty' : 'active'
-  }-${restartKey}`;
+  // モードや対象デッキ、カスタムセッションが切り替わったときにセッション全体をリセット
+  const sessionSignature = `${
+    customSession
+      ? `custom-${customSession.title}`
+      : `${studyMode}-${selectedDeckId || 'all'}`
+  }-${cards.length === 0 ? 'empty' : 'active'}-${restartKey}`;
   const prevSignatureRef = useRef(sessionSignature);
 
   useEffect(() => {
@@ -210,9 +225,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     [settings]
   );
 
-  // 表面表示時の自動再生
+  // 表面表示時の自動再生（通常モードのみ）
   useEffect(() => {
     if (
+      !isReverse &&
       currentCard &&
       !isRoundSummary &&
       settings.autoPlayTTS &&
@@ -221,6 +237,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       handlePlayAudio(currentCard.term);
     }
   }, [
+    isReverse,
     currentCard?.id,
     currentIndex,
     roundNumber,
@@ -230,19 +247,18 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     handlePlayAudio,
   ]);
 
-  // 裏面反転時の自動再生
+  // 裏面反転時の自動再生（逆引きモード時は英単語を自動再生）
   useEffect(() => {
-    if (
-      isFlipped &&
-      currentCard &&
-      !isRoundSummary &&
-      settings.autoPlayTTS &&
-      settings.enableBackTTS
-    ) {
-      handlePlayAudio(currentCard.definition);
+    if (isFlipped && currentCard && !isRoundSummary) {
+      if (isReverse) {
+        handlePlayAudio(currentCard.term);
+      } else if (settings.autoPlayTTS && settings.enableBackTTS) {
+        handlePlayAudio(currentCard.definition);
+      }
     }
   }, [
     isFlipped,
+    isReverse,
     currentCard?.id,
     isRoundSummary,
     settings.autoPlayTTS,
@@ -347,7 +363,11 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         setIsFlipped((prev) => !prev);
       } else if (e.key === 'r' || e.key === 'R') {
         e.preventDefault();
-        handlePlayAudio(isFlipped ? currentCard.definition : currentCard.term);
+        if (isReverse) {
+          if (isFlipped) handlePlayAudio(currentCard.term);
+        } else {
+          handlePlayAudio(isFlipped ? currentCard.definition : currentCard.term);
+        }
       } else if (e.key === '1') {
         handleRate(Rating.Again);
       } else if (e.key === '2' && !isLoopMode) {
@@ -368,6 +388,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     isRoundSummary,
     isFlipped,
     isLoopMode,
+    isReverse,
     handlePlayAudio,
     handleRate,
     handleStartNextRound,
@@ -524,7 +545,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   };
 
   const ratingConfig = getRatingCardConfig(activeSwipeRating);
-  const isCompleted = !isRoundSummary && (currentIndex >= studyQueue.length || !currentCard);
+  const isCompleted =
+    !isRoundSummary && (currentIndex >= studyQueue.length || !currentCard);
   const progressPercent =
     studyQueue.length > 0
       ? Math.min(100, Math.round((currentIndex / studyQueue.length) * 1000) / 10)
@@ -546,51 +568,71 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
       {/* 上部ミニマルバー */}
       <div className="px-4 pt-3 pb-1 max-w-2xl mx-auto w-full flex-shrink-0 z-40">
-        {/* ヘッダー行（モード切替メニューの基準位置） */}
         <div className="flex items-center justify-between gap-2 relative">
-          {/* 左側：サイドバーボタン ＋ モード・フォルダ切り替えトリガー */}
-          <div className="flex items-center space-x-1 min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                closeMenu();
-                onOpenSidebar();
-              }}
-              className="md:hidden p-2.5 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
-              aria-label="サイドバーを開く"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-
-            {/* トリガーボタン */}
-            <button
-              type="button"
-              onClick={() => {
-                if (isModeMenuOpen) {
+          {/* 左側：語源マップ特訓中は「マップへ戻る」、通常時は「サイドバー＋モード切替」 */}
+          {customSession ? (
+            <div className="flex items-center space-x-2 min-w-0">
+              {onExitCustomSession && (
+                <button
+                  type="button"
+                  onClick={onExitCustomSession}
+                  className="flex items-center space-x-1 px-2.5 py-1.5 -ml-2 rounded-xl text-xs font-bold text-blue-600 hover:bg-blue-50 transition active:scale-95 flex-shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>マップ</span>
+                </button>
+              )}
+              <span className="text-sm font-extrabold text-slate-800 truncate max-w-[150px] sm:max-w-[240px]">
+                {customSession.title}
+              </span>
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 bg-blue-50 text-blue-700 border border-blue-200/70">
+                特訓 · 第{roundNumber}周
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center space-x-1 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
                   closeMenu();
-                } else {
-                  setIsModeMenuOpen(true);
-                }
-              }}
-              className={`flex items-center space-x-2 px-3 py-1.5 rounded-xl text-sm font-extrabold transition-all active:scale-[0.98] min-w-0 ${
-                isModeMenuOpen
-                  ? 'bg-slate-200/80 text-slate-900'
-                  : 'hover:bg-slate-200/60 text-slate-800'
-              }`}
-            >
-              <span className="truncate max-w-[130px] sm:max-w-[220px]">
-                {deck ? deck.name : 'すべての単語帳'}
-              </span>
-              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 bg-slate-200/80 text-slate-700">
-                {studyMode === 'fsrs' ? 'FSRS' : `周回 · 第${roundNumber}周`}
-              </span>
-              <ChevronDown
-                className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
-                  isModeMenuOpen ? 'rotate-180 text-slate-700' : ''
+                  onOpenSidebar();
+                }}
+                className="md:hidden p-2.5 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
+                aria-label="サイドバーを開く"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+
+              {/* トリガーボタン */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (isModeMenuOpen) {
+                    closeMenu();
+                  } else {
+                    setIsModeMenuOpen(true);
+                  }
+                }}
+                className={`flex items-center space-x-2 px-3 py-1.5 rounded-xl text-sm font-extrabold transition-all active:scale-[0.98] min-w-0 ${
+                  isModeMenuOpen
+                    ? 'bg-slate-200/80 text-slate-900'
+                    : 'hover:bg-slate-200/60 text-slate-800'
                 }`}
-              />
-            </button>
-          </div>
+              >
+                <span className="truncate max-w-[130px] sm:max-w-[220px]">
+                  {deck ? deck.name : 'すべての単語帳'}
+                </span>
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 bg-slate-200/80 text-slate-700">
+                  {studyMode === 'fsrs' ? 'FSRS' : `周回 · 第${roundNumber}周`}
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
+                    isModeMenuOpen ? 'rotate-180 text-slate-700' : ''
+                  }`}
+                />
+              </button>
+            </div>
+          )}
 
           {/* 右側：2段階トグル式シャッフルボタン（ON時は上に黒い点） */}
           <div className="flex items-center space-x-2 flex-shrink-0">
@@ -619,8 +661,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             )}
           </div>
 
-          {/* 中央配置の大きめフローティングパネル */}
-          {isModeMenuOpen && (
+          {/* 中央配置の大きめフローティングパネル（通常モード時のみ） */}
+          {!customSession && isModeMenuOpen && (
             <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[290px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
               {/* 1. モード選択 */}
               <div className="space-y-1">
@@ -770,7 +812,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 {isLoopMode && (
                   <>
                     <span>
-                      {Math.min(currentIndex, studyQueue.length)} / {studyQueue.length}枚
+                      {Math.min(currentIndex, studyQueue.length)} /{' '}
+                      {studyQueue.length}枚
                     </span>
                     {missedCards.length > 0 && (
                       <span className="text-rose-500 font-sans">
@@ -824,7 +867,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 </div>
               </div>
               <div className="bg-rose-50/70 border border-rose-100 rounded-2xl p-3">
-                <div className="text-[11px] font-bold text-rose-600">次周へ持ち越し</div>
+                <div className="text-[11px] font-bold text-rose-600">
+                  次周へ持ち越し
+                </div>
                 <div className="text-xl font-black text-rose-900 font-mono mt-0.5">
                   {missedCards.length}
                   <span className="text-xs font-bold ml-0.5">枚</span>
@@ -838,7 +883,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 onClick={handleStartNextRound}
                 className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
               >
-                <span>間違えた {missedCards.length} 枚で第{roundNumber + 1}周へ</span>
+                <span>
+                  間違えた {missedCards.length} 枚で第{roundNumber + 1}周へ
+                </span>
                 <ArrowRight className="w-4 h-4 stroke-[2.5]" />
               </button>
 
@@ -860,6 +907,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             <h2 className="text-2xl font-black text-slate-900 mb-2 tracking-tight">
               {allCards.length === 0
                 ? 'まずは単語を追加しましょう'
+                : customSession
+                ? `「${customSession.title}」を制覇しました！`
                 : isLoopMode
                 ? `全 ${cards.length} 枚を完璧にしました！`
                 : 'FSRS復習はすべて完了！'}
@@ -868,6 +917,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             <p className="text-slate-500 max-w-xs mb-8 text-xs leading-relaxed">
               {allCards.length === 0
                 ? '新しい学習セットを作成すると、ここに単語カードが表示されます。'
+                : customSession
+                ? `全 ${cards.length} 語の逆引き特訓を ${roundNumber} 周で完了しました。`
                 : isLoopMode
                 ? `${
                     deck ? `「${deck.name}」の` : ''
@@ -887,39 +938,56 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   <Plus className="w-4 h-4 stroke-[2.5]" />
                   <span>単語セットを作成する</span>
                 </button>
-              ) : (
+              ) : customSession ? (
                 <>
-                  {isLoopMode ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={handleRestartLoop}
-                        className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
-                      >
-                        <RotateCcw className="w-4 h-4 stroke-[2.5]" />
-                        <span>もう一度最初から周回する</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onSelectTarget('fsrs', selectedDeckId)}
-                        className="w-full py-3 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 transition active:scale-95"
-                      >
-                        FSRSモードに戻る
-                      </button>
-                    </>
-                  ) : (
+                  <button
+                    type="button"
+                    onClick={handleRestartLoop}
+                    className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
+                  >
+                    <RotateCcw className="w-4 h-4 stroke-[2.5]" />
+                    <span>もう一度最初から特訓する</span>
+                  </button>
+                  {onExitCustomSession && (
                     <button
                       type="button"
-                      onClick={() => onSelectTarget('loop', selectedDeckId)}
-                      className="w-full py-3.5 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 flex items-center justify-center space-x-2 transition active:scale-95"
+                      onClick={onExitCustomSession}
+                      className="w-full py-3 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 transition active:scale-95"
                     >
-                      <Layers className="w-4 h-4 text-slate-500" />
-                      <span>
-                        {deck ? `「${deck.name}」を` : '全カードを'}周回モードで特訓する
-                      </span>
+                      語源マップに戻る
                     </button>
                   )}
                 </>
+              ) : isLoopMode ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleRestartLoop}
+                    className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
+                  >
+                    <RotateCcw className="w-4 h-4 stroke-[2.5]" />
+                    <span>もう一度最初から周回する</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTarget('fsrs', selectedDeckId)}
+                    className="w-full py-3 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 transition active:scale-95"
+                  >
+                    FSRSモードに戻る
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onSelectTarget('loop', selectedDeckId)}
+                  className="w-full py-3.5 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 flex items-center justify-center space-x-2 transition active:scale-95"
+                >
+                  <Layers className="w-4 h-4 text-slate-500" />
+                  <span>
+                    {deck ? `「${deck.name}」を` : '全カードを'}
+                    周回モードで特訓する
+                  </span>
+                </button>
               )}
             </div>
           </div>
@@ -975,14 +1043,19 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                     </div>
                   ) : (
                     <div className="flex flex-col items-center justify-center text-center my-auto w-full">
+                      {isReverse && customSession?.hintBadge && (
+                        <span className="text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200/80 px-3 py-1 rounded-full mb-4">
+                          {customSession.hintBadge}
+                        </span>
+                      )}
                       <h3
                         className={`text-3xl sm:text-5xl font-extrabold tracking-tight break-words text-slate-900 ${
-                          settings.enableFrontTTS ? 'mb-8' : ''
+                          !isReverse && settings.enableFrontTTS ? 'mb-8' : ''
                         }`}
                       >
-                        {currentCard.term}
+                        {isReverse ? currentCard.definition : currentCard.term}
                       </h3>
-                      {settings.enableFrontTTS && (
+                      {!isReverse && settings.enableFrontTTS && (
                         <button
                           type="button"
                           onPointerDown={(e) => e.stopPropagation()}
@@ -1033,19 +1106,28 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                     <div className="flex flex-col items-center justify-center text-center my-auto w-full">
                       <h4
                         className={`text-2xl sm:text-4xl font-bold tracking-tight leading-snug break-words text-slate-900 ${
-                          settings.enableBackTTS ? 'mb-8' : ''
+                          isReverse || settings.enableBackTTS ? 'mb-6' : ''
                         }`}
                       >
-                        {currentCard.definition}
+                        {isReverse ? currentCard.term : currentCard.definition}
                       </h4>
-                      {settings.enableBackTTS && (
+                      {isReverse && currentCard.etymology?.nuanceNote && (
+                        <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200/80 rounded-xl px-3.5 py-2 mb-6 max-w-sm">
+                          {currentCard.etymology.nuanceNote}
+                        </p>
+                      )}
+                      {(isReverse || settings.enableBackTTS) && (
                         <button
                           type="button"
                           onPointerDown={(e) => e.stopPropagation()}
                           onPointerUp={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
-                            handlePlayAudio(currentCard.definition);
+                            handlePlayAudio(
+                              isReverse
+                                ? currentCard.term
+                                : currentCard.definition
+                            );
                           }}
                           aria-label="裏面の発音を再生"
                           className={`p-3.5 rounded-full border border-slate-200 text-slate-700 transition-colors duration-150 ${

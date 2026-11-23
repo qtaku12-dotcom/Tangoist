@@ -13,6 +13,31 @@ export interface Deck {
   createdAt: string;
 }
 
+export interface EtymologyRootItem {
+  canonicalKey: string; // ハブを束ねる統一キー（例: "cap / cept / ceiv / cip"）
+  surfaceForm: string;  // この単語内での実際の綴り（例: "cept"）
+  meaning: string;      // 語根のコア意味（例: "掴む、取る"）
+  origin?: string;      // 語源（例: "Latin" / "Greek"）
+}
+
+export interface EtymologyData {
+  isAnalyzable: boolean;       // 基礎語・固有名詞など分解不向きな単語は false
+  lemma: string;               // 原形（例: "predicted" -> "predict"）
+  inflections: string[];       // 活用形リスト（拡張機能の既知語除外フィルター用）
+  prefixIds: string[];         // affixMaster.ts の ID 配列
+  roots: EtymologyRootItem[];  // 語根
+  suffixIds: string[];         // affixMaster.ts の ID 配列
+  nuanceNote?: string;         // パーツから意味へのつながり（1行の補足）
+}
+
+export interface MorphemeMaster {
+  id: string;
+  canonicalKey: string;
+  type: 'root';
+  meaning: string;
+  origin?: string;
+}
+
 export interface Flashcard {
   id: string;
   deckId: string;
@@ -20,8 +45,16 @@ export interface Flashcard {
   definition: string;
   frontAudioUrl?: string;
   backAudioUrl?: string;
+  etymology?: EtymologyData;
   fsrs: FSRSCard;
   createdAt: string;
+}
+
+export interface CustomStudySession {
+  title: string;
+  hintBadge: string;
+  cards: Flashcard[];
+  reverseCard?: boolean;
 }
 
 export interface ReviewHistory {
@@ -39,6 +72,8 @@ export interface AppSettings {
   elevenlabsApiKey: string;
   elevenlabsVoiceId: string;
   googleCloudApiKey: string;
+  llmProvider?: 'openai' | 'gemini';
+  geminiApiKey?: string;
   speechRate: number;
   autoPlayTTS: boolean;
   enableFrontTTS: boolean;
@@ -51,6 +86,3 @@ export interface AppSettings {
 
 export type TabType = 'study' | 'listening' | 'library' | 'add' | 'settings' | 'calendar';
 export type StudyModeType = 'fsrs' | 'loop';
-
-
-
