@@ -49,12 +49,15 @@ src/
       FlashcardIcon.tsx
     AddModal.tsx
     CalendarTab.tsx
+    EtymologyTab.tsx
     FlashcardStudy.tsx
     LibraryTab.tsx
-    ListeningTab.tsx
     SettingsTab.tsx
     Sidebar.tsx
+  data/
+    affixMaster.ts
   services/
+    etymologyService.ts
     fsrsService.ts
     storageService.ts
     supabase.ts
@@ -107,6 +110,806 @@ export const FlashcardIcon: React.FC<IconProps> = ({ size = 24, className = '', 
     </svg>
   );
 };
+</file>
+
+<file path="src/components/EtymologyTab.tsx">
+import React, { useState, useMemo, useRef } from 'react';
+import { State } from 'ts-fsrs';
+import {
+  Network,
+  Sparkles,
+  Play,
+  ArrowLeft,
+  Eye,
+  EyeOff,
+  Volume2,
+  Loader2,
+  Square,
+  Settings,
+  ChevronRight,
+  ChevronLeft,
+} from 'lucide-react';
+import type { Flashcard, AppSettings, CustomStudySession } from '../types';
+import { PREFIX_MASTER, SUFFIX_MASTER, AFFIX_MAP } from '../data/affixMaster';
+import { enrichCardWithEtymology } from '../services/etymologyService';
+import { playTTS } from '../services/ttsService';
+
+interface EtymologyTabProps {
+  cards: Flashcard[];
+  settings: AppSettings;
+  onCardUpdated: (card: Flashcard) => void;
+  onStartCustomStudy: (session: CustomStudySession) => void;
+  onNavigateToSettings: () => void;
+}
+
+type MorphemeCategory = 'suffix' | 'root' | 'prefix';
+
+interface MorphemeHub {
+  id: string;
+  category: MorphemeCategory;
+  label: string;
+  meaning: string;
+  subTag?: string;
+  cards: Flashcard[];
+  masteredCount: number;
+}
+
+const PAGE_SIZE = 12; // 2D放射状マップでノードが重ならない最適上限数
+
+export const EtymologyTab: React.FC<EtymologyTabProps> = ({
+  cards,
+  settings,
+  onCardUpdated,
+  onStartCustomStudy,
+  onNavigateToSettings,
+}) => {
+  const [category, setCategory] = useState<MorphemeCategory>('suffix');
+  const [selectedHubId, setSelectedHubId] = useState<string | null>(null);
+  const [pageIndex, setPageIndex] = useState(0);
+
+  // マップ上の穴埋めクイズ状態（true = 日本語訳のみ表示、タップで英語解放）
+  const [isQuizMode, setIsQuizMode] = useState(true);
+  const [revealedIds, setRevealedIds] = useState<Set<string>>(new Set());
+  const [focusedCardId, setFocusedCardId] = useState<string | null>(null);
+  const [playingCardId, setPlayingCardId] = useState<string | null>(null);
+
+  // 未解析カードの一括解析ステート
+  const [isBatchAnalyzing, setIsBatchAnalyzing] = useState(false);
+  const [batchProgress, setBatchProgress] = useState({ current: 0, total: 0 });
+  const abortBatchRef = useRef(false);
+
+  const hasApiKey = Boolean(
+    settings.geminiApiKey?.trim() ||
+      settings.googleCloudApiKey?.trim() ||
+      settings.openaiApiKey?.trim()
+  );
+
+  // 未解析のカード一覧
+  const unanalyzedCards = useMemo(
+    () => cards.filter((c) => c.etymology === undefined),
+    [cards]
+  );
+
+  // カテゴリごとのハブ集計
+  const hubs = useMemo<MorphemeHub[]>(() => {
+    const analyzableCards = cards.filter((c) => c.etymology?.isAnalyzable);
+
+    if (category === 'suffix') {
+      return SUFFIX_MASTER.map((def) => {
+        const matched = analyzableCards.filter((c) =>
+          c.etymology?.suffixIds.includes(def.id)
+        );
+        const masteredCount = matched.filter(
+          (c) => c.fsrs.state === State.Review
+        ).length;
+        return {
+          id: def.id,
+          category: 'suffix' as const,
+          label: def.label,
+          meaning: def.meaning,
+          subTag: def.pos,
+          cards: matched,
+          masteredCount,
+        };
+      })
+        .filter((h) => h.cards.length > 0)
+        .sort((a, b) => b.cards.length - a.cards.length);
+    }
+
+    if (category === 'prefix') {
+      return PREFIX_MASTER.map((def) => {
+        const matched = analyzableCards.filter((c) =>
+          c.etymology?.prefixIds.includes(def.id)
+        );
+        const masteredCount = matched.filter(
+          (c) => c.fsrs.state === State.Review
+        ).length;
+        return {
+          id: def.id,
+          category: 'prefix' as const,
+          label: def.label,
+          meaning: def.meaning,
+          cards: matched,
+          masteredCount,
+        };
+      })
+        .filter((h) => h.cards.length > 0)
+        .sort((a, b) => b.cards.length - a.cards.length);
+    }
+
+    // 語根（Root）の集計
+    const rootMap = new Map<
+      string,
+      { meaning: string; origin?: string; cards: Flashcard[] }
+    >();
+
+    for (const card of analyzableCards) {
+      const roots = card.etymology?.roots || [];
+      const seenKeys = new Set<string>();
+      for (const r of roots) {
+        if (!r.canonicalKey || seenKeys.has(r.canonicalKey)) continue;
+        seenKeys.add(r.canonicalKey);
+
+        const existing = rootMap.get(r.canonicalKey);
+        if (existing) {
+          existing.cards.push(card);
+        } else {
+          rootMap.set(r.canonicalKey, {
+            meaning: r.meaning,
+            origin: r.origin,
+            cards: [card],
+          });
+        }
+      }
+    }
+
+    return Array.from(rootMap.entries())
+      .map(([key, val]) => ({
+        id: key,
+        category: 'root' as const,
+        label: key,
+        meaning: val.meaning,
+        subTag: val.origin,
+        cards: val.cards,
+        masteredCount: val.cards.filter((c) => c.fsrs.state === State.Review)
+          .length,
+      }))
+      .sort((a, b) => b.cards.length - a.cards.length);
+  }, [cards, category]);
+
+  const selectedHub = useMemo(
+    () => hubs.find((h) => h.id === selectedHubId) || null,
+    [hubs, selectedHubId]
+  );
+
+  // 一括解析の実行
+  const handleRunBatchAnalysis = async () => {
+    if (!hasApiKey || unanalyzedCards.length === 0 || isBatchAnalyzing) return;
+
+    abortBatchRef.current = false;
+    setIsBatchAnalyzing(true);
+    const targets = [...unanalyzedCards];
+    setBatchProgress({ current: 0, total: targets.length });
+
+    for (let i = 0; i < targets.length; i++) {
+      if (abortBatchRef.current) break;
+      try {
+        const updated = await enrichCardWithEtymology(targets[i], settings);
+        onCardUpdated(updated);
+      } catch (err) {
+        console.error('語源解析エラー:', targets[i].term, err);
+      }
+      setBatchProgress({ current: i + 1, total: targets.length });
+    }
+
+    setIsBatchAnalyzing(false);
+  };
+
+  const handleStopBatch = () => {
+    abortBatchRef.current = true;
+  };
+
+  const handleOpenHub = (hubId: string) => {
+    setSelectedHubId(hubId);
+    setPageIndex(0);
+    setRevealedIds(new Set());
+    setFocusedCardId(null);
+  };
+
+  const handleNodeClick = async (card: Flashcard) => {
+    setFocusedCardId(card.id);
+
+    if (isQuizMode && !revealedIds.has(card.id)) {
+      setRevealedIds((prev) => new Set(prev).add(card.id));
+    }
+
+    setPlayingCardId(card.id);
+    try {
+      await playTTS(card.term, settings);
+    } finally {
+      setPlayingCardId(null);
+    }
+  };
+
+  // FSRS状態に応じたノードカラー
+  const getNodeStateStyle = (state: State) => {
+    switch (state) {
+      case State.Review:
+        return 'border-emerald-300 bg-emerald-50/70 text-emerald-950';
+      case State.Relearning:
+        return 'border-rose-300 bg-rose-50/70 text-rose-950';
+      case State.Learning:
+        return 'border-amber-300 bg-amber-50/70 text-amber-950';
+      default:
+        return 'border-blue-200 bg-white text-slate-900';
+    }
+  };
+
+  // =========================================================
+  // 2. タップ展開後の「2D放射状マインドマップ」ビュー
+  // =========================================================
+  if (selectedHub) {
+    const totalPages = Math.max(
+      1,
+      Math.ceil(selectedHub.cards.length / PAGE_SIZE)
+    );
+    const safePage = Math.min(pageIndex, totalPages - 1);
+    const visibleCards = selectedHub.cards.slice(
+      safePage * PAGE_SIZE,
+      (safePage + 1) * PAGE_SIZE
+    );
+    const unmasteredCards = selectedHub.cards.filter(
+      (c) => c.fsrs.state !== State.Review
+    );
+    const focusedCard =
+      visibleCards.find((c) => c.id === focusedCardId) || null;
+
+    const categoryTitle =
+      selectedHub.category === 'suffix'
+        ? '接尾辞'
+        : selectedHub.category === 'prefix'
+        ? '接頭辞'
+        : '語根';
+
+    return (
+      <div className="space-y-4 pb-24 pt-1">
+        {/* 上部ナビゲーション */}
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => setSelectedHubId(null)}
+            className="flex items-center space-x-1 text-xs text-blue-600 hover:text-blue-700 font-bold py-1.5 px-2 -ml-2 rounded-xl transition hover:bg-blue-50"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>一覧に戻る</span>
+          </button>
+
+          {/* 穴埋め想起モード切替 */}
+          <button
+            type="button"
+            onClick={() => {
+              setIsQuizMode((prev) => !prev);
+              setRevealedIds(new Set());
+            }}
+            className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+              isQuizMode
+                ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            {isQuizMode ? (
+              <>
+                <EyeOff className="w-3.5 h-3.5" />
+                <span>穴埋め想起: ON</span>
+              </>
+            ) : (
+              <>
+                <Eye className="w-3.5 h-3.5" />
+                <span>すべて表示中</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* 2D 放射状マインドマップキャンバス */}
+        <div className="bg-white border border-slate-200/90 rounded-3xl p-3 sm:p-4 shadow-xs">
+          <div className="relative w-full aspect-square max-w-[520px] mx-auto select-none">
+            {/* SVG 接続ライン層 */}
+            <svg
+              viewBox="0 0 100 100"
+              className="absolute inset-0 w-full h-full pointer-events-none"
+            >
+              {visibleCards.map((card, idx) => {
+                const angle =
+                  (2 * Math.PI * idx) / visibleCards.length - Math.PI / 2;
+                const radius = 37;
+                const x = 50 + radius * Math.cos(angle);
+                const y = 50 + radius * Math.sin(angle);
+                const isFocused = card.id === focusedCardId;
+
+                return (
+                  <line
+                    key={card.id}
+                    x1="50"
+                    y1="50"
+                    x2={x}
+                    y2={y}
+                    stroke={isFocused ? '#2563eb' : '#cbd5e1'}
+                    strokeWidth={isFocused ? '0.7' : '0.45'}
+                    strokeDasharray={
+                      isQuizMode && !revealedIds.has(card.id) ? '1.2 1.2' : 'none'
+                    }
+                  />
+                );
+              })}
+            </svg>
+
+            {/* 中心ハブノード */}
+            <div
+              style={{ left: '50%', top: '50%' }}
+              className="absolute -translate-x-1/2 -translate-y-1/2 z-20 w-28 h-28 sm:w-32 sm:h-32 rounded-full bg-slate-900 text-white shadow-lg shadow-slate-900/20 border-4 border-white flex flex-col items-center justify-center text-center p-2"
+            >
+              <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                {categoryTitle}
+                {selectedHub.subTag ? ` · ${selectedHub.subTag}` : ''}
+              </span>
+              <span className="text-sm sm:text-base font-black tracking-tight leading-tight mt-0.5 break-all">
+                {selectedHub.label}
+              </span>
+              <span className="text-[10px] text-slate-300 mt-1 line-clamp-2 leading-tight px-1">
+                {selectedHub.meaning}
+              </span>
+            </div>
+
+            {/* 周囲の放射状単語ノード */}
+            {visibleCards.map((card, idx) => {
+              const angle =
+                (2 * Math.PI * idx) / visibleCards.length - Math.PI / 2;
+              const radius = 37;
+              const leftPct = 50 + radius * Math.cos(angle);
+              const topPct = 50 + radius * Math.sin(angle);
+
+              const isRevealed = !isQuizMode || revealedIds.has(card.id);
+              const isFocused = card.id === focusedCardId;
+              const stateStyle = getNodeStateStyle(card.fsrs.state);
+
+              return (
+                <button
+                  key={card.id}
+                  type="button"
+                  onClick={() => handleNodeClick(card)}
+                  style={{ left: `${leftPct}%`, top: `${topPct}%` }}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 z-10 max-w-[104px] sm:max-w-[126px] px-2.5 py-1.5 rounded-2xl border text-center shadow-xs transition-all active:scale-95 ${stateStyle} ${
+                    isFocused
+                      ? 'ring-2 ring-blue-600 scale-105 z-30 shadow-md'
+                      : 'hover:scale-105'
+                  }`}
+                >
+                  {isRevealed ? (
+                    <>
+                      <div className="text-[11px] sm:text-xs font-extrabold truncate">
+                        {card.term}
+                      </div>
+                      <div className="text-[9px] text-slate-500 truncate">
+                        {card.definition}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="text-[10px] sm:text-[11px] font-bold text-slate-800 line-clamp-2 leading-tight">
+                        {card.definition}
+                      </div>
+                      <div className="text-[9px] font-mono font-bold text-blue-600 mt-0.5">
+                        ？？？
+                      </div>
+                    </>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* ページネーション（12語を超える場合） */}
+          {totalPages > 1 && (
+            <div className="flex items-center justify-center space-x-3 pt-2 border-t border-slate-100 mt-2">
+              <button
+                type="button"
+                disabled={safePage === 0}
+                onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
+                className="p-1.5 rounded-lg text-slate-600 disabled:opacity-30 hover:bg-slate-100"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <span className="text-xs font-mono font-bold text-slate-500">
+                {safePage + 1} / {totalPages} グループ (全{selectedHub.cards.length}語)
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages - 1}
+                onClick={() =>
+                  setPageIndex((p) => Math.min(totalPages - 1, p + 1))
+                }
+                className="p-1.5 rounded-lg text-slate-600 disabled:opacity-30 hover:bg-slate-100"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* タップした単語の詳細＆別の形態素への乗り換えカード */}
+        {focusedCard && (
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-2.5 animate-fade-in">
+            <div className="flex items-center justify-between">
+              <div>
+                <h4 className="text-base font-black text-slate-900">
+                  {focusedCard.term}
+                </h4>
+                <p className="text-xs text-slate-600">
+                  {focusedCard.definition}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleNodeClick(focusedCard)}
+                className={`p-2.5 rounded-full border border-slate-200 transition ${
+                  playingCardId === focusedCard.id
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Volume2 className="w-4 h-4" />
+              </button>
+            </div>
+
+            {focusedCard.etymology?.nuanceNote && (
+              <p className="text-xs text-slate-700 bg-slate-50 rounded-xl px-3 py-2 border border-slate-100">
+                {focusedCard.etymology.nuanceNote}
+              </p>
+            )}
+
+            {/* 構成パーツバッジ（タップで他のハブへ中心を乗り換え） */}
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {focusedCard.etymology?.prefixIds.map((pid) => {
+                const def = AFFIX_MAP.get(pid);
+                if (!def) return null;
+                return (
+                  <button
+                    key={pid}
+                    type="button"
+                    onClick={() => {
+                      setCategory('prefix');
+                      handleOpenHub(pid);
+                    }}
+                    className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200/70 hover:bg-indigo-100 transition"
+                  >
+                    接頭辞: {def.label}
+                  </button>
+                );
+              })}
+
+              {focusedCard.etymology?.roots.map((r) => (
+                <button
+                  key={r.canonicalKey}
+                  type="button"
+                  onClick={() => {
+                    setCategory('root');
+                    handleOpenHub(r.canonicalKey);
+                  }}
+                  className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/70 hover:bg-amber-100 transition"
+                >
+                  語根: {r.surfaceForm} ({r.meaning})
+                </button>
+              ))}
+
+              {focusedCard.etymology?.suffixIds.map((sid) => {
+                const def = AFFIX_MAP.get(sid);
+                if (!def) return null;
+                return (
+                  <button
+                    key={sid}
+                    type="button"
+                    onClick={() => {
+                      setCategory('suffix');
+                      handleOpenHub(sid);
+                    }}
+                    className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200/70 hover:bg-emerald-100 transition"
+                  >
+                    接尾辞: {def.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* 3Dスワイプ特訓起動ボタン */}
+        <div className="space-y-2 pt-1">
+          <button
+            type="button"
+            onClick={() =>
+              onStartCustomStudy({
+                title: `${selectedHub.label} (${selectedHub.meaning})`,
+                hintBadge: `${categoryTitle}: ${selectedHub.label} · ${selectedHub.meaning}`,
+                cards: selectedHub.cards,
+                reverseCard: true,
+              })
+            }
+            className="w-full py-3.5 px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-98"
+          >
+            <Play className="w-4 h-4 fill-white" />
+            <span>
+              「{selectedHub.label}」を3Dカードで特訓する（{selectedHub.cards.length}語）
+            </span>
+          </button>
+
+          {unmasteredCards.length > 0 &&
+            unmasteredCards.length < selectedHub.cards.length && (
+              <button
+                type="button"
+                onClick={() =>
+                  onStartCustomStudy({
+                    title: `${selectedHub.label} (未定着のみ)`,
+                    hintBadge: `${categoryTitle}: ${selectedHub.label} · ${selectedHub.meaning}`,
+                    cards: unmasteredCards,
+                    reverseCard: true,
+                  })
+                }
+                className="w-full py-3 px-4 rounded-2xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-200 font-bold text-xs flex items-center justify-center space-x-1.5 transition active:scale-98"
+              >
+                <span>未定着の単語だけ特訓する（{unmasteredCards.length}語）</span>
+              </button>
+            )}
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================
+  // 1. 初期画面：ハブ一覧ビュー（段階的開示）
+  // =========================================================
+  return (
+    <div className="space-y-4 pb-24 pt-1">
+      <div className="hidden md:block px-1">
+        <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+          語源マップ
+        </h2>
+        <p className="text-xs text-slate-500 mt-1">
+          接尾辞・語根・接頭辞をタップして展開し、日本語訳から英単語を組み立てる3D特訓ができます
+        </p>
+      </div>
+
+      {/* モード切り替えスイッチャー [ 接尾辞 | 語根 | 接頭辞 ] */}
+      <div className="grid grid-cols-3 gap-1 bg-slate-200/70 p-1 rounded-2xl">
+        {(
+          [
+            { key: 'suffix', label: '接尾辞' },
+            { key: 'root', label: '語根' },
+            { key: 'prefix', label: '接頭辞' },
+          ] as { key: MorphemeCategory; label: string }[]
+        ).map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            onClick={() => setCategory(tab.key)}
+            className={`py-2 rounded-xl text-xs font-bold transition-all ${
+              category === tab.key
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* 未解析カードの一括解析バナー */}
+      {unanalyzedCards.length > 0 && (
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-4 shadow-2xs flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center space-x-1.5 text-xs font-bold text-slate-900">
+              <Sparkles className="w-4 h-4 text-blue-600 flex-shrink-0" />
+              <span>未解析の単語が {unanalyzedCards.length} 語あります</span>
+            </div>
+            <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+              {hasApiKey
+                ? 'LLMで語源と活用形を自動分解してマップに追加します'
+                : '設定画面で Gemini または OpenAI のAPIキーを入力してください'}
+            </p>
+          </div>
+
+          {!hasApiKey ? (
+            <button
+              type="button"
+              onClick={onNavigateToSettings}
+              className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center space-x-1 flex-shrink-0"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>設定へ</span>
+            </button>
+          ) : isBatchAnalyzing ? (
+            <button
+              type="button"
+              onClick={handleStopBatch}
+              className="px-3 py-2 rounded-xl bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold flex items-center space-x-1.5 flex-shrink-0"
+            >
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <span className="font-mono">
+                {batchProgress.current}/{batchProgress.total}
+              </span>
+              <Square className="w-3 h-3 fill-rose-600" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleRunBatchAnalysis}
+              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex-shrink-0 transition active:scale-95"
+            >
+              一括解析
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* ハブ一覧グリッド */}
+      {hubs.length === 0 ? (
+        <div className="text-center py-16 bg-white rounded-3xl border border-dashed border-slate-200 p-6">
+          <Network className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+          <p className="text-sm font-bold text-slate-700">
+            表示できるマップデータがまだありません
+          </p>
+          <p className="text-xs text-slate-400 mt-1">
+            単語を追加するか、上の「一括解析」を実行するとハブが自動生成されます
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          {hubs.map((hub) => {
+            const masteryPct = Math.round(
+              (hub.masteredCount / hub.cards.length) * 100
+            );
+
+            return (
+              <button
+                key={hub.id}
+                type="button"
+                onClick={() => handleOpenHub(hub.id)}
+                className="group bg-white hover:bg-blue-50/40 border border-slate-200/90 hover:border-blue-300 rounded-2xl p-3.5 text-left transition-all active:scale-[0.98] shadow-2xs flex flex-col justify-between"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <span className="text-[10px] font-bold text-slate-400">
+                      {hub.subTag || (category === 'root' ? '語根' : '接頭辞')}
+                    </span>
+                    <span className="text-[11px] font-mono font-extrabold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full">
+                      {hub.cards.length}語
+                    </span>
+                  </div>
+
+                  <div className="text-sm sm:text-base font-black text-slate-900 group-hover:text-blue-600 transition-colors break-words leading-snug">
+                    {hub.label}
+                  </div>
+
+                  <p className="text-[11px] text-slate-500 mt-1 line-clamp-2 leading-tight">
+                    {hub.meaning}
+                  </p>
+                </div>
+
+                {/* FSRS 定着率ミニバー */}
+                <div className="mt-3 pt-2 border-t border-slate-100">
+                  <div className="flex justify-between text-[10px] text-slate-400 font-mono mb-1">
+                    <span>定着</span>
+                    <span>
+                      {hub.masteredCount}/{hub.cards.length}
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-500 rounded-full transition-all"
+                      style={{ width: `${masteryPct}%` }}
+                    />
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+</file>
+
+<file path="src/data/affixMaster.ts">
+export interface AffixDefinition {
+  id: string;
+  type: 'prefix' | 'suffix';
+  label: string;       // UIのハブに表示する見出し
+  forms: string[];     // 代表的な異形態
+  meaning: string;     // 統一された意味
+  pos?: string;        // 接尾辞の場合の品詞（名詞・動詞・形容詞・副詞）
+}
+
+export const PREFIX_MASTER: AffixDefinition[] = [
+  // 否定・逆・分離
+  { id: 'pre_in_not', type: 'prefix', label: 'in- / im- (否定)', forms: ['in-', 'im-', 'il-', 'ir-'], meaning: '〜でない、無（否定）' },
+  { id: 'pre_un', type: 'prefix', label: 'un-', forms: ['un-'], meaning: '〜でない、逆の動作' },
+  { id: 'pre_dis', type: 'prefix', label: 'dis- / dif-', forms: ['dis-', 'dif-', 'di-'], meaning: '分離、否定、逆' },
+  { id: 'pre_de', type: 'prefix', label: 'de-', forms: ['de-'], meaning: '下へ、離れて、打ち消し' },
+  { id: 'pre_a_not', type: 'prefix', label: 'a- / an- (否定)', forms: ['a-', 'an-'], meaning: '無、非〜（ギリシャ語由来）' },
+  { id: 'pre_anti', type: 'prefix', label: 'anti- / contra-', forms: ['anti-', 'ant-', 'contra-', 'counter-'], meaning: '反対、対抗' },
+  { id: 'pre_non', type: 'prefix', label: 'non-', forms: ['non-'], meaning: '非〜、無〜' },
+
+  // 方向・空間・位置
+  { id: 'pre_in_into', type: 'prefix', label: 'in- / im- (中へ)', forms: ['in-', 'im-', 'en-', 'em-'], meaning: '中へ、上に、〜にする' },
+  { id: 'pre_ex', type: 'prefix', label: 'ex- / e-', forms: ['ex-', 'e-', 'ef-'], meaning: '外へ、完全に' },
+  { id: 'pre_pro', type: 'prefix', label: 'pro-', forms: ['pro-'], meaning: '前へ、賛成して、代理' },
+  { id: 'pre_pre', type: 'prefix', label: 'pre- / ante-', forms: ['pre-', 'ante-'], meaning: '前に、あらかじめ' },
+  { id: 'pre_post', type: 'prefix', label: 'post-', forms: ['post-'], meaning: '後に、〜以降' },
+  { id: 'pre_re', type: 'prefix', label: 're-', forms: ['re-'], meaning: '後ろへ、再び、強意' },
+  { id: 'pre_sub', type: 'prefix', label: 'sub-', forms: ['sub-', 'sup-', 'sus-', 'suc-'], meaning: '下に、副次的な' },
+  { id: 'pre_super', type: 'prefix', label: 'super- / sur-', forms: ['super-', 'sur-'], meaning: '上に、超えて' },
+  { id: 'pre_trans', type: 'prefix', label: 'trans-', forms: ['trans-', 'tra-'], meaning: '横切って、越えて、変化' },
+  { id: 'pre_inter', type: 'prefix', label: 'inter-', forms: ['inter-'], meaning: '間に、相互に' },
+  { id: 'pre_intra', type: 'prefix', label: 'intra- / intro-', forms: ['intra-', 'intro-'], meaning: '内側に、内部へ' },
+  { id: 'pre_per', type: 'prefix', label: 'per-', forms: ['per-'], meaning: '通り抜けて、完全に' },
+  { id: 'pre_circum', type: 'prefix', label: 'circum- / peri-', forms: ['circum-', 'peri-'], meaning: '周囲に、周りを' },
+  { id: 'pre_ab', type: 'prefix', label: 'ab- / abs-', forms: ['ab-', 'abs-'], meaning: '離れて、そむいて' },
+  { id: 'pre_ad', type: 'prefix', label: 'ad-', forms: ['ad-', 'ac-', 'af-', 'ag-', 'ap-', 'as-', 'at-'], meaning: '〜へ、方向、付加' },
+  { id: 'pre_ob', type: 'prefix', label: 'ob-', forms: ['ob-', 'oc-', 'of-', 'op-'], meaning: '向かって、逆らって、覆って' },
+
+  // 集合・程度・数・時間（CS・学術頻出）
+  { id: 'pre_con', type: 'prefix', label: 'con- / com-', forms: ['con-', 'com-', 'col-', 'cor-', 'co-'], meaning: '一緒に、完全に' },
+  { id: 'pre_syn', type: 'prefix', label: 'syn- / sym-', forms: ['syn-', 'sym-', 'sys-'], meaning: '共に、同時に（ギリシャ語由来）' },
+  { id: 'pre_auto', type: 'prefix', label: 'auto-', forms: ['auto-'], meaning: '自己、自動' },
+  { id: 'pre_mono', type: 'prefix', label: 'mono- / uni-', forms: ['mono-', 'uni-'], meaning: '1つの、単一の' },
+  { id: 'pre_bi', type: 'prefix', label: 'bi- / di-', forms: ['bi-', 'di-', 'du-'], meaning: '2つの、二重の' },
+  { id: 'pre_poly', type: 'prefix', label: 'poly- / multi-', forms: ['poly-', 'multi-'], meaning: '多くの、複数の' },
+  { id: 'pre_iso', type: 'prefix', label: 'iso- / homo-', forms: ['iso-', 'homo-'], meaning: '等しい、同じ' },
+  { id: 'pre_hetero', type: 'prefix', label: 'hetero-', forms: ['hetero-'], meaning: '異なる、異種の' },
+  { id: 'pre_meta', type: 'prefix', label: 'meta-', forms: ['meta-'], meaning: '変化、超越、高次の' },
+  { id: 'pre_hyper', type: 'prefix', label: 'hyper- / over-', forms: ['hyper-', 'over-'], meaning: '過度に、超えて' },
+  { id: 'pre_hypo', type: 'prefix', label: 'hypo- / under-', forms: ['hypo-', 'under-'], meaning: '下に、不足して' },
+  { id: 'pre_bene', type: 'prefix', label: 'bene- / eu-', forms: ['bene-', 'eu-'], meaning: '良い、うまく' },
+  { id: 'pre_mal', type: 'prefix', label: 'mal- / dys-', forms: ['mal-', 'dys-'], meaning: '悪い、異常な' },
+];
+
+export const SUFFIX_MASTER: AffixDefinition[] = [
+  // 名詞化
+  { id: 'suf_tion', type: 'suffix', label: '-tion / -sion', forms: ['-tion', '-sion', '-ion'], meaning: 'こと、状態、行為', pos: '名詞' },
+  { id: 'suf_ity', type: 'suffix', label: '-ity / -ty', forms: ['-ity', '-ty'], meaning: '性質、状態', pos: '名詞' },
+  { id: 'suf_ment', type: 'suffix', label: '-ment', forms: ['-ment'], meaning: '結果、手段、状態', pos: '名詞' },
+  { id: 'suf_ance', type: 'suffix', label: '-ance / -ence', forms: ['-ance', '-ence', '-ancy', '-ency'], meaning: '性質、状態、行為', pos: '名詞' },
+  { id: 'suf_ism', type: 'suffix', label: '-ism', forms: ['-ism'], meaning: '主義、現象、状態', pos: '名詞' },
+  { id: 'suf_ist', type: 'suffix', label: '-ist / -er / -or', forms: ['-ist', '-er', '-or', '-ant', '-ent'], meaning: '〜する人、〜する装置', pos: '名詞' },
+  { id: 'suf_ness', type: 'suffix', label: '-ness', forms: ['-ness'], meaning: '性質、度合い', pos: '名詞' },
+  { id: 'suf_ure', type: 'suffix', label: '-ure / -ture', forms: ['-ure', '-ture'], meaning: '行為、結果、機構', pos: '名詞' },
+  { id: 'suf_ology', type: 'suffix', label: '-logy / -graphy', forms: ['-logy', '-ology', '-graphy'], meaning: '〜学、記述法', pos: '名詞' },
+
+  // 動詞化
+  { id: 'suf_ate', type: 'suffix', label: '-ate', forms: ['-ate'], meaning: '〜にする、〜させる', pos: '動詞' },
+  { id: 'suf_ize', type: 'suffix', label: '-ize / -ise', forms: ['-ize', '-ise'], meaning: '〜化する、〜にする', pos: '動詞' },
+  { id: 'suf_ify', type: 'suffix', label: '-ify / -fy', forms: ['-ify', '-fy'], meaning: '〜にする、〜化する', pos: '動詞' },
+  { id: 'suf_en', type: 'suffix', label: '-en', forms: ['-en'], meaning: '〜にする、〜になる', pos: '動詞' },
+
+  // 形容詞化
+  { id: 'suf_able', type: 'suffix', label: '-able / -ible', forms: ['-able', '-ible'], meaning: '〜できる、〜に値する', pos: '形容詞' },
+  { id: 'suf_ive', type: 'suffix', label: '-ive / -ative', forms: ['-ive', '-ative', '-itive'], meaning: '〜の性質を持つ、〜的な', pos: '形容詞' },
+  { id: 'suf_ous', type: 'suffix', label: '-ous / -ious', forms: ['-ous', '-ious', '-eous'], meaning: '〜に満ちた、〜の性質の', pos: '形容詞' },
+  { id: 'suf_al', type: 'suffix', label: '-al / -ial', forms: ['-al', '-ial', '-ual'], meaning: '〜に関する、〜の性質の', pos: '形容詞' },
+  { id: 'suf_ic', type: 'suffix', label: '-ic / -ical', forms: ['-ic', '-ical'], meaning: '〜の、〜的な', pos: '形容詞' },
+  { id: 'suf_ant_adj', type: 'suffix', label: '-ant / -ent (形容詞)', forms: ['-ant', '-ent'], meaning: '〜している、〜の性質の', pos: '形容詞' },
+  { id: 'suf_ary', type: 'suffix', label: '-ary / -ory', forms: ['-ary', '-ory'], meaning: '〜に関する、〜の傾向がある', pos: '形容詞' },
+  { id: 'suf_less', type: 'suffix', label: '-less', forms: ['-less'], meaning: '〜がない（欠如）', pos: '形容詞' },
+  { id: 'suf_ful', type: 'suffix', label: '-ful', forms: ['-ful'], meaning: '〜に満ちた', pos: '形容詞' },
+
+  // 副詞化
+  { id: 'suf_ly', type: 'suffix', label: '-ly', forms: ['-ly'], meaning: '〜に、〜的に（様態）', pos: '副詞' },
+];
+
+export const AFFIX_MAP = new Map<string, AffixDefinition>(
+  [...PREFIX_MASTER, ...SUFFIX_MASTER].map((item) => [item.id, item])
+);
 </file>
 
 <file path="src/index.css">
@@ -337,66 +1140,265 @@ npm run preview
 }
 </file>
 
-<file path="src/components/ListeningTab.tsx">
-import React from 'react';
-import { Headphones, Sparkles, BookOpen } from 'lucide-react';
-import type { Deck, Flashcard } from '../types';
+<file path="src/services/etymologyService.ts">
+import { supabase } from './supabase';
+import { PREFIX_MASTER, SUFFIX_MASTER, AFFIX_MAP } from '../data/affixMaster';
+import type { AppSettings, EtymologyData, Flashcard } from '../types';
 
-interface ListeningTabProps {
-  decks: Deck[];
-  cards: Flashcard[];
-  dueCount: number;
+const VALID_PREFIX_IDS = new Set(PREFIX_MASTER.map((p) => p.id));
+const VALID_SUFFIX_IDS = new Set(SUFFIX_MASTER.map((s) => s.id));
+
+function buildSystemPrompt(): string {
+  const prefixListStr = PREFIX_MASTER.map(
+    (p) => `- ${p.id}: ${p.forms.join(', ')} (${p.meaning})`
+  ).join('\n');
+
+  const suffixListStr = SUFFIX_MASTER.map(
+    (s) => `- ${s.id}: ${s.forms.join(', ')} [${s.pos}] (${s.meaning})`
+  ).join('\n');
+
+  return `あなたは英語学・形態素解析の専門家です。与えられた英単語（および日本語定義）を語源的に分解し、必ず指定されたJSONフォーマットのみで出力してください。
+
+【解析ルール】
+1. isAnalyzable:
+   - ラテン語・ギリシャ語由来の複合語や、接頭辞・語根・接尾辞に意味のある分解ができる場合は true。
+   - ゲルマン語由来の基礎語（例: water, dog, happy, dwindle）や固有名詞・略語など、無理に分解すると民間語源（こじつけ）になる単語は false にし、prefixes/roots/suffixes は空配列にする。
+2. lemma と inflections:
+   - lemma には辞書見出し語（原形）を入れる。
+   - inflections には、その単語の主要な活用形（複数形、三人称単数現在、過去形、過去分詞、現在分詞、比較級・最上級など）を重複なく配列で入れる（原形自体は含めない）。
+3. prefixIds と suffixIds:
+   - 以下の許可リストから該当する ID のみを選ぶこと。リストにないものは絶対に出力しないこと。
+4. roots（語根）:
+   - canonicalKey: 異形態（スペル変化）を統合した代表表記を英小文字・スラッシュ区切りで出力すること（例: "cap / cept / ceiv / cip", "pon / pos", "ten / tin / tain", "vert / vers", "tract", "spect", "struct", "dict", "mort", "morph"）。
+   - surfaceForm: その単語の中で実際に使われている語根部分の綴り（例: intercept なら "cept"）。
+   - meaning: 日本語で簡潔なコア意味（例: "掴む、取る"）。
+   - origin: "Latin" | "Greek" | "Old English" など。
+5. nuanceNote:
+   - パーツの意味がどう組み合わさって現在の日本語訳につながるかを1文（40文字以内）で簡潔に説明する。
+
+【許可された prefixIds 一覧】
+${prefixListStr}
+
+【許可された suffixIds 一覧】
+${suffixListStr}
+
+【出力JSONスキーマ】
+{
+  "isAnalyzable": boolean,
+  "lemma": string,
+  "inflections": string[],
+  "prefixIds": string[],
+  "roots": [
+    {
+      "canonicalKey": string,
+      "surfaceForm": string,
+      "meaning": string,
+      "origin": string
+    }
+  ],
+  "suffixIds": string[],
+  "nuanceNote": string
+}`;
 }
 
-export const ListeningTab: React.FC<ListeningTabProps> = ({
-  decks,
-  cards,
-  dueCount,
-}) => {
-  return (
-    <div className="space-y-5 pb-16 pt-1">
-      <div className="px-1">
-  <h2 className="hidden md:block text-2xl font-black text-slate-900 tracking-tight">
-    リスニング
-  </h2>
-  <p className="text-xs text-slate-500 md:mt-1">
-    登録した単語からポッドキャスト風ラジオや長文音声を生成して聴き流せます
-  </p>
-</div>
+/**
+ * LLMを呼び出して単一の英単語を形態素解析する
+ */
+export async function analyzeWordEtymology(
+  term: string,
+  definition: string,
+  settings: AppSettings
+): Promise<EtymologyData> {
+  const provider =
+    settings.llmProvider || (settings.geminiApiKey ? 'gemini' : 'openai');
+  const systemPrompt = buildSystemPrompt();
+  const userPrompt = `単語: "${term}"\n日本語定義: "${definition}"`;
 
+  let rawJsonText = '';
 
-      {/* 準備中カード（今後のBYOK生成機能用プレースホルダー） */}
-      <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-2xs space-y-4">
-        <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center">
-          <Headphones className="w-6 h-6" />
-        </div>
+  if (provider === 'gemini') {
+    const apiKey = settings.geminiApiKey?.trim();
+    if (!apiKey) throw new Error('Gemini APIキーが設定されていません');
 
-        <div className="space-y-1.5">
-          <div className="inline-flex items-center space-x-1.5 text-[11px] font-bold text-blue-600 bg-blue-50 px-2.5 py-0.5 rounded-full">
-            <Sparkles className="w-3 h-3" />
-            <span>AI教材生成（開発準備中）</span>
-          </div>
-          <h3 className="text-lg font-extrabold text-slate-900">
-            あなたの単語帳から専用音声を生成
-          </h3>
-          <p className="text-xs text-slate-500 leading-relaxed">
-            今日の復習対象（<strong className="text-slate-800">{dueCount}語</strong>）や各フォルダの単語をもとに、2人のパーソナリティによる会話解説ラジオや、文脈付き長文リスニングを自動生成する機能をここに実装予定です。
-          </p>
-        </div>
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.1,
+          },
+        }),
+      }
+    );
 
-        <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 flex items-center justify-between text-xs">
-          <div className="flex items-center space-x-2.5 text-slate-600">
-            <BookOpen className="w-4 h-4 text-slate-400" />
-            <span>現在の対象データ</span>
-          </div>
-          <span className="font-mono font-bold text-slate-800">
-            {decks.length} フォルダ / {cards.length} 単語
-          </span>
-        </div>
-      </div>
-    </div>
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(`Gemini API エラー: ${err}`);
+    }
+
+    const data = await res.json();
+    rawJsonText = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+  } else {
+    const apiKey = settings.openaiApiKey?.trim();
+    if (!apiKey) throw new Error('OpenAI APIキーが設定されていません');
+
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'gpt-4o-mini',
+        temperature: 0.1,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+    });
+
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(`OpenAI API エラー: ${err}`);
+    }
+
+    const data = await res.json();
+    rawJsonText = data.choices?.[0]?.message?.content || '{}';
+  }
+
+  const parsed = JSON.parse(rawJsonText);
+
+  // マスター辞書に存在しない不正なIDをサニタイズして排除
+  const sanitizedPrefixIds = Array.isArray(parsed.prefixIds)
+    ? parsed.prefixIds.filter((id: string) => VALID_PREFIX_IDS.has(id))
+    : [];
+
+  const sanitizedSuffixIds = Array.isArray(parsed.suffixIds)
+    ? parsed.suffixIds.filter((id: string) => VALID_SUFFIX_IDS.has(id))
+    : [];
+
+  const sanitizedRoots = Array.isArray(parsed.roots)
+    ? parsed.roots.map((r: any) => ({
+        canonicalKey: String(r.canonicalKey || '').toLowerCase().trim(),
+        surfaceForm: String(r.surfaceForm || '').toLowerCase().trim(),
+        meaning: String(r.meaning || '').trim(),
+        origin: r.origin ? String(r.origin).trim() : undefined,
+      }))
+    : [];
+
+  return {
+    isAnalyzable: Boolean(parsed.isAnalyzable),
+    lemma: String(parsed.lemma || term).toLowerCase().trim(),
+    inflections: Array.isArray(parsed.inflections)
+      ? parsed.inflections.map((w: string) => String(w).toLowerCase().trim())
+      : [],
+    prefixIds: sanitizedPrefixIds,
+    roots: sanitizedRoots,
+    suffixIds: sanitizedSuffixIds,
+    nuanceNote: parsed.nuanceNote ? String(parsed.nuanceNote).trim() : undefined,
+  };
+}
+
+/**
+ * 語根マスターテーブル（morphemes）へ初回のみ登録し、既存マスターがあればその説明を正として返す
+ */
+async function syncRootMasterAndNormalize(
+  etymology: EtymologyData,
+  userId: string
+): Promise<EtymologyData> {
+  if (!etymology.isAnalyzable || etymology.roots.length === 0) {
+    return etymology;
+  }
+
+  const normalizedRoots = [];
+
+  for (const root of etymology.roots) {
+    if (!root.canonicalKey) continue;
+
+    // すでに同じ canonicalKey が登録されているか検索
+    const { data: existing } = await supabase
+      .from('morphemes')
+      .select('meaning, origin')
+      .eq('user_id', userId)
+      .eq('type', 'root')
+      .eq('canonical_key', root.canonicalKey)
+      .maybeSingle();
+
+    if (existing) {
+      // 既存のマスター説明文を採用して統一
+      normalizedRoots.push({
+        ...root,
+        meaning: existing.meaning,
+        origin: existing.origin || root.origin,
+      });
+    } else {
+      // 初回登場時のみマスターへINSERT
+      await supabase.from('morphemes').insert({
+        user_id: userId,
+        canonical_key: root.canonicalKey,
+        type: 'root',
+        meaning: root.meaning,
+        origin: root.origin,
+      });
+      normalizedRoots.push(root);
+    }
+  }
+
+  return {
+    ...etymology,
+    roots: normalizedRoots,
+  };
+}
+
+/**
+ * 単一カードの語源解析を実行し、Supabase と更新済みカードオブジェクトを返す
+ */
+export async function enrichCardWithEtymology(
+  card: Flashcard,
+  settings: AppSettings
+): Promise<Flashcard> {
+  const rawEtymology = await analyzeWordEtymology(
+    card.term,
+    card.definition,
+    settings
   );
-};
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  const finalEtymology = user
+    ? await syncRootMasterAndNormalize(rawEtymology, user.id)
+    : rawEtymology;
+
+  if (user) {
+    await supabase
+      .from('cards')
+      .update({ etymology: finalEtymology })
+      .eq('id', card.id)
+      .eq('user_id', user.id);
+  }
+
+  return {
+    ...card,
+    etymology: finalEtymology,
+  };
+}
+
+/**
+ * UI表示用のラベル変換ヘルパー
+ */
+export function getAffixLabel(id: string): string {
+  const def = AFFIX_MAP.get(id);
+  return def ? `${def.label} (${def.meaning})` : id;
+}
 </file>
 
 <file path="src/services/fsrsService.ts">
@@ -1871,6 +2873,7 @@ export function mapDBToCard(row: any): Flashcard {
     definition: row.definition,
     frontAudioUrl: row.front_audio_url,
     backAudioUrl: row.back_audio_url,
+    etymology: row.etymology ?? undefined,
     createdAt: row.created_at,
     fsrs: {
       ...row.fsrs,
@@ -1978,6 +2981,31 @@ export interface Deck {
   createdAt: string;
 }
 
+export interface EtymologyRootItem {
+  canonicalKey: string; // ハブを束ねる統一キー（例: "cap / cept / ceiv / cip"）
+  surfaceForm: string;  // この単語内での実際の綴り（例: "cept"）
+  meaning: string;      // 語根のコア意味（例: "掴む、取る"）
+  origin?: string;      // 語源（例: "Latin" / "Greek"）
+}
+
+export interface EtymologyData {
+  isAnalyzable: boolean;       // 基礎語・固有名詞など分解不向きな単語は false
+  lemma: string;               // 原形（例: "predicted" -> "predict"）
+  inflections: string[];       // 活用形リスト（拡張機能の既知語除外フィルター用）
+  prefixIds: string[];         // affixMaster.ts の ID 配列
+  roots: EtymologyRootItem[];  // 語根
+  suffixIds: string[];         // affixMaster.ts の ID 配列
+  nuanceNote?: string;         // パーツから意味へのつながり（1行の補足）
+}
+
+export interface MorphemeMaster {
+  id: string;
+  canonicalKey: string;
+  type: 'root';
+  meaning: string;
+  origin?: string;
+}
+
 export interface Flashcard {
   id: string;
   deckId: string;
@@ -1985,8 +3013,16 @@ export interface Flashcard {
   definition: string;
   frontAudioUrl?: string;
   backAudioUrl?: string;
+  etymology?: EtymologyData;
   fsrs: FSRSCard;
   createdAt: string;
+}
+
+export interface CustomStudySession {
+  title: string;
+  hintBadge: string;
+  cards: Flashcard[];
+  reverseCard?: boolean;
 }
 
 export interface ReviewHistory {
@@ -2004,6 +3040,8 @@ export interface AppSettings {
   elevenlabsApiKey: string;
   elevenlabsVoiceId: string;
   googleCloudApiKey: string;
+  llmProvider?: 'openai' | 'gemini';
+  geminiApiKey?: string;
   speechRate: number;
   autoPlayTTS: boolean;
   enableFrontTTS: boolean;
@@ -2486,8 +3524,10 @@ import {
   X,
   LogOut,
   Layers,
-  RefreshCw,
   CircleHelp,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
 } from 'lucide-react';
 import type { AppSettings, TTSProvider, Flashcard } from '../types';
 import { signInWithGoogle, signOut } from '../services/supabase';
@@ -2500,7 +3540,7 @@ interface SettingsTabProps {
   onBack?: () => void;
 }
 
-type SubViewType = 'menu' | 'tts' | 'fsrs' | 'account' | 'about';
+type SubViewType = 'menu' | 'tts' | 'fsrs' | 'llm' | 'account' | 'about';
 
 function detectTTSProvider(key: string): TTSProvider {
   const trimmed = key.trim();
@@ -2519,6 +3559,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [subView, setSubView] = useState<SubViewType>('menu');
   const [showKey, setShowKey] = useState(false);
   const [saveToast, setSaveToast] = useState(false);
+
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [llmTestStatus, setLlmTestStatus] = useState<
+    'idle' | 'testing' | 'success' | 'error'
+  >('idle');
+  const [llmTestMessage, setLlmTestMessage] = useState('');
 
   const currentApiKey =
     settings.ttsProvider === 'openai'
@@ -2553,6 +3599,53 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       elevenlabsApiKey: '',
     });
     showSaved();
+  };
+
+  const handleClearGeminiKey = () => {
+    setLlmTestStatus('idle');
+    setLlmTestMessage('');
+    onUpdateSettings({
+      ...settings,
+      geminiApiKey: '',
+    });
+    showSaved();
+  };
+
+  const handleTestGeminiKey = async () => {
+    const apiKey = settings.geminiApiKey?.trim();
+    if (!apiKey) {
+      setLlmTestStatus('error');
+      setLlmTestMessage('Gemini APIキーを入力してください');
+      return;
+    }
+
+    setLlmTestStatus('testing');
+    setLlmTestMessage('');
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
+          }),
+        }
+      );
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(
+          errData?.error?.message || `HTTPエラー (${res.status})`
+        );
+      }
+
+      setLlmTestStatus('success');
+      setLlmTestMessage('接続成功：gemini-3.8-flash が利用可能です');
+    } catch (err: any) {
+      setLlmTestStatus('error');
+      setLlmTestMessage(err?.message || '接続に失敗しました');
+    }
   };
 
   const handleSettingChange = (field: keyof AppSettings, value: any) => {
@@ -2735,29 +3828,22 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
                 </div>
               </button>
-            </div>
-          </div>
 
-          {/* セクション2：データとプライバシー */}
-          <div>
-            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              データとプライバシー
-            </h3>
-            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs overflow-hidden">
+              {/* Gemini APIキー（語源マップ解析用） */}
               <button
                 type="button"
-                onClick={() => setSubView('account')}
+                onClick={() => setSubView('llm')}
                 className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
               >
                 <div className="flex items-center space-x-3.5 min-w-0 pr-2">
-                  <RefreshCw className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <Key className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
                   <span className="text-[15px] font-medium text-slate-900">
-                    クラウド同期とバックアップ
+                    Gemini APIキー
                   </span>
                 </div>
                 <div className="flex items-center space-x-2 flex-shrink-0">
                   <span className="text-xs font-medium text-slate-500">
-                    {user ? '同期中' : '未連携'}
+                    {settings.geminiApiKey?.trim() ? '設定済み' : '未設定'}
                   </span>
                   <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
                 </div>
@@ -2765,7 +3851,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </div>
           </div>
 
-          {/* セクション3：サポートを利用する */}
+          {/* セクション2：サポートを利用する */}
           <div>
             <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
               サポートを利用する
@@ -2971,7 +4057,142 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   }
 
   // ==========================================
-  // 4. アカウントを管理 詳細画面
+  // 4. Gemini APIキー 詳細画面
+  // ==========================================
+  if (subView === 'llm') {
+    return (
+      <div className="pb-20 pt-1">
+        {saveToast && (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
+            <Check className="w-3.5 h-3.5 text-emerald-400" />
+            <span>設定を保存しました</span>
+          </div>
+        )}
+
+        {renderHeader('Gemini APIキー', () => setSubView('menu'))}
+
+        <div className="space-y-5">
+          <div>
+            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+              語源マップ解析エンジン
+            </h3>
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center space-x-3">
+                  <Key className="w-5 h-5 text-slate-700 stroke-[1.85]" />
+                  <label
+                    htmlFor="gemini-api-key-input"
+                    className="text-[15px] font-medium text-slate-900"
+                  >
+                    Gemini APIキー
+                  </label>
+                </div>
+                <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-full">
+                  gemini-3.8-flash
+                </span>
+              </div>
+
+              <div className="relative flex items-center">
+                <input
+                  id="gemini-api-key-input"
+                  type={showGeminiKey ? 'text' : 'password'}
+                  placeholder="AIzaSy...（Google AI StudioのAPIキー）"
+                  value={settings.geminiApiKey || ''}
+                  onChange={(e) => {
+                    setLlmTestStatus('idle');
+                    onUpdateSettings({
+                      ...settings,
+                      llmProvider: 'gemini',
+                      geminiApiKey: e.target.value,
+                    });
+                  }}
+                  className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
+                />
+                <div className="absolute right-3 flex items-center space-x-1.5">
+                  {settings.geminiApiKey && (
+                    <button
+                      type="button"
+                      onClick={handleClearGeminiKey}
+                      className="p-1 text-slate-400 hover:text-rose-500 transition"
+                      title="キーを消去"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowGeminiKey(!showGeminiKey)}
+                    className="p-1 text-slate-400 hover:text-slate-700 transition"
+                    title={showGeminiKey ? '隠す' : '表示'}
+                  >
+                    {showGeminiKey ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-bold text-blue-600 hover:underline"
+                >
+                  Google AI Studio でキーを取得 ↗
+                </a>
+
+                <button
+                  type="button"
+                  onClick={handleTestGeminiKey}
+                  disabled={llmTestStatus === 'testing'}
+                  className="px-4 py-2 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold flex items-center space-x-1.5 transition active:scale-95"
+                >
+                  {llmTestStatus === 'testing' ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>確認中...</span>
+                    </>
+                  ) : (
+                    <span>接続テスト</span>
+                  )}
+                </button>
+              </div>
+
+              {llmTestStatus !== 'idle' && llmTestMessage && (
+                <div
+                  className={`flex items-center space-x-1.5 text-xs font-medium px-3.5 py-2.5 rounded-2xl ${
+                    llmTestStatus === 'success'
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : llmTestStatus === 'error'
+                      ? 'bg-rose-50 text-rose-700'
+                      : 'bg-slate-50 text-slate-600'
+                  }`}
+                >
+                  {llmTestStatus === 'success' && (
+                    <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                  )}
+                  {llmTestStatus === 'error' && (
+                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  )}
+                  <span>{llmTestMessage}</span>
+                </div>
+              )}
+
+              <p className="text-xs text-slate-500 leading-relaxed pt-1 border-t border-slate-100">
+                単語の接頭辞・語根・接尾辞の自動分解に使用します。APIキーはこの端末のブラウザ内にのみ保存され、クラウドには送信されません。
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // 5. アカウントを管理 詳細画面
   // ==========================================
   if (subView === 'account') {
     return (
@@ -3050,7 +4271,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   }
 
   // ==========================================
-  // 5. ヘルプ・アプリ情報 詳細画面
+  // 6. ヘルプ・アプリ情報 詳細画面
   // ==========================================
   return (
     <div className="pb-20 pt-1">
@@ -3107,6 +4328,7 @@ import {
   Calendar,
   ListFilter,
   Check,
+  Network,
 } from 'lucide-react';
 import type { TabType, Flashcard, Deck } from '../types';
 import { FlashcardIcon } from './icons/FlashcardIcon';
@@ -3291,8 +4513,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: 'listening',
-      label: 'リスニング',
-      icon: <Headphones className="w-4 h-4" />,
+      label: '語源マップ',
+      icon: <Network className="w-4 h-4" />,
     },
     {
       id: 'library',
@@ -3629,6 +4851,7 @@ import type {
   ReviewRating,
   StudyModeType,
   ReviewHistory,
+  CustomStudySession,
 } from './types';
 import {
   getStoredDecks,
@@ -3650,9 +4873,10 @@ import {
   saveStudyTarget,
 } from './services/storageService';
 import { createNewFSRSCard, getFSRSDueCards } from './services/fsrsService';
+import { enrichCardWithEtymology } from './services/etymologyService';
 import { Sidebar } from './components/Sidebar';
 import { FlashcardStudy } from './components/FlashcardStudy';
-import { ListeningTab } from './components/ListeningTab';
+import { EtymologyTab } from './components/EtymologyTab';
 import { LibraryTab } from './components/LibraryTab';
 import { AddModal } from './components/AddModal';
 import { SettingsTab } from './components/SettingsTab';
@@ -3660,7 +4884,7 @@ import { CalendarTab } from './components/CalendarTab';
 
 const TAB_TITLES: Record<Exclude<TabType, 'study'>, string> = {
   add: '新しい学習セットを作成',
-  listening: 'リスニング',
+  listening: '語源マップ',
   library: 'ライブラリー',
   calendar: 'スケジュール',
   settings: '設定',
@@ -3730,6 +4954,11 @@ export function App() {
   );
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(
     () => getStoredStudyTarget().selectedDeckId
+  );
+
+  // 語源マップからの逆引き3D特訓セッション
+  const [customSession, setCustomSession] = useState<CustomStudySession | null>(
+    null
   );
 
   // サイドバーの履歴からライブラリ内の対象単語へジャンプするための状態
@@ -3849,7 +5078,9 @@ export function App() {
       if (currentUser) syncWithCloud(currentUser.id);
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
       const currentUser = session?.user ?? null;
       setUser(currentUser);
       if (currentUser) syncWithCloud(currentUser.id);
@@ -3873,11 +5104,16 @@ export function App() {
   // サイドバーのバッジ表示用（FSRS復習の全件数）
   const dailyDueCards = useMemo(() => {
     const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
-    return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount).dueCards;
+    return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount)
+      .dueCards;
   }, [cards, reviewLogs, settings.newCardsPerDay]);
 
-  // 学習画面に渡す現在のカード配列
+  // 学習画面に渡す現在のカード配列（カスタム特訓セッションを最優先）
   const activeStudyCards = useMemo(() => {
+    if (customSession) {
+      return customSession.cards;
+    }
+
     const targetCards = selectedDeckId
       ? cards.filter((c) => c.deckId === selectedDeckId)
       : cards;
@@ -3887,11 +5123,24 @@ export function App() {
     }
 
     const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
-    return getFSRSDueCards(targetCards, settings.newCardsPerDay, todayNewCount).dueCards;
-  }, [studyMode, selectedDeckId, cards, reviewLogs, settings.newCardsPerDay]);
+    return getFSRSDueCards(
+      targetCards,
+      settings.newCardsPerDay,
+      todayNewCount
+    ).dueCards;
+  }, [
+    customSession,
+    studyMode,
+    selectedDeckId,
+    cards,
+    reviewLogs,
+    settings.newCardsPerDay,
+  ]);
 
   const activeDeck = useMemo(() => {
-    return selectedDeckId ? decks.find((d) => d.id === selectedDeckId) : undefined;
+    return selectedDeckId
+      ? decks.find((d) => d.id === selectedDeckId)
+      : undefined;
   }, [selectedDeckId, decks]);
 
   const handleUpdateSettings = async (newSettings: AppSettings) => {
@@ -3910,16 +5159,24 @@ export function App() {
     }
   };
 
-  const handleUpdateSingleCard = (updatedCard: Flashcard) => {
-    const newCards = cards.map((c) => (c.id === updatedCard.id ? updatedCard : c));
-    setCards(newCards);
-    saveCards(newCards);
-  };
+  // 非同期バッチ解析でも古いステートで上書きしないよう関数型アップデートを使用
+  const handleUpdateSingleCard = useCallback((updatedCard: Flashcard) => {
+    setCards((prev) => {
+      const newCards = prev.map((c) =>
+        c.id === updatedCard.id ? updatedCard : c
+      );
+      saveCards(newCards);
+      return newCards;
+    });
+  }, []);
 
   // サイドバーのタブ切替ハンドラ
   const handleTabChange = (tab: TabType) => {
     if (tab === 'library') {
       setLibraryJumpTarget({ deckId: null, query: '' });
+    }
+    if (tab === 'study') {
+      setCustomSession(null);
     }
     setCurrentTab(tab);
   };
@@ -3931,14 +5188,21 @@ export function App() {
   };
 
   // モード・対象フォルダ切替ハンドラ（ローカルストレージにも永続化）
-  const handleSelectStudyTarget = (mode: StudyModeType, deckId: string | null) => {
+  const handleSelectStudyTarget = (
+    mode: StudyModeType,
+    deckId: string | null
+  ) => {
+    setCustomSession(null);
     setStudyMode(mode);
     setSelectedDeckId(deckId);
     saveStudyTarget(mode, deckId);
     setCurrentTab('study');
   };
 
-  const handleCardReviewed = async (updatedCard: Flashcard, rating: ReviewRating) => {
+  const handleCardReviewed = async (
+    updatedCard: Flashcard,
+    rating: ReviewRating
+  ) => {
     handleUpdateSingleCard(updatedCard);
     const newLog = logReview({
       cardId: updatedCard.id,
@@ -4039,6 +5303,25 @@ export function App() {
     } else {
       handleTabChange('library');
     }
+
+    // バックグラウンドでLLM語源解析を実行して順次DB・ローカル状態を更新
+    const hasLlmKey = Boolean(
+      settings.geminiApiKey?.trim() ||
+        settings.googleCloudApiKey?.trim() ||
+        settings.openaiApiKey?.trim()
+    );
+    if (hasLlmKey) {
+      (async () => {
+        for (const card of newCards) {
+          try {
+            const enriched = await enrichCardWithEtymology(card, settings);
+            handleUpdateSingleCard(enriched);
+          } catch (err) {
+            console.error('語源解析スキップ:', card.term, err);
+          }
+        }
+      })();
+    }
   };
 
   const handleDeleteDeck = async (deckId: string) => {
@@ -4055,8 +5338,16 @@ export function App() {
     }
 
     if (user) {
-      await supabase.from('decks').delete().eq('id', deckId).eq('user_id', user.id);
-      await supabase.from('cards').delete().eq('deck_id', deckId).eq('user_id', user.id);
+      await supabase
+        .from('decks')
+        .delete()
+        .eq('id', deckId)
+        .eq('user_id', user.id);
+      await supabase
+        .from('cards')
+        .delete()
+        .eq('deck_id', deckId)
+        .eq('user_id', user.id);
     }
   };
 
@@ -4066,13 +5357,19 @@ export function App() {
     saveCards(nextCards);
 
     if (user) {
-      await supabase.from('cards').delete().eq('id', cardId).eq('user_id', user.id);
+      await supabase
+        .from('cards')
+        .delete()
+        .eq('id', cardId)
+        .eq('user_id', user.id);
     }
   };
 
   const handleResetCard = async (cardId: string) => {
     const freshFSRS = createNewFSRSCard();
-    const nextCards = cards.map((c) => (c.id === cardId ? { ...c, fsrs: freshFSRS } : c));
+    const nextCards = cards.map((c) =>
+      c.id === cardId ? { ...c, fsrs: freshFSRS } : c
+    );
     setCards(nextCards);
     saveCards(nextCards);
 
@@ -4086,7 +5383,9 @@ export function App() {
   };
 
   const handleResetDeck = async (deckId: string) => {
-    const nextCards = cards.map((c) => (c.deckId === deckId ? { ...c, fsrs: createNewFSRSCard() } : c));
+    const nextCards = cards.map((c) =>
+      c.deckId === deckId ? { ...c, fsrs: createNewFSRSCard() } : c
+    );
     setCards(nextCards);
     saveCards(nextCards);
 
@@ -4123,11 +5422,16 @@ export function App() {
             deck={activeDeck}
             studyMode={studyMode}
             selectedDeckId={selectedDeckId}
+            customSession={customSession}
             settings={settings}
             onCardReviewed={handleCardReviewed}
             onCardUpdated={handleUpdateSingleCard}
             onOpenSidebar={() => setIsSidebarOpen(true)}
             onSelectTarget={handleSelectStudyTarget}
+            onExitCustomSession={() => {
+              setCustomSession(null);
+              setCurrentTab('listening');
+            }}
             onNavigateToAdd={() => setCurrentTab('add')}
           />
         ) : (
@@ -4148,10 +5452,15 @@ export function App() {
 
             <main className="flex-1 max-w-2xl mx-auto w-full px-4 pt-2 md:pt-6">
               {currentTab === 'listening' && (
-                <ListeningTab
-                  decks={decks}
+                <EtymologyTab
                   cards={cards}
-                  dueCount={dailyDueCards.length}
+                  settings={settings}
+                  onCardUpdated={handleUpdateSingleCard}
+                  onStartCustomStudy={(session) => {
+                    setCustomSession(session);
+                    setCurrentTab('study');
+                  }}
+                  onNavigateToSettings={() => setCurrentTab('settings')}
                 />
               )}
               {currentTab === 'library' && (
@@ -4161,7 +5470,9 @@ export function App() {
                   settings={settings}
                   initialDeckId={libraryJumpTarget.deckId}
                   initialSearchQuery={libraryJumpTarget.query}
-                  onStartStudy={(deckId) => handleSelectStudyTarget('loop', deckId)}
+                  onStartStudy={(deckId) =>
+                    handleSelectStudyTarget('loop', deckId)
+                  }
                   onCardUpdated={handleUpdateSingleCard}
                   onAddCardToDeck={() => setCurrentTab('add')}
                   onDeleteDeck={handleDeleteDeck}
@@ -4217,8 +5528,16 @@ import {
   BookOpen,
   RotateCcw,
   ArrowRight,
+  ArrowLeft,
 } from 'lucide-react';
-import type { Flashcard, AppSettings, Deck, ReviewRating, StudyModeType } from '../types';
+import type {
+  Flashcard,
+  AppSettings,
+  Deck,
+  ReviewRating,
+  StudyModeType,
+  CustomStudySession,
+} from '../types';
 import {
   reviewCard,
   getNextIntervalPreviews,
@@ -4236,11 +5555,13 @@ interface FlashcardStudyProps {
   deck?: Deck;
   studyMode: StudyModeType;
   selectedDeckId: string | null;
+  customSession?: CustomStudySession | null;
   settings: AppSettings;
   onCardReviewed: (card: Flashcard, rating: ReviewRating) => void;
   onCardUpdated: (card: Flashcard) => void;
   onOpenSidebar: () => void;
   onSelectTarget: (mode: StudyModeType, deckId: string | null) => void;
+  onExitCustomSession?: () => void;
   onNavigateToAdd: () => void;
 }
 
@@ -4268,13 +5589,16 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   deck,
   studyMode,
   selectedDeckId,
+  customSession,
   settings,
   onCardReviewed,
   onOpenSidebar,
   onSelectTarget,
+  onExitCustomSession,
   onNavigateToAdd,
 }) => {
-  const isLoopMode = studyMode === 'loop';
+  const isLoopMode = studyMode === 'loop' || Boolean(customSession);
+  const isReverse = Boolean(customSession?.reverseCard);
 
   // 2段階シャッフル状態（OFF: 追加順 / ON: シャッフル）
   const [isShuffleEnabled, setIsShuffleEnabled] = useState<boolean>(() => {
@@ -4313,10 +5637,12 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     setIsFolderListOpen(false);
   }, []);
 
-  // モードや対象デッキが切り替わったときにセッション全体をリセット
-  const sessionSignature = `${studyMode}-${selectedDeckId || 'all'}-${
-    cards.length === 0 ? 'empty' : 'active'
-  }-${restartKey}`;
+  // モードや対象デッキ、カスタムセッションが切り替わったときにセッション全体をリセット
+  const sessionSignature = `${
+    customSession
+      ? `custom-${customSession.title}`
+      : `${studyMode}-${selectedDeckId || 'all'}`
+  }-${cards.length === 0 ? 'empty' : 'active'}-${restartKey}`;
   const prevSignatureRef = useRef(sessionSignature);
 
   useEffect(() => {
@@ -4414,9 +5740,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     [settings]
   );
 
-  // 表面表示時の自動再生
+  // 表面表示時の自動再生（通常モードのみ）
   useEffect(() => {
     if (
+      !isReverse &&
       currentCard &&
       !isRoundSummary &&
       settings.autoPlayTTS &&
@@ -4425,6 +5752,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       handlePlayAudio(currentCard.term);
     }
   }, [
+    isReverse,
     currentCard?.id,
     currentIndex,
     roundNumber,
@@ -4434,19 +5762,18 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     handlePlayAudio,
   ]);
 
-  // 裏面反転時の自動再生
+  // 裏面反転時の自動再生（逆引きモード時は英単語を自動再生）
   useEffect(() => {
-    if (
-      isFlipped &&
-      currentCard &&
-      !isRoundSummary &&
-      settings.autoPlayTTS &&
-      settings.enableBackTTS
-    ) {
-      handlePlayAudio(currentCard.definition);
+    if (isFlipped && currentCard && !isRoundSummary) {
+      if (isReverse) {
+        handlePlayAudio(currentCard.term);
+      } else if (settings.autoPlayTTS && settings.enableBackTTS) {
+        handlePlayAudio(currentCard.definition);
+      }
     }
   }, [
     isFlipped,
+    isReverse,
     currentCard?.id,
     isRoundSummary,
     settings.autoPlayTTS,
@@ -4551,7 +5878,11 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         setIsFlipped((prev) => !prev);
       } else if (e.key === 'r' || e.key === 'R') {
         e.preventDefault();
-        handlePlayAudio(isFlipped ? currentCard.definition : currentCard.term);
+        if (isReverse) {
+          if (isFlipped) handlePlayAudio(currentCard.term);
+        } else {
+          handlePlayAudio(isFlipped ? currentCard.definition : currentCard.term);
+        }
       } else if (e.key === '1') {
         handleRate(Rating.Again);
       } else if (e.key === '2' && !isLoopMode) {
@@ -4572,6 +5903,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     isRoundSummary,
     isFlipped,
     isLoopMode,
+    isReverse,
     handlePlayAudio,
     handleRate,
     handleStartNextRound,
@@ -4728,7 +6060,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   };
 
   const ratingConfig = getRatingCardConfig(activeSwipeRating);
-  const isCompleted = !isRoundSummary && (currentIndex >= studyQueue.length || !currentCard);
+  const isCompleted =
+    !isRoundSummary && (currentIndex >= studyQueue.length || !currentCard);
   const progressPercent =
     studyQueue.length > 0
       ? Math.min(100, Math.round((currentIndex / studyQueue.length) * 1000) / 10)
@@ -4750,51 +6083,71 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
       {/* 上部ミニマルバー */}
       <div className="px-4 pt-3 pb-1 max-w-2xl mx-auto w-full flex-shrink-0 z-40">
-        {/* ヘッダー行（モード切替メニューの基準位置） */}
         <div className="flex items-center justify-between gap-2 relative">
-          {/* 左側：サイドバーボタン ＋ モード・フォルダ切り替えトリガー */}
-          <div className="flex items-center space-x-1 min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                closeMenu();
-                onOpenSidebar();
-              }}
-              className="md:hidden p-2.5 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
-              aria-label="サイドバーを開く"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-
-            {/* トリガーボタン */}
-            <button
-              type="button"
-              onClick={() => {
-                if (isModeMenuOpen) {
+          {/* 左側：語源マップ特訓中は「マップへ戻る」、通常時は「サイドバー＋モード切替」 */}
+          {customSession ? (
+            <div className="flex items-center space-x-2 min-w-0">
+              {onExitCustomSession && (
+                <button
+                  type="button"
+                  onClick={onExitCustomSession}
+                  className="flex items-center space-x-1 px-2.5 py-1.5 -ml-2 rounded-xl text-xs font-bold text-blue-600 hover:bg-blue-50 transition active:scale-95 flex-shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>マップ</span>
+                </button>
+              )}
+              <span className="text-sm font-extrabold text-slate-800 truncate max-w-[150px] sm:max-w-[240px]">
+                {customSession.title}
+              </span>
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 bg-blue-50 text-blue-700 border border-blue-200/70">
+                特訓 · 第{roundNumber}周
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center space-x-1 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
                   closeMenu();
-                } else {
-                  setIsModeMenuOpen(true);
-                }
-              }}
-              className={`flex items-center space-x-2 px-3 py-1.5 rounded-xl text-sm font-extrabold transition-all active:scale-[0.98] min-w-0 ${
-                isModeMenuOpen
-                  ? 'bg-slate-200/80 text-slate-900'
-                  : 'hover:bg-slate-200/60 text-slate-800'
-              }`}
-            >
-              <span className="truncate max-w-[130px] sm:max-w-[220px]">
-                {deck ? deck.name : 'すべての単語帳'}
-              </span>
-              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 bg-slate-200/80 text-slate-700">
-                {studyMode === 'fsrs' ? 'FSRS' : `周回 · 第${roundNumber}周`}
-              </span>
-              <ChevronDown
-                className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
-                  isModeMenuOpen ? 'rotate-180 text-slate-700' : ''
+                  onOpenSidebar();
+                }}
+                className="md:hidden p-2.5 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
+                aria-label="サイドバーを開く"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+
+              {/* トリガーボタン */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (isModeMenuOpen) {
+                    closeMenu();
+                  } else {
+                    setIsModeMenuOpen(true);
+                  }
+                }}
+                className={`flex items-center space-x-2 px-3 py-1.5 rounded-xl text-sm font-extrabold transition-all active:scale-[0.98] min-w-0 ${
+                  isModeMenuOpen
+                    ? 'bg-slate-200/80 text-slate-900'
+                    : 'hover:bg-slate-200/60 text-slate-800'
                 }`}
-              />
-            </button>
-          </div>
+              >
+                <span className="truncate max-w-[130px] sm:max-w-[220px]">
+                  {deck ? deck.name : 'すべての単語帳'}
+                </span>
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 bg-slate-200/80 text-slate-700">
+                  {studyMode === 'fsrs' ? 'FSRS' : `周回 · 第${roundNumber}周`}
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
+                    isModeMenuOpen ? 'rotate-180 text-slate-700' : ''
+                  }`}
+                />
+              </button>
+            </div>
+          )}
 
           {/* 右側：2段階トグル式シャッフルボタン（ON時は上に黒い点） */}
           <div className="flex items-center space-x-2 flex-shrink-0">
@@ -4823,8 +6176,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             )}
           </div>
 
-          {/* 中央配置の大きめフローティングパネル */}
-          {isModeMenuOpen && (
+          {/* 中央配置の大きめフローティングパネル（通常モード時のみ） */}
+          {!customSession && isModeMenuOpen && (
             <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[290px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
               {/* 1. モード選択 */}
               <div className="space-y-1">
@@ -4974,7 +6327,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 {isLoopMode && (
                   <>
                     <span>
-                      {Math.min(currentIndex, studyQueue.length)} / {studyQueue.length}枚
+                      {Math.min(currentIndex, studyQueue.length)} /{' '}
+                      {studyQueue.length}枚
                     </span>
                     {missedCards.length > 0 && (
                       <span className="text-rose-500 font-sans">
@@ -5028,7 +6382,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 </div>
               </div>
               <div className="bg-rose-50/70 border border-rose-100 rounded-2xl p-3">
-                <div className="text-[11px] font-bold text-rose-600">次周へ持ち越し</div>
+                <div className="text-[11px] font-bold text-rose-600">
+                  次周へ持ち越し
+                </div>
                 <div className="text-xl font-black text-rose-900 font-mono mt-0.5">
                   {missedCards.length}
                   <span className="text-xs font-bold ml-0.5">枚</span>
@@ -5042,7 +6398,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 onClick={handleStartNextRound}
                 className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
               >
-                <span>間違えた {missedCards.length} 枚で第{roundNumber + 1}周へ</span>
+                <span>
+                  間違えた {missedCards.length} 枚で第{roundNumber + 1}周へ
+                </span>
                 <ArrowRight className="w-4 h-4 stroke-[2.5]" />
               </button>
 
@@ -5064,6 +6422,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             <h2 className="text-2xl font-black text-slate-900 mb-2 tracking-tight">
               {allCards.length === 0
                 ? 'まずは単語を追加しましょう'
+                : customSession
+                ? `「${customSession.title}」を制覇しました！`
                 : isLoopMode
                 ? `全 ${cards.length} 枚を完璧にしました！`
                 : 'FSRS復習はすべて完了！'}
@@ -5072,6 +6432,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             <p className="text-slate-500 max-w-xs mb-8 text-xs leading-relaxed">
               {allCards.length === 0
                 ? '新しい学習セットを作成すると、ここに単語カードが表示されます。'
+                : customSession
+                ? `全 ${cards.length} 語の逆引き特訓を ${roundNumber} 周で完了しました。`
                 : isLoopMode
                 ? `${
                     deck ? `「${deck.name}」の` : ''
@@ -5091,39 +6453,56 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   <Plus className="w-4 h-4 stroke-[2.5]" />
                   <span>単語セットを作成する</span>
                 </button>
-              ) : (
+              ) : customSession ? (
                 <>
-                  {isLoopMode ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={handleRestartLoop}
-                        className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
-                      >
-                        <RotateCcw className="w-4 h-4 stroke-[2.5]" />
-                        <span>もう一度最初から周回する</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onSelectTarget('fsrs', selectedDeckId)}
-                        className="w-full py-3 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 transition active:scale-95"
-                      >
-                        FSRSモードに戻る
-                      </button>
-                    </>
-                  ) : (
+                  <button
+                    type="button"
+                    onClick={handleRestartLoop}
+                    className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
+                  >
+                    <RotateCcw className="w-4 h-4 stroke-[2.5]" />
+                    <span>もう一度最初から特訓する</span>
+                  </button>
+                  {onExitCustomSession && (
                     <button
                       type="button"
-                      onClick={() => onSelectTarget('loop', selectedDeckId)}
-                      className="w-full py-3.5 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 flex items-center justify-center space-x-2 transition active:scale-95"
+                      onClick={onExitCustomSession}
+                      className="w-full py-3 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 transition active:scale-95"
                     >
-                      <Layers className="w-4 h-4 text-slate-500" />
-                      <span>
-                        {deck ? `「${deck.name}」を` : '全カードを'}周回モードで特訓する
-                      </span>
+                      語源マップに戻る
                     </button>
                   )}
                 </>
+              ) : isLoopMode ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleRestartLoop}
+                    className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
+                  >
+                    <RotateCcw className="w-4 h-4 stroke-[2.5]" />
+                    <span>もう一度最初から周回する</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTarget('fsrs', selectedDeckId)}
+                    className="w-full py-3 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 transition active:scale-95"
+                  >
+                    FSRSモードに戻る
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onSelectTarget('loop', selectedDeckId)}
+                  className="w-full py-3.5 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 flex items-center justify-center space-x-2 transition active:scale-95"
+                >
+                  <Layers className="w-4 h-4 text-slate-500" />
+                  <span>
+                    {deck ? `「${deck.name}」を` : '全カードを'}
+                    周回モードで特訓する
+                  </span>
+                </button>
               )}
             </div>
           </div>
@@ -5179,14 +6558,19 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                     </div>
                   ) : (
                     <div className="flex flex-col items-center justify-center text-center my-auto w-full">
+                      {isReverse && customSession?.hintBadge && (
+                        <span className="text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200/80 px-3 py-1 rounded-full mb-4">
+                          {customSession.hintBadge}
+                        </span>
+                      )}
                       <h3
                         className={`text-3xl sm:text-5xl font-extrabold tracking-tight break-words text-slate-900 ${
-                          settings.enableFrontTTS ? 'mb-8' : ''
+                          !isReverse && settings.enableFrontTTS ? 'mb-8' : ''
                         }`}
                       >
-                        {currentCard.term}
+                        {isReverse ? currentCard.definition : currentCard.term}
                       </h3>
-                      {settings.enableFrontTTS && (
+                      {!isReverse && settings.enableFrontTTS && (
                         <button
                           type="button"
                           onPointerDown={(e) => e.stopPropagation()}
@@ -5237,19 +6621,28 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                     <div className="flex flex-col items-center justify-center text-center my-auto w-full">
                       <h4
                         className={`text-2xl sm:text-4xl font-bold tracking-tight leading-snug break-words text-slate-900 ${
-                          settings.enableBackTTS ? 'mb-8' : ''
+                          isReverse || settings.enableBackTTS ? 'mb-6' : ''
                         }`}
                       >
-                        {currentCard.definition}
+                        {isReverse ? currentCard.term : currentCard.definition}
                       </h4>
-                      {settings.enableBackTTS && (
+                      {isReverse && currentCard.etymology?.nuanceNote && (
+                        <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200/80 rounded-xl px-3.5 py-2 mb-6 max-w-sm">
+                          {currentCard.etymology.nuanceNote}
+                        </p>
+                      )}
+                      {(isReverse || settings.enableBackTTS) && (
                         <button
                           type="button"
                           onPointerDown={(e) => e.stopPropagation()}
                           onPointerUp={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
-                            handlePlayAudio(currentCard.definition);
+                            handlePlayAudio(
+                              isReverse
+                                ? currentCard.term
+                                : currentCard.definition
+                            );
                           }}
                           aria-label="裏面の発音を再生"
                           className={`p-3.5 rounded-full border border-slate-200 text-slate-700 transition-colors duration-150 ${
