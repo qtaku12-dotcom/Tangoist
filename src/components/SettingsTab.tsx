@@ -113,7 +113,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setLlmTestMessage('');
     try {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -131,7 +131,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       }
 
       setLlmTestStatus('success');
-      setLlmTestMessage('接続成功：Gemini 2.5 Flash が利用可能です');
+      setLlmTestMessage('接続成功：gemini-3.8-flash が利用可能です');
     } catch (err: any) {
       setLlmTestStatus('error');
       setLlmTestMessage(err?.message || '接続に失敗しました');
@@ -578,7 +578,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   </label>
                 </div>
                 <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-full">
-                  Gemini 2.5 Flash
+                  gemini-3.8-flash
                 </span>
               </div>
 
