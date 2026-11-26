@@ -133,15 +133,15 @@ export function App() {
     query: string;
   }>({ deckId: null, query: '' });
 
-  const syncWithCloud = useCallback(async (userId?: string) => {
+    const syncWithCloud = useCallback(async (userId?: string) => {
     try {
       const [
-        { data: dbDecks, error: decksErr },
-        dbCards,
-        dbLogs,
-        dbSettingsRes,
-        { data: dbStories, error: storiesErr },
-      ] = await Promise.all([
+        decksRes,
+        cardsRes,
+        logsRes,
+        settingsRes,
+        storiesRes,
+      ] = await Promise.allSettled([
         supabase.from('decks').select('*'),
         fetchAllCards(),
         fetchAllReviewLogs(),
@@ -158,29 +158,66 @@ export function App() {
           .order('created_at', { ascending: false }),
       ]);
 
-      if (decksErr) throw decksErr;
-      if (dbSettingsRes.error) throw dbSettingsRes.error;
+      // 1. フォルダの反映（最優先で確実に反映）
+      if (decksRes.status === 'fulfilled' && decksRes.value.data) {
+        const mappedDecks = decksRes.value.data.map(mapDBToDeck);
+        setDecks(mappedDecks);
+        saveDecks(mappedDecks);
 
-      // 1. 学習履歴の反映（クラウドが空でローカルに履歴がある場合は初回アップロード）
-      if (dbLogs) {
+        setSelectedDeckId((prevId) => {
+          if (prevId && !mappedDecks.some((d) => d.id === prevId)) {
+            saveStudyTarget(getStoredStudyTarget().studyMode, null);
+            return null;
+          }
+          return prevId;
+        });
+      }
+
+      // 2. カードの反映（1,000件超でも他のテーブルのエラーに影響されず確実に全件反映）
+      if (cardsRes.status === 'fulfilled' && cardsRes.value) {
+        const mappedCards = cardsRes.value.map(mapDBToCard);
+        setCards(mappedCards);
+        saveCards(mappedCards);
+      } else if (cardsRes.status === 'rejected') {
+        console.error('カード取得エラー:', cardsRes.reason);
+      }
+
+      // 3. 学習設定の反映
+      if (settingsRes.status === 'fulfilled' && settingsRes.value.data?.settings) {
+        const merged = mergeCloudSettings(
+          getStoredSettings(),
+          settingsRes.value.data.settings
+        );
+        saveSettings(merged);
+        setSettings(merged);
+      } else if (
+        settingsRes.status === 'fulfilled' &&
+        !settingsRes.value.error &&
+        userId
+      ) {
+        await supabase.from('user_settings').upsert({
+          user_id: userId,
+          settings: extractCloudSettings(getStoredSettings()),
+          updated_at: new Date().toISOString(),
+        });
+      }
+
+      // 4. 学習履歴の反映
+      if (logsRes.status === 'fulfilled' && logsRes.value) {
+        const dbLogs = logsRes.value;
         if (dbLogs.length === 0 && userId) {
           const localLogs = getReviewLogs();
           if (localLogs.length > 0) {
-            const { error: uploadLogsErr } = await supabase
-              .from('review_logs')
-              .upsert(
-                localLogs.map((l) => ({
-                  id: l.id,
-                  card_id: l.cardId,
-                  deck_id: l.deckId,
-                  rating: l.rating,
-                  reviewed_at: l.reviewedAt,
-                  user_id: userId,
-                }))
-              );
-            if (uploadLogsErr) {
-              console.error('履歴初回アップロードエラー:', uploadLogsErr);
-            }
+            await supabase.from('review_logs').upsert(
+              localLogs.map((l) => ({
+                id: l.id,
+                card_id: l.cardId,
+                deck_id: l.deckId,
+                rating: l.rating,
+                reviewed_at: l.reviewedAt,
+                user_id: userId,
+              }))
+            );
             setReviewLogs(localLogs);
           } else {
             saveReviewLogs([]);
@@ -193,58 +230,15 @@ export function App() {
         }
       }
 
-      // 2. 学習設定の反映
-      if (dbSettingsRes.data?.settings) {
-        const merged = mergeCloudSettings(
-          getStoredSettings(),
-          dbSettingsRes.data.settings
-        );
-        saveSettings(merged);
-        setSettings(merged);
-      } else if (userId) {
-        // 初回同期時にクラウドへ現在の設定を初期アップロード
-        const { error: initSettingsErr } = await supabase
-          .from('user_settings')
-          .upsert({
-            user_id: userId,
-            settings: extractCloudSettings(getStoredSettings()),
-            updated_at: new Date().toISOString(),
-          });
-        if (initSettingsErr) {
-          console.error('設定初回アップロードエラー:', initSettingsErr);
-        }
-      }
-
-      // 3. フォルダの反映
-      if (dbDecks) {
-        const mappedDecks = dbDecks.map(mapDBToDeck);
-        setDecks(mappedDecks);
-        saveDecks(mappedDecks);
-
-        // 選択していたフォルダが別端末で削除済みなら「すべての単語帳」にフォールバック
-        setSelectedDeckId((prevId) => {
-          if (prevId && !mappedDecks.some((d) => d.id === prevId)) {
-            saveStudyTarget(getStoredStudyTarget().studyMode, null);
-            return null;
-          }
-          return prevId;
-        });
-      }
-
-      // 4. カードの反映
-      if (dbCards) {
-        const mappedCards = dbCards.map(mapDBToCard);
-        setCards(mappedCards);
-        saveCards(mappedCards);
-      }
-
       // 5. ストーリーの反映
-      if (!storiesErr && dbStories) {
-        const mappedStories = dbStories.map(mapDBToStory);
+      if (
+        storiesRes.status === 'fulfilled' &&
+        !storiesRes.value.error &&
+        storiesRes.value.data
+      ) {
+        const mappedStories = storiesRes.value.data.map(mapDBToStory);
         setStories(mappedStories);
         saveStories(mappedStories);
-      } else if (storiesErr) {
-        console.warn('ストーリー取得スキップ（テーブル未作成等）:', storiesErr.message);
       }
     } catch (e) {
       console.error('クラウド同期エラー:', e);
