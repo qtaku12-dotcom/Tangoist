@@ -89,7 +89,12 @@ export type TabType = 'study' | 'story' | 'listening' | 'library' | 'add' | 'set
 export type StudyModeType = 'fsrs' | 'normal';
 
 export type StoryLengthType = 'short' | 'medium' | 'long';
-export type StoryModelType = 'gemini-flash' | 'gpt-4o-mini' | 'gpt-4o';
+export type StoryModelType =
+  | 'gemini-3.5-flash-lite'
+  | 'gemini-4-hydrogen'
+  | 'gemini-4-neon'
+  | 'gemini-4-carbon';
+
 
 export interface StorySentence {
   en: string;

@@ -46,9 +46,9 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 }) => {
   // 生成設定ステート
   const [selectedDeckId, setSelectedDeckId] = useState<string>('all');
-  const [selectedModel, setSelectedModel] = useState<StoryModelType>(() =>
-    settings.geminiApiKey?.trim() ? 'gemini-flash' : 'gpt-4o-mini'
-  );
+    const [selectedModel, setSelectedModel] =
+    useState<StoryModelType>('gemini-4-hydrogen');
+
   const [selectedLength, setSelectedLength] = useState<StoryLengthType>('medium');
 
   // ストーリー本体とUIステート
@@ -431,21 +431,30 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       {/* 1. 生成設定パネル（モデル選定・長さ設定・対象フォルダ） */}
       <div className="bg-white border border-slate-200/90 rounded-3xl p-4 sm:p-5 shadow-2xs space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {/* 生成モデル選定 */}
           <div>
             <label className="block text-[11px] font-bold text-slate-500 mb-1.5 px-0.5">
-              生成モデル
+              生成モデル (Gemini)
             </label>
             <select
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value as StoryModelType)}
               className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800"
             >
-              <option value="gemini-flash">Gemini 2.5 Flash</option>
-              <option value="gpt-4o-mini">GPT-4o mini</option>
-              <option value="gpt-4o">GPT-4o</option>
+              <option value="gemini-3.5-flash-lite">
+                Gemini 3.5 Flash-Lite（最軽量・最速）
+              </option>
+              <option value="gemini-4-hydrogen">
+                Gemini 4 Hydrogen（軽量・標準）
+              </option>
+              <option value="gemini-4-neon">
+                Gemini 4 Neon（高性能・バランス）
+              </option>
+              <option value="gemini-4-carbon">
+                Gemini 4 Carbon（最上位・熟考）
+              </option>
             </select>
           </div>
+
 
           {/* 対象フォルダ選択 */}
           <div>

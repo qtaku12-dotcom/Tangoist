@@ -25,6 +25,11 @@ export async function generateStoryFromCards(
     throw new Error('単語が登録されていません。先に単語を追加してください。');
   }
 
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを設定してください。');
+  }
+
   const config = LENGTH_CONFIG[length];
 
   // シャッフルして指定個数の単語をピックアップ
@@ -59,70 +64,39 @@ export async function generateStoryFromCards(
 
   const userPrompt = `以下の登録単語を使ってストーリーを作成してください:\n${wordListStr}`;
 
-  let rawJsonText = '';
+  const thinkingLevel =
+    model === 'gemini-3.5-flash-lite'
+      ? 'minimal'
+      : model === 'gemini-4-carbon'
+      ? 'medium'
+      : 'low';
 
-  if (model === 'gemini-flash') {
-    const apiKey = settings.geminiApiKey?.trim();
-    if (!apiKey) {
-      throw new Error('設定画面で Gemini APIキーを設定してください。');
-    }
-
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.7,
-          },
-        }),
-      }
-    );
-
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`Gemini API エラー: ${errText}`);
-    }
-
-    const data = await res.json();
-    rawJsonText = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-  } else {
-    const apiKey = settings.openaiApiKey?.trim();
-    if (!apiKey) {
-      throw new Error('設定画面（音声のTTS APIキー欄）に OpenAI APIキー（sk-...）を設定してください。');
-    }
-
-    const openaiModel = model === 'gpt-4o' ? 'gpt-4o' : 'gpt-4o-mini';
-
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: openaiModel,
-        temperature: 0.7,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel },
+        },
       }),
-    });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`OpenAI API エラー: ${errText}`);
     }
+  );
 
-    const data = await res.json();
-    rawJsonText = data.choices?.[0]?.message?.content || '{}';
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini API エラー: ${errText}`);
   }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJsonText =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
+    '{}';
 
   const parsed = JSON.parse(rawJsonText);
   const sentences = Array.isArray(parsed.sentences)
@@ -151,3 +125,4 @@ export async function generateStoryFromCards(
     createdAt: new Date().toISOString(),
   };
 }
+
