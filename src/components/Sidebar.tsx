@@ -191,7 +191,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: 'study',
-      label: '単語カード',
+      label: 'フラッシュカード',
       icon: <FlashcardIcon size={18} />,
       badge: dueCount > 0 ? (dueCount > 99 ? '99+' : dueCount) : undefined,
       badgeHighlight: true,

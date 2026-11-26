@@ -106,8 +106,6 @@ export function App() {
   const [settings, setSettings] = useState<AppSettings>(getStoredSettings());
   const [currentTab, setCurrentTab] = useState<TabType>('study');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-
-  // 学習モード（'fsrs' | 'loop'）と対象フォルダ（null = すべての単語帳）をローカルストレージから復元
   const [studyMode, setStudyMode] = useState<StudyModeType>(
     () => getStoredStudyTarget().studyMode
   );
@@ -277,7 +275,7 @@ export function App() {
       ? cards.filter((c) => c.deckId === selectedDeckId)
       : cards;
 
-    if (studyMode === 'loop') {
+    if (studyMode === 'normal') {
       return targetCards;
     }
 
@@ -630,7 +628,7 @@ export function App() {
                   initialDeckId={libraryJumpTarget.deckId}
                   initialSearchQuery={libraryJumpTarget.query}
                   onStartStudy={(deckId) =>
-                    handleSelectStudyTarget('loop', deckId)
+                    handleSelectStudyTarget('normal', deckId)
                   }
                   onCardUpdated={handleUpdateSingleCard}
                   onAddCardToDeck={() => setCurrentTab('add')}

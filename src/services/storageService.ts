@@ -242,7 +242,7 @@ export function getStoredStudyTarget(): StoredStudyTarget {
     return {
       studyMode:
         parsed.studyMode === 'loop' || parsed.studyMode === 'normal'
-          ? 'loop'
+          ? 'normal'
           : 'fsrs',
       selectedDeckId:
         typeof parsed.selectedDeckId === 'string' ? parsed.selectedDeckId : null,
@@ -251,6 +251,7 @@ export function getStoredStudyTarget(): StoredStudyTarget {
     return { studyMode: 'fsrs', selectedDeckId: null };
   }
 }
+
 
 export function saveStudyTarget(studyMode: StudyModeType, selectedDeckId: string | null): void {
   localStorage.setItem(STUDY_TARGET_KEY, JSON.stringify({ studyMode, selectedDeckId }));
