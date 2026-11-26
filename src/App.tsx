@@ -40,9 +40,11 @@ import { LibraryTab } from './components/LibraryTab';
 import { AddModal } from './components/AddModal';
 import { SettingsTab } from './components/SettingsTab';
 import { CalendarTab } from './components/CalendarTab';
+import { StoryTab } from './components/StoryTab';
 
 const TAB_TITLES: Record<Exclude<TabType, 'study'>, string> = {
   add: '新しい学習セットを作成',
+  story: 'ストーリー',
   listening: '語源マップ',
   library: 'ライブラリー',
   calendar: 'スケジュール',
@@ -657,6 +659,14 @@ export function App() {
               )}
               {currentTab === 'calendar' && (
                 <CalendarTab cards={cards} reviewLogs={reviewLogs} />
+              )}
+              {currentTab === 'story' && (
+                <StoryTab
+                  decks={decks}
+                  cards={cards}
+                  settings={settings}
+                  onNavigateToSettings={() => setCurrentTab('settings')}
+                />
               )}
             </main>
           </>

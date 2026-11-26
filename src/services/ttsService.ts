@@ -140,3 +140,18 @@ export async function playCardAudio(
     return { success: true, usedFallback: true, errorMessage: e.message };
   }
 }
+// ストーリー再生用：全文の音声Blobを取得（web-speech時や失敗時はnullを返しWebSpeechへフォールバック）
+export async function generateStoryAudioBlob(
+  fullText: string,
+  settings: AppSettings
+): Promise<Blob | null> {
+  if (settings.ttsProvider === 'web-speech') {
+    return null;
+  }
+  try {
+    return await fetchTTSBlob(fullText, settings);
+  } catch (err) {
+    console.warn('有料TTSの生成に失敗したため端末標準音声を使用します:', err);
+    return null;
+  }
+}

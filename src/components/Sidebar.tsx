@@ -3,6 +3,7 @@ import type { User } from '@supabase/supabase-js';
 import { State } from 'ts-fsrs';
 import {
   Layers,
+  BookOpen,
   Headphones,
   Library,
   Settings,
@@ -195,6 +196,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: <FlashcardIcon size={18} />,
       badge: dueCount > 0 ? (dueCount > 99 ? '99+' : dueCount) : undefined,
       badgeHighlight: true,
+    },
+    {
+      id: 'story',
+      label: 'ストーリー',
+      icon: <BookOpen className="w-4 h-4" />,
     },
     {
       id: 'listening',

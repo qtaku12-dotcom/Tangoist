@@ -84,5 +84,26 @@ export interface AppSettings {
   newCardsPerDay: number;
 }
 
-export type TabType = 'study' | 'listening' | 'library' | 'add' | 'settings' | 'calendar';
+// 既存の TabType を変更し、下部にストーリー関連の型を追加してください
+export type TabType = 'study' | 'story' | 'listening' | 'library' | 'add' | 'settings' | 'calendar';
 export type StudyModeType = 'fsrs' | 'normal';
+
+export type StoryLengthType = 'short' | 'medium' | 'long';
+export type StoryModelType = 'gemini-flash' | 'gpt-4o-mini' | 'gpt-4o';
+
+export interface StorySentence {
+  en: string;
+  ja: string;
+}
+
+export interface GeneratedStory {
+  id: string;
+  titleEn: string;
+  titleJa: string;
+  sentences: StorySentence[];
+  usedTerms: string[];
+  model: StoryModelType;
+  length: StoryLengthType;
+  createdAt: string;
+}
+
