@@ -11,6 +11,7 @@ import type {
   StudyModeType,
   ReviewHistory,
   CustomStudySession,
+  GeneratedStory,
 } from './types';
 import {
   getStoredDecks,
@@ -30,17 +31,20 @@ import {
   getTodayNewCardsCount,
   getStoredStudyTarget,
   saveStudyTarget,
+  getStoredStories,
+  saveStories,
+  mapDBToStory,
 } from './services/storageService';
 import { createNewFSRSCard, getFSRSDueCards } from './services/fsrsService';
 import { enrichCardWithEtymology } from './services/etymologyService';
 import { Sidebar } from './components/Sidebar';
 import { FlashcardStudy } from './components/FlashcardStudy';
+import { StoryTab } from './components/StoryTab';
 import { EtymologyTab } from './components/EtymologyTab';
 import { LibraryTab } from './components/LibraryTab';
 import { AddModal } from './components/AddModal';
 import { SettingsTab } from './components/SettingsTab';
 import { CalendarTab } from './components/CalendarTab';
-import { StoryTab } from './components/StoryTab';
 
 const TAB_TITLES: Record<Exclude<TabType, 'study'>, string> = {
   add: '新しい学習セットを作成',
@@ -104,10 +108,13 @@ export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [decks, setDecks] = useState<Deck[]>(getStoredDecks());
   const [cards, setCards] = useState<Flashcard[]>(getStoredCards());
+  const [stories, setStories] = useState<GeneratedStory[]>(getStoredStories());
   const [reviewLogs, setReviewLogs] = useState<ReviewHistory[]>(getReviewLogs());
   const [settings, setSettings] = useState<AppSettings>(getStoredSettings());
   const [currentTab, setCurrentTab] = useState<TabType>('study');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+
+  // 学習モード（'fsrs' | 'normal'）と対象フォルダ（null = すべての単語帳）をローカルストレージから復元
   const [studyMode, setStudyMode] = useState<StudyModeType>(
     () => getStoredStudyTarget().studyMode
   );
@@ -133,6 +140,7 @@ export function App() {
         dbCards,
         dbLogs,
         dbSettingsRes,
+        { data: dbStories, error: storiesErr },
       ] = await Promise.all([
         supabase.from('decks').select('*'),
         fetchAllCards(),
@@ -144,6 +152,10 @@ export function App() {
               .eq('user_id', userId)
               .maybeSingle()
           : Promise.resolve({ data: null, error: null }),
+        supabase
+          .from('stories')
+          .select('*')
+          .order('created_at', { ascending: false }),
       ]);
 
       if (decksErr) throw decksErr;
@@ -224,6 +236,15 @@ export function App() {
         const mappedCards = dbCards.map(mapDBToCard);
         setCards(mappedCards);
         saveCards(mappedCards);
+      }
+
+      // 5. ストーリーの反映
+      if (!storiesErr && dbStories) {
+        const mappedStories = dbStories.map(mapDBToStory);
+        setStories(mappedStories);
+        saveStories(mappedStories);
+      } else if (storiesErr) {
+        console.warn('ストーリー取得スキップ（テーブル未作成等）:', storiesErr.message);
       }
     } catch (e) {
       console.error('クラウド同期エラー:', e);
@@ -356,6 +377,60 @@ export function App() {
     setSelectedDeckId(deckId);
     saveStudyTarget(mode, deckId);
     setCurrentTab('study');
+  };
+
+  // ストーリー作成・更新・削除ハンドラ（クラウド同期対応）
+  const handleStoryCreated = async (newStory: GeneratedStory) => {
+    setStories((prev) => {
+      const next = [newStory, ...prev];
+      saveStories(next);
+      return next;
+    });
+
+    if (user) {
+      const { error } = await supabase.from('stories').insert({
+        id: newStory.id,
+        user_id: user.id,
+        title_en: newStory.titleEn,
+        title_ja: newStory.titleJa,
+        sentences: newStory.sentences,
+        used_terms: newStory.usedTerms,
+        model: newStory.model,
+        length: newStory.length,
+        audio_url: newStory.audioUrl ?? null,
+        created_at: newStory.createdAt,
+      });
+      if (error) {
+        console.error('ストーリー保存エラー:', error);
+      }
+    }
+  };
+
+  const handleStoryUpdated = useCallback((updated: GeneratedStory) => {
+    setStories((prev) => {
+      const next = prev.map((s) => (s.id === updated.id ? updated : s));
+      saveStories(next);
+      return next;
+    });
+  }, []);
+
+  const handleStoryDeleted = async (storyId: string) => {
+    setStories((prev) => {
+      const next = prev.filter((s) => s.id !== storyId);
+      saveStories(next);
+      return next;
+    });
+
+    if (user) {
+      const { error } = await supabase
+        .from('stories')
+        .delete()
+        .eq('id', storyId)
+        .eq('user_id', user.id);
+      if (error) {
+        console.error('ストーリー削除エラー:', error);
+      }
+    }
   };
 
   const handleCardReviewed = async (
@@ -610,6 +685,18 @@ export function App() {
             </header>
 
             <main className="flex-1 max-w-2xl mx-auto w-full px-4 pt-2 md:pt-6">
+              {currentTab === 'story' && (
+                <StoryTab
+                  decks={decks}
+                  cards={cards}
+                  stories={stories}
+                  settings={settings}
+                  onStoryCreated={handleStoryCreated}
+                  onStoryUpdated={handleStoryUpdated}
+                  onStoryDeleted={handleStoryDeleted}
+                  onNavigateToSettings={() => setCurrentTab('settings')}
+                />
+              )}
               {currentTab === 'listening' && (
                 <EtymologyTab
                   cards={cards}
@@ -659,14 +746,6 @@ export function App() {
               )}
               {currentTab === 'calendar' && (
                 <CalendarTab cards={cards} reviewLogs={reviewLogs} />
-              )}
-              {currentTab === 'story' && (
-                <StoryTab
-                  decks={decks}
-                  cards={cards}
-                  settings={settings}
-                  onNavigateToSettings={() => setCurrentTab('settings')}
-                />
               )}
             </main>
           </>

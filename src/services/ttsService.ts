@@ -140,18 +140,59 @@ export async function playCardAudio(
     return { success: true, usedFallback: true, errorMessage: e.message };
   }
 }
-// ストーリー再生用：全文の音声Blobを取得（web-speech時や失敗時はnullを返しWebSpeechへフォールバック）
-export async function generateStoryAudioBlob(
-  fullText: string,
-  settings: AppSettings
-): Promise<Blob | null> {
+// --- src/services/ttsService.ts の末尾を差し替え ---
+import type { GeneratedStory } from '../types';
+
+export async function getOrUploadStoryAudio(
+  story: GeneratedStory,
+  settings: AppSettings,
+  onStoryUpdated?: (updated: GeneratedStory) => void
+): Promise<string | null> {
+  // 1. すでにPC等でクラウド保存された音声URLがあればAPIキー不要でそのまま使う
+  if (story.audioUrl) {
+    return story.audioUrl;
+  }
+
+  // 2. 無料の端末標準音声の場合はnullを返す（Web Speech APIで再生）
   if (settings.ttsProvider === 'web-speech') {
     return null;
   }
+
+  // 3. 有料TTSで生成し、ログイン中ならSupabase Storageへアップロードして共有可能にする
   try {
-    return await fetchTTSBlob(fullText, settings);
+    const fullText = story.sentences.map((s) => s.en).join(' ');
+    const blob = await fetchTTSBlob(fullText, settings);
+
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (user) {
+      const filePath = `${user.id}/stories/${story.id}.mp3`;
+      const { error } = await supabase.storage
+        .from('card-audios')
+        .upload(filePath, blob, { contentType: 'audio/mp3', upsert: true });
+
+      if (!error) {
+        const {
+          data: { publicUrl },
+        } = supabase.storage.from('card-audios').getPublicUrl(filePath);
+
+        await supabase
+          .from('stories')
+          .update({ audio_url: publicUrl })
+          .eq('id', story.id)
+          .eq('user_id', user.id);
+
+        onStoryUpdated?.({ ...story, audioUrl: publicUrl });
+        return publicUrl;
+      }
+    }
+
+    return URL.createObjectURL(blob);
   } catch (err) {
-    console.warn('有料TTSの生成に失敗したため端末標準音声を使用します:', err);
+    console.warn('有料TTS生成失敗、端末標準音声へフォールバックします:', err);
     return null;
   }
 }
+

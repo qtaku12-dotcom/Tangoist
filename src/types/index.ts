@@ -109,6 +109,7 @@ export interface GeneratedStory {
   usedTerms: string[];
   model: StoryModelType;
   length: StoryLengthType;
+  audioUrl?: string;
   createdAt: string;
 }
 

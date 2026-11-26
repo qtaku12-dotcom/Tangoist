@@ -256,3 +256,37 @@ export function getStoredStudyTarget(): StoredStudyTarget {
 export function saveStudyTarget(studyMode: StudyModeType, selectedDeckId: string | null): void {
   localStorage.setItem(STUDY_TARGET_KEY, JSON.stringify({ studyMode, selectedDeckId }));
 }
+
+// --- src/services/storageService.ts の末尾に追記 ---
+import type { GeneratedStory } from '../types';
+
+const STORIES_KEY = 'tangoist_stories';
+
+export function getStoredStories(): GeneratedStory[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(STORIES_KEY);
+  if (!raw) return [];
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return [];
+  }
+}
+
+export function saveStories(stories: GeneratedStory[]): void {
+  localStorage.setItem(STORIES_KEY, JSON.stringify(stories));
+}
+
+export function mapDBToStory(row: any): GeneratedStory {
+  return {
+    id: row.id,
+    titleEn: row.title_en,
+    titleJa: row.title_ja,
+    sentences: Array.isArray(row.sentences) ? row.sentences : [],
+    usedTerms: Array.isArray(row.used_terms) ? row.used_terms : [],
+    model: row.model,
+    length: row.length,
+    audioUrl: row.audio_url ?? undefined,
+    createdAt: row.created_at,
+  };
+}

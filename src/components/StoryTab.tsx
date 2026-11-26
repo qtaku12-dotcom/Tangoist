@@ -10,6 +10,9 @@ import {
   BookOpen,
   Settings,
   AlertCircle,
+  Trash2,
+  ChevronDown,
+  Plus,
 } from 'lucide-react';
 import type {
   Deck,
@@ -20,16 +23,18 @@ import type {
   StoryModelType,
 } from '../types';
 import { generateStoryFromCards } from '../services/storyService';
-import { generateStoryAudioBlob } from '../services/ttsService';
+import { getOrUploadStoryAudio } from '../services/ttsService';
 
 interface StoryTabProps {
   decks: Deck[];
   cards: Flashcard[];
+  stories: GeneratedStory[];
   settings: AppSettings;
+  onStoryCreated: (story: GeneratedStory) => void;
+  onStoryUpdated: (story: GeneratedStory) => void;
+  onStoryDeleted: (storyId: string) => void;
   onNavigateToSettings: () => void;
 }
-
-const STORED_STORY_KEY = 'tangoist_last_story';
 
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -41,25 +46,37 @@ function formatTime(sec: number): string {
 export const StoryTab: React.FC<StoryTabProps> = ({
   decks,
   cards,
+  stories,
   settings,
+  onStoryCreated,
+  onStoryUpdated,
+  onStoryDeleted,
   onNavigateToSettings,
 }) => {
+  const hasGeminiKey = Boolean(settings.geminiApiKey?.trim());
+
+  // スマホ（APIキー未設定）かつ既存ストーリーがある場合は生成パネルを閉じておく
+  const [isGeneratorOpen, setIsGeneratorOpen] = useState<boolean>(
+    () => hasGeminiKey || stories.length === 0
+  );
+
   // 生成設定ステート
   const [selectedDeckId, setSelectedDeckId] = useState<string>('all');
-    const [selectedModel, setSelectedModel] =
+  const [selectedModel, setSelectedModel] =
     useState<StoryModelType>('gemini-4-hydrogen');
+  const [selectedLength, setSelectedLength] =
+    useState<StoryLengthType>('medium');
 
-  const [selectedLength, setSelectedLength] = useState<StoryLengthType>('medium');
+  // 現在選択中のストーリーID
+  const [selectedStoryId, setSelectedStoryId] = useState<string | null>(
+    () => stories[0]?.id ?? null
+  );
 
-  // ストーリー本体とUIステート
-  const [story, setStory] = useState<GeneratedStory | null>(() => {
-    try {
-      const saved = localStorage.getItem(STORED_STORY_KEY);
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  const story = useMemo(() => {
+    if (stories.length === 0) return null;
+    return stories.find((s) => s.id === selectedStoryId) || stories[0];
+  }, [stories, selectedStoryId]);
+
   const [showTranslation, setShowTranslation] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isPreparingAudio, setIsPreparingAudio] = useState(false);
@@ -71,9 +88,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const [duration, setDuration] = useState(0);
   const [activeSentenceIdx, setActiveSentenceIdx] = useState<number>(-1);
 
-  // HTMLAudioElement（有料TTS用）と Web Speech API（無料TTS用）の参照
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const audioUrlRef = useRef<string | null>(null);
+  const loadedAudioStoryIdRef = useRef<string | null>(null);
   const usingWebSpeechRef = useRef<boolean>(false);
   const webSpeechTimerRef = useRef<number | null>(null);
   const isPlayingRef = useRef<boolean>(false);
@@ -84,11 +100,10 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     return cards.filter((c) => c.deckId === selectedDeckId);
   }, [cards, selectedDeckId]);
 
-  // 各文の文字数比率から推定タイムライン（開始秒・終了秒）を算出
   const sentenceTimeline = useMemo(() => {
     if (!story || story.sentences.length === 0) return [];
-    const totalChars = story.sentences.reduce((sum, s) => sum + s.en.length, 0) || 1;
-    // 実音声のdurationが確定していればそれを使い、未確定時は文字数と速度から推定（約13文字/秒）
+    const totalChars =
+      story.sentences.reduce((sum, s) => sum + s.en.length, 0) || 1;
     const totalSec =
       duration > 0 ? duration : totalChars / (13 * (settings.speechRate || 1.0));
 
@@ -103,7 +118,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     });
   }, [story, duration, settings.speechRate]);
 
-  // 推定合計時間（初期表示用）
   const effectiveDuration = useMemo(() => {
     if (duration > 0) return duration;
     if (sentenceTimeline.length > 0) {
@@ -112,7 +126,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     return 0;
   }, [duration, sentenceTimeline]);
 
-  // 再生停止クリーンアップ関数
   const stopAllPlayback = useCallback((resetPosition = false) => {
     isPlayingRef.current = false;
     setIsPlaying(false);
@@ -139,16 +152,20 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     }
   }, []);
 
+  // 表示するストーリーが切り替わったら音声状態をリセット
+  useEffect(() => {
+    stopAllPlayback(true);
+    audioRef.current = null;
+    loadedAudioStoryIdRef.current = null;
+    setDuration(0);
+  }, [story?.id, stopAllPlayback]);
+
   useEffect(() => {
     return () => {
       stopAllPlayback(true);
-      if (audioUrlRef.current) {
-        URL.revokeObjectURL(audioUrlRef.current);
-      }
     };
   }, [stopAllPlayback]);
 
-  // アクティブ文が変わった際、画面外にあればスムーズにスクロール追従
   useEffect(() => {
     if (activeSentenceIdx >= 0 && isPlaying) {
       const el = sentenceRefs.current[activeSentenceIdx];
@@ -156,7 +173,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     }
   }, [activeSentenceIdx, isPlaying]);
 
-  // 秒数から該当する文インデックスを計算
   const findSentenceIndexAtTime = useCallback(
     (sec: number): number => {
       if (sentenceTimeline.length === 0) return -1;
@@ -172,7 +188,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     [sentenceTimeline]
   );
 
-  // Web Speech API での指定文からの連続読み上げ
   const playWebSpeechFromSentence = useCallback(
     (startIndex: number) => {
       if (!story || !window.speechSynthesis) return;
@@ -193,9 +208,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       setActiveSentenceIdx(startIndex);
 
       const seg = sentenceTimeline[startIndex];
-      if (seg) {
-        setCurrentTime(seg.start);
-      }
+      if (seg) setCurrentTime(seg.start);
 
       const speakAt = (idx: number) => {
         if (!isPlayingRef.current || !story || idx >= story.sentences.length) {
@@ -247,18 +260,19 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     [story, sentenceTimeline, settings.speechRate, stopAllPlayback]
   );
 
-  // 再生 / 一時停止ボタン処理
   const handleTogglePlay = async () => {
     if (!story) return;
 
-    // 再生中なら一時停止
     if (isPlaying) {
       stopAllPlayback(false);
       return;
     }
 
-    // 既に生成済みの HTMLAudioElement がある場合はそのまま再開
-    if (audioRef.current && !usingWebSpeechRef.current) {
+    if (
+      audioRef.current &&
+      loadedAudioStoryIdRef.current === story.id &&
+      !usingWebSpeechRef.current
+    ) {
       isPlayingRef.current = true;
       setIsPlaying(true);
       audioRef.current.playbackRate = settings.speechRate || 1.0;
@@ -266,17 +280,18 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       return;
     }
 
-    // 有料TTSプロバイダーが設定されている場合は初回再生時に音声Blobを取得
-    if (settings.ttsProvider !== 'web-speech' && !audioUrlRef.current) {
+    // クラウド保存済み音声がある、または有料TTSが設定されている場合は音声URLを取得
+    if (story.audioUrl || settings.ttsProvider !== 'web-speech') {
       setIsPreparingAudio(true);
-      const fullText = story.sentences.map((s) => s.en).join(' ');
-      const blob = await generateStoryAudioBlob(fullText, settings);
+      const audioSrc = await getOrUploadStoryAudio(
+        story,
+        settings,
+        onStoryUpdated
+      );
       setIsPreparingAudio(false);
 
-      if (blob) {
-        const url = URL.createObjectURL(blob);
-        audioUrlRef.current = url;
-        const audio = new Audio(url);
+      if (audioSrc) {
+        const audio = new Audio(audioSrc);
         audio.playbackRate = settings.speechRate || 1.0;
 
         audio.onloadedmetadata = () => {
@@ -296,6 +311,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         };
 
         audioRef.current = audio;
+        loadedAudioStoryIdRef.current = story.id;
         usingWebSpeechRef.current = false;
         isPlayingRef.current = true;
         setIsPlaying(true);
@@ -304,12 +320,10 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       }
     }
 
-    // Web Speech API で現在位置の文から再生
     const resumeIdx = activeSentenceIdx >= 0 ? activeSentenceIdx : 0;
     playWebSpeechFromSentence(resumeIdx);
   };
 
-  // 10秒戻し・10秒送り処理
   const handleSeekBy = (deltaSec: number) => {
     if (!story || effectiveDuration <= 0) return;
 
@@ -326,7 +340,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       return;
     }
 
-    // Web Speech 使用時：目標秒数に対応する文へジャンプ
     setCurrentTime(targetSec);
     setActiveSentenceIdx(targetIdx);
     if (isPlaying) {
@@ -334,7 +347,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     }
   };
 
-  // 文をタップしてその文から再生
   const handleSentenceClick = (idx: number) => {
     if (!story || !sentenceTimeline[idx]) return;
     const targetSec = sentenceTimeline[idx].start;
@@ -354,17 +366,9 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     playWebSpeechFromSentence(idx);
   };
 
-  // ストーリー新規生成
   const handleGenerate = async () => {
     setErrorMsg(null);
     stopAllPlayback(true);
-
-    if (audioUrlRef.current) {
-      URL.revokeObjectURL(audioUrlRef.current);
-      audioUrlRef.current = null;
-    }
-    audioRef.current = null;
-    setDuration(0);
 
     setIsGenerating(true);
     try {
@@ -374,8 +378,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         selectedLength,
         settings
       );
-      setStory(generated);
-      localStorage.setItem(STORED_STORY_KEY, JSON.stringify(generated));
+      onStoryCreated(generated);
+      setSelectedStoryId(generated.id);
     } catch (err: any) {
       setErrorMsg(err?.message || 'ストーリーの生成に失敗しました。');
     } finally {
@@ -387,7 +391,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     return new Set((story?.usedTerms || []).map((t) => t.toLowerCase()));
   }, [story]);
 
-  // 文中の登録単語をさりげなく太字装飾するヘルパー
   const renderHighlightedEnglish = (sentence: string) => {
     if (usedSet.size === 0) return sentence;
     const parts = sentence.split(/(\b[A-Za-z']+\b)/g);
@@ -419,136 +422,171 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   return (
     <div className="space-y-4 pb-36 pt-1">
       {/* PC用ヘッダー */}
-      <div className="hidden md:block px-1">
-        <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-          ストーリー
-        </h2>
-        <p className="text-xs text-slate-500 mt-1">
-          登録した単語から長文と音声を生成し、リーディングやシャドーイングができます
-        </p>
-      </div>
-
-      {/* 1. 生成設定パネル（モデル選定・長さ設定・対象フォルダ） */}
-      <div className="bg-white border border-slate-200/90 rounded-3xl p-4 sm:p-5 shadow-2xs space-y-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-[11px] font-bold text-slate-500 mb-1.5 px-0.5">
-              生成モデル (Gemini)
-            </label>
-            <select
-              value={selectedModel}
-              onChange={(e) => setSelectedModel(e.target.value as StoryModelType)}
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800"
-            >
-              <option value="gemini-3.5-flash-lite">
-                Gemini 3.5 Flash-Lite（最軽量・最速）
-              </option>
-              <option value="gemini-4-hydrogen">
-                Gemini 4 Hydrogen（軽量・標準）
-              </option>
-              <option value="gemini-4-neon">
-                Gemini 4 Neon（高性能・バランス）
-              </option>
-              <option value="gemini-4-carbon">
-                Gemini 4 Carbon（最上位・熟考）
-              </option>
-            </select>
-          </div>
-
-
-          {/* 対象フォルダ選択 */}
-          <div>
-            <label className="block text-[11px] font-bold text-slate-500 mb-1.5 px-0.5">
-              使用する単語帳
-            </label>
-            <select
-              value={selectedDeckId}
-              onChange={(e) => setSelectedDeckId(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800"
-            >
-              <option value="all">すべての単語帳 ({cards.length}語)</option>
-              {decks.map((d) => {
-                const count = cards.filter((c) => c.deckId === d.id).length;
-                return (
-                  <option key={d.id} value={d.id}>
-                    {d.name} ({count}語)
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-        </div>
-
-        {/* 長文の長さ設定 */}
+      <div className="hidden md:flex items-center justify-between px-1">
         <div>
-          <label className="block text-[11px] font-bold text-slate-500 mb-1.5 px-0.5">
-            長文の長さ
-          </label>
-          <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-2xl">
-            {(
-              [
-                { key: 'short', label: '短め', sub: '約80語' },
-                { key: 'medium', label: '標準', sub: '約160語' },
-                { key: 'long', label: '長め', sub: '約260語' },
-              ] as { key: StoryLengthType; label: string; sub: string }[]
-            ).map((opt) => (
-              <button
-                key={opt.key}
-                type="button"
-                onClick={() => setSelectedLength(opt.key)}
-                className={`py-2 px-2 rounded-xl text-xs transition-all flex items-center justify-center space-x-1 ${
-                  selectedLength === opt.key
-                    ? 'bg-white text-slate-900 font-extrabold shadow-xs'
-                    : 'text-slate-600 font-semibold hover:text-slate-900'
-                }`}
-              >
-                <span>{opt.label}</span>
-                <span className="text-[10px] text-slate-400 font-normal">
-                  ({opt.sub})
-                </span>
-              </button>
-            ))}
-          </div>
+          <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+            ストーリー
+          </h2>
+          <p className="text-xs text-slate-500 mt-1">
+            登録した単語から長文と音声を生成し、PC・スマホ間で同期して学習できます
+          </p>
         </div>
-
-        {/* エラー表示 */}
-        {errorMsg && (
-          <div className="flex items-start justify-between gap-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl px-3.5 py-2.5 text-xs">
-            <div className="flex items-start space-x-2">
-              <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-              <span>{errorMsg}</span>
-            </div>
-            <button
-              type="button"
-              onClick={onNavigateToSettings}
-              className="flex items-center space-x-1 font-bold text-rose-800 hover:underline flex-shrink-0"
-            >
-              <Settings className="w-3.5 h-3.5" />
-              <span>設定</span>
-            </button>
-          </div>
-        )}
-
-        {/* 生成実行ボタン */}
-        <button
-          type="button"
-          onClick={handleGenerate}
-          disabled={isGenerating || targetCards.length === 0}
-          className="w-full py-3.5 px-4 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs sm:text-sm flex items-center justify-center space-x-2 transition active:scale-[0.99] shadow-sm"
-        >
-          {isGenerating ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>ストーリーを生成中...</span>
-            </>
-          ) : (
-            <>
-              <Sparkles className="w-4 h-4" />
-              <span>新しいストーリーを生成</span>
-            </>
-          )}
-        </button>
       </div>
+
+      {/* 保存済みストーリー切り替えバー（1件以上ある場合） */}
+      {stories.length > 0 && (
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            <select
+              aria-label="保存済みストーリーを選択"
+              value={story?.id || ''}
+              onChange={(e) => setSelectedStoryId(e.target.value)}
+              className="w-full appearance-none bg-white border border-slate-200/90 rounded-2xl pl-4 pr-9 py-2.5 text-xs font-bold text-slate-900 shadow-2xs focus:outline-none focus:border-slate-800 truncate"
+            >
+              {stories.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.titleEn}（{s.titleJa}）
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsGeneratorOpen((prev) => !prev)}
+            className={`px-3.5 py-2.5 rounded-2xl text-xs font-bold border flex items-center space-x-1 flex-shrink-0 transition ${
+              isGeneratorOpen
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>新規生成</span>
+          </button>
+        </div>
+      )}
+
+      {/* 1. 生成設定パネル（スマホ閲覧時は折りたたみ可能） */}
+      {isGeneratorOpen && (
+        <div className="bg-white border border-slate-200/90 rounded-3xl p-4 sm:p-5 shadow-2xs space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-500 mb-1.5 px-0.5">
+                生成モデル (Gemini)
+              </label>
+              <select
+                value={selectedModel}
+                onChange={(e) =>
+                  setSelectedModel(e.target.value as StoryModelType)
+                }
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800"
+              >
+                <option value="gemini-3.5-flash-lite">
+                  Gemini 3.5 Flash-Lite（最軽量・最速）
+                </option>
+                <option value="gemini-4-hydrogen">
+                  Gemini 4 Hydrogen（軽量・標準）
+                </option>
+                <option value="gemini-4-neon">
+                  Gemini 4 Neon（高性能・バランス）
+                </option>
+                <option value="gemini-4-carbon">
+                  Gemini 4 Carbon（最上位・熟考）
+                </option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-500 mb-1.5 px-0.5">
+                使用する単語帳
+              </label>
+              <select
+                value={selectedDeckId}
+                onChange={(e) => setSelectedDeckId(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800"
+              >
+                <option value="all">すべての単語帳 ({cards.length}語)</option>
+                {decks.map((d) => {
+                  const count = cards.filter((c) => c.deckId === d.id).length;
+                  return (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({count}語)
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 mb-1.5 px-0.5">
+              長文の長さ
+            </label>
+            <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-2xl">
+              {(
+                [
+                  { key: 'short', label: '短め', sub: '約80語' },
+                  { key: 'medium', label: '標準', sub: '約160語' },
+                  { key: 'long', label: '長め', sub: '約260語' },
+                ] as { key: StoryLengthType; label: string; sub: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setSelectedLength(opt.key)}
+                  className={`py-2 px-2 rounded-xl text-xs transition-all flex items-center justify-center space-x-1 ${
+                    selectedLength === opt.key
+                      ? 'bg-white text-slate-900 font-extrabold shadow-xs'
+                      : 'text-slate-600 font-semibold hover:text-slate-900'
+                  }`}
+                >
+                  <span>{opt.label}</span>
+                  <span className="text-[10px] text-slate-400 font-normal">
+                    ({opt.sub})
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {errorMsg && (
+            <div className="flex items-start justify-between gap-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl px-3.5 py-2.5 text-xs">
+              <div className="flex items-start space-x-2">
+                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
+              </div>
+              <button
+                type="button"
+                onClick={onNavigateToSettings}
+                className="flex items-center space-x-1 font-bold text-rose-800 hover:underline flex-shrink-0"
+              >
+                <Settings className="w-3.5 h-3.5" />
+                <span>設定</span>
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={handleGenerate}
+            disabled={isGenerating || targetCards.length === 0}
+            className="w-full py-3.5 px-4 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs sm:text-sm flex items-center justify-center space-x-2 transition active:scale-[0.99] shadow-sm"
+          >
+            {isGenerating ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>ストーリーを生成中...</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="w-4 h-4" />
+                <span>新しいストーリーを生成</span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
 
       {/* 2. ストーリー本文エリア */}
       {!story ? (
@@ -558,12 +596,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             まだストーリーがありません
           </p>
           <p className="text-xs text-slate-400 mt-1">
-            モデルと長さを選んで「新しいストーリーを生成」を押してください
+            PCまたはAPIキー設定済みの端末でストーリーを生成すると、ここにも自動同期されます
           </p>
         </div>
       ) : (
         <div className="bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-7 shadow-2xs space-y-5">
-          {/* タイトル ＆ 日本語訳トグルボタン */}
           <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-100">
             <div className="min-w-0">
               <h3 className="text-lg sm:text-xl font-black text-slate-900 leading-snug">
@@ -576,22 +613,36 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowTranslation((prev) => !prev)}
-              aria-pressed={showTranslation}
-              className={`flex items-center space-x-1.5 px-3.5 py-2 rounded-full text-xs font-bold border transition flex-shrink-0 active:scale-95 ${
-                showTranslation
-                  ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-              }`}
-            >
-              <Languages className="w-3.5 h-3.5" />
-              <span>日本語訳</span>
-            </button>
+            <div className="flex items-center space-x-1.5 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowTranslation((prev) => !prev)}
+                aria-pressed={showTranslation}
+                className={`flex items-center space-x-1.5 px-3.5 py-2 rounded-full text-xs font-bold border transition active:scale-95 ${
+                  showTranslation
+                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <Languages className="w-3.5 h-3.5" />
+                <span>日本語訳</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (confirm(`「${story.titleEn}」を削除しますか？`)) {
+                    onStoryDeleted(story.id);
+                  }
+                }}
+                className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition"
+                title="このストーリーを削除"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
-          {/* 使用単語チップ */}
           {story.usedTerms.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {story.usedTerms.map((term, idx) => (
@@ -605,7 +656,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             </div>
           )}
 
-          {/* 本文リスト（文単位でハイライト＆直下に日本語訳を展開） */}
           <div className="space-y-3">
             {story.sentences.map((sentence, idx) => {
               const isActive = idx === activeSentenceIdx;
@@ -640,11 +690,10 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         </div>
       )}
 
-      {/* 3. 下部固定オーディオプレイヤー（再生 / 10秒戻し・送り / シークバー） */}
+      {/* 3. 下部固定オーディオプレイヤー */}
       {story && (
         <div className="fixed bottom-4 left-4 right-4 md:left-80 md:right-8 z-30 pointer-events-none">
           <div className="pointer-events-auto max-w-xl mx-auto bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-3xl shadow-xl shadow-slate-900/10 px-5 py-3.5">
-            {/* プログレスバー＆時間表示 */}
             <div className="mb-2.5">
               <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
                 <div
@@ -658,14 +707,12 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               </div>
             </div>
 
-            {/* コントロールボタン（10秒戻し / 再生・一時停止 / 10秒送り） */}
             <div className="flex items-center justify-center space-x-6">
               <button
                 type="button"
                 onClick={() => handleSeekBy(-10)}
                 className="flex items-center space-x-1 px-3 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition active:scale-95"
                 aria-label="10秒戻す"
-                title="10秒戻す"
               >
                 <RotateCcw className="w-4 h-4" />
                 <span className="text-xs font-mono font-bold">-10s</span>
@@ -692,7 +739,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 onClick={() => handleSeekBy(10)}
                 className="flex items-center space-x-1 px-3 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition active:scale-95"
                 aria-label="10秒進める"
-                title="10秒進める"
               >
                 <span className="text-xs font-mono font-bold">+10s</span>
                 <RotateCw className="w-4 h-4" />
@@ -704,3 +750,4 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     </div>
   );
 };
+
