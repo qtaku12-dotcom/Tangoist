@@ -36,11 +36,9 @@ import {
   mapDBToStory,
 } from './services/storageService';
 import { createNewFSRSCard, getFSRSDueCards } from './services/fsrsService';
-import { enrichCardWithEtymology } from './services/etymologyService';
 import { Sidebar } from './components/Sidebar';
 import { FlashcardStudy } from './components/FlashcardStudy';
 import { StoryTab } from './components/StoryTab';
-import { EtymologyTab } from './components/EtymologyTab';
 import { LibraryTab } from './components/LibraryTab';
 import { AddModal } from './components/AddModal';
 import { SettingsTab } from './components/SettingsTab';
@@ -49,7 +47,6 @@ import { CalendarTab } from './components/CalendarTab';
 const TAB_TITLES: Record<Exclude<TabType, 'study'>, string> = {
   add: '新しい学習セットを作成',
   story: 'ストーリー',
-  listening: '語源マップ',
   library: 'ライブラリー',
   calendar: 'スケジュール',
   settings: '設定',
@@ -122,7 +119,7 @@ export function App() {
     () => getStoredStudyTarget().selectedDeckId
   );
 
-  // 語源マップからの逆引き3D特訓セッション
+  // カスタム特訓セッション
   const [customSession, setCustomSession] = useState<CustomStudySession | null>(
     null
   );
@@ -133,7 +130,7 @@ export function App() {
     query: string;
   }>({ deckId: null, query: '' });
 
-    const syncWithCloud = useCallback(async (userId?: string) => {
+  const syncWithCloud = useCallback(async (userId?: string) => {
     try {
       const [
         decksRes,
@@ -158,7 +155,7 @@ export function App() {
           .order('created_at', { ascending: false }),
       ]);
 
-      // 1. フォルダの反映（最優先で確実に反映）
+      // 1. フォルダの反映
       if (decksRes.status === 'fulfilled' && decksRes.value.data) {
         const mappedDecks = decksRes.value.data.map(mapDBToDeck);
         setDecks(mappedDecks);
@@ -173,7 +170,7 @@ export function App() {
         });
       }
 
-      // 2. カードの反映（1,000件超でも他のテーブルのエラーに影響されず確実に全件反映）
+      // 2. カードの反映
       if (cardsRes.status === 'fulfilled' && cardsRes.value) {
         const mappedCards = cardsRes.value.map(mapDBToCard);
         setCards(mappedCards);
@@ -282,7 +279,7 @@ export function App() {
       .dueCards;
   }, [cards, reviewLogs, settings.newCardsPerDay]);
 
-  // 学習画面に渡す現在のカード配列（カスタム特訓セッションを最優先）
+  // 学習画面に渡す現在のカード配列
   const activeStudyCards = useMemo(() => {
     if (customSession) {
       return customSession.cards;
@@ -333,7 +330,6 @@ export function App() {
     }
   };
 
-  // 非同期バッチ解析でも古いステートで上書きしないよう関数型アップデートを使用
   const handleUpdateSingleCard = useCallback((updatedCard: Flashcard) => {
     setCards((prev) => {
       const newCards = prev.map((c) =>
@@ -361,7 +357,7 @@ export function App() {
     setCurrentTab('library');
   };
 
-  // モード・対象フォルダ切替ハンドラ（ローカルストレージにも永続化）
+  // モード・対象フォルダ切替ハンドラ
   const handleSelectStudyTarget = (
     mode: StudyModeType,
     deckId: string | null
@@ -373,7 +369,7 @@ export function App() {
     setCurrentTab('study');
   };
 
-  // ストーリー作成・更新・削除ハンドラ（クラウド同期対応）
+  // ストーリー作成・更新・削除ハンドラ
   const handleStoryCreated = async (newStory: GeneratedStory) => {
     setStories((prev) => {
       const next = [newStory, ...prev];
@@ -531,25 +527,6 @@ export function App() {
     } else {
       handleTabChange('library');
     }
-
-    // バックグラウンドでLLM語源解析を実行して順次DB・ローカル状態を更新
-    const hasLlmKey = Boolean(
-      settings.geminiApiKey?.trim() ||
-        settings.googleCloudApiKey?.trim() ||
-        settings.openaiApiKey?.trim()
-    );
-    if (hasLlmKey) {
-      (async () => {
-        for (const card of newCards) {
-          try {
-            const enriched = await enrichCardWithEtymology(card, settings);
-            handleUpdateSingleCard(enriched);
-          } catch (err) {
-            console.error('語源解析スキップ:', card.term, err);
-          }
-        }
-      })();
-    }
   };
 
   const handleDeleteDeck = async (deckId: string) => {
@@ -658,7 +635,6 @@ export function App() {
             onSelectTarget={handleSelectStudyTarget}
             onExitCustomSession={() => {
               setCustomSession(null);
-              setCurrentTab('listening');
             }}
             onNavigateToAdd={() => setCurrentTab('add')}
           />
@@ -688,18 +664,6 @@ export function App() {
                   onStoryCreated={handleStoryCreated}
                   onStoryUpdated={handleStoryUpdated}
                   onStoryDeleted={handleStoryDeleted}
-                  onNavigateToSettings={() => setCurrentTab('settings')}
-                />
-              )}
-              {currentTab === 'listening' && (
-                <EtymologyTab
-                  cards={cards}
-                  settings={settings}
-                  onCardUpdated={handleUpdateSingleCard}
-                  onStartCustomStudy={(session) => {
-                    setCustomSession(session);
-                    setCurrentTab('study');
-                  }}
                   onNavigateToSettings={() => setCurrentTab('settings')}
                 />
               )}

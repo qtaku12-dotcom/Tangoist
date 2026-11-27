@@ -84,8 +84,7 @@ export interface AppSettings {
   newCardsPerDay: number;
 }
 
-// 既存の TabType を変更し、下部にストーリー関連の型を追加してください
-export type TabType = 'study' | 'story' | 'listening' | 'library' | 'add' | 'settings' | 'calendar';
+export type TabType = 'study' | 'story' | 'library' | 'add' | 'settings' | 'calendar';
 export type StudyModeType = 'fsrs' | 'normal';
 
 export type StoryLengthType = 'short' | 'medium' | 'long';
