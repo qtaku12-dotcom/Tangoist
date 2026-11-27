@@ -44,9 +44,8 @@ import { AddModal } from './components/AddModal';
 import { SettingsTab } from './components/SettingsTab';
 import { CalendarTab } from './components/CalendarTab';
 
-const TAB_TITLES: Record<Exclude<TabType, 'study'>, string> = {
+const TAB_TITLES: Record<Exclude<TabType, 'study' | 'story'>, string> = {
   add: '新しい学習セットを作成',
-  story: 'ストーリー',
   library: 'ライブラリー',
   calendar: 'スケジュール',
   settings: '設定',
@@ -638,6 +637,18 @@ export function App() {
             }}
             onNavigateToAdd={() => setCurrentTab('add')}
           />
+        ) : currentTab === 'story' ? (
+          <StoryTab
+            decks={decks}
+            cards={cards}
+            stories={stories}
+            settings={settings}
+            onStoryCreated={handleStoryCreated}
+            onStoryUpdated={handleStoryUpdated}
+            onStoryDeleted={handleStoryDeleted}
+            onOpenSidebar={() => setIsSidebarOpen(true)}
+            onNavigateToSettings={() => setCurrentTab('settings')}
+          />
         ) : (
           <>
             <header className="md:hidden sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md px-4 py-2.5 flex items-center space-x-2">
@@ -655,18 +666,6 @@ export function App() {
             </header>
 
             <main className="flex-1 max-w-2xl mx-auto w-full px-4 pt-2 md:pt-6">
-              {currentTab === 'story' && (
-                <StoryTab
-                  decks={decks}
-                  cards={cards}
-                  stories={stories}
-                  settings={settings}
-                  onStoryCreated={handleStoryCreated}
-                  onStoryUpdated={handleStoryUpdated}
-                  onStoryDeleted={handleStoryDeleted}
-                  onNavigateToSettings={() => setCurrentTab('settings')}
-                />
-              )}
               {currentTab === 'library' && (
                 <LibraryTab
                   decks={decks}
