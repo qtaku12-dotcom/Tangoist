@@ -436,7 +436,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         />
       )}
 
-      {/* 上部フル幅ミニマルバー（フラッシュカードと同じ構造） */}
+      {/* 上部フル幅ミニマルバー（タイトルはドロップダウントリガーのみ） */}
       <header className="sticky top-0 z-40 bg-slate-50/90 backdrop-blur-md px-4 sm:px-8 pt-3 pb-2.5 border-b border-slate-200/60">
         <div className="max-w-4xl mx-auto w-full flex items-center justify-between gap-2 relative">
           {/* 左側：モバイル用サイドバー開閉 ＋ タイトル展開トリガー */}
@@ -469,7 +469,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   : 'hover:bg-slate-200/60 text-slate-900'
               }`}
             >
-              <span className="truncate max-w-[200px] sm:max-w-[420px]">
+              <span className="truncate max-w-[200px] sm:max-w-[440px]">
                 {story ? story.titleEn : 'ストーリーを選択 / 生成'}
               </span>
               {stories.length > 0 && (
@@ -708,7 +708,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       </header>
 
       {/* メインエリア：角丸カード枠なし・タブ内全体を使ったリーディングビュー */}
-      <main className="flex-1 w-full max-w-4xl mx-auto px-5 sm:px-10 pt-6 pb-36">
+      <main className="flex-1 w-full max-w-4xl mx-auto px-5 sm:px-10 pt-5 pb-36">
         {!story ? (
           <div className="min-h-[60vh] flex flex-col items-center justify-center text-center px-4">
             <BookOpen className="w-12 h-12 text-slate-300 mb-3" />
@@ -731,33 +731,13 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             </button>
           </div>
         ) : (
-          <article className="space-y-6">
-            {/* タイトル＆使用単語 */}
-            <div className="pb-5 border-b border-slate-200/80 space-y-3">
-              <div>
-                <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight leading-snug">
-                  {story.titleEn}
-                </h1>
-                {showTranslation && (
-                  <p className="text-sm font-bold text-slate-500 mt-1.5">
-                    {story.titleJa}
-                  </p>
-                )}
-              </div>
-
-              {story.usedTerms.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {story.usedTerms.map((term, idx) => (
-                    <span
-                      key={`${term}-${idx}`}
-                      className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/70"
-                    >
-                      {term}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
+          <article className="space-y-8">
+            {/* 日本語訳ON時のみ、日本語タイトルを本文最上部に表示 */}
+            {showTranslation && (
+              <p className="text-xs sm:text-sm font-bold text-slate-500 pb-3 border-b border-slate-200/70">
+                {story.titleJa}
+              </p>
+            )}
 
             {/* 本文エリア（カード枠なしの広々としたテキストレイアウト） */}
             <div className="space-y-3">
@@ -791,15 +771,34 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 );
               })}
             </div>
+
+            {/* 使用単語一覧（一番下に配置） */}
+            {story.usedTerms.length > 0 && (
+              <div className="pt-6 border-t border-slate-200/80 space-y-2.5">
+                <div className="text-[11px] font-bold text-slate-400">
+                  使用された単語
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {story.usedTerms.map((term, idx) => (
+                    <span
+                      key={`${term}-${idx}`}
+                      className="text-xs font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200/70"
+                    >
+                      {term}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </article>
         )}
       </main>
 
-      {/* 下部固定オーディオバー（全幅フルフラットバー） */}
+      {/* 下部オーバーレイオーディオプレイヤー（角丸フローティングカード） */}
       {story && (
-        <div className="fixed bottom-0 left-0 right-0 md:left-72 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/80 px-5 sm:px-8 py-3">
-          <div className="max-w-4xl mx-auto">
-            <div className="mb-2">
+        <div className="fixed bottom-4 left-4 right-4 md:left-80 md:right-8 z-30 pointer-events-none">
+          <div className="pointer-events-auto max-w-xl mx-auto bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-3xl shadow-xl shadow-slate-900/10 px-5 py-3.5">
+            <div className="mb-2.5">
               <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
                 <div
                   className="h-full bg-blue-600 rounded-full transition-all duration-150"
@@ -812,11 +811,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center justify-center space-x-8">
+            <div className="flex items-center justify-center space-x-6">
               <button
                 type="button"
                 onClick={() => handleSeekBy(-10)}
-                className="flex items-center space-x-1 px-3 py-1.5 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition active:scale-95"
+                className="flex items-center space-x-1 px-3 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition active:scale-95"
                 aria-label="10秒戻す"
               >
                 <RotateCcw className="w-4 h-4" />
@@ -827,7 +826,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 type="button"
                 onClick={handleTogglePlay}
                 disabled={isPreparingAudio}
-                className="w-11 h-11 rounded-full bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white flex items-center justify-center shadow-sm transition active:scale-95"
+                className="w-12 h-12 rounded-full bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white flex items-center justify-center shadow-md shadow-blue-600/25 transition active:scale-95"
                 aria-label={isPlaying ? '一時停止' : '再生'}
               >
                 {isPreparingAudio ? (
@@ -842,7 +841,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               <button
                 type="button"
                 onClick={() => handleSeekBy(10)}
-                className="flex items-center space-x-1 px-3 py-1.5 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition active:scale-95"
+                className="flex items-center space-x-1 px-3 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition active:scale-95"
                 aria-label="10秒進める"
               >
                 <span className="text-xs font-mono font-bold">+10s</span>
