@@ -448,7 +448,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             subText: 'text-rose-400',
             badge: 'bg-white text-rose-700 border-rose-200',
             label: '分からない',
-            subLabel: '次へ',
             interval: '',
           };
         case Rating.Good:
@@ -458,7 +457,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             subText: 'text-blue-500',
             badge: 'bg-white text-blue-800 border-blue-200',
             label: '分かる',
-            subLabel: '次へ',
             interval: '',
           };
         default:
