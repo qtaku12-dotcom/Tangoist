@@ -202,7 +202,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const searchViewContent = (
-    <div className="relative flex flex-col h-full bg-slate-50 border-r border-slate-200/80 w-screen md:w-72 select-none overflow-hidden">
+    <div className="relative flex flex-col h-full bg-slate-50 border-r border-slate-200/80 w-screen md:w-80 select-none overflow-hidden">
       <div className="px-5 pt-4 pb-2 bg-slate-50/90 backdrop-blur-xs flex-shrink-0 z-10">
         <span className="text-xs font-bold text-slate-500">
           {searchQuery.trim() ? '検索結果' : '最近'}
@@ -272,7 +272,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   );
 
   const defaultSidebarContent = (
-    <div className="flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-72 select-none">
+    <div className="flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-80 select-none">
       <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
         <button
           type="button"
