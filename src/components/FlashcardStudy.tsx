@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { Rating } from 'ts-fsrs';
 import {
   Volume2,
-  Sparkles,
   Shuffle,
   Menu,
   Layers,
@@ -816,11 +815,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   </div>
                 ) : (
                   <div className="flex flex-col items-center justify-center select-none">
-                    <div className="w-16 h-16 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 mb-6">
-                      <Sparkles className="w-8 h-8" />
-                    </div>
                     <h2 className="text-2xl sm:text-3xl font-black text-slate-900 mb-3 tracking-tight">
-                      今日のFSRS復習は完了！
+                      今日のFSRS復習は完了
                     </h2>
                     <p className="text-xs sm:text-sm text-slate-500 max-w-xs leading-relaxed mb-10">
                       {deck
@@ -828,7 +824,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         : '復習期日のカードがすべて終わりました。'}
                     </p>
                     <div className="inline-flex items-center space-x-2 text-xs font-bold text-slate-400 bg-slate-100/80 px-4 py-2 rounded-full">
-                      <span>どこかにスワイプして通常モードへ</span>
+                      <span>スワイプして通常モードへ</span>
                     </div>
                   </div>
                 )}
@@ -837,9 +833,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           </div>
         ) : isCompleted ? (
           <div className="w-full bg-white border border-slate-200/90 rounded-3xl p-8 text-center shadow-sm flex flex-col items-center justify-center animate-fade-in">
-            <div className="w-16 h-16 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 mb-5">
-              <Sparkles className="w-8 h-8" />
-            </div>
+
 
             <h2 className="text-2xl font-black text-slate-900 mb-2 tracking-tight">
               {allCards.length === 0
