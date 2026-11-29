@@ -82,6 +82,11 @@ export interface AppSettings {
   maximumInterval: number;
   syncKey: string;
   newCardsPerDay: number;
+  notifyEnabled: boolean;
+  notifyAutoAccumulate: boolean;
+  notifyMinDueCards: number;
+  notifyTimes: string[];
+  notifyMaxPerDay: number; 
 }
 
 export type TabType = 'study' | 'story' | 'library' | 'add' | 'settings' | 'calendar';

@@ -18,9 +18,15 @@ import {
   CheckCircle2,
   AlertCircle,
   Loader2,
+  Bell,
+  Plus,
 } from 'lucide-react';
 import type { AppSettings, TTSProvider, Flashcard } from '../types';
 import { signInWithGoogle, signOut } from '../services/supabase';
+import {
+  subscribePushNotification,
+  unsubscribePushNotification,
+} from '../services/pushService';
 
 interface SettingsTabProps {
   settings: AppSettings;
@@ -30,7 +36,14 @@ interface SettingsTabProps {
   onBack?: () => void;
 }
 
-type SubViewType = 'menu' | 'tts' | 'fsrs' | 'llm' | 'account' | 'about';
+type SubViewType =
+  | 'menu'
+  | 'tts'
+  | 'fsrs'
+  | 'llm'
+  | 'notifications'
+  | 'account'
+  | 'about';
 
 function detectTTSProvider(key: string): TTSProvider {
   const trimmed = key.trim();
@@ -55,6 +68,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     'idle' | 'testing' | 'success' | 'error'
   >('idle');
   const [llmTestMessage, setLlmTestMessage] = useState('');
+
+  // 通知設定用のステート
+  const [newNotifyTime, setNewNotifyTime] = useState('12:00');
+  const [pushLoading, setPushLoading] = useState(false);
 
   const currentApiKey =
     settings.ttsProvider === 'openai'
@@ -319,6 +336,26 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </div>
               </button>
 
+              {/* リマインド通知 */}
+              <button
+                type="button"
+                onClick={() => setSubView('notifications')}
+                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <Bell className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
+                    リマインド通知
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2 flex-shrink-0">
+                  <span className="text-xs font-medium text-slate-500">
+                    {settings.notifyEnabled ? 'オン' : 'オフ'}
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
+                </div>
+              </button>
+
               {/* Gemini APIキー（語源マップ解析用） */}
               <button
                 type="button"
@@ -547,7 +584,220 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   }
 
   // ==========================================
-  // 4. Gemini APIキー 詳細画面
+  // 4. リマインド通知 詳細画面
+  // ==========================================
+  if (subView === 'notifications') {
+    const handleTogglePush = async (enabled: boolean) => {
+      if (!user) {
+        alert(
+          '通知機能を利用するには「アカウントを管理」からGoogleログインしてください。'
+        );
+        return;
+      }
+      setPushLoading(true);
+      try {
+        if (enabled) {
+          await subscribePushNotification(user.id);
+        } else {
+          await unsubscribePushNotification(user.id);
+        }
+        handleSettingChange('notifyEnabled', enabled);
+        showSaved();
+      } catch (err: any) {
+        alert(err?.message || '通知設定に失敗しました');
+      } finally {
+        setPushLoading(false);
+      }
+    };
+
+    const handleAddTime = () => {
+      if (!newNotifyTime) return;
+      const current = settings.notifyTimes || [];
+      if (!current.includes(newNotifyTime)) {
+        const next = [...current, newNotifyTime].sort();
+        handleSettingChange('notifyTimes', next);
+      }
+    };
+
+    const handleRemoveTime = (target: string) => {
+      const next = (settings.notifyTimes || []).filter((t) => t !== target);
+      handleSettingChange('notifyTimes', next);
+    };
+
+    return (
+      <div className="pb-20 pt-1">
+        {saveToast && (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
+            <Check className="w-3.5 h-3.5 text-emerald-400" />
+            <span>設定を保存しました</span>
+          </div>
+        )}
+
+        {renderHeader('リマインド通知', () => setSubView('menu'))}
+
+        <div className="space-y-5">
+          {/* ON / OFF メインスイッチ */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+            <label className="flex items-center justify-between cursor-pointer">
+              <div>
+                <span className="text-[15px] font-bold text-slate-900 block">
+                  スマホへ通知を送る
+                </span>
+                <span className="text-xs text-slate-500">
+                  1つの通知カードに復習枚数を集約して表示します
+                </span>
+              </div>
+              {pushLoading ? (
+                <Loader2 className="w-5 h-5 animate-spin text-slate-500" />
+              ) : (
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.notifyEnabled)}
+                  onChange={(e) => handleTogglePush(e.target.checked)}
+                  className="w-4 h-4 rounded accent-slate-900 cursor-pointer"
+                />
+              )}
+            </label>
+          </div>
+
+          {settings.notifyEnabled && (
+            <>
+              {/* 溜まった時の自動集約設定 */}
+              <div>
+                <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+                  FSRSカードの溜まり具合に応じた更新
+                </h3>
+                <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <div className="pr-3">
+                      <span className="text-[15px] font-medium text-slate-900 block">
+                        溜まるたびに件数を自動更新
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        通知を増やさず、既存の通知の枚数だけを静かに更新します
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.notifyAutoAccumulate)}
+                      onChange={(e) =>
+                        handleSettingChange(
+                          'notifyAutoAccumulate',
+                          e.target.checked
+                        )
+                      }
+                      className="w-4 h-4 rounded accent-slate-900 cursor-pointer flex-shrink-0"
+                    />
+                  </label>
+
+                  <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                    <div className="pr-3">
+                      <span className="text-[15px] font-medium text-slate-900 block">
+                        通知し始める枚数
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        復習待ちがこの枚数以上になったら通知
+                      </span>
+                    </div>
+                    <select
+                      value={settings.notifyMinDueCards ?? 5}
+                      onChange={(e) =>
+                        handleSettingChange(
+                          'notifyMinDueCards',
+                          Number(e.target.value)
+                        )
+                      }
+                      className="bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 flex-shrink-0"
+                    >
+                      <option value={1}>1枚以上</option>
+                      <option value={5}>5枚以上</option>
+                      <option value={10}>10枚以上</option>
+                      <option value={20}>20枚以上</option>
+                      <option value={30}>30枚以上</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* 定時通知・回数上限 */}
+              <div>
+                <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+                  指定時刻と1日の回数上限
+                </h3>
+                <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[15px] font-medium text-slate-900 pr-3">
+                      1日の定時通知の最大回数
+                    </span>
+                    <select
+                      value={settings.notifyMaxPerDay ?? 3}
+                      onChange={(e) =>
+                        handleSettingChange(
+                          'notifyMaxPerDay',
+                          Number(e.target.value)
+                        )
+                      }
+                      className="bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 flex-shrink-0"
+                    >
+                      <option value={1}>1日 1回まで</option>
+                      <option value={2}>1日 2回まで</option>
+                      <option value={3}>1日 3回まで</option>
+                      <option value={5}>1日 5回まで</option>
+                      <option value={99}>制限なし</option>
+                    </select>
+                  </div>
+
+                  <div className="pt-3 border-t border-slate-100 space-y-3">
+                    <span className="text-xs font-bold text-slate-600 block">
+                      リマインドする時刻
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      {(settings.notifyTimes || []).map((t) => (
+                        <span
+                          key={t}
+                          className="inline-flex items-center space-x-1.5 bg-slate-100 text-slate-800 px-3 py-1.5 rounded-xl text-xs font-mono font-bold"
+                        >
+                          <span>{t}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveTime(t)}
+                            className="text-slate-400 hover:text-rose-500 transition"
+                            aria-label={`${t} を削除`}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center space-x-2 pt-1">
+                      <input
+                        type="time"
+                        value={newNotifyTime}
+                        onChange={(e) => setNewNotifyTime(e.target.value)}
+                        className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono font-bold text-slate-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddTime}
+                        className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center space-x-1 transition active:scale-95"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>時刻を追加</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // 5. Gemini APIキー 詳細画面
   // ==========================================
   if (subView === 'llm') {
     return (
@@ -682,7 +932,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   }
 
   // ==========================================
-  // 5. アカウントを管理 詳細画面
+  // 6. アカウントを管理 詳細画面
   // ==========================================
   if (subView === 'account') {
     return (
@@ -761,7 +1011,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   }
 
   // ==========================================
-  // 6. ヘルプ・アプリ情報 詳細画面
+  // 7. ヘルプ・アプリ情報 詳細画面
   // ==========================================
   return (
     <div className="pb-20 pt-1">
@@ -800,4 +1050,3 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     </div>
   );
 };
-

@@ -21,6 +21,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   maximumInterval: 36500,
   syncKey: '',
   newCardsPerDay: 20,
+  notifyEnabled: false,
+  notifyAutoAccumulate: true,
+  notifyMinDueCards: 5,
+  notifyTimes: ['08:00', '20:00'],
+  notifyMaxPerDay: 3,
 };
 
 export function getStoredDecks(): Deck[] {
@@ -93,6 +98,11 @@ export function extractCloudSettings(settings: AppSettings): Partial<AppSettings
     requestRetention: settings.requestRetention,
     maximumInterval: settings.maximumInterval,
     newCardsPerDay: settings.newCardsPerDay,
+    notifyEnabled: settings.notifyEnabled,
+    notifyAutoAccumulate: settings.notifyAutoAccumulate,
+    notifyMinDueCards: settings.notifyMinDueCards,
+    notifyTimes: settings.notifyTimes,
+    notifyMaxPerDay: settings.notifyMaxPerDay,
   };
 }
 
