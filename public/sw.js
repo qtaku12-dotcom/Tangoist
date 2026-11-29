@@ -46,6 +46,16 @@ self.addEventListener('push', (event) => {
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
+// push イベント内の showNotification の直前または直後に追加
+if ('setAppBadge' in self.navigator) {
+  if (dueCount > 0) {
+    self.navigator.setAppBadge(dueCount).catch(() => {});
+  } else {
+    self.navigator.clearAppBadge().catch(() => {});
+  }
+}
+
+
 // 通知タップ時：瞬時にフラッシュカード（FSRS）画面を開く
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
