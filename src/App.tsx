@@ -315,6 +315,37 @@ useEffect(() => {
   }
 }, [dailyDueCards.length]);
 
+  // 2. 復習待ちが0枚になったらスマホの通知欄に残っている通知も自動で消す
+  useEffect(() => {
+    if (dailyDueCards.length === 0) {
+      clearActiveDueNotifications();
+    }
+  }, [dailyDueCards.length]);
+
+  // 3. アプリアイコンから直接開いた（またはフォアグラウンドに戻った）ときにも通知バーとバッジを消す
+  useEffect(() => {
+    const clearOnOpen = () => {
+      clearActiveDueNotifications();
+      if ('clearAppBadge' in navigator) {
+        (navigator as any).clearAppBadge().catch(() => {});
+      }
+    };
+
+    clearOnOpen();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        clearOnOpen();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
+
+
   // 学習画面に渡す現在のカード配列
   const activeStudyCards = useMemo(() => {
     if (customSession) {

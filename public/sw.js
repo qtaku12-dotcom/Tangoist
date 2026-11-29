@@ -21,12 +21,17 @@ self.addEventListener('push', (event) => {
 
   const dueCount = payload.dueCount || 0;
 
-  // 復習待ちが0枚になった場合は残っている通知を消す
+  // 復習待ちが0枚になった場合は残っている通知とバッジを消す
   if (dueCount <= 0 && payload.clearIfZero) {
     event.waitUntil(
-      self.registration.getNotifications({ tag: NOTIFICATION_TAG }).then((list) => {
-        list.forEach((n) => n.close());
-      })
+      Promise.all([
+        self.registration.getNotifications({ tag: NOTIFICATION_TAG }).then((list) => {
+          list.forEach((n) => n.close());
+        }),
+        'clearAppBadge' in self.navigator
+          ? self.navigator.clearAppBadge().catch(() => {})
+          : Promise.resolve(),
+      ])
     );
     return;
   }
@@ -43,22 +48,28 @@ self.addEventListener('push', (event) => {
     },
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  const badgePromise =
+    'setAppBadge' in self.navigator
+      ? dueCount > 0
+        ? self.navigator.setAppBadge(dueCount).catch(() => {})
+        : self.navigator.clearAppBadge().catch(() => {})
+      : Promise.resolve();
+
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(title, options),
+      badgePromise,
+    ])
+  );
 });
-
-// push イベント内の showNotification の直前または直後に追加
-if ('setAppBadge' in self.navigator) {
-  if (dueCount > 0) {
-    self.navigator.setAppBadge(dueCount).catch(() => {});
-  } else {
-    self.navigator.clearAppBadge().catch(() => {});
-  }
-}
-
 
 // 通知タップ時：瞬時にフラッシュカード（FSRS）画面を開く
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  if ('clearAppBadge' in self.navigator) {
+    self.navigator.clearAppBadge().catch(() => {});
+  }
+
   const targetUrl = event.notification.data?.url || '/?study=fsrs';
 
   event.waitUntil(
