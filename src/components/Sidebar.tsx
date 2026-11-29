@@ -4,7 +4,6 @@ import { State } from 'ts-fsrs';
 import {
   Layers,
   BookOpen,
-  Headphones,
   Library,
   Settings,
   Plus,
@@ -62,7 +61,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentTab,
   onTabChange,
   dueCount,
-  totalDecks,
   cards,
   onSelectHistoryCard,
   user,
@@ -87,7 +85,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   }, [isSearching]);
 
-  // スマホのキーボード開閉・スクロールに合わせて実際の表示領域（visualViewport）に追従
   useEffect(() => {
     if (!isOpen || !isSearching) {
       setViewportStyle(null);
@@ -116,7 +113,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
   }, [isOpen, isSearching]);
 
-  // ドロワーが閉じたときに状態をリセット
   useEffect(() => {
     if (!isOpen) {
       setIsFilterOpen(false);
@@ -135,7 +131,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setSearchQuery('');
   };
 
-  // 通常サイドバー下部用の履歴リスト（FSRSのstate絞り込み対応）
   const historyCards = useMemo(() => {
     return [...cards]
       .sort(
@@ -149,7 +144,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       });
   }, [cards, filterState]);
 
-  // 検索画面用のリスト（全単語から検索）
   const searchResultCards = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return [...cards]
@@ -186,7 +180,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }[] = [
     {
       id: 'add',
-      label: '新しい単語セットを作成',
+      label: '新規追加',
       icon: <Plus className="w-4 h-4" />,
     },
     {
@@ -213,17 +207,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
   ];
 
-  // 検索ボタン押下時の専用ビュー（キーボード真上に検索バーをオーバーレイ固定）
   const searchViewContent = (
     <div className="relative flex flex-col h-full bg-slate-50 border-r border-slate-200/80 w-screen md:w-72 select-none overflow-hidden">
-      {/* 上部見出し */}
       <div className="px-5 pt-4 pb-2 bg-slate-50/90 backdrop-blur-xs flex-shrink-0 z-10">
         <span className="text-xs font-bold text-slate-500">
           {searchQuery.trim() ? '検索結果' : '最近'}
         </span>
       </div>
 
-      {/* 単語リスト（最下部まで広がり、検索バーの後ろを通過する） */}
       <div className="flex-1 overflow-y-auto overscroll-contain px-2.5 pb-24 space-y-0.5">
         {searchResultCards.length === 0 ? (
           <div className="px-4 py-12 text-center text-xs text-slate-400">
@@ -261,7 +252,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
 
-      {/* キーボード真上に固定されるオーバーレイ検索バー */}
       <div className="absolute bottom-0 left-0 right-0 z-20 px-3 pt-6 pb-3 bg-gradient-to-t from-slate-50 via-slate-50/85 to-transparent pointer-events-none flex items-center space-x-2.5">
         <div className="pointer-events-auto flex-1 flex items-center bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg shadow-slate-900/5 rounded-full px-4 py-2.5">
           <Search className="w-5 h-5 text-slate-500 mr-3 flex-shrink-0" />
@@ -287,10 +277,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     </div>
   );
 
-  // 通常のサイドバービュー
   const defaultSidebarContent = (
     <div className="flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-72 select-none">
-      {/* 1. ブランドヘッダー */}
       <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
         <button
           type="button"
@@ -313,7 +301,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
       </div>
 
-      {/* 2. メインナビゲーション（選択項目はグレー） */}
       <div className="px-3 py-1 space-y-0.5 flex-shrink-0">
         {navItems.map((item) => {
           const isActive = currentTab === item.id;
@@ -351,7 +338,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </div>
 
-      {/* 3. 下部スペース：追加した単語の履歴エリア */}
       <div className="flex-1 flex flex-col min-h-0 mt-3 pt-3 border-t border-slate-200/70 relative">
         <div className="flex items-center justify-between px-5 pb-1.5 flex-shrink-0 relative">
           <span className="text-xs font-bold text-slate-500 truncate pr-2">
@@ -447,7 +433,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-6 bg-gradient-to-t from-slate-50 to-transparent" />
       </div>
 
-      {/* 4. 下部アカウント＆設定エリア */}
       <div className="p-3 border-t border-slate-200/80 flex-shrink-0">
         <button
           type="button"
@@ -494,12 +479,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      {/* PC用：常設左サイドバー */}
       <aside className="hidden md:block h-screen sticky top-0 flex-shrink-0 z-30">
         {activeContent}
       </aside>
 
-      {/* モバイル用：スライドドロワー（検索時は全画面） */}
       {isOpen && (
         <div
           className="fixed left-0 right-0 z-50 md:hidden flex overflow-hidden"

@@ -12,8 +12,7 @@ import {
 } from 'lucide-react';
 import type { Deck, Flashcard, AppSettings } from '../types';
 import { isCardDue, getStateBadge } from '../services/fsrsService';
-import { playTTS } from '../services/ttsService';
-import { FlashcardIcon } from './icons/FlashcardIcon';
+import { playCardAudio } from '../services/ttsService';
 
 interface LibraryTabProps {
   decks: Deck[];
@@ -42,6 +41,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   onStartStudy,
   onDeleteDeck,
   onDeleteCard,
+  onCardUpdated,
   onResetDeck,
 }) => {
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(
@@ -64,16 +64,15 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     ? cards.filter((c) => c.deckId === selectedDeckId)
     : [];
 
-  const handlePlayWord = async (text: string, cardId: string) => {
-    setPlayingCardId(cardId);
+  const handlePlayWord = async (card: Flashcard) => {
+    setPlayingCardId(card.id);
     try {
-      await playTTS(text, settings);
+      await playCardAudio(card, 'front', settings, onCardUpdated);
     } finally {
       setPlayingCardId(null);
     }
   };
 
-  // 各フォルダのカード数・復習数を集計
   const decksWithStats = useMemo(() => {
     return decks.map((deck) => {
       const dCards = cards.filter((c) => c.deckId === deck.id);
@@ -86,7 +85,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     });
   }, [decks, cards]);
 
-  // 検索・フィルタリング・ソート
   const filteredDecks = useMemo(() => {
     const result = decksWithStats.filter((deck) => {
       const matchSearch =
@@ -106,7 +104,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     });
   }, [decksWithStats, searchQuery, activeFilter, sortBy]);
 
-  // 時系列（今週 / 今月 / 過去）でのセクション分け
   const groupedDecks = useMemo(() => {
     const groups: { [key: string]: typeof filteredDecks } = {};
     const now = new Date();
@@ -136,7 +133,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     return groups;
   }, [filteredDecks]);
 
-  // --- フォルダ詳細画面 ---
   if (selectedDeck) {
     const dueCount = deckCards.filter((c) => isCardDue(c)).length;
     const filteredCards = deckCards.filter(
@@ -147,7 +143,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
     return (
       <div className="space-y-4 pb-28 pt-1">
-        {/* ナビゲーションバー */}
         <div className="flex items-center justify-between">
           <button
             onClick={() => {
@@ -161,7 +156,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           </button>
         </div>
 
-        {/* フォルダヘッダーカード */}
         <div className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-xs">
           <div className="flex items-start justify-between mb-3">
             <div className="flex-1 pr-3">
@@ -223,7 +217,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
             </span>
           </div>
 
-          {/* 全幅の学習ボタン */}
           <button
             onClick={() => onStartStudy(selectedDeck.id, true)}
             disabled={deckCards.length === 0}
@@ -238,7 +231,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           </button>
         </div>
 
-        {/* 単語検索バー */}
         <div className="relative">
           <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
@@ -250,7 +242,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           />
         </div>
 
-        {/* カード一覧 */}
         <div className="space-y-2">
           {filteredCards.length === 0 ? (
             <div className="text-center py-12 text-slate-400 text-xs bg-white rounded-2xl border border-dashed border-slate-200">
@@ -283,7 +274,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
                   <div className="flex items-center space-x-1 flex-shrink-0">
                     <button
-                      onClick={() => handlePlayWord(card.term, card.id)}
+                      onClick={() => handlePlayWord(card)}
                       className={`p-2 rounded-xl transition ${
                         playingCardId === card.id
                           ? 'bg-blue-600 text-white'
@@ -312,18 +303,14 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     );
   }
 
-  // --- ライブラリートップ画面 ---
   return (
     <div className="space-y-4 pb-28 pt-1">
-      {/* 1. ヘッダー (大見出しのみ) */}
       <div className="hidden md:block px-1">
-  <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-    ライブラリー
-  </h2>
-</div>
+        <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+          ライブラリー
+        </h2>
+      </div>
 
-
-      {/* 2. ピル型タブバー */}
       <div className="flex items-center space-x-2 overflow-x-auto no-scrollbar py-1">
         {[
           { key: 'all', label: '学習セット' },
@@ -345,7 +332,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
         ))}
       </div>
 
-      {/* 3. ソート切り替え */}
       <div className="flex items-center justify-between px-1 pt-1">
         <button
           onClick={() => {
@@ -366,7 +352,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
         </button>
       </div>
 
-      {/* 4. 検索バー */}
       <div className="relative">
         <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
         <input
@@ -378,13 +363,12 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
         />
       </div>
 
-      {/* 5. 学習セット一覧 */}
       {Object.keys(groupedDecks).length === 0 ? (
         <div className="text-center py-16 bg-white rounded-3xl border border-dashed border-slate-200 p-6">
           <Layers className="w-10 h-10 text-slate-300 mx-auto mb-2" />
           <p className="text-sm font-bold text-slate-700">セットがありません</p>
           <p className="text-xs text-slate-400 mt-1">
-            サイドバーの"新しい単語セットを作成"から作成できます
+            サイドバーの「新規追加」から作成できます
           </p>
         </div>
       ) : (

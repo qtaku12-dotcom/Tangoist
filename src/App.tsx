@@ -7,6 +7,7 @@ import type {
   Flashcard,
   AppSettings,
   TabType,
+  TTSProvider,
   ReviewRating,
   StudyModeType,
   ReviewHistory,
@@ -46,13 +47,12 @@ import { CalendarTab } from './components/CalendarTab';
 import { clearActiveDueNotifications, syncAppBadge } from './services/pushService';
 
 const TAB_TITLES: Record<Exclude<TabType, 'study' | 'story'>, string> = {
-  add: '新しい学習セットを作成',
+  add: '新規追加',
   library: 'ライブラリー',
   calendar: 'スケジュール',
   settings: '設定',
 };
 
-// Supabaseの1,000件制限を回避してカードを全件取得するヘルパー
 async function fetchAllCards() {
   const PAGE_SIZE = 1000;
   let allRows: any[] = [];
@@ -77,7 +77,6 @@ async function fetchAllCards() {
   return allRows;
 }
 
-// Supabaseの1,000件制限を回避して学習履歴を全件取得するヘルパー
 async function fetchAllReviewLogs() {
   const PAGE_SIZE = 1000;
   let allRows: any[] = [];
@@ -109,9 +108,10 @@ export function App() {
   const [reviewLogs, setReviewLogs] = useState<ReviewHistory[]>(getReviewLogs());
   const [settings, setSettings] = useState<AppSettings>(getStoredSettings());
   const [currentTab, setCurrentTab] = useState<TabType>('study');
+  const [addInitialSubTab, setAddInitialSubTab] = useState<'flashcard' | 'story'>('flashcard');
+  const [activeStoryId, setActiveStoryId] = useState<string | null>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
-  // 学習モード（'fsrs' | 'normal'）と対象フォルダ（null = すべての単語帳）をローカルストレージから復元
   const [studyMode, setStudyMode] = useState<StudyModeType>(
     () => getStoredStudyTarget().studyMode
   );
@@ -119,12 +119,10 @@ export function App() {
     () => getStoredStudyTarget().selectedDeckId
   );
 
-  // カスタム特訓セッション
   const [customSession, setCustomSession] = useState<CustomStudySession | null>(
     null
   );
 
-  // サイドバーの履歴からライブラリ内の対象単語へジャンプするための状態
   const [libraryJumpTarget, setLibraryJumpTarget] = useState<{
     deckId: string | null;
     query: string;
@@ -155,7 +153,6 @@ export function App() {
           .order('created_at', { ascending: false }),
       ]);
 
-      // 1. フォルダの反映
       if (decksRes.status === 'fulfilled' && decksRes.value.data) {
         const mappedDecks = decksRes.value.data.map(mapDBToDeck);
         setDecks(mappedDecks);
@@ -170,16 +167,21 @@ export function App() {
         });
       }
 
-      // 2. カードの反映
       if (cardsRes.status === 'fulfilled' && cardsRes.value) {
-        const mappedCards = cardsRes.value.map(mapDBToCard);
+        const localMap = new Map(getStoredCards().map((c) => [c.id, c.ttsProvider]));
+        const mappedCards = cardsRes.value.map((row: any) => {
+          const mapped = mapDBToCard(row);
+          if (!row.tts_provider && localMap.has(mapped.id)) {
+            mapped.ttsProvider = localMap.get(mapped.id)!;
+          }
+          return mapped;
+        });
         setCards(mappedCards);
         saveCards(mappedCards);
       } else if (cardsRes.status === 'rejected') {
         console.error('カード取得エラー:', cardsRes.reason);
       }
 
-      // 3. 学習設定の反映
       if (settingsRes.status === 'fulfilled' && settingsRes.value.data?.settings) {
         const merged = mergeCloudSettings(
           getStoredSettings(),
@@ -199,7 +201,6 @@ export function App() {
         });
       }
 
-      // 4. 学習履歴の反映
       if (logsRes.status === 'fulfilled' && logsRes.value) {
         const dbLogs = logsRes.value;
         if (dbLogs.length === 0 && userId) {
@@ -227,13 +228,21 @@ export function App() {
         }
       }
 
-      // 5. ストーリーの反映
       if (
         storiesRes.status === 'fulfilled' &&
         !storiesRes.value.error &&
         storiesRes.value.data
       ) {
-        const mappedStories = storiesRes.value.data.map(mapDBToStory);
+        const localStoryMap = new Map(
+          getStoredStories().map((s) => [s.id, s.ttsProvider])
+        );
+        const mappedStories = storiesRes.value.data.map((row: any) => {
+          const mapped = mapDBToStory(row);
+          if (!row.tts_provider && localStoryMap.has(mapped.id)) {
+            mapped.ttsProvider = localStoryMap.get(mapped.id)!;
+          }
+          return mapped;
+        });
         setStories(mappedStories);
         saveStories(mappedStories);
       }
@@ -272,7 +281,6 @@ export function App() {
     };
   }, [syncWithCloud]);
 
-  // 1. 通知タップ時に瞬時にFSRSフラッシュカード画面へ移動する
   useEffect(() => {
     const switchToFsrsStudy = () => {
       setCustomSession(null);
@@ -282,14 +290,12 @@ export function App() {
       setCurrentTab('study');
     };
 
-    // アプリが閉じた状態から通知タップで起動した場合 (?study=fsrs)
     const params = new URLSearchParams(window.location.search);
     if (params.get('study') === 'fsrs') {
       switchToFsrsStudy();
       window.history.replaceState({}, '', window.location.pathname);
     }
 
-    // バックグラウンド起動中に通知タップされた場合
     const handleSwMessage = (event: MessageEvent) => {
       if (event.data?.type === 'OPEN_FSRS_STUDY') {
         switchToFsrsStudy();
@@ -301,14 +307,12 @@ export function App() {
     };
   }, []);
 
-  // サイドバー・アプリアイコンのバッジ表示用（FSRS復習の全件数）
   const dailyDueCards = useMemo(() => {
     const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
     return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount)
       .dueCards;
   }, [cards, reviewLogs, settings.newCardsPerDay]);
 
-  // 2. バッジ枚数を実際の復習待ち件数と常に同期（復習中・起動時・通知から開いた時すべてカバー）
   useEffect(() => {
     syncAppBadge(dailyDueCards.length);
     if (dailyDueCards.length === 0) {
@@ -316,7 +320,6 @@ export function App() {
     }
   }, [dailyDueCards.length]);
 
-  // 3. アプリを開いた時・フォアグラウンド復帰時に通知バーの通知を消し、バッジは現在の残数を維持する
   useEffect(() => {
     const handleOpenOrFocus = () => {
       if (document.visibilityState === 'visible') {
@@ -335,7 +338,6 @@ export function App() {
     };
   }, [dailyDueCards.length]);
 
-  // 学習画面に渡す現在のカード配列
   const activeStudyCards = useMemo(() => {
     if (customSession) {
       return customSession.cards;
@@ -396,7 +398,6 @@ export function App() {
     });
   }, []);
 
-  // サイドバーのタブ切替ハンドラ
   const handleTabChange = (tab: TabType) => {
     if (tab === 'library') {
       setLibraryJumpTarget({ deckId: null, query: '' });
@@ -404,16 +405,17 @@ export function App() {
     if (tab === 'study') {
       setCustomSession(null);
     }
+    if (tab === 'add') {
+      setAddInitialSubTab('flashcard');
+    }
     setCurrentTab(tab);
   };
 
-  // サイドバーの履歴単語タップ時のジャンプハンドラ
   const handleSelectHistoryCard = (card: Flashcard) => {
     setLibraryJumpTarget({ deckId: card.deckId, query: card.term });
     setCurrentTab('library');
   };
 
-  // モード・対象フォルダ切替ハンドラ
   const handleSelectStudyTarget = (
     mode: StudyModeType,
     deckId: string | null
@@ -425,16 +427,17 @@ export function App() {
     setCurrentTab('study');
   };
 
-  // ストーリー作成・更新・削除ハンドラ
   const handleStoryCreated = async (newStory: GeneratedStory) => {
     setStories((prev) => {
       const next = [newStory, ...prev];
       saveStories(next);
       return next;
     });
+    setActiveStoryId(newStory.id);
+    setCurrentTab('story');
 
     if (user) {
-      const { error } = await supabase.from('stories').insert({
+      const payload: Record<string, any> = {
         id: newStory.id,
         user_id: user.id,
         title_en: newStory.titleEn,
@@ -443,11 +446,14 @@ export function App() {
         used_terms: newStory.usedTerms,
         model: newStory.model,
         length: newStory.length,
+        tts_provider: newStory.ttsProvider,
         audio_url: newStory.audioUrl ?? null,
         created_at: newStory.createdAt,
-      });
+      };
+      const { error } = await supabase.from('stories').insert(payload);
       if (error) {
-        console.error('ストーリー保存エラー:', error);
+        const { tts_provider: _omit, ...fallbackPayload } = payload;
+        await supabase.from('stories').insert(fallbackPayload);
       }
     }
   };
@@ -520,6 +526,7 @@ export function App() {
   const handleCreateSet = async (
     deckInfo: { name: string; description: string; existingDeckId?: string },
     rawCards: { term: string; definition: string }[],
+    ttsProvider: TTSProvider,
     autoStudy = false
   ) => {
     let targetDeckId = deckInfo.existingDeckId;
@@ -556,6 +563,7 @@ export function App() {
       deckId: targetDeckId!,
       term: c.term,
       definition: c.definition,
+      ttsProvider,
       fsrs: createNewFSRSCard(),
       createdAt: new Date(now + idx).toISOString(),
     }));
@@ -565,17 +573,30 @@ export function App() {
     saveCards(nextCards);
 
     if (user) {
-      await supabase.from('cards').insert(
-        newCards.map((c) => ({
-          id: c.id,
-          deck_id: c.deckId,
-          term: c.term,
-          definition: c.definition,
-          fsrs: c.fsrs,
-          created_at: c.createdAt,
-          user_id: user.id,
-        }))
-      );
+      const rowsWithTts = newCards.map((c) => ({
+        id: c.id,
+        deck_id: c.deckId,
+        term: c.term,
+        definition: c.definition,
+        tts_provider: c.ttsProvider,
+        fsrs: c.fsrs,
+        created_at: c.createdAt,
+        user_id: user.id,
+      }));
+      const { error } = await supabase.from('cards').insert(rowsWithTts);
+      if (error) {
+        await supabase.from('cards').insert(
+          newCards.map((c) => ({
+            id: c.id,
+            deck_id: c.deckId,
+            term: c.term,
+            definition: c.definition,
+            fsrs: c.fsrs,
+            created_at: c.createdAt,
+            user_id: user.id,
+          }))
+        );
+      }
     }
 
     if (autoStudy) {
@@ -692,19 +713,23 @@ export function App() {
             onExitCustomSession={() => {
               setCustomSession(null);
             }}
-            onNavigateToAdd={() => setCurrentTab('add')}
+            onNavigateToAdd={() => {
+              setAddInitialSubTab('flashcard');
+              setCurrentTab('add');
+            }}
           />
         ) : currentTab === 'story' ? (
           <StoryTab
-            decks={decks}
-            cards={cards}
             stories={stories}
             settings={settings}
-            onStoryCreated={handleStoryCreated}
+            initialStoryId={activeStoryId}
             onStoryUpdated={handleStoryUpdated}
             onStoryDeleted={handleStoryDeleted}
             onOpenSidebar={() => setIsSidebarOpen(true)}
-            onNavigateToSettings={() => setCurrentTab('settings')}
+            onNavigateToCreateStory={() => {
+              setAddInitialSubTab('story');
+              setCurrentTab('add');
+            }}
           />
         ) : (
           <>
@@ -734,7 +759,10 @@ export function App() {
                     handleSelectStudyTarget('normal', deckId)
                   }
                   onCardUpdated={handleUpdateSingleCard}
-                  onAddCardToDeck={() => setCurrentTab('add')}
+                  onAddCardToDeck={() => {
+                    setAddInitialSubTab('flashcard');
+                    setCurrentTab('add');
+                  }}
                   onDeleteDeck={handleDeleteDeck}
                   onDeleteCard={handleDeleteCard}
                   onResetCard={handleResetCard}
@@ -744,10 +772,15 @@ export function App() {
 
               {currentTab === 'add' && (
                 <AddModal
+                  key={addInitialSubTab}
                   decks={decks}
+                  cards={cards}
                   settings={settings}
+                  initialSubTab={addInitialSubTab}
                   onCreateSet={handleCreateSet}
+                  onStoryCreated={handleStoryCreated}
                   onUpdateSettings={handleUpdateSettings}
+                  onNavigateToSettings={() => setCurrentTab('settings')}
                 />
               )}
               {currentTab === 'settings' && (

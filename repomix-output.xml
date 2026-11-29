@@ -94,6 +94,38 @@ vite.config.ts
 <files>
 This section contains the contents of the repository's files.
 
+<file path="src/services/supabase.ts">
+import { createClient } from '@supabase/supabase-js';
+
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
+const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+
+export const supabase = createClient(supabaseUrl, supabaseKey);
+
+// Googleログイン処理
+export async function signInWithGoogle() {
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: window.location.origin,
+    },
+  });
+  if (error) {
+    console.error('Googleログイン失敗:', error);
+    alert('ログインに失敗しました: ' + error.message);
+  }
+}
+
+// ログアウト処理
+export async function signOut() {
+  const { error } = await supabase.auth.signOut();
+  if (error) {
+    console.error('ログアウト失敗:', error);
+    alert('ログアウトに失敗しました: ' + error.message);
+  }
+}
+</file>
+
 <file path="src/index.css">
 @import "tailwindcss";
 
@@ -515,38 +547,6 @@ export function getFSRSDueCards(
 }
 </file>
 
-<file path="src/services/supabase.ts">
-import { createClient } from '@supabase/supabase-js';
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
-const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
-
-export const supabase = createClient(supabaseUrl, supabaseKey);
-
-// Googleログイン処理
-export async function signInWithGoogle() {
-  const { error } = await supabase.auth.signInWithOAuth({
-    provider: 'google',
-    options: {
-      redirectTo: window.location.origin,
-    },
-  });
-  if (error) {
-    console.error('Googleログイン失敗:', error);
-    alert('ログインに失敗しました: ' + error.message);
-  }
-}
-
-// ログアウト処理
-export async function signOut() {
-  const { error } = await supabase.auth.signOut();
-  if (error) {
-    console.error('ログアウト失敗:', error);
-    alert('ログアウトに失敗しました: ' + error.message);
-  }
-}
-</file>
-
 <file path="src/main.tsx">
 import React from 'react';
 import ReactDOM from 'react-dom/client';
@@ -745,136 +745,6 @@ export async function syncAppBadge(dueCount: number): Promise<void> {
   } catch {
 
   }
-}
-</file>
-
-<file path="src/services/storyService.ts">
-import type {
-  AppSettings,
-  Flashcard,
-  GeneratedStory,
-  StoryLengthType,
-  StoryModelType,
-} from '../types';
-
-const LENGTH_CONFIG: Record<
-  StoryLengthType,
-  { wordRange: string; wordPickCount: number; label: string }
-> = {
-  short: { wordRange: '70〜100語程度（4〜6文）', wordPickCount: 6, label: '短め' },
-  medium: { wordRange: '140〜180語程度（8〜11文）', wordPickCount: 10, label: '標準' },
-  long: { wordRange: '240〜300語程度（13〜18文）', wordPickCount: 15, label: '長め' },
-};
-
-export async function generateStoryFromCards(
-  cards: Flashcard[],
-  model: StoryModelType,
-  length: StoryLengthType,
-  settings: AppSettings
-): Promise<GeneratedStory> {
-  if (cards.length === 0) {
-    throw new Error('単語が登録されていません。先に単語を追加してください。');
-  }
-
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを設定してください。');
-  }
-
-  const config = LENGTH_CONFIG[length];
-
-  // シャッフルして指定個数の単語をピックアップ
-  const shuffled = [...cards].sort(() => Math.random() - 0.5);
-  const pickedCards = shuffled.slice(0, Math.min(cards.length, config.wordPickCount));
-  const wordListStr = pickedCards
-    .map((c) => `- ${c.term} (${c.definition})`)
-    .join('\n');
-
-  const systemPrompt = `あなたは英語学習者向けのプロのストーリー・エッセイ作家です。
-与えられた英単語リストを自然な文脈で組み込み、読みやすく知的好奇心をそそる英語のストーリー（またはコラム）を作成してください。
-
-【作成ルール】
-1. 長さの目安: ${config.wordRange}
-2. 与えられた単語リストの単語をできるだけ自然な形で文中に含めること（活用形への変化はOK）。
-3. シャドーイングとリーディングに適した、自然で明快な現代英語にすること。
-4. 1文ごとに正確な英文（en）と自然な日本語訳（ja）のペアに分割して出力すること。
-5. 必ず以下のJSONフォーマットのみで出力すること。
-
-【出力JSONスキーマ】
-{
-  "titleEn": "英語タイトル",
-  "titleJa": "日本語タイトル",
-  "usedTerms": ["実際に使用したリスト内の単語（原形）"],
-  "sentences": [
-    {
-      "en": "1文目の英語。",
-      "ja": "1文目の自然な日本語訳。"
-    }
-  ]
-}`;
-
-  const userPrompt = `以下の登録単語を使ってストーリーを作成してください:\n${wordListStr}`;
-
-  const thinkingLevel =
-    model === 'gemini-3.5-flash-lite'
-      ? 'minimal'
-      : model === 'gemini-4-carbon'
-      ? 'medium'
-      : 'low';
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJsonText =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
-
-  const parsed = JSON.parse(rawJsonText);
-  const sentences = Array.isArray(parsed.sentences)
-    ? parsed.sentences
-        .filter((s: any) => s?.en && s?.ja)
-        .map((s: any) => ({
-          en: String(s.en).trim(),
-          ja: String(s.ja).trim(),
-        }))
-    : [];
-
-  if (sentences.length === 0) {
-    throw new Error('ストーリーの生成結果が空でした。もう一度お試しください。');
-  }
-
-  return {
-    id: `story-${Date.now()}`,
-    titleEn: String(parsed.titleEn || 'Untitled Story').trim(),
-    titleJa: String(parsed.titleJa || '無題のストーリー').trim(),
-    sentences,
-    usedTerms: Array.isArray(parsed.usedTerms)
-      ? parsed.usedTerms.map((t: any) => String(t))
-      : pickedCards.map((c) => c.term),
-    model,
-    length,
-    createdAt: new Date().toISOString(),
-  };
 }
 </file>
 
@@ -1202,6 +1072,139 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ cards, reviewLogs }) =
     </div>
   );
 };
+</file>
+
+<file path="src/services/storyService.ts">
+import type {
+  AppSettings,
+  Flashcard,
+  GeneratedStory,
+  StoryLengthType,
+  StoryModelType,
+  StoryTTSProviderType,
+} from '../types';
+
+const LENGTH_CONFIG: Record<
+  StoryLengthType,
+  { wordRange: string; wordPickCount: number; label: string }
+> = {
+  short: { wordRange: '70〜100語程度（4〜6文）', wordPickCount: 6, label: '短め' },
+  medium: { wordRange: '140〜180語程度（8〜11文）', wordPickCount: 10, label: '標準' },
+  long: { wordRange: '240〜300語程度（13〜18文）', wordPickCount: 15, label: '長め' },
+};
+
+export async function generateStoryFromCards(
+  cards: Flashcard[],
+  model: StoryModelType,
+  length: StoryLengthType,
+  ttsProvider: StoryTTSProviderType,
+  settings: AppSettings
+): Promise<GeneratedStory> {
+  if (cards.length === 0) {
+    throw new Error('単語が登録されていません。先に単語を追加してください。');
+  }
+
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを設定してください。');
+  }
+
+  const config = LENGTH_CONFIG[length];
+
+  // シャッフルして指定個数の単語をピックアップ
+  const shuffled = [...cards].sort(() => Math.random() - 0.5);
+  const pickedCards = shuffled.slice(0, Math.min(cards.length, config.wordPickCount));
+  const wordListStr = pickedCards
+    .map((c) => `- ${c.term} (${c.definition})`)
+    .join('\n');
+
+  const systemPrompt = `あなたは英語学習者向けのプロのストーリー・エッセイ作家です。
+与えられた英単語リストを自然な文脈で組み込み、読みやすく知的好奇心をそそる英語のストーリー（またはコラム）を作成してください。
+
+【作成ルール】
+1. 長さの目安: ${config.wordRange}
+2. 与えられた単語リストの単語をできるだけ自然な形で文中に含めること（活用形への変化はOK）。
+3. シャドーイングとリーディングに適した、自然で明快な現代英語にすること。
+4. 1文ごとに正確な英文（en）と自然な日本語訳（ja）のペアに分割して出力すること。
+5. 必ず以下のJSONフォーマットのみで出力すること。
+
+【出力JSONスキーマ】
+{
+  "titleEn": "英語タイトル",
+  "titleJa": "日本語タイトル",
+  "usedTerms": ["実際に使用したリスト内の単語（原形）"],
+  "sentences": [
+    {
+      "en": "1文目の英語。",
+      "ja": "1文目の自然な日本語訳。"
+    }
+  ]
+}`;
+
+  const userPrompt = `以下の登録単語を使ってストーリーを作成してください:\n${wordListStr}`;
+
+  const thinkingLevel =
+    model === 'gemini-3.5-flash-lite'
+      ? 'minimal'
+      : model === 'gemini-4-carbon'
+      ? 'medium'
+      : 'low';
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini API エラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJsonText =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
+    '{}';
+
+  const parsed = JSON.parse(rawJsonText);
+  const sentences = Array.isArray(parsed.sentences)
+    ? parsed.sentences
+        .filter((s: any) => s?.en && s?.ja)
+        .map((s: any) => ({
+          en: String(s.en).trim(),
+          ja: String(s.ja).trim(),
+        }))
+    : [];
+
+  if (sentences.length === 0) {
+    throw new Error('ストーリーの生成結果が空でした。もう一度お試しください。');
+  }
+
+  return {
+    id: `story-${Date.now()}`,
+    titleEn: String(parsed.titleEn || 'Untitled Story').trim(),
+    titleJa: String(parsed.titleJa || '無題のストーリー').trim(),
+    sentences,
+    usedTerms: Array.isArray(parsed.usedTerms)
+      ? parsed.usedTerms.map((t: any) => String(t))
+      : pickedCards.map((c) => c.term),
+    model,
+    length,
+    ttsProvider,
+    createdAt: new Date().toISOString(),
+  };
+}
 </file>
 
 <file path="supabase/functions/send-fsrs-push/index.ts">
@@ -2076,15 +2079,44 @@ export const AddModal: React.FC<AddModalProps> = ({
 };
 </file>
 
+<file path="public/manifest.json">
+{
+  "name": "Tangoist - FSRS 英単語",
+  "short_name": "Tangoist",
+  "description": "Anki FSRS x Quizlet風UIの英単語学習アプリ",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#f8fafc",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
+</file>
+
 <file path="src/services/ttsService.ts">
 import { supabase } from './supabase';
-import type { AppSettings, Flashcard } from '../types';
+import type {
+  AppSettings,
+  Flashcard,
+  GeneratedStory,
+  StoryTTSProviderType,
+} from '../types';
 
 export interface TTSPlayResult {
   success: boolean;
   usedFallback?: boolean;
   errorMessage?: string;
 }
+
+const DEFAULT_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'; // Sarah (標準英語ボイス)
+const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
 
 // WebSpeech (無料・オフライン音声)
 export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
@@ -2100,14 +2132,22 @@ export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
   });
 }
 
-// 有料TTSから Blob を取得する
-async function fetchTTSBlob(text: string, settings: AppSettings): Promise<Blob> {
-  if (settings.ttsProvider === 'openai') {
-    if (!settings.openaiApiKey) throw new Error('OpenAI API Keyなし');
+// 有料TTSから音声Blobを取得する（overrideProvider指定時はそちらを優先）
+async function fetchTTSBlob(
+  text: string,
+  settings: AppSettings,
+  overrideProvider?: StoryTTSProviderType
+): Promise<Blob> {
+  const provider = overrideProvider || settings.ttsProvider;
+
+  if (provider === 'openai') {
+    if (!settings.openaiApiKey?.trim()) {
+      throw new Error('設定画面で OpenAI APIキーを設定してください');
+    }
     const res = await fetch('https://api.openai.com/v1/audio/speech', {
       method: 'POST',
       headers: {
-        'Authorization': `Bearer ${settings.openaiApiKey.trim()}`,
+        Authorization: `Bearer ${settings.openaiApiKey.trim()}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -2117,30 +2157,90 @@ async function fetchTTSBlob(text: string, settings: AppSettings): Promise<Blob> 
         speed: settings.speechRate,
       }),
     });
-    if (!res.ok) throw new Error('OpenAI API エラー');
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => null);
+      const detailMsg =
+        errJson?.error?.message || JSON.stringify(errJson) || res.statusText;
+      throw new Error(`OpenAI TTS エラー (${res.status}): ${detailMsg}`);
+    }
     return await res.blob();
   }
 
-  if (settings.ttsProvider === 'elevenlabs') {
-    if (!settings.elevenlabsApiKey) throw new Error('ElevenLabs API Keyなし');
-    const voiceId = settings.elevenlabsVoiceId || '21m00Tcm4TlvDq8ikWAM';
-    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
-      method: 'POST',
-      headers: {
-        'xi-api-key': settings.elevenlabsApiKey.trim(),
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ text, model_id: 'eleven_multilingual_v2' }),
-    });
-    if (!res.ok) throw new Error('ElevenLabs API エラー');
+  if (provider === 'elevenlabs') {
+    if (!settings.elevenlabsApiKey?.trim()) {
+      throw new Error('設定画面で ElevenLabs APIキーを設定してください');
+    }
+    const voiceId =
+      !settings.elevenlabsVoiceId ||
+      settings.elevenlabsVoiceId === LEGACY_ELEVENLABS_VOICE_ID
+        ? DEFAULT_ELEVENLABS_VOICE_ID
+        : settings.elevenlabsVoiceId;
+
+    const res = await fetch(
+      `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`,
+      {
+        method: 'POST',
+        headers: {
+          'xi-api-key': settings.elevenlabsApiKey.trim(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          text,
+          model_id: 'eleven_flash_v2_5',
+        }),
+      }
+    );
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => null);
+      const detailMsg =
+        errJson?.detail?.message || JSON.stringify(errJson) || res.statusText;
+      throw new Error(`ElevenLabs エラー (${res.status}): ${detailMsg}`);
+    }
     return await res.blob();
   }
 
-  throw new Error('未対応のTTSプロバイダー');
+  if (provider === 'google-cloud') {
+    if (!settings.googleCloudApiKey?.trim()) {
+      throw new Error('設定画面で Google Cloud APIキーを設定してください');
+    }
+    const res = await fetch(
+      `https://texttospeech.googleapis.com/v1/text:synthesize?key=${settings.googleCloudApiKey.trim()}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          input: { text },
+          voice: { languageCode: 'en-US', name: 'en-US-Journey-F' },
+          audioConfig: {
+            audioEncoding: 'MP3',
+            speakingRate: settings.speechRate || 1.0,
+          },
+        }),
+      }
+    );
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => null);
+      const detailMsg =
+        errJson?.error?.message || JSON.stringify(errJson) || res.statusText;
+      throw new Error(`Google Cloud TTS エラー (${res.status}): ${detailMsg}`);
+    }
+    const data = await res.json();
+    const binary = atob(data.audioContent);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: 'audio/mp3' });
+  }
+
+  throw new Error('有効な発音モデル（OpenAI / ElevenLabs / Google Cloud）を選択してください');
 }
 
-// 単なるテスト再生用（設定タブ等で使用）
-export async function playTTS(text: string, settings: AppSettings): Promise<TTSPlayResult> {
+// 単なるテスト再生用（設定タブ・単語追加モーダル等で使用）
+export async function playTTS(
+  text: string,
+  settings: AppSettings
+): Promise<TTSPlayResult> {
   if (settings.ttsProvider === 'web-speech') {
     await playWebSpeech(text, settings.speechRate);
     return { success: true };
@@ -2166,7 +2266,6 @@ export async function playCardAudio(
   const text = side === 'front' ? card.term : card.definition;
   const existingUrl = side === 'front' ? card.frontAudioUrl : card.backAudioUrl;
 
-
   // 1. 既にStorageに保存済みの音声URLがあればそのまま再生
   if (existingUrl) {
     const audio = new Audio(existingUrl);
@@ -2186,16 +2285,19 @@ export async function playCardAudio(
     const blobUrl = URL.createObjectURL(blob);
     new Audio(blobUrl).play();
 
-    const { data: { user } } = await supabase.auth.getUser();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
     if (user) {
-      // 表と裏で別々のファイル名でアップロード
       const filePath = `${user.id}/${card.id}_${side}.mp3`;
       const { error } = await supabase.storage
         .from('card-audios')
         .upload(filePath, blob, { contentType: 'audio/mp3', upsert: true });
 
       if (!error) {
-        const { data: { publicUrl } } = supabase.storage.from('card-audios').getPublicUrl(filePath);
+        const {
+          data: { publicUrl },
+        } = supabase.storage.from('card-audios').getPublicUrl(filePath);
         const dbField = side === 'front' ? 'front_audio_url' : 'back_audio_url';
 
         await supabase
@@ -2207,8 +2309,7 @@ export async function playCardAudio(
         if (onCardUpdated) {
           onCardUpdated({
             ...card,
-            [side === 'front'
-              ? 'frontAudioUrl' : 'backAudioUrl']: publicUrl, 
+            [side === 'front' ? 'frontAudioUrl' : 'backAudioUrl']: publicUrl,
           });
         }
       }
@@ -2219,81 +2320,53 @@ export async function playCardAudio(
     return { success: true, usedFallback: true, errorMessage: e.message };
   }
 }
-// --- src/services/ttsService.ts の末尾を差し替え ---
-import type { GeneratedStory } from '../types';
 
+// ストーリー用音声取得・クラウド保存（標準音声フォールバックなし）
 export async function getOrUploadStoryAudio(
   story: GeneratedStory,
   settings: AppSettings,
   onStoryUpdated?: (updated: GeneratedStory) => void
-): Promise<string | null> {
+): Promise<string> {
   // 1. すでにPC等でクラウド保存された音声URLがあればAPIキー不要でそのまま使う
   if (story.audioUrl) {
     return story.audioUrl;
   }
 
-  // 2. 無料の端末標準音声の場合はnullを返す（Web Speech APIで再生）
-  if (settings.ttsProvider === 'web-speech') {
-    return null;
+  // 2. ストーリー生成時に指定された発音モデルを使用（web-speechは不可）
+  const provider: StoryTTSProviderType =
+    story.ttsProvider ||
+    (settings.ttsProvider !== 'web-speech' ? settings.ttsProvider : 'openai');
+
+  const fullText = story.sentences.map((s) => s.en).join(' ');
+  const blob = await fetchTTSBlob(fullText, settings, provider);
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (user) {
+    const filePath = `${user.id}/stories/${story.id}.mp3`;
+    const { error } = await supabase.storage
+      .from('card-audios')
+      .upload(filePath, blob, { contentType: 'audio/mp3', upsert: true });
+
+    if (!error) {
+      const {
+        data: { publicUrl },
+      } = supabase.storage.from('card-audios').getPublicUrl(filePath);
+
+      await supabase
+        .from('stories')
+        .update({ audio_url: publicUrl })
+        .eq('id', story.id)
+        .eq('user_id', user.id);
+
+      onStoryUpdated?.({ ...story, audioUrl: publicUrl });
+      return publicUrl;
+    }
   }
 
-  // 3. 有料TTSで生成し、ログイン中ならSupabase Storageへアップロードして共有可能にする
-  try {
-    const fullText = story.sentences.map((s) => s.en).join(' ');
-    const blob = await fetchTTSBlob(fullText, settings);
-
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (user) {
-      const filePath = `${user.id}/stories/${story.id}.mp3`;
-      const { error } = await supabase.storage
-        .from('card-audios')
-        .upload(filePath, blob, { contentType: 'audio/mp3', upsert: true });
-
-      if (!error) {
-        const {
-          data: { publicUrl },
-        } = supabase.storage.from('card-audios').getPublicUrl(filePath);
-
-        await supabase
-          .from('stories')
-          .update({ audio_url: publicUrl })
-          .eq('id', story.id)
-          .eq('user_id', user.id);
-
-        onStoryUpdated?.({ ...story, audioUrl: publicUrl });
-        return publicUrl;
-      }
-    }
-
-    return URL.createObjectURL(blob);
-  } catch (err) {
-    console.warn('有料TTS生成失敗、端末標準音声へフォールバックします:', err);
-    return null;
-  }
-}
-</file>
-
-<file path="public/manifest.json">
-{
-  "name": "Tangoist - FSRS 英単語",
-  "short_name": "Tangoist",
-  "description": "Anki FSRS x Quizlet風UIの英単語学習アプリ",
-  "start_url": "/",
-  "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#f8fafc",
-  "orientation": "portrait",
-  "icons": [
-    {
-      "src": "/icon.png",
-      "sizes": "1024x1024",
-      "type": "image/png",
-      "purpose": "any"
-    }
-  ]
+  return URL.createObjectURL(blob);
 }
 </file>
 
@@ -2323,6 +2396,7 @@ import type {
   GeneratedStory,
   StoryLengthType,
   StoryModelType,
+  StoryTTSProviderType,
 } from '../types';
 import { generateStoryFromCards } from '../services/storyService';
 import { getOrUploadStoryAudio } from '../services/ttsService';
@@ -2367,6 +2441,10 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const [selectedDeckId, setSelectedDeckId] = useState<string>('all');
   const [selectedModel, setSelectedModel] =
     useState<StoryModelType>('gemini-4-hydrogen');
+  const [selectedTtsProvider, setSelectedTtsProvider] =
+    useState<StoryTTSProviderType>(() =>
+      settings.ttsProvider !== 'web-speech' ? settings.ttsProvider : 'openai'
+    );
   const [selectedLength, setSelectedLength] =
     useState<StoryLengthType>('medium');
 
@@ -2393,8 +2471,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const loadedAudioStoryIdRef = useRef<string | null>(null);
-  const usingWebSpeechRef = useRef<boolean>(false);
-  const webSpeechTimerRef = useRef<number | null>(null);
   const isPlayingRef = useRef<boolean>(false);
   const sentenceRefs = useRef<(HTMLDivElement | null)[]>([]);
 
@@ -2406,6 +2482,19 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     if (selectedDeckId === 'all') return cards;
     return cards.filter((c) => c.deckId === selectedDeckId);
   }, [cards, selectedDeckId]);
+
+  const hasSelectedTtsKey = useMemo(() => {
+    if (selectedTtsProvider === 'openai') {
+      return Boolean(settings.openaiApiKey?.trim());
+    }
+    if (selectedTtsProvider === 'elevenlabs') {
+      return Boolean(settings.elevenlabsApiKey?.trim());
+    }
+    if (selectedTtsProvider === 'google-cloud') {
+      return Boolean(settings.googleCloudApiKey?.trim());
+    }
+    return false;
+  }, [selectedTtsProvider, settings]);
 
   const sentenceTimeline = useMemo(() => {
     if (!story || story.sentences.length === 0) return [];
@@ -2442,15 +2531,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       if (resetPosition) {
         audioRef.current.currentTime = 0;
       }
-    }
-
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
-
-    if (webSpeechTimerRef.current) {
-      window.clearInterval(webSpeechTimerRef.current);
-      webSpeechTimerRef.current = null;
     }
 
     if (resetPosition) {
@@ -2494,114 +2574,40 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     [sentenceTimeline]
   );
 
-  const playWebSpeechFromSentence = useCallback(
-    (startIndex: number) => {
-      if (!story || !window.speechSynthesis) return;
-      if (startIndex >= story.sentences.length) {
-        stopAllPlayback(true);
+  const loadAndPlayAudio = useCallback(
+    async (startSec?: number) => {
+      if (!story) return;
+
+      if (audioRef.current && loadedAudioStoryIdRef.current === story.id) {
+        if (typeof startSec === 'number') {
+          audioRef.current.currentTime = startSec;
+          setCurrentTime(startSec);
+          setActiveSentenceIdx(findSentenceIndexAtTime(startSec));
+        }
+        isPlayingRef.current = true;
+        setIsPlaying(true);
+        audioRef.current.playbackRate = settings.speechRate || 1.0;
+        await audioRef.current.play();
         return;
       }
 
-      window.speechSynthesis.cancel();
-      if (webSpeechTimerRef.current) {
-        window.clearInterval(webSpeechTimerRef.current);
-        webSpeechTimerRef.current = null;
-      }
-
-      usingWebSpeechRef.current = true;
-      isPlayingRef.current = true;
-      setIsPlaying(true);
-      setActiveSentenceIdx(startIndex);
-
-      const seg = sentenceTimeline[startIndex];
-      if (seg) setCurrentTime(seg.start);
-
-      const speakAt = (idx: number) => {
-        if (!isPlayingRef.current || !story || idx >= story.sentences.length) {
-          stopAllPlayback(true);
-          return;
-        }
-
-        setActiveSentenceIdx(idx);
-        const currentSeg = sentenceTimeline[idx];
-        const segStart = currentSeg ? currentSeg.start : 0;
-        const segEnd = currentSeg ? currentSeg.end : segStart + 3;
-        setCurrentTime(segStart);
-
-        const startedAt = Date.now();
-        if (webSpeechTimerRef.current) {
-          window.clearInterval(webSpeechTimerRef.current);
-        }
-        webSpeechTimerRef.current = window.setInterval(() => {
-          const elapsed = (Date.now() - startedAt) / 1000;
-          setCurrentTime(Math.min(segEnd, segStart + elapsed));
-        }, 100);
-
-        const utterance = new SpeechSynthesisUtterance(story.sentences[idx].en);
-        utterance.lang = 'en-US';
-        utterance.rate = settings.speechRate || 1.0;
-
-        utterance.onend = () => {
-          if (webSpeechTimerRef.current) {
-            window.clearInterval(webSpeechTimerRef.current);
-            webSpeechTimerRef.current = null;
-          }
-          if (isPlayingRef.current) {
-            speakAt(idx + 1);
-          }
-        };
-
-        utterance.onerror = () => {
-          if (webSpeechTimerRef.current) {
-            window.clearInterval(webSpeechTimerRef.current);
-            webSpeechTimerRef.current = null;
-          }
-        };
-
-        window.speechSynthesis.speak(utterance);
-      };
-
-      speakAt(startIndex);
-    },
-    [story, sentenceTimeline, settings.speechRate, stopAllPlayback]
-  );
-
-  const handleTogglePlay = async () => {
-    if (!story) return;
-
-    if (isPlaying) {
-      stopAllPlayback(false);
-      return;
-    }
-
-    if (
-      audioRef.current &&
-      loadedAudioStoryIdRef.current === story.id &&
-      !usingWebSpeechRef.current
-    ) {
-      isPlayingRef.current = true;
-      setIsPlaying(true);
-      audioRef.current.playbackRate = settings.speechRate || 1.0;
-      await audioRef.current.play();
-      return;
-    }
-
-    if (story.audioUrl || settings.ttsProvider !== 'web-speech') {
       setIsPreparingAudio(true);
-      const audioSrc = await getOrUploadStoryAudio(
-        story,
-        settings,
-        onStoryUpdated
-      );
-      setIsPreparingAudio(false);
+      try {
+        const audioSrc = await getOrUploadStoryAudio(
+          story,
+          settings,
+          onStoryUpdated
+        );
 
-      if (audioSrc) {
         const audio = new Audio(audioSrc);
         audio.playbackRate = settings.speechRate || 1.0;
 
         audio.onloadedmetadata = () => {
           if (audio.duration && isFinite(audio.duration)) {
             setDuration(audio.duration);
+          }
+          if (typeof startSec === 'number') {
+            audio.currentTime = startSec;
           }
         };
 
@@ -2617,20 +2623,44 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
         audioRef.current = audio;
         loadedAudioStoryIdRef.current = story.id;
-        usingWebSpeechRef.current = false;
         isPlayingRef.current = true;
         setIsPlaying(true);
-        await audio.play();
-        return;
-      }
-    }
 
-    const resumeIdx = activeSentenceIdx >= 0 ? activeSentenceIdx : 0;
-    playWebSpeechFromSentence(resumeIdx);
+        if (typeof startSec === 'number') {
+          setCurrentTime(startSec);
+          setActiveSentenceIdx(findSentenceIndexAtTime(startSec));
+        }
+
+        await audio.play();
+      } catch (err: any) {
+        alert(
+          err?.message ||
+            '音声の再生に失敗しました。設定画面でAPIキーを確認してください。'
+        );
+      } finally {
+        setIsPreparingAudio(false);
+      }
+    },
+    [
+      story,
+      settings,
+      onStoryUpdated,
+      findSentenceIndexAtTime,
+      stopAllPlayback,
+    ]
+  );
+
+  const handleTogglePlay = async () => {
+    if (!story) return;
+    if (isPlaying) {
+      stopAllPlayback(false);
+      return;
+    }
+    await loadAndPlayAudio();
   };
 
   const handleSeekBy = (deltaSec: number) => {
-    if (!story || effectiveDuration <= 0) return;
+    if (!story || effectiveDuration <= 0 || !audioRef.current) return;
 
     const targetSec = Math.max(
       0,
@@ -2638,53 +2668,41 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     );
     const targetIdx = findSentenceIndexAtTime(targetSec);
 
-    if (audioRef.current && !usingWebSpeechRef.current) {
-      audioRef.current.currentTime = targetSec;
-      setCurrentTime(targetSec);
-      setActiveSentenceIdx(targetIdx);
-      return;
-    }
-
+    audioRef.current.currentTime = targetSec;
     setCurrentTime(targetSec);
     setActiveSentenceIdx(targetIdx);
-    if (isPlaying) {
-      playWebSpeechFromSentence(Math.max(0, targetIdx));
-    }
   };
 
-  const handleSentenceClick = (idx: number) => {
+  const handleSentenceClick = async (idx: number) => {
     if (!story || !sentenceTimeline[idx]) return;
     const targetSec = sentenceTimeline[idx].start;
-
-    if (audioRef.current && !usingWebSpeechRef.current) {
-      audioRef.current.currentTime = targetSec;
-      setCurrentTime(targetSec);
-      setActiveSentenceIdx(idx);
-      if (!isPlaying) {
-        isPlayingRef.current = true;
-        setIsPlaying(true);
-        audioRef.current.play();
-      }
-      return;
-    }
-
-    playWebSpeechFromSentence(idx);
+    await loadAndPlayAudio(targetSec);
   };
 
   const handleGenerate = async () => {
     setErrorMsg(null);
-    stopAllPlayback(true);
+    if (!hasSelectedTtsKey) {
+      setErrorMsg('選択した発音モデルのAPIキーを設定画面で登録してください。');
+      return;
+    }
 
+    stopAllPlayback(true);
     setIsGenerating(true);
     try {
       const generated = await generateStoryFromCards(
         targetCards,
         selectedModel,
         selectedLength,
+        selectedTtsProvider,
         settings
       );
-      onStoryCreated(generated);
-      setSelectedStoryId(generated.id);
+
+      // 選択した発音モデルで音声も同時に生成・保存
+      const audioUrl = await getOrUploadStoryAudio(generated, settings);
+      const storyWithAudio: GeneratedStory = { ...generated, audioUrl };
+
+      onStoryCreated(storyWithAudio);
+      setSelectedStoryId(storyWithAudio.id);
       setIsCreateSectionOpen(false);
       closeMenu();
     } catch (err: any) {
@@ -2905,6 +2923,39 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                       </option>
                       <option value="gemini-4-carbon">
                         Gemini 4 Carbon（最上位・熟考）
+                      </option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                      発音モデル (TTS)
+                    </label>
+                    <select
+                      value={selectedTtsProvider}
+                      onChange={(e) => {
+                        setErrorMsg(null);
+                        setSelectedTtsProvider(
+                          e.target.value as StoryTTSProviderType
+                        );
+                      }}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800"
+                    >
+                      <option value="openai">
+                        OpenAI TTS ({settings.openaiVoice || 'alloy'})
+                        {settings.openaiApiKey?.trim() ? '' : ' [キー未設定]'}
+                      </option>
+                      <option value="elevenlabs">
+                        ElevenLabs (Flash v2.5)
+                        {settings.elevenlabsApiKey?.trim()
+                          ? ''
+                          : ' [キー未設定]'}
+                      </option>
+                      <option value="google-cloud">
+                        Google Cloud TTS (Journey)
+                        {settings.googleCloudApiKey?.trim()
+                          ? ''
+                          : ' [キー未設定]'}
                       </option>
                     </select>
                   </div>
@@ -3605,311 +3656,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     </div>
   );
 };
-</file>
-
-<file path="src/services/storageService.ts">
-import type { Deck, Flashcard, AppSettings, ReviewHistory, StudyModeType } from '../types';
-
-const DECKS_KEY = 'tangoist_decks';
-const CARDS_KEY = 'tangoist_cards';
-const SETTINGS_KEY = 'tangoist_settings';
-const LOGS_KEY = 'tangoist_review_logs';
-const STUDY_TARGET_KEY = 'tangoist_study_target';
-
-export const DEFAULT_SETTINGS: AppSettings = {
-  ttsProvider: 'web-speech',
-  openaiApiKey: '',
-  openaiVoice: 'alloy',
-  elevenlabsApiKey: '',
-  elevenlabsVoiceId: '21m00Tcm4TlvDq8ikWAM',
-  googleCloudApiKey: '',
-  speechRate: 1.0,
-  autoPlayTTS: true,
-  enableFrontTTS: true,
-  enableBackTTS: true,
-  requestRetention: 0.9,
-  maximumInterval: 36500,
-  syncKey: '',
-  newCardsPerDay: 20,
-  notifyEnabled: false,
-  notifyAutoAccumulate: true,
-  notifyMinDueCards: 5,
-  notifyTimes: ['08:00', '20:00'],
-  notifyMaxPerDay: 3,
-};
-
-export function getStoredDecks(): Deck[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(DECKS_KEY);
-  return raw ? JSON.parse(raw) : [];
-}
-
-export function saveDecks(decks: Deck[]): void {
-  localStorage.setItem(DECKS_KEY, JSON.stringify(decks));
-}
-
-export function getStoredCards(): Flashcard[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(CARDS_KEY);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed.map((card: any) => ({
-      ...card,
-      frontAudioUrl: card.frontAudioUrl,
-      backAudioUrl: card.backAudioUrl,
-      fsrs: {
-        ...card.fsrs,
-        due: new Date(card.fsrs.due),
-        last_review: card.fsrs.last_review ? new Date(card.fsrs.last_review) : undefined,
-      },
-    }));
-  } catch {
-    return [];
-  }
-}
-
-export function saveCards(cards: Flashcard[]): void {
-  localStorage.setItem(CARDS_KEY, JSON.stringify(cards));
-}
-
-export function getStoredSettings(): AppSettings {
-  if (typeof window === 'undefined') return DEFAULT_SETTINGS;
-  const raw = localStorage.getItem(SETTINGS_KEY);
-  if (!raw) return DEFAULT_SETTINGS;
-  try {
-    const parsed = JSON.parse(raw);
-    return {
-      ...DEFAULT_SETTINGS,
-      ...parsed,
-      enableFrontTTS: parsed.enableFrontTTS ?? parsed.autoPlayTTS ?? true,
-      enableBackTTS: parsed.enableBackTTS ?? false,
-      newCardsPerDay: parsed.newCardsPerDay !== undefined ? parsed.newCardsPerDay : 20,
-    };
-  } catch {
-    return DEFAULT_SETTINGS;
-  }
-}
-
-export function saveSettings(settings: AppSettings): void {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-}
-
-// クラウドに保存する設定項目のみを抽出（APIキー等の機密情報は除外）
-export function extractCloudSettings(settings: AppSettings): Partial<AppSettings> {
-  return {
-    ttsProvider: settings.ttsProvider,
-    openaiVoice: settings.openaiVoice,
-    elevenlabsVoiceId: settings.elevenlabsVoiceId,
-    speechRate: settings.speechRate,
-    autoPlayTTS: settings.autoPlayTTS,
-    enableFrontTTS: settings.enableFrontTTS,
-    enableBackTTS: settings.enableBackTTS,
-    requestRetention: settings.requestRetention,
-    maximumInterval: settings.maximumInterval,
-    newCardsPerDay: settings.newCardsPerDay,
-    notifyEnabled: settings.notifyEnabled,
-    notifyAutoAccumulate: settings.notifyAutoAccumulate,
-    notifyMinDueCards: settings.notifyMinDueCards,
-    notifyTimes: settings.notifyTimes,
-    notifyMaxPerDay: settings.notifyMaxPerDay,
-  };
-}
-
-// クラウドの設定とローカルのAPIキーを安全に統合
-export function mergeCloudSettings(
-  localSettings: AppSettings,
-  cloudSettings: Partial<AppSettings>
-): AppSettings {
-  const merged: AppSettings = {
-    ...localSettings,
-    ...cloudSettings,
-    openaiApiKey: localSettings.openaiApiKey,
-    elevenlabsApiKey: localSettings.elevenlabsApiKey,
-    googleCloudApiKey: localSettings.googleCloudApiKey,
-    syncKey: localSettings.syncKey,
-  };
-
-  // この端末にAPIキーが未設定の場合は端末標準音声にフォールバック
-  if (merged.ttsProvider === 'openai' && !merged.openaiApiKey) {
-    merged.ttsProvider = 'web-speech';
-  } else if (merged.ttsProvider === 'elevenlabs' && !merged.elevenlabsApiKey) {
-    merged.ttsProvider = 'web-speech';
-  } else if (merged.ttsProvider === 'google-cloud' && !merged.googleCloudApiKey) {
-    merged.ttsProvider = 'web-speech';
-  }
-
-  return merged;
-}
-
-export function getReviewLogs(): ReviewHistory[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(LOGS_KEY);
-  return raw ? JSON.parse(raw) : [];
-}
-
-export function saveReviewLogs(logs: ReviewHistory[]): void {
-  const trimmed = logs.length > 10000 ? logs.slice(logs.length - 10000) : logs;
-  localStorage.setItem(LOGS_KEY, JSON.stringify(trimmed));
-}
-
-export function logReview(log: Omit<ReviewHistory, 'id' | 'reviewedAt'>): ReviewHistory {
-  const logs = getReviewLogs();
-  const entry: ReviewHistory = {
-    ...log,
-    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    reviewedAt: new Date().toISOString(),
-  };
-  logs.push(entry);
-  saveReviewLogs(logs);
-  return entry;
-}
-
-// --- クラウドDBデータ変換ヘルパー ---
-export function mapDBToDeck(row: any): Deck {
-  return {
-    id: row.id,
-    name: row.name,
-    description: row.description,
-    color: row.color,
-    icon: row.icon,
-    createdAt: row.created_at,
-  };
-}
-
-export function mapDBToCard(row: any): Flashcard {
-  return {
-    id: row.id,
-    deckId: row.deck_id,
-    term: row.term,
-    definition: row.definition,
-    frontAudioUrl: row.front_audio_url,
-    backAudioUrl: row.back_audio_url,
-    etymology: row.etymology ?? undefined,
-    createdAt: row.created_at,
-    fsrs: {
-      ...row.fsrs,
-      due: new Date(row.fsrs.due),
-      last_review: row.fsrs.last_review ? new Date(row.fsrs.last_review) : undefined,
-    },
-  };
-}
-
-export function mapDBToReviewLog(row: any): ReviewHistory {
-  return {
-    id: row.id,
-    cardId: row.card_id,
-    deckId: row.deck_id,
-    rating: row.rating,
-    reviewedAt: row.reviewed_at || row.created_at || new Date().toISOString(),
-  };
-}
-
-export function getTodayNewCardsCount(
-  cards: Flashcard[],
-  customLogs?: ReviewHistory[]
-): number {
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
-  const startOfTodayMs = startOfToday.getTime();
-
-  // レビューログから今日初めてレビューされたカードIDを集計
-  const logs = customLogs ?? getReviewLogs();
-  const firstReviewTimes = new Map<string, number>();
-  logs.forEach((log) => {
-    const time = new Date(log.reviewedAt).getTime();
-    const prev = firstReviewTimes.get(log.cardId);
-    if (prev === undefined || time < prev) {
-      firstReviewTimes.set(log.cardId, time);
-    }
-  });
-
-  let count = 0;
-  firstReviewTimes.forEach((firstTime) => {
-    if (firstTime >= startOfTodayMs) {
-      count++;
-    }
-  });
-
-  // ログが未記録の場合のフォールバック (reps === 1 かつ last_review が今日)
-  cards.forEach((card) => {
-    if (!firstReviewTimes.has(card.id) && card.fsrs.last_review) {
-      const lrTime = new Date(card.fsrs.last_review).getTime();
-      if (lrTime >= startOfTodayMs && card.fsrs.reps === 1) {
-        count++;
-      }
-    }
-  });
-
-  return count;
-}
-
-export interface StoredStudyTarget {
-  studyMode: StudyModeType;
-  selectedDeckId: string | null;
-}
-
-export function getStoredStudyTarget(): StoredStudyTarget {
-  if (typeof window === 'undefined') {
-    return { studyMode: 'fsrs', selectedDeckId: null };
-  }
-  const raw = localStorage.getItem(STUDY_TARGET_KEY);
-  if (!raw) {
-    return { studyMode: 'fsrs', selectedDeckId: null };
-  }
-  try {
-    const parsed = JSON.parse(raw);
-    return {
-      studyMode:
-        parsed.studyMode === 'loop' || parsed.studyMode === 'normal'
-          ? 'normal'
-          : 'fsrs',
-      selectedDeckId:
-        typeof parsed.selectedDeckId === 'string' ? parsed.selectedDeckId : null,
-    };
-  } catch {
-    return { studyMode: 'fsrs', selectedDeckId: null };
-  }
-}
-
-
-export function saveStudyTarget(studyMode: StudyModeType, selectedDeckId: string | null): void {
-  localStorage.setItem(STUDY_TARGET_KEY, JSON.stringify({ studyMode, selectedDeckId }));
-}
-
-// --- src/services/storageService.ts の末尾に追記 ---
-import type { GeneratedStory } from '../types';
-
-const STORIES_KEY = 'tangoist_stories';
-
-export function getStoredStories(): GeneratedStory[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(STORIES_KEY);
-  if (!raw) return [];
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return [];
-  }
-}
-
-export function saveStories(stories: GeneratedStory[]): void {
-  localStorage.setItem(STORIES_KEY, JSON.stringify(stories));
-}
-
-export function mapDBToStory(row: any): GeneratedStory {
-  return {
-    id: row.id,
-    titleEn: row.title_en,
-    titleJa: row.title_ja,
-    sentences: Array.isArray(row.sentences) ? row.sentences : [],
-    usedTerms: Array.isArray(row.used_terms) ? row.used_terms : [],
-    model: row.model,
-    length: row.length,
-    audioUrl: row.audio_url ?? undefined,
-    createdAt: row.created_at,
-  };
-}
 </file>
 
 <file path="src/components/SettingsTab.tsx">
@@ -4967,6 +4713,327 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 };
 </file>
 
+<file path="src/services/storageService.ts">
+import type {
+  Deck,
+  Flashcard,
+  AppSettings,
+  ReviewHistory,
+  StudyModeType,
+  GeneratedStory,
+} from '../types';
+
+const DECKS_KEY = 'tangoist_decks';
+const CARDS_KEY = 'tangoist_cards';
+const SETTINGS_KEY = 'tangoist_settings';
+const LOGS_KEY = 'tangoist_review_logs';
+const STUDY_TARGET_KEY = 'tangoist_study_target';
+const STORIES_KEY = 'tangoist_stories';
+
+const DEFAULT_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'; // Sarah (標準英語ボイス)
+const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  ttsProvider: 'web-speech',
+  openaiApiKey: '',
+  openaiVoice: 'alloy',
+  elevenlabsApiKey: '',
+  elevenlabsVoiceId: DEFAULT_ELEVENLABS_VOICE_ID,
+  googleCloudApiKey: '',
+  speechRate: 1.0,
+  autoPlayTTS: true,
+  enableFrontTTS: true,
+  enableBackTTS: true,
+  requestRetention: 0.9,
+  maximumInterval: 36500,
+  syncKey: '',
+  newCardsPerDay: 20,
+  notifyEnabled: false,
+  notifyAutoAccumulate: true,
+  notifyMinDueCards: 5,
+  notifyTimes: ['08:00', '20:00'],
+  notifyMaxPerDay: 3,
+};
+
+export function getStoredDecks(): Deck[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(DECKS_KEY);
+  return raw ? JSON.parse(raw) : [];
+}
+
+export function saveDecks(decks: Deck[]): void {
+  localStorage.setItem(DECKS_KEY, JSON.stringify(decks));
+}
+
+export function getStoredCards(): Flashcard[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(CARDS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed.map((card: any) => ({
+      ...card,
+      frontAudioUrl: card.frontAudioUrl,
+      backAudioUrl: card.backAudioUrl,
+      fsrs: {
+        ...card.fsrs,
+        due: new Date(card.fsrs.due),
+        last_review: card.fsrs.last_review ? new Date(card.fsrs.last_review) : undefined,
+      },
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveCards(cards: Flashcard[]): void {
+  localStorage.setItem(CARDS_KEY, JSON.stringify(cards));
+}
+
+export function getStoredSettings(): AppSettings {
+  if (typeof window === 'undefined') return DEFAULT_SETTINGS;
+  const raw = localStorage.getItem(SETTINGS_KEY);
+  if (!raw) return DEFAULT_SETTINGS;
+  try {
+    const parsed = JSON.parse(raw);
+    const savedVoiceId = parsed.elevenlabsVoiceId;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      elevenlabsVoiceId:
+        !savedVoiceId || savedVoiceId === LEGACY_ELEVENLABS_VOICE_ID
+          ? DEFAULT_ELEVENLABS_VOICE_ID
+          : savedVoiceId,
+      enableFrontTTS: parsed.enableFrontTTS ?? parsed.autoPlayTTS ?? true,
+      enableBackTTS: parsed.enableBackTTS ?? false,
+      newCardsPerDay: parsed.newCardsPerDay !== undefined ? parsed.newCardsPerDay : 20,
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+export function saveSettings(settings: AppSettings): void {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+}
+
+// クラウドに保存する設定項目のみを抽出（APIキー等の機密情報は除外）
+export function extractCloudSettings(settings: AppSettings): Partial<AppSettings> {
+  return {
+    ttsProvider: settings.ttsProvider,
+    openaiVoice: settings.openaiVoice,
+    elevenlabsVoiceId: settings.elevenlabsVoiceId,
+    speechRate: settings.speechRate,
+    autoPlayTTS: settings.autoPlayTTS,
+    enableFrontTTS: settings.enableFrontTTS,
+    enableBackTTS: settings.enableBackTTS,
+    requestRetention: settings.requestRetention,
+    maximumInterval: settings.maximumInterval,
+    newCardsPerDay: settings.newCardsPerDay,
+    notifyEnabled: settings.notifyEnabled,
+    notifyAutoAccumulate: settings.notifyAutoAccumulate,
+    notifyMinDueCards: settings.notifyMinDueCards,
+    notifyTimes: settings.notifyTimes,
+    notifyMaxPerDay: settings.notifyMaxPerDay,
+  };
+}
+
+// クラウドの設定とローカルのAPIキーを安全に統合
+export function mergeCloudSettings(
+  localSettings: AppSettings,
+  cloudSettings: Partial<AppSettings>
+): AppSettings {
+  const merged: AppSettings = {
+    ...localSettings,
+    ...cloudSettings,
+    openaiApiKey: localSettings.openaiApiKey,
+    elevenlabsApiKey: localSettings.elevenlabsApiKey,
+    googleCloudApiKey: localSettings.googleCloudApiKey,
+    syncKey: localSettings.syncKey,
+  };
+
+  if (
+    !merged.elevenlabsVoiceId ||
+    merged.elevenlabsVoiceId === LEGACY_ELEVENLABS_VOICE_ID
+  ) {
+    merged.elevenlabsVoiceId = DEFAULT_ELEVENLABS_VOICE_ID;
+  }
+
+  // この端末にAPIキーが未設定の場合は端末標準音声にフォールバック
+  if (merged.ttsProvider === 'openai' && !merged.openaiApiKey) {
+    merged.ttsProvider = 'web-speech';
+  } else if (merged.ttsProvider === 'elevenlabs' && !merged.elevenlabsApiKey) {
+    merged.ttsProvider = 'web-speech';
+  } else if (merged.ttsProvider === 'google-cloud' && !merged.googleCloudApiKey) {
+    merged.ttsProvider = 'web-speech';
+  }
+
+  return merged;
+}
+
+export function getReviewLogs(): ReviewHistory[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(LOGS_KEY);
+  return raw ? JSON.parse(raw) : [];
+}
+
+export function saveReviewLogs(logs: ReviewHistory[]): void {
+  const trimmed = logs.length > 10000 ? logs.slice(logs.length - 10000) : logs;
+  localStorage.setItem(LOGS_KEY, JSON.stringify(trimmed));
+}
+
+export function logReview(log: Omit<ReviewHistory, 'id' | 'reviewedAt'>): ReviewHistory {
+  const logs = getReviewLogs();
+  const entry: ReviewHistory = {
+    ...log,
+    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    reviewedAt: new Date().toISOString(),
+  };
+  logs.push(entry);
+  saveReviewLogs(logs);
+  return entry;
+}
+
+// --- クラウドDBデータ変換ヘルパー ---
+export function mapDBToDeck(row: any): Deck {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    color: row.color,
+    icon: row.icon,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapDBToCard(row: any): Flashcard {
+  return {
+    id: row.id,
+    deckId: row.deck_id,
+    term: row.term,
+    definition: row.definition,
+    frontAudioUrl: row.front_audio_url,
+    backAudioUrl: row.back_audio_url,
+    etymology: row.etymology ?? undefined,
+    createdAt: row.created_at,
+    fsrs: {
+      ...row.fsrs,
+      due: new Date(row.fsrs.due),
+      last_review: row.fsrs.last_review ? new Date(row.fsrs.last_review) : undefined,
+    },
+  };
+}
+
+export function mapDBToReviewLog(row: any): ReviewHistory {
+  return {
+    id: row.id,
+    cardId: row.card_id,
+    deckId: row.deck_id,
+    rating: row.rating,
+    reviewedAt: row.reviewed_at || row.created_at || new Date().toISOString(),
+  };
+}
+
+export function getTodayNewCardsCount(
+  cards: Flashcard[],
+  customLogs?: ReviewHistory[]
+): number {
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const startOfTodayMs = startOfToday.getTime();
+
+  const logs = customLogs ?? getReviewLogs();
+  const firstReviewTimes = new Map<string, number>();
+  logs.forEach((log) => {
+    const time = new Date(log.reviewedAt).getTime();
+    const prev = firstReviewTimes.get(log.cardId);
+    if (prev === undefined || time < prev) {
+      firstReviewTimes.set(log.cardId, time);
+    }
+  });
+
+  let count = 0;
+  firstReviewTimes.forEach((firstTime) => {
+    if (firstTime >= startOfTodayMs) {
+      count++;
+    }
+  });
+
+  cards.forEach((card) => {
+    if (!firstReviewTimes.has(card.id) && card.fsrs.last_review) {
+      const lrTime = new Date(card.fsrs.last_review).getTime();
+      if (lrTime >= startOfTodayMs && card.fsrs.reps === 1) {
+        count++;
+      }
+    }
+  });
+
+  return count;
+}
+
+export interface StoredStudyTarget {
+  studyMode: StudyModeType;
+  selectedDeckId: string | null;
+}
+
+export function getStoredStudyTarget(): StoredStudyTarget {
+  if (typeof window === 'undefined') {
+    return { studyMode: 'fsrs', selectedDeckId: null };
+  }
+  const raw = localStorage.getItem(STUDY_TARGET_KEY);
+  if (!raw) {
+    return { studyMode: 'fsrs', selectedDeckId: null };
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      studyMode:
+        parsed.studyMode === 'loop' || parsed.studyMode === 'normal'
+          ? 'normal'
+          : 'fsrs',
+      selectedDeckId:
+        typeof parsed.selectedDeckId === 'string' ? parsed.selectedDeckId : null,
+    };
+  } catch {
+    return { studyMode: 'fsrs', selectedDeckId: null };
+  }
+}
+
+export function saveStudyTarget(studyMode: StudyModeType, selectedDeckId: string | null): void {
+  localStorage.setItem(STUDY_TARGET_KEY, JSON.stringify({ studyMode, selectedDeckId }));
+}
+
+export function getStoredStories(): GeneratedStory[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(STORIES_KEY);
+  if (!raw) return [];
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return [];
+  }
+}
+
+export function saveStories(stories: GeneratedStory[]): void {
+  localStorage.setItem(STORIES_KEY, JSON.stringify(stories));
+}
+
+export function mapDBToStory(row: any): GeneratedStory {
+  return {
+    id: row.id,
+    titleEn: row.title_en,
+    titleJa: row.title_ja,
+    sentences: Array.isArray(row.sentences) ? row.sentences : [],
+    usedTerms: Array.isArray(row.used_terms) ? row.used_terms : [],
+    model: row.model,
+    length: row.length,
+    ttsProvider: row.tts_provider ?? undefined,
+    audioUrl: row.audio_url ?? undefined,
+    createdAt: row.created_at,
+  };
+}
+</file>
+
 <file path="src/types/index.ts">
 import type { Card as FSRSCard, Grade } from 'ts-fsrs';
 
@@ -5069,6 +5136,7 @@ export type StoryModelType =
   | 'gemini-4-neon'
   | 'gemini-4-carbon';
 
+export type StoryTTSProviderType = 'openai' | 'elevenlabs' | 'google-cloud';
 
 export interface StorySentence {
   en: string;
@@ -5083,6 +5151,7 @@ export interface GeneratedStory {
   usedTerms: string[];
   model: StoryModelType;
   length: StoryLengthType;
+  ttsProvider?: StoryTTSProviderType;
   audioUrl?: string;
   createdAt: string;
 }

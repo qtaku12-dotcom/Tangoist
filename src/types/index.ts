@@ -2,7 +2,7 @@ import type { Card as FSRSCard, Grade } from 'ts-fsrs';
 
 export type ReviewRating = Grade;
 
-export type TTSProvider = 'web-speech' | 'openai' | 'elevenlabs' | 'google-cloud';
+export type TTSProvider = 'web-speech' | 'elevenlabs' | 'google-cloud';
 
 export interface Deck {
   id: string;
@@ -14,20 +14,20 @@ export interface Deck {
 }
 
 export interface EtymologyRootItem {
-  canonicalKey: string; // ハブを束ねる統一キー（例: "cap / cept / ceiv / cip"）
-  surfaceForm: string;  // この単語内での実際の綴り（例: "cept"）
-  meaning: string;      // 語根のコア意味（例: "掴む、取る"）
-  origin?: string;      // 語源（例: "Latin" / "Greek"）
+  canonicalKey: string;
+  surfaceForm: string;
+  meaning: string;
+  origin?: string;
 }
 
 export interface EtymologyData {
-  isAnalyzable: boolean;       // 基礎語・固有名詞など分解不向きな単語は false
-  lemma: string;               // 原形（例: "predicted" -> "predict"）
-  inflections: string[];       // 活用形リスト（拡張機能の既知語除外フィルター用）
-  prefixIds: string[];         // affixMaster.ts の ID 配列
-  roots: EtymologyRootItem[];  // 語根
-  suffixIds: string[];         // affixMaster.ts の ID 配列
-  nuanceNote?: string;         // パーツから意味へのつながり（1行の補足）
+  isAnalyzable: boolean;
+  lemma: string;
+  inflections: string[];
+  prefixIds: string[];
+  roots: EtymologyRootItem[];
+  suffixIds: string[];
+  nuanceNote?: string;
 }
 
 export interface MorphemeMaster {
@@ -43,6 +43,7 @@ export interface Flashcard {
   deckId: string;
   term: string;
   definition: string;
+  ttsProvider: TTSProvider; // 作成時に固定（後から上書き不可）
   frontAudioUrl?: string;
   backAudioUrl?: string;
   etymology?: EtymologyData;
@@ -66,13 +67,10 @@ export interface ReviewHistory {
 }
 
 export interface AppSettings {
-  ttsProvider: TTSProvider;
-  openaiApiKey: string;
-  openaiVoice: string;
   elevenlabsApiKey: string;
   elevenlabsVoiceId: string;
   googleCloudApiKey: string;
-  llmProvider?: 'openai' | 'gemini';
+  llmProvider?: 'gemini';
   geminiApiKey?: string;
   speechRate: number;
   autoPlayTTS: boolean;
@@ -86,7 +84,7 @@ export interface AppSettings {
   notifyAutoAccumulate: boolean;
   notifyMinDueCards: number;
   notifyTimes: string[];
-  notifyMaxPerDay: number; 
+  notifyMaxPerDay: number;
 }
 
 export type TabType = 'study' | 'story' | 'library' | 'add' | 'settings' | 'calendar';
@@ -99,7 +97,7 @@ export type StoryModelType =
   | 'gemini-4-neon'
   | 'gemini-4-carbon';
 
-export type StoryTTSProviderType = 'openai' | 'elevenlabs' | 'google-cloud';
+export type StoryTTSProviderType = TTSProvider;
 
 export interface StorySentence {
   en: string;
@@ -114,7 +112,7 @@ export interface GeneratedStory {
   usedTerms: string[];
   model: StoryModelType;
   length: StoryLengthType;
-  ttsProvider?: StoryTTSProviderType;
+  ttsProvider: StoryTTSProviderType; // 作成時に固定（後から上書き不可）
   audioUrl?: string;
   createdAt: string;
 }

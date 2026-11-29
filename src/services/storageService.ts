@@ -5,6 +5,7 @@ import type {
   ReviewHistory,
   StudyModeType,
   GeneratedStory,
+  TTSProvider,
 } from '../types';
 
 const DECKS_KEY = 'tangoist_decks';
@@ -18,12 +19,11 @@ const DEFAULT_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'; // Sarah (標準英�
 const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  ttsProvider: 'web-speech',
-  openaiApiKey: '',
-  openaiVoice: 'alloy',
   elevenlabsApiKey: '',
   elevenlabsVoiceId: DEFAULT_ELEVENLABS_VOICE_ID,
   googleCloudApiKey: '',
+  llmProvider: 'gemini',
+  geminiApiKey: '',
   speechRate: 1.0,
   autoPlayTTS: true,
   enableFrontTTS: true,
@@ -38,6 +38,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   notifyTimes: ['08:00', '20:00'],
   notifyMaxPerDay: 3,
 };
+
+function sanitizeTTSProvider(raw: any, hasAudioUrl: boolean): TTSProvider {
+  if (raw === 'elevenlabs' || raw === 'google-cloud' || raw === 'web-speech') {
+    return raw;
+  }
+  // 旧データに ttsProvider が未保存の場合、既に音声URLがあれば有料音声扱い、なければ標準音声に固定して上書きを防止
+  return hasAudioUrl ? 'elevenlabs' : 'web-speech';
+}
 
 export function getStoredDecks(): Deck[] {
   if (typeof window === 'undefined') return [];
@@ -57,6 +65,10 @@ export function getStoredCards(): Flashcard[] {
     const parsed = JSON.parse(raw);
     return parsed.map((card: any) => ({
       ...card,
+      ttsProvider: sanitizeTTSProvider(
+        card.ttsProvider,
+        Boolean(card.frontAudioUrl || card.backAudioUrl)
+      ),
       frontAudioUrl: card.frontAudioUrl,
       backAudioUrl: card.backAudioUrl,
       fsrs: {
@@ -82,15 +94,29 @@ export function getStoredSettings(): AppSettings {
     const parsed = JSON.parse(raw);
     const savedVoiceId = parsed.elevenlabsVoiceId;
     return {
-      ...DEFAULT_SETTINGS,
-      ...parsed,
+      elevenlabsApiKey: parsed.elevenlabsApiKey || '',
       elevenlabsVoiceId:
         !savedVoiceId || savedVoiceId === LEGACY_ELEVENLABS_VOICE_ID
           ? DEFAULT_ELEVENLABS_VOICE_ID
           : savedVoiceId,
+      googleCloudApiKey: parsed.googleCloudApiKey || '',
+      llmProvider: 'gemini',
+      geminiApiKey: parsed.geminiApiKey || '',
+      speechRate: parsed.speechRate ?? 1.0,
+      autoPlayTTS: parsed.autoPlayTTS ?? true,
       enableFrontTTS: parsed.enableFrontTTS ?? parsed.autoPlayTTS ?? true,
       enableBackTTS: parsed.enableBackTTS ?? false,
+      requestRetention: parsed.requestRetention ?? 0.9,
+      maximumInterval: parsed.maximumInterval ?? 36500,
+      syncKey: parsed.syncKey || '',
       newCardsPerDay: parsed.newCardsPerDay !== undefined ? parsed.newCardsPerDay : 20,
+      notifyEnabled: parsed.notifyEnabled ?? false,
+      notifyAutoAccumulate: parsed.notifyAutoAccumulate ?? true,
+      notifyMinDueCards: parsed.notifyMinDueCards ?? 5,
+      notifyTimes: Array.isArray(parsed.notifyTimes)
+        ? parsed.notifyTimes
+        : ['08:00', '20:00'],
+      notifyMaxPerDay: parsed.notifyMaxPerDay ?? 3,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -104,8 +130,6 @@ export function saveSettings(settings: AppSettings): void {
 // クラウドに保存する設定項目のみを抽出（APIキー等の機密情報は除外）
 export function extractCloudSettings(settings: AppSettings): Partial<AppSettings> {
   return {
-    ttsProvider: settings.ttsProvider,
-    openaiVoice: settings.openaiVoice,
     elevenlabsVoiceId: settings.elevenlabsVoiceId,
     speechRate: settings.speechRate,
     autoPlayTTS: settings.autoPlayTTS,
@@ -129,10 +153,24 @@ export function mergeCloudSettings(
 ): AppSettings {
   const merged: AppSettings = {
     ...localSettings,
-    ...cloudSettings,
-    openaiApiKey: localSettings.openaiApiKey,
+    elevenlabsVoiceId: cloudSettings.elevenlabsVoiceId ?? localSettings.elevenlabsVoiceId,
+    speechRate: cloudSettings.speechRate ?? localSettings.speechRate,
+    autoPlayTTS: cloudSettings.autoPlayTTS ?? localSettings.autoPlayTTS,
+    enableFrontTTS: cloudSettings.enableFrontTTS ?? localSettings.enableFrontTTS,
+    enableBackTTS: cloudSettings.enableBackTTS ?? localSettings.enableBackTTS,
+    requestRetention: cloudSettings.requestRetention ?? localSettings.requestRetention,
+    maximumInterval: cloudSettings.maximumInterval ?? localSettings.maximumInterval,
+    newCardsPerDay: cloudSettings.newCardsPerDay ?? localSettings.newCardsPerDay,
+    notifyEnabled: cloudSettings.notifyEnabled ?? localSettings.notifyEnabled,
+    notifyAutoAccumulate:
+      cloudSettings.notifyAutoAccumulate ?? localSettings.notifyAutoAccumulate,
+    notifyMinDueCards: cloudSettings.notifyMinDueCards ?? localSettings.notifyMinDueCards,
+    notifyTimes: cloudSettings.notifyTimes ?? localSettings.notifyTimes,
+    notifyMaxPerDay: cloudSettings.notifyMaxPerDay ?? localSettings.notifyMaxPerDay,
     elevenlabsApiKey: localSettings.elevenlabsApiKey,
     googleCloudApiKey: localSettings.googleCloudApiKey,
+    geminiApiKey: localSettings.geminiApiKey,
+    llmProvider: 'gemini',
     syncKey: localSettings.syncKey,
   };
 
@@ -141,15 +179,6 @@ export function mergeCloudSettings(
     merged.elevenlabsVoiceId === LEGACY_ELEVENLABS_VOICE_ID
   ) {
     merged.elevenlabsVoiceId = DEFAULT_ELEVENLABS_VOICE_ID;
-  }
-
-  // この端末にAPIキーが未設定の場合は端末標準音声にフォールバック
-  if (merged.ttsProvider === 'openai' && !merged.openaiApiKey) {
-    merged.ttsProvider = 'web-speech';
-  } else if (merged.ttsProvider === 'elevenlabs' && !merged.elevenlabsApiKey) {
-    merged.ttsProvider = 'web-speech';
-  } else if (merged.ttsProvider === 'google-cloud' && !merged.googleCloudApiKey) {
-    merged.ttsProvider = 'web-speech';
   }
 
   return merged;
@@ -178,7 +207,6 @@ export function logReview(log: Omit<ReviewHistory, 'id' | 'reviewedAt'>): Review
   return entry;
 }
 
-// --- クラウドDBデータ変換ヘルパー ---
 export function mapDBToDeck(row: any): Deck {
   return {
     id: row.id,
@@ -191,11 +219,13 @@ export function mapDBToDeck(row: any): Deck {
 }
 
 export function mapDBToCard(row: any): Flashcard {
+  const hasAudio = Boolean(row.front_audio_url || row.back_audio_url);
   return {
     id: row.id,
     deckId: row.deck_id,
     term: row.term,
     definition: row.definition,
+    ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
     frontAudioUrl: row.front_audio_url,
     backAudioUrl: row.back_audio_url,
     etymology: row.etymology ?? undefined,
@@ -292,7 +322,11 @@ export function getStoredStories(): GeneratedStory[] {
   const raw = localStorage.getItem(STORIES_KEY);
   if (!raw) return [];
   try {
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    return parsed.map((s: any) => ({
+      ...s,
+      ttsProvider: sanitizeTTSProvider(s.ttsProvider, Boolean(s.audioUrl)),
+    }));
   } catch {
     return [];
   }
@@ -303,6 +337,7 @@ export function saveStories(stories: GeneratedStory[]): void {
 }
 
 export function mapDBToStory(row: any): GeneratedStory {
+  const hasAudio = Boolean(row.audio_url);
   return {
     id: row.id,
     titleEn: row.title_en,
@@ -311,7 +346,7 @@ export function mapDBToStory(row: any): GeneratedStory {
     usedTerms: Array.isArray(row.used_terms) ? row.used_terms : [],
     model: row.model,
     length: row.length,
-    ttsProvider: row.tts_provider ?? undefined,
+    ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
     audioUrl: row.audio_url ?? undefined,
     createdAt: row.created_at,
   };

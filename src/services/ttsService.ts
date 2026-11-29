@@ -3,7 +3,7 @@ import type {
   AppSettings,
   Flashcard,
   GeneratedStory,
-  StoryTTSProviderType,
+  TTSProvider,
 } from '../types';
 
 export interface TTSPlayResult {
@@ -18,7 +18,7 @@ const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
 // WebSpeech (無料・オフライン音声)
 export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
   return new Promise((resolve) => {
-    if (!window.speechSynthesis) return resolve();
+    if (typeof window === 'undefined' || !window.speechSynthesis) return resolve();
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'en-US';
@@ -29,40 +29,12 @@ export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
   });
 }
 
-// 有料TTSから音声Blobを取得する（overrideProvider指定時はそちらを優先）
-async function fetchTTSBlob(
+// 有料TTSから音声Blobを取得する（指定されたprovider固定）
+export async function fetchTTSBlob(
   text: string,
-  settings: AppSettings,
-  overrideProvider?: StoryTTSProviderType
+  provider: Exclude<TTSProvider, 'web-speech'>,
+  settings: AppSettings
 ): Promise<Blob> {
-  const provider = overrideProvider || settings.ttsProvider;
-
-  if (provider === 'openai') {
-    if (!settings.openaiApiKey?.trim()) {
-      throw new Error('設定画面で OpenAI APIキーを設定してください');
-    }
-    const res = await fetch('https://api.openai.com/v1/audio/speech', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${settings.openaiApiKey.trim()}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'tts-1',
-        input: text,
-        voice: settings.openaiVoice || 'alloy',
-        speed: settings.speechRate,
-      }),
-    });
-    if (!res.ok) {
-      const errJson = await res.json().catch(() => null);
-      const detailMsg =
-        errJson?.error?.message || JSON.stringify(errJson) || res.statusText;
-      throw new Error(`OpenAI TTS エラー (${res.status}): ${detailMsg}`);
-    }
-    return await res.blob();
-  }
-
   if (provider === 'elevenlabs') {
     if (!settings.elevenlabsApiKey?.trim()) {
       throw new Error('設定画面で ElevenLabs APIキーを設定してください');
@@ -130,30 +102,27 @@ async function fetchTTSBlob(
     return new Blob([bytes], { type: 'audio/mp3' });
   }
 
-  throw new Error('有効な発音モデル（OpenAI / ElevenLabs / Google Cloud）を選択してください');
+  throw new Error('有効な発音モデル（ElevenLabs / Google Cloud）を選択してください');
 }
 
-// 単なるテスト再生用（設定タブ・単語追加モーダル等で使用）
-export async function playTTS(
+// プレビュー・試聴用（新規追加タブ内で選択中のproviderでテスト再生）
+export async function playTTSPreview(
   text: string,
+  provider: TTSProvider,
   settings: AppSettings
 ): Promise<TTSPlayResult> {
-  if (settings.ttsProvider === 'web-speech') {
+  if (provider === 'web-speech') {
     await playWebSpeech(text, settings.speechRate);
     return { success: true };
   }
-  try {
-    const blob = await fetchTTSBlob(text, settings);
-    const audio = new Audio(URL.createObjectURL(blob));
-    audio.play();
-    return { success: true };
-  } catch (e: any) {
-    await playWebSpeech(text, settings.speechRate);
-    return { success: true, usedFallback: true, errorMessage: e.message };
-  }
+  const blob = await fetchTTSBlob(text, provider, settings);
+  const audio = new Audio(URL.createObjectURL(blob));
+  audio.playbackRate = settings.speechRate || 1.0;
+  await audio.play();
+  return { success: true };
 }
 
-// 表・裏それぞれに対応した音声再生・クラウド保存関数
+// カード音声再生：カード作成時に設定された ttsProvider を厳守し、他プロバイダーで上書きしない
 export async function playCardAudio(
   card: Flashcard,
   side: 'front' | 'back',
@@ -161,40 +130,47 @@ export async function playCardAudio(
   onCardUpdated?: (card: Flashcard) => void
 ): Promise<TTSPlayResult> {
   const text = side === 'front' ? card.term : card.definition;
-  const existingUrl = side === 'front' ? card.frontAudioUrl : card.backAudioUrl;
+  if (!text?.trim()) return { success: true };
 
-  // 1. 既にStorageに保存済みの音声URLがあればそのまま再生
-  if (existingUrl) {
-    const audio = new Audio(existingUrl);
-    audio.play().catch(() => {});
-    return { success: true };
-  }
-
-  // 2. 無料の端末音声の場合は保存を行わずに再生
-  if (settings.ttsProvider === 'web-speech') {
+  // 1. 作成時に標準音声（web-speech）で作成されたカードは常に標準音声で再生（後から上書き不可）
+  if (card.ttsProvider === 'web-speech') {
     await playWebSpeech(text, settings.speechRate);
     return { success: true };
   }
 
-  // 3. 有料TTS生成とSupabase Storageへの個別保存
+  // 2. 既に生成・保存済みの音声URLがある場合はそのまま再生（再生成・上書き不可）
+  const existingUrl = side === 'front' ? card.frontAudioUrl : card.backAudioUrl;
+  if (existingUrl) {
+    const audio = new Audio(existingUrl);
+    audio.playbackRate = settings.speechRate || 1.0;
+    await audio.play().catch(() => {});
+    return { success: true };
+  }
+
+  // 3. 特定の有料TTS（elevenlabs / google-cloud）で作成され、まだURLが未保存の場合のみ、その固定プロバイダーで生成・保存（upsert: falseで上書き防止）
   try {
-    const blob = await fetchTTSBlob(text, settings);
+    const blob = await fetchTTSBlob(text, card.ttsProvider, settings);
     const blobUrl = URL.createObjectURL(blob);
-    new Audio(blobUrl).play();
+    const audio = new Audio(blobUrl);
+    audio.playbackRate = settings.speechRate || 1.0;
+    audio.play().catch(() => {});
 
     const {
       data: { user },
     } = await supabase.auth.getUser();
+    let finalUrl = blobUrl;
+
     if (user) {
       const filePath = `${user.id}/${card.id}_${side}.mp3`;
       const { error } = await supabase.storage
         .from('card-audios')
-        .upload(filePath, blob, { contentType: 'audio/mp3', upsert: true });
+        .upload(filePath, blob, { contentType: 'audio/mp3', upsert: false });
 
-      if (!error) {
+      if (!error || error.message?.includes('already exists') || (error as any).statusCode === '409') {
         const {
           data: { publicUrl },
         } = supabase.storage.from('card-audios').getPublicUrl(filePath);
+        finalUrl = publicUrl;
         const dbField = side === 'front' ? 'front_audio_url' : 'back_audio_url';
 
         await supabase
@@ -202,40 +178,41 @@ export async function playCardAudio(
           .update({ [dbField]: publicUrl })
           .eq('id', card.id)
           .eq('user_id', user.id);
-
-        if (onCardUpdated) {
-          onCardUpdated({
-            ...card,
-            [side === 'front' ? 'frontAudioUrl' : 'backAudioUrl']: publicUrl,
-          });
-        }
       }
+    }
+
+    if (onCardUpdated) {
+      onCardUpdated({
+        ...card,
+        [side === 'front' ? 'frontAudioUrl' : 'backAudioUrl']: finalUrl,
+      });
     }
     return { success: true };
   } catch (e: any) {
+    // 一時的な再生フォールバックのみ行い、カードのttsProviderやURLは一切上書きしない
     await playWebSpeech(text, settings.speechRate);
     return { success: true, usedFallback: true, errorMessage: e.message };
   }
 }
 
-// ストーリー用音声取得・クラウド保存（標準音声フォールバックなし）
+// ストーリー用音声取得・クラウド保存（作成時に指定された ttsProvider 固定・上書き不可）
 export async function getOrUploadStoryAudio(
   story: GeneratedStory,
   settings: AppSettings,
   onStoryUpdated?: (updated: GeneratedStory) => void
 ): Promise<string> {
-  // 1. すでにPC等でクラウド保存された音声URLがあればAPIキー不要でそのまま使う
+  if (story.ttsProvider === 'web-speech') {
+    throw new Error('このストーリーは端末標準音声で作成されています。');
+  }
+
+  // 1. すでに保存済みの音声URLがあればそのまま返し、上書きしない
   if (story.audioUrl) {
     return story.audioUrl;
   }
 
-  // 2. ストーリー生成時に指定された発音モデルを使用（web-speechは不可）
-  const provider: StoryTTSProviderType =
-    story.ttsProvider ||
-    (settings.ttsProvider !== 'web-speech' ? settings.ttsProvider : 'openai');
-
+  // 2. ストーリー作成時に固定された有料TTSのみで生成
   const fullText = story.sentences.map((s) => s.en).join(' ');
-  const blob = await fetchTTSBlob(fullText, settings, provider);
+  const blob = await fetchTTSBlob(fullText, story.ttsProvider, settings);
 
   const {
     data: { user },
@@ -245,9 +222,9 @@ export async function getOrUploadStoryAudio(
     const filePath = `${user.id}/stories/${story.id}.mp3`;
     const { error } = await supabase.storage
       .from('card-audios')
-      .upload(filePath, blob, { contentType: 'audio/mp3', upsert: true });
+      .upload(filePath, blob, { contentType: 'audio/mp3', upsert: false });
 
-    if (!error) {
+    if (!error || error.message?.includes('already exists') || (error as any).statusCode === '409') {
       const {
         data: { publicUrl },
       } = supabase.storage.from('card-audios').getPublicUrl(filePath);
@@ -263,5 +240,7 @@ export async function getOrUploadStoryAudio(
     }
   }
 
-  return URL.createObjectURL(blob);
+  const localBlobUrl = URL.createObjectURL(blob);
+  onStoryUpdated?.({ ...story, audioUrl: localBlobUrl });
+  return localBlobUrl;
 }

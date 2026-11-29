@@ -27,7 +27,7 @@ import {
   getFSRSDueCards,
 } from '../services/fsrsService';
 import { getTodayNewCardsCount } from '../services/storageService';
-import { playTTS } from '../services/ttsService';
+import { playCardAudio } from '../services/ttsService';
 
 export type { StudyModeType };
 
@@ -75,6 +75,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   customSession,
   settings,
   onCardReviewed,
+  onCardUpdated,
   onOpenSidebar,
   onSelectTarget,
   onExitCustomSession,
@@ -83,7 +84,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const isNormalMode = studyMode === 'normal' || Boolean(customSession);
   const isReverse = Boolean(customSession?.reverseCard);
 
-  // 2段階シャッフル状態（OFF: 追加順 / ON: シャッフル）
   const [isShuffleEnabled, setIsShuffleEnabled] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return localStorage.getItem(SHUFFLE_PREF_KEY) === 'true';
@@ -97,16 +97,13 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const [restartKey, setRestartKey] = useState(0);
 
-  // ドロップダウン＆フォルダアコーディオンの開閉
   const [isModeMenuOpen, setIsModeMenuOpen] = useState(false);
   const [isFolderListOpen, setIsFolderListOpen] = useState(false);
 
-  // スワイプ・ドラッグの物理動作
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
 
-  // 退場アニメーション用
   const [isExiting, setIsExiting] = useState(false);
   const [exitRating, setExitRating] = useState<ReviewRating | null>(null);
 
@@ -115,7 +112,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     setIsFolderListOpen(false);
   }, []);
 
-  // モードや対象デッキ、カスタムセッションが切り替わったときにセッション全体をリセット
   const sessionSignature = `${
     customSession
       ? `custom-${customSession.title}`
@@ -136,12 +132,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     }
   }, [sessionSignature, cards, isShuffleEnabled]);
 
-  // 最初からやり直す
   const handleRestart = useCallback(() => {
     setRestartKey((prev) => prev + 1);
   }, []);
 
-  // ドロップダウン内の枚数表示用データ
   const todayNewCount = useMemo(() => getTodayNewCardsCount(allCards), [allCards]);
 
   const allFsrsDueCount = useMemo(() => {
@@ -168,7 +162,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const isFsrsCompletedCard =
     isCompleted && !isNormalMode && !customSession && allCards.length > 0;
 
-  // シャッフル2段階トグル処理（OFF: 追加順 ⇄ ON: シャッフル）
   const handleToggleShuffle = useCallback(() => {
     const nextEnabled = !isShuffleEnabled;
     setIsShuffleEnabled(nextEnabled);
@@ -187,20 +180,19 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     }
   }, [isShuffleEnabled, studyQueue, currentIndex]);
 
-  // 音声再生
+  // 音声再生（カード作成時に固定された ttsProvider で再生）
   const handlePlayAudio = useCallback(
-    async (textToSpeak: string) => {
-      if (!textToSpeak) return;
+    async (cardToPlay: Flashcard, side: 'front' | 'back') => {
       setIsPlayingAudio(true);
       try {
-        await playTTS(textToSpeak, settings);
+        await playCardAudio(cardToPlay, side, settings, onCardUpdated);
       } catch (err) {
         console.error(err);
       } finally {
         setIsPlayingAudio(false);
       }
     },
-    [settings]
+    [settings, onCardUpdated]
   );
 
   // 表面表示時の自動再生
@@ -211,7 +203,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       settings.autoPlayTTS &&
       settings.enableFrontTTS
     ) {
-      handlePlayAudio(currentCard.term);
+      handlePlayAudio(currentCard, 'front');
     }
   }, [
     isReverse,
@@ -226,9 +218,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   useEffect(() => {
     if (isFlipped && currentCard) {
       if (isReverse) {
-        handlePlayAudio(currentCard.term);
+        handlePlayAudio(currentCard, 'front');
       } else if (settings.autoPlayTTS && settings.enableBackTTS) {
-        handlePlayAudio(currentCard.definition);
+        handlePlayAudio(currentCard, 'back');
       }
     }
   }, [
@@ -240,12 +232,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     handlePlayAudio,
   ]);
 
-  // 評価処理
   const handleRate = useCallback(
     (rating: ReviewRating) => {
       if (!currentCard) return;
 
-      // 通常モード（FSRSに反映せず次のカードへ進むだけ）
       if (isNormalMode) {
         setIsFlipped(false);
         setDragOffset({ x: 0, y: 0 });
@@ -285,7 +275,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     ]
   );
 
-  // MacBook / PC向けキーボードショートカット
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isExiting || isModeMenuOpen) return;
@@ -303,9 +292,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       } else if (e.key === 'r' || e.key === 'R') {
         e.preventDefault();
         if (isReverse) {
-          if (isFlipped) handlePlayAudio(currentCard.term);
+          if (isFlipped) handlePlayAudio(currentCard, 'front');
         } else {
-          handlePlayAudio(isFlipped ? currentCard.definition : currentCard.term);
+          handlePlayAudio(currentCard, isFlipped ? 'back' : 'front');
         }
       } else if (e.key === '1') {
         handleRate(Rating.Again);
@@ -331,7 +320,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     handleRate,
   ]);
 
-  // スワイプ距離による判定
   const getSwipeRating = (dx: number): ReviewRating | null => {
     if (isNormalMode) {
       if (dx <= -80) return Rating.Again;
@@ -351,7 +339,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     ? getSwipeRating(dragOffset.x)
     : null;
 
-  // 通常カードのポインター操作
   const handlePointerDown = (e: React.PointerEvent) => {
     if (isExiting || isModeMenuOpen) return;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
@@ -400,7 +387,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     dragStartRef.current = null;
   };
 
-  // FSRS完了専用カードのポインター操作（どの方向へのスワイプでも通常モードへ切替）
   const handleCompletePointerDown = (e: React.PointerEvent) => {
     if (isExiting || isModeMenuOpen) return;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
@@ -538,7 +524,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
   return (
     <div className="h-[100dvh] flex flex-col justify-between bg-slate-50 select-none overflow-hidden relative">
-      {/* ドロップダウン展開時の背面タップ検知オーバーレイ */}
       {isModeMenuOpen && (
         <div
           className="fixed inset-0 z-30 bg-slate-900/5"
@@ -546,10 +531,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         />
       )}
 
-      {/* 上部ミニマルバー */}
       <div className="px-4 pt-3 pb-1 max-w-2xl mx-auto w-full flex-shrink-0 z-40">
         <div className="flex items-center justify-between gap-2 relative">
-          {/* 左側：語源マップ特訓中は「マップへ戻る」、通常時は「サイドバー＋モード切替」 */}
           {customSession ? (
             <div className="flex items-center space-x-2 min-w-0">
               {onExitCustomSession && (
@@ -583,7 +566,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 <Menu className="w-5 h-5" />
               </button>
 
-              {/* トリガーボタン */}
               <button
                 type="button"
                 onClick={() => {
@@ -614,7 +596,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </div>
           )}
 
-          {/* 右側：2段階トグル式シャッフルボタン（ON時は上に黒い点） */}
           <div className="flex items-center space-x-2 flex-shrink-0">
             {!isCompleted && studyQueue.length > 1 && (
               <button
@@ -641,10 +622,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             )}
           </div>
 
-          {/* 中央配置の大きめフローティングパネル */}
           {!customSession && isModeMenuOpen && (
             <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[290px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
-              {/* 1. モード選択 */}
               <div className="space-y-1">
                 <button
                   type="button"
@@ -687,10 +666,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 </button>
               </div>
 
-              {/* 区切り線 */}
               <div className="my-2 border-t border-slate-100" />
 
-              {/* 2. 対象フォルダ */}
               <button
                 type="button"
                 onClick={() => setIsFolderListOpen((prev) => !prev)}
@@ -709,7 +686,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 />
               </button>
 
-              {/* 展開されるフォルダ一覧 */}
               {isFolderListOpen && (
                 <div className="mt-1 pt-1.5 border-t border-slate-100 max-h-56 overflow-y-auto space-y-0.5">
                   <button
@@ -784,7 +760,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           )}
         </div>
 
-        {/* 枚数表示 ＋ 太めプログレスバー */}
         {studyQueue.length > 0 && (
           <div className="mt-8 max-w-xl mx-auto w-full">
             <div className="flex justify-end items-center mb-1.5 px-0.5">
@@ -802,10 +777,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         )}
       </div>
 
-      {/* メインエリア：FSRS完了スワイプカード / その他完了画面 / 通常カード表示 */}
       <div className="flex-1 flex items-center justify-center px-4 pb-6 pt-2 max-w-xl mx-auto w-full relative touch-none overflow-hidden">
         {isFsrsCompletedCard ? (
-          /* FSRS復習完了専用のスワイプカード */
           <div className="w-full h-full max-h-[640px] relative">
             <div
               className="w-full h-full cursor-grab active:cursor-grabbing relative z-10"
@@ -878,7 +851,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
             <p className="text-slate-500 max-w-xs mb-8 text-xs leading-relaxed">
               {allCards.length === 0
-                ? '新しい学習セットを作成すると、ここにフラッシュカードが表示されます。'
+                ? '「新規追加」タブから単語を作成すると、ここにフラッシュカードが表示されます。'
                 : customSession
                 ? `全 ${cards.length} 語の逆引き特訓を完了しました。`
                 : `${
@@ -1008,7 +981,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                           onPointerUp={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
-                            handlePlayAudio(currentCard.term);
+                            handlePlayAudio(currentCard, 'front');
                           }}
                           aria-label="表面の発音を再生"
                           className={`p-3.5 rounded-full border border-slate-200 text-slate-700 transition-colors duration-150 ${
@@ -1070,9 +1043,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                           onClick={(e) => {
                             e.stopPropagation();
                             handlePlayAudio(
-                              isReverse
-                                ? currentCard.term
-                                : currentCard.definition
+                              currentCard,
+                              isReverse ? 'front' : 'back'
                             );
                           }}
                           aria-label="裏面の発音を再生"

@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
-  Sparkles,
   Play,
   Pause,
   RotateCcw,
@@ -8,8 +7,6 @@ import {
   Languages,
   Loader2,
   BookOpen,
-  Settings,
-  AlertCircle,
   Trash2,
   ChevronDown,
   Check,
@@ -17,27 +14,19 @@ import {
   Menu,
 } from 'lucide-react';
 import type {
-  Deck,
-  Flashcard,
   AppSettings,
   GeneratedStory,
-  StoryLengthType,
-  StoryModelType,
-  StoryTTSProviderType,
 } from '../types';
-import { generateStoryFromCards } from '../services/storyService';
 import { getOrUploadStoryAudio } from '../services/ttsService';
 
 interface StoryTabProps {
-  decks: Deck[];
-  cards: Flashcard[];
   stories: GeneratedStory[];
   settings: AppSettings;
-  onStoryCreated: (story: GeneratedStory) => void;
+  initialStoryId?: string | null;
   onStoryUpdated: (story: GeneratedStory) => void;
   onStoryDeleted: (storyId: string) => void;
   onOpenSidebar: () => void;
-  onNavigateToSettings: () => void;
+  onNavigateToCreateStory: () => void;
 }
 
 function formatTime(sec: number): string {
@@ -48,37 +37,24 @@ function formatTime(sec: number): string {
 }
 
 export const StoryTab: React.FC<StoryTabProps> = ({
-  decks,
-  cards,
   stories,
   settings,
-  onStoryCreated,
+  initialStoryId,
   onStoryUpdated,
   onStoryDeleted,
   onOpenSidebar,
-  onNavigateToSettings,
+  onNavigateToCreateStory,
 }) => {
-  // フラッシュカード式フローティングメニュー開閉状態
   const [isStoryMenuOpen, setIsStoryMenuOpen] = useState(false);
-  const [isCreateSectionOpen, setIsCreateSectionOpen] = useState(
-    () => stories.length === 0
-  );
-
-  // 生成設定ステート
-  const [selectedDeckId, setSelectedDeckId] = useState<string>('all');
-  const [selectedModel, setSelectedModel] =
-    useState<StoryModelType>('gemini-4-hydrogen');
-  const [selectedTtsProvider, setSelectedTtsProvider] =
-    useState<StoryTTSProviderType>(() =>
-      settings.ttsProvider !== 'web-speech' ? settings.ttsProvider : 'openai'
-    );
-  const [selectedLength, setSelectedLength] =
-    useState<StoryLengthType>('medium');
-
-  // 現在選択中のストーリーID
   const [selectedStoryId, setSelectedStoryId] = useState<string | null>(
-    () => stories[0]?.id ?? null
+    () => initialStoryId ?? stories[0]?.id ?? null
   );
+
+  useEffect(() => {
+    if (initialStoryId) {
+      setSelectedStoryId(initialStoryId);
+    }
+  }, [initialStoryId]);
 
   const story = useMemo(() => {
     if (stories.length === 0) return null;
@@ -86,11 +62,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   }, [stories, selectedStoryId]);
 
   const [showTranslation, setShowTranslation] = useState(false);
-  const [isGenerating, setIsGenerating] = useState(false);
   const [isPreparingAudio, setIsPreparingAudio] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // 音声再生ステート
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -99,29 +72,12 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const loadedAudioStoryIdRef = useRef<string | null>(null);
   const isPlayingRef = useRef<boolean>(false);
+  const webSpeechCancelRef = useRef<boolean>(false);
   const sentenceRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   const closeMenu = useCallback(() => {
     setIsStoryMenuOpen(false);
   }, []);
-
-  const targetCards = useMemo(() => {
-    if (selectedDeckId === 'all') return cards;
-    return cards.filter((c) => c.deckId === selectedDeckId);
-  }, [cards, selectedDeckId]);
-
-  const hasSelectedTtsKey = useMemo(() => {
-    if (selectedTtsProvider === 'openai') {
-      return Boolean(settings.openaiApiKey?.trim());
-    }
-    if (selectedTtsProvider === 'elevenlabs') {
-      return Boolean(settings.elevenlabsApiKey?.trim());
-    }
-    if (selectedTtsProvider === 'google-cloud') {
-      return Boolean(settings.googleCloudApiKey?.trim());
-    }
-    return false;
-  }, [selectedTtsProvider, settings]);
 
   const sentenceTimeline = useMemo(() => {
     if (!story || story.sentences.length === 0) return [];
@@ -151,7 +107,12 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
   const stopAllPlayback = useCallback((resetPosition = false) => {
     isPlayingRef.current = false;
+    webSpeechCancelRef.current = true;
     setIsPlaying(false);
+
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
 
     if (audioRef.current) {
       audioRef.current.pause();
@@ -201,9 +162,60 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     [sentenceTimeline]
   );
 
+  // 標準音声（web-speech）で作成されたストーリーの文単位シーケンシャル再生
+  const playWebSpeechStoryFrom = useCallback(
+    (startIndex: number) => {
+      if (!story || typeof window === 'undefined' || !window.speechSynthesis) return;
+      window.speechSynthesis.cancel();
+      webSpeechCancelRef.current = false;
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+
+      const speakSentence = (idx: number) => {
+        if (webSpeechCancelRef.current || !isPlayingRef.current) return;
+        if (idx >= story.sentences.length) {
+          stopAllPlayback(true);
+          return;
+        }
+        setActiveSentenceIdx(idx);
+        if (sentenceTimeline[idx]) {
+          setCurrentTime(sentenceTimeline[idx].start);
+        }
+
+        const uttr = new SpeechSynthesisUtterance(story.sentences[idx].en);
+        uttr.lang = 'en-US';
+        uttr.rate = settings.speechRate || 1.0;
+        uttr.onend = () => {
+          if (!webSpeechCancelRef.current && isPlayingRef.current) {
+            speakSentence(idx + 1);
+          }
+        };
+        uttr.onerror = () => {
+          stopAllPlayback(false);
+        };
+        window.speechSynthesis.speak(uttr);
+      };
+
+      speakSentence(Math.max(0, startIndex));
+    },
+    [story, sentenceTimeline, settings.speechRate, stopAllPlayback]
+  );
+
   const loadAndPlayAudio = useCallback(
-    async (startSec?: number) => {
+    async (startSec?: number, explicitSentenceIdx?: number) => {
       if (!story) return;
+
+      // 標準音声で作成されたストーリーは常にWeb Speechで再生（有料TTSで上書きしない）
+      if (story.ttsProvider === 'web-speech') {
+        const startIdx =
+          explicitSentenceIdx !== undefined
+            ? explicitSentenceIdx
+            : activeSentenceIdx >= 0
+            ? activeSentenceIdx
+            : 0;
+        playWebSpeechStoryFrom(startIdx);
+        return;
+      }
 
       if (audioRef.current && loadedAudioStoryIdRef.current === story.id) {
         if (typeof startSec === 'number') {
@@ -262,7 +274,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       } catch (err: any) {
         alert(
           err?.message ||
-            '音声の再生に失敗しました。設定画面でAPIキーを確認してください。'
+            '音声の再生に失敗しました。作成時に指定したTTSのAPIキーを設定画面で確認してください。'
         );
       } finally {
         setIsPreparingAudio(false);
@@ -271,8 +283,10 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     [
       story,
       settings,
+      activeSentenceIdx,
       onStoryUpdated,
       findSentenceIndexAtTime,
+      playWebSpeechStoryFrom,
       stopAllPlayback,
     ]
   );
@@ -287,8 +301,25 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   };
 
   const handleSeekBy = (deltaSec: number) => {
-    if (!story || effectiveDuration <= 0 || !audioRef.current) return;
+    if (!story) return;
+    if (story.ttsProvider === 'web-speech') {
+      const nextIdx = Math.max(
+        0,
+        Math.min(
+          story.sentences.length - 1,
+          (activeSentenceIdx < 0 ? 0 : activeSentenceIdx) + (deltaSec > 0 ? 1 : -1)
+        )
+      );
+      if (isPlaying) {
+        playWebSpeechStoryFrom(nextIdx);
+      } else {
+        setActiveSentenceIdx(nextIdx);
+        if (sentenceTimeline[nextIdx]) setCurrentTime(sentenceTimeline[nextIdx].start);
+      }
+      return;
+    }
 
+    if (effectiveDuration <= 0 || !audioRef.current) return;
     const targetSec = Math.max(
       0,
       Math.min(effectiveDuration - 0.1, currentTime + deltaSec)
@@ -303,40 +334,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const handleSentenceClick = async (idx: number) => {
     if (!story || !sentenceTimeline[idx]) return;
     const targetSec = sentenceTimeline[idx].start;
-    await loadAndPlayAudio(targetSec);
-  };
-
-  const handleGenerate = async () => {
-    setErrorMsg(null);
-    if (!hasSelectedTtsKey) {
-      setErrorMsg('選択した発音モデルのAPIキーを設定画面で登録してください。');
-      return;
-    }
-
-    stopAllPlayback(true);
-    setIsGenerating(true);
-    try {
-      const generated = await generateStoryFromCards(
-        targetCards,
-        selectedModel,
-        selectedLength,
-        selectedTtsProvider,
-        settings
-      );
-
-      // 選択した発音モデルで音声も同時に生成・保存
-      const audioUrl = await getOrUploadStoryAudio(generated, settings);
-      const storyWithAudio: GeneratedStory = { ...generated, audioUrl };
-
-      onStoryCreated(storyWithAudio);
-      setSelectedStoryId(storyWithAudio.id);
-      setIsCreateSectionOpen(false);
-      closeMenu();
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'ストーリーの生成に失敗しました。');
-    } finally {
-      setIsGenerating(false);
-    }
+    await loadAndPlayAudio(targetSec, idx);
   };
 
   const usedSet = useMemo(() => {
@@ -373,7 +371,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
   return (
     <div className="min-h-[100dvh] flex flex-col bg-slate-50 relative">
-      {/* ドロップダウン展開時の背面タップ検知オーバーレイ */}
       {isStoryMenuOpen && (
         <div
           className="fixed inset-0 z-30 bg-slate-900/5"
@@ -381,10 +378,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         />
       )}
 
-      {/* 上部フル幅ミニマルバー（タイトルはドロップダウントリガーのみ） */}
       <header className="sticky top-0 z-40 bg-slate-50/90 backdrop-blur-md px-4 sm:px-8 pt-3 pb-2.5 border-b border-slate-200/60">
         <div className="max-w-4xl mx-auto w-full flex items-center justify-between gap-2 relative">
-          {/* 左側：モバイル用サイドバー開閉 ＋ タイトル展開トリガー */}
           <div className="flex items-center space-x-1 min-w-0">
             <button
               type="button"
@@ -400,14 +395,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                if (isStoryMenuOpen) {
-                  closeMenu();
-                } else {
-                  if (stories.length === 0) setIsCreateSectionOpen(true);
-                  setIsStoryMenuOpen(true);
-                }
-              }}
+              onClick={() => setIsStoryMenuOpen((prev) => !prev)}
               className={`flex items-center space-x-2 px-3 py-1.5 rounded-xl text-sm sm:text-base font-extrabold transition-all active:scale-[0.98] min-w-0 ${
                 isStoryMenuOpen
                   ? 'bg-slate-200/80 text-slate-900'
@@ -415,7 +403,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               }`}
             >
               <span className="truncate max-w-[200px] sm:max-w-[440px]">
-                {story ? story.titleEn : 'ストーリーを選択 / 生成'}
+                {story ? story.titleEn : 'ストーリーを選択'}
               </span>
               {stories.length > 0 && (
                 <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 bg-slate-200/80 text-slate-700">
@@ -430,7 +418,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             </button>
           </div>
 
-          {/* 右側：日本語訳トグルボタン */}
           {story && (
             <button
               type="button"
@@ -447,16 +434,14 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             </button>
           )}
 
-          {/* フラッシュカード式の大きめフローティングパネル */}
           {isStoryMenuOpen && (
             <div className="absolute left-0 sm:left-4 top-full mt-1.5 w-[320px] sm:w-[360px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
-              {/* 1. 保存済みストーリー一覧 */}
               {stories.length > 0 && (
                 <>
                   <div className="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                     ストーリー一覧
                   </div>
-                  <div className="max-h-56 overflow-y-auto space-y-0.5">
+                  <div className="max-h-64 overflow-y-auto space-y-0.5">
                     {stories.map((s) => {
                       const isSelected = story?.id === s.id;
                       return (
@@ -509,183 +494,22 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 </>
               )}
 
-              {/* 2. 新しいストーリーを作成アコーディオン */}
               <button
                 type="button"
-                onClick={() => setIsCreateSectionOpen((prev) => !prev)}
-                className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-xs font-extrabold text-slate-800 hover:bg-slate-100/80 transition"
+                onClick={() => {
+                  closeMenu();
+                  onNavigateToCreateStory();
+                }}
+                className="w-full flex items-center space-x-2 px-3.5 py-2.5 rounded-2xl text-xs font-extrabold text-blue-600 hover:bg-blue-50 transition"
               >
-                <div className="flex items-center space-x-2">
-                  <Plus className="w-4 h-4 text-blue-600" />
-                  <span>新しいストーリーを生成</span>
-                </div>
-                <ChevronDown
-                  className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${
-                    isCreateSectionOpen ? 'rotate-180 text-slate-700' : ''
-                  }`}
-                />
+                <Plus className="w-4 h-4" />
+                <span>「新規追加」タブでストーリーを生成</span>
               </button>
-
-              {isCreateSectionOpen && (
-                <div className="mt-2 pt-2.5 px-2 pb-1 border-t border-slate-100 space-y-3">
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                      生成モデル (Gemini)
-                    </label>
-                    <select
-                      value={selectedModel}
-                      onChange={(e) =>
-                        setSelectedModel(e.target.value as StoryModelType)
-                      }
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800"
-                    >
-                      <option value="gemini-3.5-flash-lite">
-                        Gemini 3.5 Flash-Lite（最軽量・最速）
-                      </option>
-                      <option value="gemini-4-hydrogen">
-                        Gemini 4 Hydrogen（軽量・標準）
-                      </option>
-                      <option value="gemini-4-neon">
-                        Gemini 4 Neon（高性能・バランス）
-                      </option>
-                      <option value="gemini-4-carbon">
-                        Gemini 4 Carbon（最上位・熟考）
-                      </option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                      発音モデル (TTS)
-                    </label>
-                    <select
-                      value={selectedTtsProvider}
-                      onChange={(e) => {
-                        setErrorMsg(null);
-                        setSelectedTtsProvider(
-                          e.target.value as StoryTTSProviderType
-                        );
-                      }}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800"
-                    >
-                      <option value="openai">
-                        OpenAI TTS ({settings.openaiVoice || 'alloy'})
-                        {settings.openaiApiKey?.trim() ? '' : ' [キー未設定]'}
-                      </option>
-                      <option value="elevenlabs">
-                        ElevenLabs (Flash v2.5)
-                        {settings.elevenlabsApiKey?.trim()
-                          ? ''
-                          : ' [キー未設定]'}
-                      </option>
-                      <option value="google-cloud">
-                        Google Cloud TTS (Journey)
-                        {settings.googleCloudApiKey?.trim()
-                          ? ''
-                          : ' [キー未設定]'}
-                      </option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                      使用する単語帳
-                    </label>
-                    <select
-                      value={selectedDeckId}
-                      onChange={(e) => setSelectedDeckId(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800"
-                    >
-                      <option value="all">
-                        すべての単語帳 ({cards.length}語)
-                      </option>
-                      {decks.map((d) => {
-                        const count = cards.filter(
-                          (c) => c.deckId === d.id
-                        ).length;
-                        return (
-                          <option key={d.id} value={d.id}>
-                            {d.name} ({count}語)
-                          </option>
-                        );
-                      })}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                      長文の長さ
-                    </label>
-                    <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
-                      {(
-                        [
-                          { key: 'short', label: '短め' },
-                          { key: 'medium', label: '標準' },
-                          { key: 'long', label: '長め' },
-                        ] as { key: StoryLengthType; label: string }[]
-                      ).map((opt) => (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          onClick={() => setSelectedLength(opt.key)}
-                          className={`py-1.5 rounded-lg text-xs transition-all ${
-                            selectedLength === opt.key
-                              ? 'bg-white text-slate-900 font-extrabold shadow-2xs'
-                              : 'text-slate-600 font-semibold hover:text-slate-900'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {errorMsg && (
-                    <div className="flex items-start justify-between gap-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl px-2.5 py-2 text-[11px]">
-                      <div className="flex items-start space-x-1.5">
-                        <AlertCircle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
-                        <span>{errorMsg}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          closeMenu();
-                          onNavigateToSettings();
-                        }}
-                        className="flex items-center space-x-0.5 font-bold text-rose-800 hover:underline flex-shrink-0"
-                      >
-                        <Settings className="w-3 h-3" />
-                        <span>設定</span>
-                      </button>
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={handleGenerate}
-                    disabled={isGenerating || targetCards.length === 0}
-                    className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs flex items-center justify-center space-x-1.5 transition active:scale-[0.99]"
-                  >
-                    {isGenerating ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>生成中...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>生成する</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              )}
             </div>
           )}
         </div>
       </header>
 
-      {/* メインエリア：角丸カード枠なし・タブ内全体を使ったリーディングビュー */}
       <main className="flex-1 w-full max-w-4xl mx-auto px-5 sm:px-10 pt-5 pb-36">
         {!story ? (
           <div className="min-h-[60vh] flex flex-col items-center justify-center text-center px-4">
@@ -694,30 +518,25 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               ストーリーがまだありません
             </p>
             <p className="text-xs text-slate-400 mt-1 mb-6 max-w-xs leading-relaxed">
-              上部のタイトルメニューからモデルと長さを選んで新しいストーリーを生成できます
+              「新規追加」タブからモデルと音声を選んで新しいストーリーを生成できます
             </p>
             <button
               type="button"
-              onClick={() => {
-                setIsCreateSectionOpen(true);
-                setIsStoryMenuOpen(true);
-              }}
+              onClick={onNavigateToCreateStory}
               className="px-5 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center space-x-2 transition active:scale-95"
             >
-              <Sparkles className="w-4 h-4" />
-              <span>ストーリーを作成する</span>
+              <Plus className="w-4 h-4" />
+              <span>新規追加でストーリーを作成</span>
             </button>
           </div>
         ) : (
           <article className="space-y-8">
-            {/* 日本語訳ON時のみ、日本語タイトルを本文最上部に表示 */}
             {showTranslation && (
               <p className="text-xs sm:text-sm font-bold text-slate-500 pb-3 border-b border-slate-200/70">
                 {story.titleJa}
               </p>
             )}
 
-            {/* 本文エリア（カード枠なしの広々としたテキストレイアウト） */}
             <div className="space-y-3">
               {story.sentences.map((sentence, idx) => {
                 const isActive = idx === activeSentenceIdx;
@@ -750,7 +569,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               })}
             </div>
 
-            {/* 使用単語一覧（一番下に配置） */}
             {story.usedTerms.length > 0 && (
               <div className="pt-6 border-t border-slate-200/80 space-y-2.5">
                 <div className="text-[11px] font-bold text-slate-400">
@@ -772,7 +590,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         )}
       </main>
 
-      {/* 下部オーバーレイオーディオプレイヤー（角丸フローティングカード） */}
       {story && (
         <div className="fixed bottom-4 left-4 right-4 md:left-80 md:right-8 z-30 pointer-events-none">
           <div className="pointer-events-auto max-w-xl mx-auto bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-3xl shadow-xl shadow-slate-900/10 px-5 py-3.5">
@@ -794,7 +611,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 type="button"
                 onClick={() => handleSeekBy(-10)}
                 className="flex items-center space-x-1 px-3 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition active:scale-95"
-                aria-label="10秒戻す"
+                aria-label="戻す"
               >
                 <RotateCcw className="w-4 h-4" />
                 <span className="text-xs font-mono font-bold">-10s</span>
@@ -820,7 +637,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 type="button"
                 onClick={() => handleSeekBy(10)}
                 className="flex items-center space-x-1 px-3 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition active:scale-95"
-                aria-label="10秒進める"
+                aria-label="進める"
               >
                 <span className="text-xs font-mono font-bold">+10s</span>
                 <RotateCw className="w-4 h-4" />

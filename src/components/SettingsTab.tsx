@@ -21,7 +21,7 @@ import {
   Bell,
   Plus,
 } from 'lucide-react';
-import type { AppSettings, TTSProvider, Flashcard } from '../types';
+import type { AppSettings, Flashcard } from '../types';
 import { signInWithGoogle, signOut } from '../services/supabase';
 import {
   subscribePushNotification,
@@ -45,14 +45,6 @@ type SubViewType =
   | 'account'
   | 'about';
 
-function detectTTSProvider(key: string): TTSProvider {
-  const trimmed = key.trim();
-  if (!trimmed) return 'web-speech';
-  if (trimmed.startsWith('sk-')) return 'openai';
-  if (trimmed.startsWith('AIza')) return 'google-cloud';
-  return 'elevenlabs';
-}
-
 export const SettingsTab: React.FC<SettingsTabProps> = ({
   settings,
   user,
@@ -60,7 +52,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onBack,
 }) => {
   const [subView, setSubView] = useState<SubViewType>('menu');
-  const [showKey, setShowKey] = useState(false);
+  const [showElevenKey, setShowElevenKey] = useState(false);
+  const [showGoogleKey, setShowGoogleKey] = useState(false);
   const [saveToast, setSaveToast] = useState(false);
 
   const [showGeminiKey, setShowGeminiKey] = useState(false);
@@ -73,39 +66,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [newNotifyTime, setNewNotifyTime] = useState('12:00');
   const [pushLoading, setPushLoading] = useState(false);
 
-  const currentApiKey =
-    settings.ttsProvider === 'openai'
-      ? settings.openaiApiKey
-      : settings.ttsProvider === 'google-cloud'
-      ? settings.googleCloudApiKey
-      : settings.ttsProvider === 'elevenlabs'
-      ? settings.elevenlabsApiKey
-      : '';
-
-  const handleKeyInput = (rawVal: string) => {
-    const trimmed = rawVal.trim();
-    const detected = detectTTSProvider(trimmed);
-
-    onUpdateSettings({
-      ...settings,
-      ttsProvider: detected,
-      openaiApiKey: detected === 'openai' ? trimmed : settings.openaiApiKey,
-      googleCloudApiKey:
-        detected === 'google-cloud' ? trimmed : settings.googleCloudApiKey,
-      elevenlabsApiKey:
-        detected === 'elevenlabs' ? trimmed : settings.elevenlabsApiKey,
-    });
+  const showSaved = () => {
+    setSaveToast(true);
+    setTimeout(() => setSaveToast(false), 1200);
   };
 
-  const handleClearKey = () => {
-    onUpdateSettings({
-      ...settings,
-      ttsProvider: 'web-speech',
-      openaiApiKey: '',
-      googleCloudApiKey: '',
-      elevenlabsApiKey: '',
-    });
-    showSaved();
+  const handleSettingChange = (field: keyof AppSettings, value: any) => {
+    onUpdateSettings({ ...settings, [field]: value });
   };
 
   const handleClearGeminiKey = () => {
@@ -148,38 +115,17 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       }
 
       setLlmTestStatus('success');
-      setLlmTestMessage('接続成功：gemini-3.8-flash が利用可能です');
+      setLlmTestMessage('接続成功：Gemini API が利用可能です');
     } catch (err: any) {
       setLlmTestStatus('error');
       setLlmTestMessage(err?.message || '接続に失敗しました');
     }
   };
 
-  const handleSettingChange = (field: keyof AppSettings, value: any) => {
-    onUpdateSettings({ ...settings, [field]: value });
-  };
+  const configuredTtsCount =
+    (settings.elevenlabsApiKey?.trim() ? 1 : 0) +
+    (settings.googleCloudApiKey?.trim() ? 1 : 0);
 
-  const showSaved = () => {
-    setSaveToast(true);
-    setTimeout(() => setSaveToast(false), 1200);
-  };
-
-  const getProviderLabel = () => {
-    switch (settings.ttsProvider) {
-      case 'openai':
-        return 'OpenAI';
-      case 'google-cloud':
-        return 'Google Cloud';
-      case 'elevenlabs':
-        return 'ElevenLabs';
-      default:
-        return '端末標準';
-    }
-  };
-
-  const openAIVoices = ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'];
-
-  // 共通トップヘッダー（サブ画面は戻るボタン付き、トップ画面は他タブと同じ見出し）
   const renderHeader = (title: string, onArrowClick?: () => void) => {
     if (onArrowClick) {
       return (
@@ -224,7 +170,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         {renderHeader('設定', onBack)}
 
         <div className="space-y-5">
-          {/* トップ単独カード：アカウントを管理 */}
+          {/* アカウントを管理 */}
           <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs overflow-hidden">
             <button
               type="button"
@@ -254,7 +200,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               設定
             </h3>
             <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs divide-y divide-slate-100 overflow-hidden">
-              {/* 音声 */}
+              {/* 音声・TTSキー */}
               <button
                 type="button"
                 onClick={() => setSubView('tts')}
@@ -263,18 +209,20 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <div className="flex items-center space-x-3.5 min-w-0 pr-2">
                   <Volume2 className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
                   <span className="text-[15px] font-medium text-slate-900">
-                    音声
+                    音声・TTS APIキー
                   </span>
                 </div>
                 <div className="flex items-center space-x-2 flex-shrink-0">
                   <span className="text-xs font-medium text-slate-500">
-                    {getProviderLabel()}
+                    {configuredTtsCount > 0
+                      ? `APIキー ${configuredTtsCount}件`
+                      : 'キー未設定'}
                   </span>
                   <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
                 </div>
               </button>
 
-              {/* 1日の新規上限（インライン選択行） */}
+              {/* 1日の新規上限 */}
               <div className="relative w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 transition">
                 <div className="flex items-center space-x-3.5 min-w-0 pr-2">
                   <Layers className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
@@ -356,7 +304,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </div>
               </button>
 
-              {/* Gemini APIキー（語源マップ解析用） */}
+              {/* Gemini APIキー */}
               <button
                 type="button"
                 onClick={() => setSubView('llm')}
@@ -405,88 +353,129 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   }
 
   // ==========================================
-  // 2. 音声 詳細画面
+  // 2. 音声・TTS APIキー 詳細画面
   // ==========================================
   if (subView === 'tts') {
     return (
       <div className="pb-20 pt-1">
-        {renderHeader('音声', () => setSubView('menu'))}
+        {saveToast && (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
+            <Check className="w-3.5 h-3.5 text-emerald-400" />
+            <span>設定を保存しました</span>
+          </div>
+        )}
+
+        {renderHeader('音声・TTS APIキー', () => setSubView('menu'))}
 
         <div className="space-y-5">
           <div>
             <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              音声エンジン
+              有料TTS APIキー（新規追加時の選択用）
             </h3>
-            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-3">
-                  <Key className="w-5 h-5 text-slate-700 stroke-[1.85]" />
-                  <label className="text-[15px] font-medium text-slate-900">
-                    TTS APIキー
-                  </label>
-                </div>
-                <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-full">
-                  {getProviderLabel()}
-                </span>
-              </div>
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-5">
+              <p className="text-xs text-slate-500 leading-relaxed">
+                ここでAPIキーを登録しても、既存のフラッシュカードやストーリーの音声は上書きされません。使用する音声モデルは「新規追加」タブで作成する際にごとに固定されます。
+              </p>
 
-              <div className="relative flex items-center">
-                <input
-                  type={showKey ? 'text' : 'password'}
-                  placeholder="APIキーを貼り付け（未入力で端末標準音声）"
-                  value={currentApiKey}
-                  onChange={(e) => handleKeyInput(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
-                />
-                <div className="absolute right-3 flex items-center space-x-1.5">
-                  {currentApiKey && (
+              {/* ElevenLabs */}
+              <div className="space-y-2 pt-2 border-t border-slate-100">
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-bold text-slate-900">
+                    ElevenLabs APIキー
+                  </label>
+                  <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                    {settings.elevenlabsApiKey?.trim() ? '設定済み' : '未設定'}
+                  </span>
+                </div>
+                <div className="relative flex items-center">
+                  <input
+                    type={showElevenKey ? 'text' : 'password'}
+                    placeholder="xi-...（ElevenLabs APIキー）"
+                    value={settings.elevenlabsApiKey || ''}
+                    onChange={(e) =>
+                      handleSettingChange('elevenlabsApiKey', e.target.value.trim())
+                    }
+                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
+                  />
+                  <div className="absolute right-3 flex items-center space-x-1.5">
+                    {settings.elevenlabsApiKey && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleSettingChange('elevenlabsApiKey', '');
+                          showSaved();
+                        }}
+                        className="p-1 text-slate-400 hover:text-rose-500 transition"
+                        title="キーを消去"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={handleClearKey}
-                      className="p-1 text-slate-400 hover:text-rose-500 transition"
-                      title="キーを消去"
+                      onClick={() => setShowElevenKey(!showElevenKey)}
+                      className="p-1 text-slate-400 hover:text-slate-700 transition"
+                      title={showElevenKey ? '隠す' : '表示'}
                     >
-                      <X className="w-4 h-4" />
+                      {showElevenKey ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setShowKey(!showKey)}
-                    className="p-1 text-slate-400 hover:text-slate-700 transition"
-                    title={showKey ? '隠す' : '表示'}
-                  >
-                    {showKey ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
-                  </button>
+                  </div>
                 </div>
               </div>
 
-              {settings.ttsProvider === 'openai' && (
-                <div className="pt-1 space-y-2">
-                  <span className="text-xs font-bold text-slate-600 block">
-                    OpenAI ボイス
+              {/* Google Cloud TTS */}
+              <div className="space-y-2 pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-bold text-slate-900">
+                    Google Cloud TTS APIキー
+                  </label>
+                  <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                    {settings.googleCloudApiKey?.trim() ? '設定済み' : '未設定'}
                   </span>
-                  <div className="grid grid-cols-6 gap-1 bg-slate-100 border border-slate-200/80 p-1 rounded-2xl">
-                    {openAIVoices.map((v) => (
+                </div>
+                <div className="relative flex items-center">
+                  <input
+                    type={showGoogleKey ? 'text' : 'password'}
+                    placeholder="AIza...（Google Cloud APIキー）"
+                    value={settings.googleCloudApiKey || ''}
+                    onChange={(e) =>
+                      handleSettingChange('googleCloudApiKey', e.target.value.trim())
+                    }
+                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
+                  />
+                  <div className="absolute right-3 flex items-center space-x-1.5">
+                    {settings.googleCloudApiKey && (
                       <button
-                        key={v}
                         type="button"
-                        onClick={() => handleSettingChange('openaiVoice', v)}
-                        className={`py-1.5 rounded-xl text-[11px] capitalize transition ${
-                          settings.openaiVoice === v
-                            ? 'bg-slate-900 text-white font-bold shadow-2xs'
-                            : 'text-slate-600 hover:bg-white/70'
-                        }`}
+                        onClick={() => {
+                          handleSettingChange('googleCloudApiKey', '');
+                          showSaved();
+                        }}
+                        className="p-1 text-slate-400 hover:text-rose-500 transition"
+                        title="キーを消去"
                       >
-                        {v}
+                        <X className="w-4 h-4" />
                       </button>
-                    ))}
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowGoogleKey(!showGoogleKey)}
+                      className="p-1 text-slate-400 hover:text-slate-700 transition"
+                      title={showGoogleKey ? '隠す' : '表示'}
+                    >
+                      {showGoogleKey ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
                   </div>
                 </div>
-              )}
+              </div>
             </div>
           </div>
 
@@ -636,7 +625,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         {renderHeader('リマインド通知', () => setSubView('menu'))}
 
         <div className="space-y-5">
-          {/* ON / OFF メインスイッチ */}
           <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
             <label className="flex items-center justify-between cursor-pointer">
               <div>
@@ -662,7 +650,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
           {settings.notifyEnabled && (
             <>
-              {/* 溜まった時の自動集約設定 */}
               <div>
                 <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
                   FSRSカードの溜まり具合に応じた更新
@@ -719,7 +706,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </div>
               </div>
 
-              {/* 定時通知・回数上限 */}
               <div>
                 <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
                   指定時刻と1日の回数上限
@@ -814,7 +800,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         <div className="space-y-5">
           <div>
             <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              語源マップ解析エンジン
+              ストーリー生成・AI解析エンジン
             </h3>
             <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
               <div className="flex items-center justify-between">
@@ -828,7 +814,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   </label>
                 </div>
                 <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-full">
-                  gemini-3.8-flash
+                  Gemini
                 </span>
               </div>
 
@@ -922,7 +908,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               )}
 
               <p className="text-xs text-slate-500 leading-relaxed pt-1 border-t border-slate-100">
-                単語の接頭辞・語根・接尾辞の自動分解に使用します。APIキーはこの端末のブラウザ内にのみ保存され、クラウドには送信されません。
+                ストーリー生成等に使用します。APIキーはこの端末のブラウザ内にのみ保存され、クラウドには送信されません。
               </p>
             </div>
           </div>
@@ -1049,4 +1035,4 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       </div>
     </div>
   );
-};
+}
