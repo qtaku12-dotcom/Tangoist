@@ -5,7 +5,6 @@ import {
   Layers,
   BookOpen,
   Library,
-  Settings,
   Plus,
   Search,
   X,
@@ -178,11 +177,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     badge?: string | number;
     badgeHighlight?: boolean;
   }[] = [
-    {
-      id: 'add',
-      label: '新規作成',
-      icon: <Plus className="w-4 h-4" />,
-    },
     {
       id: 'study',
       label: 'フラッシュカード',
@@ -433,43 +427,49 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-6 bg-gradient-to-t from-slate-50 to-transparent" />
       </div>
 
-      <div className="p-3 border-t border-slate-200/80 flex-shrink-0">
+      {/* 最下部フッター（左下：アカウント/設定アバター、右下：ピル型「+ 新規作成」ボタン） */}
+      <div className="px-4 py-3.5 flex items-center justify-between gap-3 flex-shrink-0 bg-slate-50/95">
         <button
           type="button"
           onClick={() => handleSelectTab('settings')}
-          className={`w-full flex items-center justify-between p-2.5 rounded-xl transition-all ${
+          title="設定・アカウント"
+          aria-label="設定・アカウント"
+          className={`relative rounded-full transition active:scale-95 flex-shrink-0 ${
             currentTab === 'settings'
-              ? 'bg-slate-200/80 text-slate-900 font-bold'
-              : 'hover:bg-slate-200/50 text-slate-700'
+              ? 'ring-2 ring-slate-900 ring-offset-2'
+              : 'hover:opacity-85'
           }`}
         >
-          <div className="flex items-center space-x-2.5 min-w-0 pr-2">
-            {user ? (
-              avatarUrl ? (
-                <img
-                  src={avatarUrl}
-                  alt="Avatar"
-                  className="w-8 h-8 rounded-full object-cover border border-slate-200 flex-shrink-0"
-                />
-              ) : (
-                <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center text-xs font-bold flex-shrink-0">
-                  {initial || 'U'}
-                </div>
-              )
+          {user ? (
+            avatarUrl ? (
+              <img
+                src={avatarUrl}
+                alt="Avatar"
+                className="w-10 h-10 rounded-full object-cover border border-slate-200"
+              />
             ) : (
-              <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-600 flex items-center justify-center flex-shrink-0">
-                <UserIcon className="w-4 h-4" />
+              <div className="w-10 h-10 rounded-full bg-orange-600 text-white flex items-center justify-center text-sm font-bold shadow-xs">
+                {initial || 'U'}
               </div>
-            )}
-
-            <div className="text-left min-w-0">
-              <div className="text-xs font-bold text-slate-900 truncate">
-                {user ? user.user_metadata?.full_name || 'ログイン中' : 'ゲストユーザー'}
-              </div>
+            )
+          ) : (
+            <div className="w-10 h-10 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center">
+              <UserIcon className="w-5 h-5" />
             </div>
-          </div>
+          )}
+        </button>
 
-          <Settings className="w-4 h-4 text-slate-400 flex-shrink-0" />
+        <button
+          type="button"
+          onClick={() => handleSelectTab('add')}
+          className={`flex items-center justify-center space-x-1.5 px-5 py-2.5 rounded-full text-sm font-bold shadow-md transition-all active:scale-95 ${
+            currentTab === 'add'
+              ? 'bg-slate-800 text-white ring-2 ring-slate-900/20'
+              : 'bg-slate-900 hover:bg-slate-800 text-white shadow-slate-900/15'
+          }`}
+        >
+          <Plus className="w-4 h-4 stroke-[2.5]" />
+          <span>新規作成</span>
         </button>
       </div>
     </div>
