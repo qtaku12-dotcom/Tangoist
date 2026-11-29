@@ -23,6 +23,7 @@ import type {
   GeneratedStory,
   StoryLengthType,
   StoryModelType,
+  StoryTTSProviderType,
 } from '../types';
 import { generateStoryFromCards } from '../services/storyService';
 import { getOrUploadStoryAudio } from '../services/ttsService';
@@ -67,6 +68,10 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const [selectedDeckId, setSelectedDeckId] = useState<string>('all');
   const [selectedModel, setSelectedModel] =
     useState<StoryModelType>('gemini-4-hydrogen');
+  const [selectedTtsProvider, setSelectedTtsProvider] =
+    useState<StoryTTSProviderType>(() =>
+      settings.ttsProvider !== 'web-speech' ? settings.ttsProvider : 'openai'
+    );
   const [selectedLength, setSelectedLength] =
     useState<StoryLengthType>('medium');
 
@@ -93,8 +98,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const loadedAudioStoryIdRef = useRef<string | null>(null);
-  const usingWebSpeechRef = useRef<boolean>(false);
-  const webSpeechTimerRef = useRef<number | null>(null);
   const isPlayingRef = useRef<boolean>(false);
   const sentenceRefs = useRef<(HTMLDivElement | null)[]>([]);
 
@@ -106,6 +109,19 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     if (selectedDeckId === 'all') return cards;
     return cards.filter((c) => c.deckId === selectedDeckId);
   }, [cards, selectedDeckId]);
+
+  const hasSelectedTtsKey = useMemo(() => {
+    if (selectedTtsProvider === 'openai') {
+      return Boolean(settings.openaiApiKey?.trim());
+    }
+    if (selectedTtsProvider === 'elevenlabs') {
+      return Boolean(settings.elevenlabsApiKey?.trim());
+    }
+    if (selectedTtsProvider === 'google-cloud') {
+      return Boolean(settings.googleCloudApiKey?.trim());
+    }
+    return false;
+  }, [selectedTtsProvider, settings]);
 
   const sentenceTimeline = useMemo(() => {
     if (!story || story.sentences.length === 0) return [];
@@ -142,15 +158,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       if (resetPosition) {
         audioRef.current.currentTime = 0;
       }
-    }
-
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
-
-    if (webSpeechTimerRef.current) {
-      window.clearInterval(webSpeechTimerRef.current);
-      webSpeechTimerRef.current = null;
     }
 
     if (resetPosition) {
@@ -194,114 +201,40 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     [sentenceTimeline]
   );
 
-  const playWebSpeechFromSentence = useCallback(
-    (startIndex: number) => {
-      if (!story || !window.speechSynthesis) return;
-      if (startIndex >= story.sentences.length) {
-        stopAllPlayback(true);
+  const loadAndPlayAudio = useCallback(
+    async (startSec?: number) => {
+      if (!story) return;
+
+      if (audioRef.current && loadedAudioStoryIdRef.current === story.id) {
+        if (typeof startSec === 'number') {
+          audioRef.current.currentTime = startSec;
+          setCurrentTime(startSec);
+          setActiveSentenceIdx(findSentenceIndexAtTime(startSec));
+        }
+        isPlayingRef.current = true;
+        setIsPlaying(true);
+        audioRef.current.playbackRate = settings.speechRate || 1.0;
+        await audioRef.current.play();
         return;
       }
 
-      window.speechSynthesis.cancel();
-      if (webSpeechTimerRef.current) {
-        window.clearInterval(webSpeechTimerRef.current);
-        webSpeechTimerRef.current = null;
-      }
-
-      usingWebSpeechRef.current = true;
-      isPlayingRef.current = true;
-      setIsPlaying(true);
-      setActiveSentenceIdx(startIndex);
-
-      const seg = sentenceTimeline[startIndex];
-      if (seg) setCurrentTime(seg.start);
-
-      const speakAt = (idx: number) => {
-        if (!isPlayingRef.current || !story || idx >= story.sentences.length) {
-          stopAllPlayback(true);
-          return;
-        }
-
-        setActiveSentenceIdx(idx);
-        const currentSeg = sentenceTimeline[idx];
-        const segStart = currentSeg ? currentSeg.start : 0;
-        const segEnd = currentSeg ? currentSeg.end : segStart + 3;
-        setCurrentTime(segStart);
-
-        const startedAt = Date.now();
-        if (webSpeechTimerRef.current) {
-          window.clearInterval(webSpeechTimerRef.current);
-        }
-        webSpeechTimerRef.current = window.setInterval(() => {
-          const elapsed = (Date.now() - startedAt) / 1000;
-          setCurrentTime(Math.min(segEnd, segStart + elapsed));
-        }, 100);
-
-        const utterance = new SpeechSynthesisUtterance(story.sentences[idx].en);
-        utterance.lang = 'en-US';
-        utterance.rate = settings.speechRate || 1.0;
-
-        utterance.onend = () => {
-          if (webSpeechTimerRef.current) {
-            window.clearInterval(webSpeechTimerRef.current);
-            webSpeechTimerRef.current = null;
-          }
-          if (isPlayingRef.current) {
-            speakAt(idx + 1);
-          }
-        };
-
-        utterance.onerror = () => {
-          if (webSpeechTimerRef.current) {
-            window.clearInterval(webSpeechTimerRef.current);
-            webSpeechTimerRef.current = null;
-          }
-        };
-
-        window.speechSynthesis.speak(utterance);
-      };
-
-      speakAt(startIndex);
-    },
-    [story, sentenceTimeline, settings.speechRate, stopAllPlayback]
-  );
-
-  const handleTogglePlay = async () => {
-    if (!story) return;
-
-    if (isPlaying) {
-      stopAllPlayback(false);
-      return;
-    }
-
-    if (
-      audioRef.current &&
-      loadedAudioStoryIdRef.current === story.id &&
-      !usingWebSpeechRef.current
-    ) {
-      isPlayingRef.current = true;
-      setIsPlaying(true);
-      audioRef.current.playbackRate = settings.speechRate || 1.0;
-      await audioRef.current.play();
-      return;
-    }
-
-    if (story.audioUrl || settings.ttsProvider !== 'web-speech') {
       setIsPreparingAudio(true);
-      const audioSrc = await getOrUploadStoryAudio(
-        story,
-        settings,
-        onStoryUpdated
-      );
-      setIsPreparingAudio(false);
+      try {
+        const audioSrc = await getOrUploadStoryAudio(
+          story,
+          settings,
+          onStoryUpdated
+        );
 
-      if (audioSrc) {
         const audio = new Audio(audioSrc);
         audio.playbackRate = settings.speechRate || 1.0;
 
         audio.onloadedmetadata = () => {
           if (audio.duration && isFinite(audio.duration)) {
             setDuration(audio.duration);
+          }
+          if (typeof startSec === 'number') {
+            audio.currentTime = startSec;
           }
         };
 
@@ -317,20 +250,44 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
         audioRef.current = audio;
         loadedAudioStoryIdRef.current = story.id;
-        usingWebSpeechRef.current = false;
         isPlayingRef.current = true;
         setIsPlaying(true);
-        await audio.play();
-        return;
-      }
-    }
 
-    const resumeIdx = activeSentenceIdx >= 0 ? activeSentenceIdx : 0;
-    playWebSpeechFromSentence(resumeIdx);
+        if (typeof startSec === 'number') {
+          setCurrentTime(startSec);
+          setActiveSentenceIdx(findSentenceIndexAtTime(startSec));
+        }
+
+        await audio.play();
+      } catch (err: any) {
+        alert(
+          err?.message ||
+            '音声の再生に失敗しました。設定画面でAPIキーを確認してください。'
+        );
+      } finally {
+        setIsPreparingAudio(false);
+      }
+    },
+    [
+      story,
+      settings,
+      onStoryUpdated,
+      findSentenceIndexAtTime,
+      stopAllPlayback,
+    ]
+  );
+
+  const handleTogglePlay = async () => {
+    if (!story) return;
+    if (isPlaying) {
+      stopAllPlayback(false);
+      return;
+    }
+    await loadAndPlayAudio();
   };
 
   const handleSeekBy = (deltaSec: number) => {
-    if (!story || effectiveDuration <= 0) return;
+    if (!story || effectiveDuration <= 0 || !audioRef.current) return;
 
     const targetSec = Math.max(
       0,
@@ -338,53 +295,41 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     );
     const targetIdx = findSentenceIndexAtTime(targetSec);
 
-    if (audioRef.current && !usingWebSpeechRef.current) {
-      audioRef.current.currentTime = targetSec;
-      setCurrentTime(targetSec);
-      setActiveSentenceIdx(targetIdx);
-      return;
-    }
-
+    audioRef.current.currentTime = targetSec;
     setCurrentTime(targetSec);
     setActiveSentenceIdx(targetIdx);
-    if (isPlaying) {
-      playWebSpeechFromSentence(Math.max(0, targetIdx));
-    }
   };
 
-  const handleSentenceClick = (idx: number) => {
+  const handleSentenceClick = async (idx: number) => {
     if (!story || !sentenceTimeline[idx]) return;
     const targetSec = sentenceTimeline[idx].start;
-
-    if (audioRef.current && !usingWebSpeechRef.current) {
-      audioRef.current.currentTime = targetSec;
-      setCurrentTime(targetSec);
-      setActiveSentenceIdx(idx);
-      if (!isPlaying) {
-        isPlayingRef.current = true;
-        setIsPlaying(true);
-        audioRef.current.play();
-      }
-      return;
-    }
-
-    playWebSpeechFromSentence(idx);
+    await loadAndPlayAudio(targetSec);
   };
 
   const handleGenerate = async () => {
     setErrorMsg(null);
-    stopAllPlayback(true);
+    if (!hasSelectedTtsKey) {
+      setErrorMsg('選択した発音モデルのAPIキーを設定画面で登録してください。');
+      return;
+    }
 
+    stopAllPlayback(true);
     setIsGenerating(true);
     try {
       const generated = await generateStoryFromCards(
         targetCards,
         selectedModel,
         selectedLength,
+        selectedTtsProvider,
         settings
       );
-      onStoryCreated(generated);
-      setSelectedStoryId(generated.id);
+
+      // 選択した発音モデルで音声も同時に生成・保存
+      const audioUrl = await getOrUploadStoryAudio(generated, settings);
+      const storyWithAudio: GeneratedStory = { ...generated, audioUrl };
+
+      onStoryCreated(storyWithAudio);
+      setSelectedStoryId(storyWithAudio.id);
       setIsCreateSectionOpen(false);
       closeMenu();
     } catch (err: any) {
@@ -605,6 +550,39 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                       </option>
                       <option value="gemini-4-carbon">
                         Gemini 4 Carbon（最上位・熟考）
+                      </option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                      発音モデル (TTS)
+                    </label>
+                    <select
+                      value={selectedTtsProvider}
+                      onChange={(e) => {
+                        setErrorMsg(null);
+                        setSelectedTtsProvider(
+                          e.target.value as StoryTTSProviderType
+                        );
+                      }}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800"
+                    >
+                      <option value="openai">
+                        OpenAI TTS ({settings.openaiVoice || 'alloy'})
+                        {settings.openaiApiKey?.trim() ? '' : ' [キー未設定]'}
+                      </option>
+                      <option value="elevenlabs">
+                        ElevenLabs (Flash v2.5)
+                        {settings.elevenlabsApiKey?.trim()
+                          ? ''
+                          : ' [キー未設定]'}
+                      </option>
+                      <option value="google-cloud">
+                        Google Cloud TTS (Journey)
+                        {settings.googleCloudApiKey?.trim()
+                          ? ''
+                          : ' [キー未設定]'}
                       </option>
                     </select>
                   </div>
@@ -854,3 +832,4 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     </div>
   );
 };
+

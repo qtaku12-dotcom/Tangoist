@@ -99,6 +99,7 @@ export type StoryModelType =
   | 'gemini-4-neon'
   | 'gemini-4-carbon';
 
+export type StoryTTSProviderType = 'openai' | 'elevenlabs' | 'google-cloud';
 
 export interface StorySentence {
   en: string;
@@ -113,6 +114,7 @@ export interface GeneratedStory {
   usedTerms: string[];
   model: StoryModelType;
   length: StoryLengthType;
+  ttsProvider?: StoryTTSProviderType;
   audioUrl?: string;
   createdAt: string;
 }

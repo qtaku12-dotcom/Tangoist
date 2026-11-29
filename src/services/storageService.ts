@@ -296,6 +296,7 @@ export function mapDBToStory(row: any): GeneratedStory {
     usedTerms: Array.isArray(row.used_terms) ? row.used_terms : [],
     model: row.model,
     length: row.length,
+    ttsProvider: row.tts_provider ?? undefined,
     audioUrl: row.audio_url ?? undefined,
     createdAt: row.created_at,
   };

@@ -515,108 +515,6 @@ export function getFSRSDueCards(
 }
 </file>
 
-<file path="src/services/pushService.ts">
-import { supabase } from './supabase';
-
-// 4行目付近：戻り値型を変更
-function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const rawData = window.atob(base64);
-  const outputArray = new Uint8Array(new ArrayBuffer(rawData.length));
-  for (let i = 0; i < rawData.length; ++i) {
-    outputArray[i] = rawData.charCodeAt(i);
-  }
-  return outputArray;
-}
-
-// Service Workerの登録（アプリ起動時に呼ぶ）
-export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
-  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
-    return null;
-  }
-  try {
-    return await navigator.serviceWorker.register('/sw.js');
-  } catch (err) {
-    console.error('Service Worker 登録エラー:', err);
-    return null;
-  }
-}
-
-// Push通知の許可取得＆Supabaseへの購読情報保存
-export async function subscribePushNotification(userId: string): Promise<void> {
-  if (!('Notification' in window) || !('PushManager' in window)) {
-    throw new Error('この端末・ブラウザはプッシュ通知に対応していません（ホーム画面に追加してお試しください）');
-  }
-
-  const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
-  if (!vapidPublicKey) {
-    throw new Error('環境変数 VITE_VAPID_PUBLIC_KEY が設定されていません');
-  }
-
-  const permission = await Notification.requestPermission();
-  if (permission !== 'granted') {
-    throw new Error('通知の権限が許可されませんでした。端末の設定から通知をオンにしてください');
-  }
-
-  const registration = await navigator.serviceWorker.ready;
-  let subscription = await registration.pushManager.getSubscription();
-
-  if (!subscription) {
-    subscription = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
-    });
-  }
-
-  const subJson = subscription.toJSON();
-  const { error } = await supabase.from('push_subscriptions').upsert(
-    {
-      user_id: userId,
-      endpoint: subJson.endpoint,
-      subscription: subJson,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'endpoint' }
-  );
-
-  if (error) {
-    throw new Error('購読情報の保存に失敗しました: ' + error.message);
-  }
-}
-
-// 購読解除
-export async function unsubscribePushNotification(userId: string): Promise<void> {
-  if (!('serviceWorker' in navigator)) return;
-  const registration = await navigator.serviceWorker.ready;
-  const subscription = await registration.pushManager.getSubscription();
-  if (subscription) {
-    const endpoint = subscription.endpoint;
-    await subscription.unsubscribe();
-    await supabase
-      .from('push_subscriptions')
-      .delete()
-      .eq('user_id', userId)
-      .eq('endpoint', endpoint);
-  }
-}
-
-// アプリ内で復習が終わったとき、スマホの通知欄に残っている集約通知を自動で消す
-export async function clearActiveDueNotifications(): Promise<void> {
-  if (!('serviceWorker' in navigator)) return;
-  try {
-    const registration = await navigator.serviceWorker.getRegistration();
-    if (!registration) return;
-    const notifications = await registration.getNotifications({
-      tag: 'tangoist-fsrs-due',
-    });
-    notifications.forEach((n) => n.close());
-  } catch {
-    // 無視
-  }
-}
-</file>
-
 <file path="src/services/supabase.ts">
 import { createClient } from '@supabase/supabase-js';
 
@@ -727,6 +625,127 @@ export default defineConfig({
     chunkSizeWarningLimit: 1000,
   },
 });
+</file>
+
+<file path="src/services/pushService.ts">
+import { supabase } from './supabase';
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(new ArrayBuffer(rawData.length));
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+// Service Workerの登録（アプリ起動時に呼ぶ）
+export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+    return null;
+  }
+  try {
+    return await navigator.serviceWorker.register('/sw.js');
+  } catch (err) {
+    console.error('Service Worker 登録エラー:', err);
+    return null;
+  }
+}
+
+// Push通知の許可取得＆Supabaseへの購読情報保存
+export async function subscribePushNotification(userId: string): Promise<void> {
+  if (!('Notification' in window) || !('PushManager' in window)) {
+    throw new Error('この端末・ブラウザはプッシュ通知に対応していません（ホーム画面に追加してお試しください）');
+  }
+
+  const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
+  if (!vapidPublicKey) {
+    throw new Error('環境変数 VITE_VAPID_PUBLIC_KEY が設定されていません');
+  }
+
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') {
+    throw new Error('通知の権限が許可されませんでした。端末の設定から通知をオンにしてください');
+  }
+
+  const registration = await navigator.serviceWorker.ready;
+  let subscription = await registration.pushManager.getSubscription();
+
+  if (!subscription) {
+    subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+    });
+  }
+
+  const subJson = subscription.toJSON();
+  const { error } = await supabase.from('push_subscriptions').upsert(
+    {
+      user_id: userId,
+      endpoint: subJson.endpoint,
+      subscription: subJson,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'endpoint' }
+  );
+
+  if (error) {
+    throw new Error('購読情報の保存に失敗しました: ' + error.message);
+  }
+}
+
+// 購読解除
+export async function unsubscribePushNotification(userId: string): Promise<void> {
+  if (!('serviceWorker' in navigator)) return;
+  const registration = await navigator.serviceWorker.ready;
+  const subscription = await registration.pushManager.getSubscription();
+  if (subscription) {
+    const endpoint = subscription.endpoint;
+    await subscription.unsubscribe();
+    await supabase
+      .from('push_subscriptions')
+      .delete()
+      .eq('user_id', userId)
+      .eq('endpoint', endpoint);
+  }
+}
+
+// スマホの通知欄に残っている通知を確実に消す
+export async function clearActiveDueNotifications(): Promise<void> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+  try {
+    const registration = await navigator.serviceWorker.ready;
+
+    // 1. SWスレッド側に直接消去させる（モバイルPWAで最も確実）
+    if (registration.active) {
+      registration.active.postMessage({ type: 'CLEAR_NOTIFICATIONS' });
+    } else if (navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_NOTIFICATIONS' });
+    }
+
+    // 2. フォールバックとしてメインスレッドからも全通知を取得して閉じる
+    const notifications = await registration.getNotifications();
+    notifications.forEach((n) => n.close());
+  } catch {
+    // 無視
+  }
+}
+
+// アプリアイコンのバッジを現在の復習待ち枚数と同期する（0枚のときだけ消す）
+export async function syncAppBadge(dueCount: number): Promise<void> {
+  if (typeof navigator === 'undefined') return;
+  try {
+    if (dueCount > 0 && 'setAppBadge' in navigator) {
+      await (navigator as any).setAppBadge(dueCount);
+    } else if (dueCount <= 0 && 'clearAppBadge' in navigator) {
+      await (navigator as any).clearAppBadge();
+    }
+  } catch {
+
+  }
+}
 </file>
 
 <file path="src/services/storyService.ts">
@@ -906,101 +925,6 @@ export async function generateStoryFromCards(
     }
   ]
 }
-</file>
-
-<file path="public/sw.js">
-const NOTIFICATION_TAG = 'tangoist-fsrs-due';
-
-self.addEventListener('install', () => {
-  self.skipWaiting();
-});
-
-self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
-});
-
-// Web Push 受信時（1つの通知を上書き更新）
-self.addEventListener('push', (event) => {
-  if (!event.data) return;
-
-  let payload = {};
-  try {
-    payload = event.data.json();
-  } catch {
-    payload = { title: 'Tangoist', body: event.data.text() };
-  }
-
-  const dueCount = payload.dueCount || 0;
-
-  // 復習待ちが0枚になった場合は残っている通知とバッジを消す
-  if (dueCount <= 0 && payload.clearIfZero) {
-    event.waitUntil(
-      Promise.all([
-        self.registration.getNotifications({ tag: NOTIFICATION_TAG }).then((list) => {
-          list.forEach((n) => n.close());
-        }),
-        'clearAppBadge' in self.navigator
-          ? self.navigator.clearAppBadge().catch(() => {})
-          : Promise.resolve(),
-      ])
-    );
-    return;
-  }
-
-  const title = payload.title || 'Tangoist 復習リマインダー';
-  const options = {
-    body: payload.body || `復習待ちが ${dueCount} 枚溜まっています`,
-    icon: '/icon.png',
-    badge: '/icon.png',
-    tag: NOTIFICATION_TAG, // 同じタグで1つの通知に集約・上書き
-    renotify: Boolean(payload.renotify), // 指定時刻のみ音を鳴らし、自動カウント更新時はサイレントにする
-    data: {
-      url: '/?study=fsrs',
-    },
-  };
-
-  const badgePromise =
-    'setAppBadge' in self.navigator
-      ? dueCount > 0
-        ? self.navigator.setAppBadge(dueCount).catch(() => {})
-        : self.navigator.clearAppBadge().catch(() => {})
-      : Promise.resolve();
-
-  event.waitUntil(
-    Promise.all([
-      self.registration.showNotification(title, options),
-      badgePromise,
-    ])
-  );
-});
-
-// 通知タップ時：瞬時にフラッシュカード（FSRS）画面を開く
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-  if ('clearAppBadge' in self.navigator) {
-    self.navigator.clearAppBadge().catch(() => {});
-  }
-
-  const targetUrl = event.notification.data?.url || '/?study=fsrs';
-
-  event.waitUntil(
-    self.clients
-      .matchAll({ type: 'window', includeUncontrolled: true })
-      .then((clientList) => {
-        // すでに開いているTangoistのウィンドウがあればフォーカスしてメッセージを送信
-        for (const client of clientList) {
-          if ('focus' in client) {
-            client.postMessage({ type: 'OPEN_FSRS_STUDY' });
-            return client.focus();
-          }
-        }
-        // 開いていなければ新しく開く
-        if (self.clients.openWindow) {
-          return self.clients.openWindow(targetUrl);
-        }
-      })
-  );
-});
 </file>
 
 <file path="src/components/CalendarTab.tsx">
@@ -1471,225 +1395,107 @@ Deno.serve(async (req) => {
 });
 </file>
 
-<file path="src/services/ttsService.ts">
-import { supabase } from './supabase';
-import type { AppSettings, Flashcard } from '../types';
+<file path="public/sw.js">
+const NOTIFICATION_TAG = 'tangoist-fsrs-due';
 
-export interface TTSPlayResult {
-  success: boolean;
-  usedFallback?: boolean;
-  errorMessage?: string;
-}
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
 
-// WebSpeech (無料・オフライン音声)
-export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
-  return new Promise((resolve) => {
-    if (!window.speechSynthesis) return resolve();
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'en-US';
-    utterance.rate = rate;
-    utterance.onend = () => resolve();
-    utterance.onerror = () => resolve();
-    window.speechSynthesis.speak(utterance);
-  });
-}
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
 
-// 有料TTSから Blob を取得する
-async function fetchTTSBlob(text: string, settings: AppSettings): Promise<Blob> {
-  if (settings.ttsProvider === 'openai') {
-    if (!settings.openaiApiKey) throw new Error('OpenAI API Keyなし');
-    const res = await fetch('https://api.openai.com/v1/audio/speech', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${settings.openaiApiKey.trim()}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'tts-1',
-        input: text,
-        voice: settings.openaiVoice || 'alloy',
-        speed: settings.speechRate,
-      }),
-    });
-    if (!res.ok) throw new Error('OpenAI API エラー');
-    return await res.blob();
-  }
+// Web Push 受信時（1つの通知を上書き更新）
+self.addEventListener('push', (event) => {
+  if (!event.data) return;
 
-  if (settings.ttsProvider === 'elevenlabs') {
-    if (!settings.elevenlabsApiKey) throw new Error('ElevenLabs API Keyなし');
-    const voiceId = settings.elevenlabsVoiceId || '21m00Tcm4TlvDq8ikWAM';
-    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
-      method: 'POST',
-      headers: {
-        'xi-api-key': settings.elevenlabsApiKey.trim(),
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ text, model_id: 'eleven_multilingual_v2' }),
-    });
-    if (!res.ok) throw new Error('ElevenLabs API エラー');
-    return await res.blob();
-  }
-
-  throw new Error('未対応のTTSプロバイダー');
-}
-
-// 単なるテスト再生用（設定タブ等で使用）
-export async function playTTS(text: string, settings: AppSettings): Promise<TTSPlayResult> {
-  if (settings.ttsProvider === 'web-speech') {
-    await playWebSpeech(text, settings.speechRate);
-    return { success: true };
-  }
+  let payload = {};
   try {
-    const blob = await fetchTTSBlob(text, settings);
-    const audio = new Audio(URL.createObjectURL(blob));
-    audio.play();
-    return { success: true };
-  } catch (e: any) {
-    await playWebSpeech(text, settings.speechRate);
-    return { success: true, usedFallback: true, errorMessage: e.message };
-  }
-}
-
-// 表・裏それぞれに対応した音声再生・クラウド保存関数
-export async function playCardAudio(
-  card: Flashcard,
-  side: 'front' | 'back',
-  settings: AppSettings,
-  onCardUpdated?: (card: Flashcard) => void
-): Promise<TTSPlayResult> {
-  const text = side === 'front' ? card.term : card.definition;
-  const existingUrl = side === 'front' ? card.frontAudioUrl : card.backAudioUrl;
-
-
-  // 1. 既にStorageに保存済みの音声URLがあればそのまま再生
-  if (existingUrl) {
-    const audio = new Audio(existingUrl);
-    audio.play().catch(() => {});
-    return { success: true };
+    payload = event.data.json();
+  } catch {
+    payload = { title: 'Tangoist', body: event.data.text() };
   }
 
-  // 2. 無料の端末音声の場合は保存を行わずに再生
-  if (settings.ttsProvider === 'web-speech') {
-    await playWebSpeech(text, settings.speechRate);
-    return { success: true };
+  const dueCount = payload.dueCount || 0;
+
+  // 復習待ちが0枚になった場合は残っている通知とバッジを消す
+  if (dueCount <= 0 && payload.clearIfZero) {
+    event.waitUntil(
+      Promise.all([
+        self.registration.getNotifications({ tag: NOTIFICATION_TAG }).then((list) => {
+          list.forEach((n) => n.close());
+        }),
+        'clearAppBadge' in self.navigator
+          ? self.navigator.clearAppBadge().catch(() => {})
+          : Promise.resolve(),
+      ])
+    );
+    return;
   }
 
-  // 3. 有料TTS生成とSupabase Storageへの個別保存
-  try {
-    const blob = await fetchTTSBlob(text, settings);
-    const blobUrl = URL.createObjectURL(blob);
-    new Audio(blobUrl).play();
+  const title = payload.title || 'Tangoist 復習リマインダー';
+  const options = {
+    body: payload.body || `復習待ちが ${dueCount} 枚溜まっています`,
+    icon: '/icon.png',
+    badge: '/icon.png',
+    tag: NOTIFICATION_TAG, // 同じタグで1つの通知に集約・上書き
+    renotify: Boolean(payload.renotify), // 指定時刻のみ音を鳴らし、自動カウント更新時はサイレントにする
+    data: {
+      url: '/?study=fsrs',
+    },
+  };
 
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      // 表と裏で別々のファイル名でアップロード
-      const filePath = `${user.id}/${card.id}_${side}.mp3`;
-      const { error } = await supabase.storage
-        .from('card-audios')
-        .upload(filePath, blob, { contentType: 'audio/mp3', upsert: true });
+  const badgePromise =
+    'setAppBadge' in self.navigator
+      ? dueCount > 0
+        ? self.navigator.setAppBadge(dueCount).catch(() => {})
+        : self.navigator.clearAppBadge().catch(() => {})
+      : Promise.resolve();
 
-      if (!error) {
-        const { data: { publicUrl } } = supabase.storage.from('card-audios').getPublicUrl(filePath);
-        const dbField = side === 'front' ? 'front_audio_url' : 'back_audio_url';
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(title, options),
+      badgePromise,
+    ])
+  );
+});
 
-        await supabase
-          .from('cards')
-          .update({ [dbField]: publicUrl })
-          .eq('id', card.id)
-          .eq('user_id', user.id);
+// 通知タップ時：瞬時にフラッシュカード（FSRS）画面を開く（バッジはアプリ側の残数同期に任せる）
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
 
-        if (onCardUpdated) {
-          onCardUpdated({
-            ...card,
-            [side === 'front'
-              ? 'frontAudioUrl' : 'backAudioUrl']: publicUrl, 
-          });
+  const targetUrl = event.notification.data?.url || '/?study=fsrs';
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((clientList) => {
+        // すでに開いているTangoistのウィンドウがあればフォーカスしてメッセージを送信
+        for (const client of clientList) {
+          if ('focus' in client) {
+            client.postMessage({ type: 'OPEN_FSRS_STUDY' });
+            return client.focus();
+          }
         }
-      }
-    }
-    return { success: true };
-  } catch (e: any) {
-    await playWebSpeech(text, settings.speechRate);
-    return { success: true, usedFallback: true, errorMessage: e.message };
+        // 開いていなければ新しく開く
+        if (self.clients.openWindow) {
+          return self.clients.openWindow(targetUrl);
+        }
+      })
+  );
+});
+
+// アプリ本体から通知消去リクエストを受け取ったとき、SW側から確実に通知バーを消す
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'CLEAR_NOTIFICATIONS') {
+    event.waitUntil(
+      self.registration.getNotifications().then((list) => {
+        list.forEach((n) => n.close());
+      })
+    );
   }
-}
-// --- src/services/ttsService.ts の末尾を差し替え ---
-import type { GeneratedStory } from '../types';
-
-export async function getOrUploadStoryAudio(
-  story: GeneratedStory,
-  settings: AppSettings,
-  onStoryUpdated?: (updated: GeneratedStory) => void
-): Promise<string | null> {
-  // 1. すでにPC等でクラウド保存された音声URLがあればAPIキー不要でそのまま使う
-  if (story.audioUrl) {
-    return story.audioUrl;
-  }
-
-  // 2. 無料の端末標準音声の場合はnullを返す（Web Speech APIで再生）
-  if (settings.ttsProvider === 'web-speech') {
-    return null;
-  }
-
-  // 3. 有料TTSで生成し、ログイン中ならSupabase Storageへアップロードして共有可能にする
-  try {
-    const fullText = story.sentences.map((s) => s.en).join(' ');
-    const blob = await fetchTTSBlob(fullText, settings);
-
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (user) {
-      const filePath = `${user.id}/stories/${story.id}.mp3`;
-      const { error } = await supabase.storage
-        .from('card-audios')
-        .upload(filePath, blob, { contentType: 'audio/mp3', upsert: true });
-
-      if (!error) {
-        const {
-          data: { publicUrl },
-        } = supabase.storage.from('card-audios').getPublicUrl(filePath);
-
-        await supabase
-          .from('stories')
-          .update({ audio_url: publicUrl })
-          .eq('id', story.id)
-          .eq('user_id', user.id);
-
-        onStoryUpdated?.({ ...story, audioUrl: publicUrl });
-        return publicUrl;
-      }
-    }
-
-    return URL.createObjectURL(blob);
-  } catch (err) {
-    console.warn('有料TTS生成失敗、端末標準音声へフォールバックします:', err);
-    return null;
-  }
-}
-</file>
-
-<file path="public/manifest.json">
-{
-  "name": "Tangoist - FSRS 英単語",
-  "short_name": "Tangoist",
-  "description": "Anki FSRS x Quizlet風UIの英単語学習アプリ",
-  "start_url": "/",
-  "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#f8fafc",
-  "orientation": "portrait",
-  "icons": [
-    {
-      "src": "/icon.png",
-      "sizes": "1024x1024",
-      "type": "image/png",
-      "purpose": "any"
-    }
-  ]
-}
+});
 </file>
 
 <file path="src/components/AddModal.tsx">
@@ -2268,6 +2074,227 @@ export const AddModal: React.FC<AddModalProps> = ({
     </div>
   );
 };
+</file>
+
+<file path="src/services/ttsService.ts">
+import { supabase } from './supabase';
+import type { AppSettings, Flashcard } from '../types';
+
+export interface TTSPlayResult {
+  success: boolean;
+  usedFallback?: boolean;
+  errorMessage?: string;
+}
+
+// WebSpeech (無料・オフライン音声)
+export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
+  return new Promise((resolve) => {
+    if (!window.speechSynthesis) return resolve();
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'en-US';
+    utterance.rate = rate;
+    utterance.onend = () => resolve();
+    utterance.onerror = () => resolve();
+    window.speechSynthesis.speak(utterance);
+  });
+}
+
+// 有料TTSから Blob を取得する
+async function fetchTTSBlob(text: string, settings: AppSettings): Promise<Blob> {
+  if (settings.ttsProvider === 'openai') {
+    if (!settings.openaiApiKey) throw new Error('OpenAI API Keyなし');
+    const res = await fetch('https://api.openai.com/v1/audio/speech', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${settings.openaiApiKey.trim()}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'tts-1',
+        input: text,
+        voice: settings.openaiVoice || 'alloy',
+        speed: settings.speechRate,
+      }),
+    });
+    if (!res.ok) throw new Error('OpenAI API エラー');
+    return await res.blob();
+  }
+
+  if (settings.ttsProvider === 'elevenlabs') {
+    if (!settings.elevenlabsApiKey) throw new Error('ElevenLabs API Keyなし');
+    const voiceId = settings.elevenlabsVoiceId || '21m00Tcm4TlvDq8ikWAM';
+    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
+      method: 'POST',
+      headers: {
+        'xi-api-key': settings.elevenlabsApiKey.trim(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ text, model_id: 'eleven_multilingual_v2' }),
+    });
+    if (!res.ok) throw new Error('ElevenLabs API エラー');
+    return await res.blob();
+  }
+
+  throw new Error('未対応のTTSプロバイダー');
+}
+
+// 単なるテスト再生用（設定タブ等で使用）
+export async function playTTS(text: string, settings: AppSettings): Promise<TTSPlayResult> {
+  if (settings.ttsProvider === 'web-speech') {
+    await playWebSpeech(text, settings.speechRate);
+    return { success: true };
+  }
+  try {
+    const blob = await fetchTTSBlob(text, settings);
+    const audio = new Audio(URL.createObjectURL(blob));
+    audio.play();
+    return { success: true };
+  } catch (e: any) {
+    await playWebSpeech(text, settings.speechRate);
+    return { success: true, usedFallback: true, errorMessage: e.message };
+  }
+}
+
+// 表・裏それぞれに対応した音声再生・クラウド保存関数
+export async function playCardAudio(
+  card: Flashcard,
+  side: 'front' | 'back',
+  settings: AppSettings,
+  onCardUpdated?: (card: Flashcard) => void
+): Promise<TTSPlayResult> {
+  const text = side === 'front' ? card.term : card.definition;
+  const existingUrl = side === 'front' ? card.frontAudioUrl : card.backAudioUrl;
+
+
+  // 1. 既にStorageに保存済みの音声URLがあればそのまま再生
+  if (existingUrl) {
+    const audio = new Audio(existingUrl);
+    audio.play().catch(() => {});
+    return { success: true };
+  }
+
+  // 2. 無料の端末音声の場合は保存を行わずに再生
+  if (settings.ttsProvider === 'web-speech') {
+    await playWebSpeech(text, settings.speechRate);
+    return { success: true };
+  }
+
+  // 3. 有料TTS生成とSupabase Storageへの個別保存
+  try {
+    const blob = await fetchTTSBlob(text, settings);
+    const blobUrl = URL.createObjectURL(blob);
+    new Audio(blobUrl).play();
+
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) {
+      // 表と裏で別々のファイル名でアップロード
+      const filePath = `${user.id}/${card.id}_${side}.mp3`;
+      const { error } = await supabase.storage
+        .from('card-audios')
+        .upload(filePath, blob, { contentType: 'audio/mp3', upsert: true });
+
+      if (!error) {
+        const { data: { publicUrl } } = supabase.storage.from('card-audios').getPublicUrl(filePath);
+        const dbField = side === 'front' ? 'front_audio_url' : 'back_audio_url';
+
+        await supabase
+          .from('cards')
+          .update({ [dbField]: publicUrl })
+          .eq('id', card.id)
+          .eq('user_id', user.id);
+
+        if (onCardUpdated) {
+          onCardUpdated({
+            ...card,
+            [side === 'front'
+              ? 'frontAudioUrl' : 'backAudioUrl']: publicUrl, 
+          });
+        }
+      }
+    }
+    return { success: true };
+  } catch (e: any) {
+    await playWebSpeech(text, settings.speechRate);
+    return { success: true, usedFallback: true, errorMessage: e.message };
+  }
+}
+// --- src/services/ttsService.ts の末尾を差し替え ---
+import type { GeneratedStory } from '../types';
+
+export async function getOrUploadStoryAudio(
+  story: GeneratedStory,
+  settings: AppSettings,
+  onStoryUpdated?: (updated: GeneratedStory) => void
+): Promise<string | null> {
+  // 1. すでにPC等でクラウド保存された音声URLがあればAPIキー不要でそのまま使う
+  if (story.audioUrl) {
+    return story.audioUrl;
+  }
+
+  // 2. 無料の端末標準音声の場合はnullを返す（Web Speech APIで再生）
+  if (settings.ttsProvider === 'web-speech') {
+    return null;
+  }
+
+  // 3. 有料TTSで生成し、ログイン中ならSupabase Storageへアップロードして共有可能にする
+  try {
+    const fullText = story.sentences.map((s) => s.en).join(' ');
+    const blob = await fetchTTSBlob(fullText, settings);
+
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (user) {
+      const filePath = `${user.id}/stories/${story.id}.mp3`;
+      const { error } = await supabase.storage
+        .from('card-audios')
+        .upload(filePath, blob, { contentType: 'audio/mp3', upsert: true });
+
+      if (!error) {
+        const {
+          data: { publicUrl },
+        } = supabase.storage.from('card-audios').getPublicUrl(filePath);
+
+        await supabase
+          .from('stories')
+          .update({ audio_url: publicUrl })
+          .eq('id', story.id)
+          .eq('user_id', user.id);
+
+        onStoryUpdated?.({ ...story, audioUrl: publicUrl });
+        return publicUrl;
+      }
+    }
+
+    return URL.createObjectURL(blob);
+  } catch (err) {
+    console.warn('有料TTS生成失敗、端末標準音声へフォールバックします:', err);
+    return null;
+  }
+}
+</file>
+
+<file path="public/manifest.json">
+{
+  "name": "Tangoist - FSRS 英単語",
+  "short_name": "Tangoist",
+  "description": "Anki FSRS x Quizlet風UIの英単語学習アプリ",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#f8fafc",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
 </file>
 
 <file path="src/components/StoryTab.tsx">
@@ -3885,127 +3912,6 @@ export function mapDBToStory(row: any): GeneratedStory {
 }
 </file>
 
-<file path="src/types/index.ts">
-import type { Card as FSRSCard, Grade } from 'ts-fsrs';
-
-export type ReviewRating = Grade;
-
-export type TTSProvider = 'web-speech' | 'openai' | 'elevenlabs' | 'google-cloud';
-
-export interface Deck {
-  id: string;
-  name: string;
-  description: string;
-  color: string;
-  icon: string;
-  createdAt: string;
-}
-
-export interface EtymologyRootItem {
-  canonicalKey: string; // ハブを束ねる統一キー（例: "cap / cept / ceiv / cip"）
-  surfaceForm: string;  // この単語内での実際の綴り（例: "cept"）
-  meaning: string;      // 語根のコア意味（例: "掴む、取る"）
-  origin?: string;      // 語源（例: "Latin" / "Greek"）
-}
-
-export interface EtymologyData {
-  isAnalyzable: boolean;       // 基礎語・固有名詞など分解不向きな単語は false
-  lemma: string;               // 原形（例: "predicted" -> "predict"）
-  inflections: string[];       // 活用形リスト（拡張機能の既知語除外フィルター用）
-  prefixIds: string[];         // affixMaster.ts の ID 配列
-  roots: EtymologyRootItem[];  // 語根
-  suffixIds: string[];         // affixMaster.ts の ID 配列
-  nuanceNote?: string;         // パーツから意味へのつながり（1行の補足）
-}
-
-export interface MorphemeMaster {
-  id: string;
-  canonicalKey: string;
-  type: 'root';
-  meaning: string;
-  origin?: string;
-}
-
-export interface Flashcard {
-  id: string;
-  deckId: string;
-  term: string;
-  definition: string;
-  frontAudioUrl?: string;
-  backAudioUrl?: string;
-  etymology?: EtymologyData;
-  fsrs: FSRSCard;
-  createdAt: string;
-}
-
-export interface CustomStudySession {
-  title: string;
-  hintBadge: string;
-  cards: Flashcard[];
-  reverseCard?: boolean;
-}
-
-export interface ReviewHistory {
-  id: string;
-  cardId: string;
-  deckId: string;
-  rating: ReviewRating;
-  reviewedAt: string;
-}
-
-export interface AppSettings {
-  ttsProvider: TTSProvider;
-  openaiApiKey: string;
-  openaiVoice: string;
-  elevenlabsApiKey: string;
-  elevenlabsVoiceId: string;
-  googleCloudApiKey: string;
-  llmProvider?: 'openai' | 'gemini';
-  geminiApiKey?: string;
-  speechRate: number;
-  autoPlayTTS: boolean;
-  enableFrontTTS: boolean;
-  enableBackTTS: boolean;
-  requestRetention: number;
-  maximumInterval: number;
-  syncKey: string;
-  newCardsPerDay: number;
-  notifyEnabled: boolean;
-  notifyAutoAccumulate: boolean;
-  notifyMinDueCards: number;
-  notifyTimes: string[];
-  notifyMaxPerDay: number; 
-}
-
-export type TabType = 'study' | 'story' | 'library' | 'add' | 'settings' | 'calendar';
-export type StudyModeType = 'fsrs' | 'normal';
-
-export type StoryLengthType = 'short' | 'medium' | 'long';
-export type StoryModelType =
-  | 'gemini-3.5-flash-lite'
-  | 'gemini-4-hydrogen'
-  | 'gemini-4-neon'
-  | 'gemini-4-carbon';
-
-
-export interface StorySentence {
-  en: string;
-  ja: string;
-}
-
-export interface GeneratedStory {
-  id: string;
-  titleEn: string;
-  titleJa: string;
-  sentences: StorySentence[];
-  usedTerms: string[];
-  model: StoryModelType;
-  length: StoryLengthType;
-  audioUrl?: string;
-  createdAt: string;
-}
-</file>
-
 <file path="src/components/SettingsTab.tsx">
 import React, { useState } from 'react';
 import type { User } from '@supabase/supabase-js';
@@ -5061,6 +4967,127 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 };
 </file>
 
+<file path="src/types/index.ts">
+import type { Card as FSRSCard, Grade } from 'ts-fsrs';
+
+export type ReviewRating = Grade;
+
+export type TTSProvider = 'web-speech' | 'openai' | 'elevenlabs' | 'google-cloud';
+
+export interface Deck {
+  id: string;
+  name: string;
+  description: string;
+  color: string;
+  icon: string;
+  createdAt: string;
+}
+
+export interface EtymologyRootItem {
+  canonicalKey: string; // ハブを束ねる統一キー（例: "cap / cept / ceiv / cip"）
+  surfaceForm: string;  // この単語内での実際の綴り（例: "cept"）
+  meaning: string;      // 語根のコア意味（例: "掴む、取る"）
+  origin?: string;      // 語源（例: "Latin" / "Greek"）
+}
+
+export interface EtymologyData {
+  isAnalyzable: boolean;       // 基礎語・固有名詞など分解不向きな単語は false
+  lemma: string;               // 原形（例: "predicted" -> "predict"）
+  inflections: string[];       // 活用形リスト（拡張機能の既知語除外フィルター用）
+  prefixIds: string[];         // affixMaster.ts の ID 配列
+  roots: EtymologyRootItem[];  // 語根
+  suffixIds: string[];         // affixMaster.ts の ID 配列
+  nuanceNote?: string;         // パーツから意味へのつながり（1行の補足）
+}
+
+export interface MorphemeMaster {
+  id: string;
+  canonicalKey: string;
+  type: 'root';
+  meaning: string;
+  origin?: string;
+}
+
+export interface Flashcard {
+  id: string;
+  deckId: string;
+  term: string;
+  definition: string;
+  frontAudioUrl?: string;
+  backAudioUrl?: string;
+  etymology?: EtymologyData;
+  fsrs: FSRSCard;
+  createdAt: string;
+}
+
+export interface CustomStudySession {
+  title: string;
+  hintBadge: string;
+  cards: Flashcard[];
+  reverseCard?: boolean;
+}
+
+export interface ReviewHistory {
+  id: string;
+  cardId: string;
+  deckId: string;
+  rating: ReviewRating;
+  reviewedAt: string;
+}
+
+export interface AppSettings {
+  ttsProvider: TTSProvider;
+  openaiApiKey: string;
+  openaiVoice: string;
+  elevenlabsApiKey: string;
+  elevenlabsVoiceId: string;
+  googleCloudApiKey: string;
+  llmProvider?: 'openai' | 'gemini';
+  geminiApiKey?: string;
+  speechRate: number;
+  autoPlayTTS: boolean;
+  enableFrontTTS: boolean;
+  enableBackTTS: boolean;
+  requestRetention: number;
+  maximumInterval: number;
+  syncKey: string;
+  newCardsPerDay: number;
+  notifyEnabled: boolean;
+  notifyAutoAccumulate: boolean;
+  notifyMinDueCards: number;
+  notifyTimes: string[];
+  notifyMaxPerDay: number; 
+}
+
+export type TabType = 'study' | 'story' | 'library' | 'add' | 'settings' | 'calendar';
+export type StudyModeType = 'fsrs' | 'normal';
+
+export type StoryLengthType = 'short' | 'medium' | 'long';
+export type StoryModelType =
+  | 'gemini-3.5-flash-lite'
+  | 'gemini-4-hydrogen'
+  | 'gemini-4-neon'
+  | 'gemini-4-carbon';
+
+
+export interface StorySentence {
+  en: string;
+  ja: string;
+}
+
+export interface GeneratedStory {
+  id: string;
+  titleEn: string;
+  titleJa: string;
+  sentences: StorySentence[];
+  usedTerms: string[];
+  model: StoryModelType;
+  length: StoryLengthType;
+  audioUrl?: string;
+  createdAt: string;
+}
+</file>
+
 <file path="src/components/Sidebar.tsx">
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import type { User } from '@supabase/supabase-js';
@@ -5269,7 +5296,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'library',
       label: 'ライブラリ',
       icon: <Library className="w-4 h-4" />,
-      badge: totalDecks > 0 ? totalDecks : undefined,
     },
     {
       id: 'calendar',
@@ -5633,7 +5659,7 @@ import { LibraryTab } from './components/LibraryTab';
 import { AddModal } from './components/AddModal';
 import { SettingsTab } from './components/SettingsTab';
 import { CalendarTab } from './components/CalendarTab';
-import { clearActiveDueNotifications } from './services/pushService';
+import { clearActiveDueNotifications, syncAppBadge } from './services/pushService';
 
 const TAB_TITLES: Record<Exclude<TabType, 'study' | 'story'>, string> = {
   add: '新しい学習セットを作成',
@@ -5862,79 +5888,68 @@ export function App() {
     };
   }, [syncWithCloud]);
 
-// 1. 通知タップ時に瞬時にFSRSフラッシュカード画面へ移動する
-useEffect(() => {
-  const switchToFsrsStudy = () => {
-    setCustomSession(null);
-    setStudyMode('fsrs');
-    setSelectedDeckId(null);
-    saveStudyTarget('fsrs', null);
-    setCurrentTab('study');
-  };
+  // 1. 通知タップ時に瞬時にFSRSフラッシュカード画面へ移動する
+  useEffect(() => {
+    const switchToFsrsStudy = () => {
+      setCustomSession(null);
+      setStudyMode('fsrs');
+      setSelectedDeckId(null);
+      saveStudyTarget('fsrs', null);
+      setCurrentTab('study');
+    };
 
-  // アプリが閉じた状態から通知タップで起動した場合 (?study=fsrs)
-  const params = new URLSearchParams(window.location.search);
-  if (params.get('study') === 'fsrs') {
-    switchToFsrsStudy();
-    window.history.replaceState({}, '', window.location.pathname);
-  }
-
-  // バックグラウンド起動中に通知タップされた場合
-  const handleSwMessage = (event: MessageEvent) => {
-    if (event.data?.type === 'OPEN_FSRS_STUDY') {
+    // アプリが閉じた状態から通知タップで起動した場合 (?study=fsrs)
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('study') === 'fsrs') {
       switchToFsrsStudy();
+      window.history.replaceState({}, '', window.location.pathname);
     }
-  };
-  navigator.serviceWorker?.addEventListener('message', handleSwMessage);
-  return () => {
-    navigator.serviceWorker?.removeEventListener('message', handleSwMessage);
-  };
-}, []);
 
-  // サイドバーのバッジ表示用（FSRS復習の全件数）
+    // バックグラウンド起動中に通知タップされた場合
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'OPEN_FSRS_STUDY') {
+        switchToFsrsStudy();
+      }
+    };
+    navigator.serviceWorker?.addEventListener('message', handleSwMessage);
+    return () => {
+      navigator.serviceWorker?.removeEventListener('message', handleSwMessage);
+    };
+  }, []);
+
+  // サイドバー・アプリアイコンのバッジ表示用（FSRS復習の全件数）
   const dailyDueCards = useMemo(() => {
     const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
     return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount)
       .dueCards;
   }, [cards, reviewLogs, settings.newCardsPerDay]);
 
-  // 2. 復習待ちが0枚になったらスマホの通知欄に残っている通知も自動で消す
-useEffect(() => {
-  if (dailyDueCards.length === 0) {
-    clearActiveDueNotifications();
-  }
-}, [dailyDueCards.length]);
-
-  // 2. 復習待ちが0枚になったらスマホの通知欄に残っている通知も自動で消す
+  // 2. バッジ枚数を実際の復習待ち件数と常に同期（復習中・起動時・通知から開いた時すべてカバー）
   useEffect(() => {
+    syncAppBadge(dailyDueCards.length);
     if (dailyDueCards.length === 0) {
       clearActiveDueNotifications();
     }
   }, [dailyDueCards.length]);
 
-  // 3. アプリアイコンから直接開いた（またはフォアグラウンドに戻った）ときにも通知バーとバッジを消す
+  // 3. アプリを開いた時・フォアグラウンド復帰時に通知バーの通知を消し、バッジは現在の残数を維持する
   useEffect(() => {
-    const clearOnOpen = () => {
-      clearActiveDueNotifications();
-      if ('clearAppBadge' in navigator) {
-        (navigator as any).clearAppBadge().catch(() => {});
-      }
-    };
-
-    clearOnOpen();
-
-    const handleVisibility = () => {
+    const handleOpenOrFocus = () => {
       if (document.visibilityState === 'visible') {
-        clearOnOpen();
+        clearActiveDueNotifications();
+        syncAppBadge(dailyDueCards.length);
       }
     };
 
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, []);
+    handleOpenOrFocus();
 
+    document.addEventListener('visibilitychange', handleOpenOrFocus);
+    window.addEventListener('focus', handleOpenOrFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', handleOpenOrFocus);
+      window.removeEventListener('focus', handleOpenOrFocus);
+    };
+  }, [dailyDueCards.length]);
 
   // 学習画面に渡す現在のカード配列
   const activeStudyCards = useMemo(() => {

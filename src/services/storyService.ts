@@ -4,6 +4,7 @@ import type {
   GeneratedStory,
   StoryLengthType,
   StoryModelType,
+  StoryTTSProviderType,
 } from '../types';
 
 const LENGTH_CONFIG: Record<
@@ -19,6 +20,7 @@ export async function generateStoryFromCards(
   cards: Flashcard[],
   model: StoryModelType,
   length: StoryLengthType,
+  ttsProvider: StoryTTSProviderType,
   settings: AppSettings
 ): Promise<GeneratedStory> {
   if (cards.length === 0) {
@@ -122,6 +124,7 @@ export async function generateStoryFromCards(
       : pickedCards.map((c) => c.term),
     model,
     length,
+    ttsProvider,
     createdAt: new Date().toISOString(),
   };
 }
