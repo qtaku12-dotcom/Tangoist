@@ -1501,8 +1501,29 @@ self.addEventListener('message', (event) => {
 });
 </file>
 
+<file path="public/manifest.json">
+{
+  "name": "Tangoist - FSRS 英単語",
+  "short_name": "Tangoist",
+  "description": "Anki FSRS x Quizlet風UIの英単語学習アプリ",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#f8fafc",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
+</file>
+
 <file path="src/components/AddModal.tsx">
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Volume2,
   VolumeX,
@@ -1513,9 +1534,24 @@ import {
   Folder,
   ChevronDown,
   Check,
+  Sparkles,
+  BookOpen,
+  Loader2,
+  AlertCircle,
+  Settings,
 } from 'lucide-react';
-import type { Deck, AppSettings, TTSProvider } from '../types';
-import { playTTS } from '../services/ttsService';
+import type {
+  Deck,
+  Flashcard,
+  AppSettings,
+  TTSProvider,
+  GeneratedStory,
+  StoryLengthType,
+  StoryModelType,
+} from '../types';
+import { playTTSPreview, getOrUploadStoryAudio } from '../services/ttsService';
+import { generateStoryFromCards } from '../services/storyService';
+import { FlashcardIcon } from './icons/FlashcardIcon';
 
 export interface CardRow {
   id: string;
@@ -1524,47 +1560,102 @@ export interface CardRow {
 }
 
 type TTSMode = 'front' | 'back' | 'both' | 'none';
+type CreateSubTab = 'flashcard' | 'story';
 
 interface AddModalProps {
   decks: Deck[];
+  cards: Flashcard[];
   settings: AppSettings;
   defaultDeckId?: string;
+  initialSubTab?: CreateSubTab;
   onCreateSet: (
     deckInfo: { name: string; description: string; existingDeckId?: string },
     cards: { term: string; definition: string }[],
+    ttsProvider: TTSProvider,
     autoStudy?: boolean
   ) => void;
+  onStoryCreated: (story: GeneratedStory) => void;
   onUpdateSettings?: (settings: AppSettings) => void;
-  onCancel?: () => void;
+  onNavigateToSettings: () => void;
 }
 
 export const AddModal: React.FC<AddModalProps> = ({
   decks,
+  cards,
   settings,
   defaultDeckId,
+  initialSubTab = 'flashcard',
   onCreateSet,
+  onStoryCreated,
   onUpdateSettings,
+  onNavigateToSettings,
 }) => {
+  const [activeSubTab, setActiveSubTab] = useState<CreateSubTab>(initialSubTab);
+
+  // ==========================================
+  // フラッシュカード作成用ステート
+  // ==========================================
   const [useExistingDeck, setUseExistingDeck] = useState(false);
   const [selectedDeckId, setSelectedDeckId] = useState<string>(
     defaultDeckId || (decks.length > 0 ? decks[0].id : '')
   );
-
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-
   const [cardRows, setCardRows] = useState<CardRow[]>([
-  { id: '1', term: '', definition: '' },
-]);
+    { id: '1', term: '', definition: '' },
+  ]);
+  // このセット作成時のみ適用されるTTS（設定タブには連動しない＆作成後は上書き不可）
+  const [cardTtsProvider, setCardTtsProvider] =
+    useState<TTSProvider>('web-speech');
 
   const [showImportModal, setShowImportModal] = useState(false);
   const [importText, setImportText] = useState('');
   const [playingKey, setPlayingKey] = useState<string | null>(null);
-
-  // ポップオーバーの開閉管理
   const [showTtsMenu, setShowTtsMenu] = useState(false);
   const [showModeMenu, setShowModeMenu] = useState(false);
 
+  // ==========================================
+  // ストーリー生成用ステート
+  // ==========================================
+  const [storyDeckId, setStoryDeckId] = useState<string>('all');
+  const [storyModel, setStoryModel] =
+    useState<StoryModelType>('gemini-4-hydrogen');
+  const [storyTtsProvider, setStoryTtsProvider] =
+    useState<TTSProvider>('web-speech');
+  const [storyLength, setStoryLength] = useState<StoryLengthType>('medium');
+  const [isGeneratingStory, setIsGeneratingStory] = useState(false);
+  const [storyErrorMsg, setStoryErrorMsg] = useState<string | null>(null);
+
+  const hasTtsKeyFor = (provider: TTSProvider): boolean => {
+    if (provider === 'web-speech') return true;
+    if (provider === 'elevenlabs') return Boolean(settings.elevenlabsApiKey?.trim());
+    if (provider === 'google-cloud') return Boolean(settings.googleCloudApiKey?.trim());
+    return false;
+  };
+
+  const getShortVoiceLabel = (provider: TTSProvider) => {
+    switch (provider) {
+      case 'web-speech':
+        return '端末標準';
+      case 'elevenlabs':
+        return 'ElevenLabs';
+      case 'google-cloud':
+        return 'Google Cloud';
+    }
+  };
+
+  const getProviderLabel = (provider: TTSProvider) => {
+    switch (provider) {
+      case 'web-speech':
+        return '端末標準音声 (無料)';
+      case 'elevenlabs':
+        return `ElevenLabs${settings.elevenlabsApiKey?.trim() ? '' : ' [キー未設定]'}`;
+      case 'google-cloud':
+        return `Google Cloud${settings.googleCloudApiKey?.trim() ? '' : ' [キー未設定]'}`;
+    }
+  };
+
+  // --- フラッシュカード操作 ---
   const handleAddRow = () => {
     setCardRows((prev) => [
       ...prev,
@@ -1580,7 +1671,11 @@ export const AddModal: React.FC<AddModalProps> = ({
     setCardRows((prev) => prev.filter((row) => row.id !== id));
   };
 
-  const handleRowChange = (id: string, field: 'term' | 'definition', value: string) => {
+  const handleRowChange = (
+    id: string,
+    field: 'term' | 'definition',
+    value: string
+  ) => {
     setCardRows((prev) =>
       prev.map((row) => (row.id === id ? { ...row, [field]: value } : row))
     );
@@ -1588,15 +1683,20 @@ export const AddModal: React.FC<AddModalProps> = ({
 
   const handleTestAudio = async (text: string, key: string) => {
     if (!text.trim()) return;
+    if (!hasTtsKeyFor(cardTtsProvider)) {
+      alert('選択した有料TTSのAPIキーが設定されていません。設定タブで登録してください。');
+      return;
+    }
     setPlayingKey(key);
     try {
-      await playTTS(text.trim(), settings);
+      await playTTSPreview(text.trim(), cardTtsProvider, settings);
+    } catch (err: any) {
+      alert(err?.message || '試聴に失敗しました');
     } finally {
       setPlayingKey(null);
     }
   };
 
-  // 現在の音声対象モード（表のみ / 裏のみ / 両方 / オフ）を取得
   const currentMode: TTSMode =
     settings.enableFrontTTS && settings.enableBackTTS
       ? 'both'
@@ -1606,7 +1706,6 @@ export const AddModal: React.FC<AddModalProps> = ({
       ? 'back'
       : 'none';
 
-  // 1つの選択パネルから音声対象を切り替え
   const handleSelectMode = (mode: TTSMode) => {
     if (!onUpdateSettings) return;
     onUpdateSettings({
@@ -1655,17 +1754,21 @@ export const AddModal: React.FC<AddModalProps> = ({
     }
 
     if (newRows.length === 0) {
-      alert('有効なデータが見つかりませんでした。「表 [タブまたはカンマ] 裏」の形式で入力してください。');
+      alert(
+        '有効なデータが見つかりませんでした。「表 [タブまたはカンマ] 裏」の形式で入力してください。'
+      );
       return;
     }
 
-    const nonEmptyExisting = cardRows.filter((r) => r.term.trim() || r.definition.trim());
+    const nonEmptyExisting = cardRows.filter(
+      (r) => r.term.trim() || r.definition.trim()
+    );
     setCardRows([...nonEmptyExisting, ...newRows]);
     setImportText('');
     setShowImportModal(false);
   };
 
-  const handleSave = (autoStudy = false) => {
+  const handleSaveCards = (autoStudy = false) => {
     const validCards = cardRows
       .filter((r) => r.term.trim() && r.definition.trim())
       .map((r) => ({ term: r.term.trim(), definition: r.definition.trim() }));
@@ -1680,6 +1783,15 @@ export const AddModal: React.FC<AddModalProps> = ({
       return;
     }
 
+    if (!hasTtsKeyFor(cardTtsProvider)) {
+      alert(
+        `選択した発音モデル（${getShortVoiceLabel(
+          cardTtsProvider
+        )}）のAPIキーが設定されていません。設定タブでAPIキーを入力するか、端末標準音声を選択してください。`
+      );
+      return;
+    }
+
     onCreateSet(
       {
         name: title.trim(),
@@ -1687,417 +1799,618 @@ export const AddModal: React.FC<AddModalProps> = ({
         existingDeckId: useExistingDeck ? selectedDeckId : undefined,
       },
       validCards,
+      cardTtsProvider,
       autoStudy
     );
   };
 
-  const getCurrentVoiceLabel = () => {
-    switch (settings.ttsProvider) {
-      case 'web-speech':
-        return '端末標準';
-      case 'openai':
-        return `OpenAI (${settings.openaiVoice || 'alloy'})`;
-      case 'elevenlabs':
-        return 'ElevenLabs';
-      case 'google-cloud':
-        return 'Google Cloud';
-      default:
-        return '端末標準';
+  // --- ストーリー生成操作 ---
+  const targetStoryCards = useMemo(() => {
+    if (storyDeckId === 'all') return cards;
+    return cards.filter((c) => c.deckId === storyDeckId);
+  }, [cards, storyDeckId]);
+
+  const handleGenerateStory = async () => {
+    setStoryErrorMsg(null);
+
+    if (!settings.geminiApiKey?.trim()) {
+      setStoryErrorMsg('設定画面で Gemini APIキーを登録してください。');
+      return;
+    }
+
+    if (!hasTtsKeyFor(storyTtsProvider)) {
+      setStoryErrorMsg('選択した発音モデルのAPIキーを設定画面で登録してください。');
+      return;
+    }
+
+    setIsGeneratingStory(true);
+    try {
+      const generated = await generateStoryFromCards(
+        targetStoryCards,
+        storyModel,
+        storyLength,
+        storyTtsProvider,
+        settings
+      );
+
+      let storyToSave: GeneratedStory = generated;
+      if (storyTtsProvider !== 'web-speech') {
+        const audioUrl = await getOrUploadStoryAudio(generated, settings);
+        storyToSave = { ...generated, audioUrl };
+      }
+
+      onStoryCreated(storyToSave);
+    } catch (err: any) {
+      setStoryErrorMsg(err?.message || 'ストーリーの生成に失敗しました。');
+    } finally {
+      setIsGeneratingStory(false);
     }
   };
 
-  const getProviderLabel = (provider: TTSProvider) => {
-    switch (provider) {
-      case 'web-speech':
-        return '端末標準音声 (無料)';
-      case 'openai':
-        return `OpenAI TTS (${settings.openaiVoice || 'alloy'})`;
-      case 'elevenlabs':
-        return 'ElevenLabs';
-      case 'google-cloud':
-        return 'Google Cloud';
-      default:
-        return '音声設定';
-    }
-  };
-
-  const validCardCount = cardRows.filter((r) => r.term.trim() && r.definition.trim()).length;
+  const validCardCount = cardRows.filter(
+    (r) => r.term.trim() && r.definition.trim()
+  ).length;
 
   return (
     <div className="space-y-6 pb-28 pt-1 max-w-3xl mx-auto">
-      {/* 1. タイトルヘッダー */}
-      <div className="pb-2 border-b border-slate-200">
-  <h2 className="hidden md:block text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-    新しい学習セットを作成する
-  </h2>
-  <p className="text-xs text-slate-500 md:mt-0.5">
-    入力済み: <span className="font-bold text-slate-900 font-mono">{validCardCount}</span> 枚のカード
-  </p>
-</div>
-
-
-      {/* 2. セット情報入力 */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
-        {decks.length > 0 && (
-          <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-            <span className="text-xs font-semibold text-slate-600">保存先</span>
-            <div className="flex bg-slate-100 p-0.5 rounded-lg text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => setUseExistingDeck(false)}
-                className={`px-3 py-1 rounded-md transition-all ${
-                  !useExistingDeck ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
-                }`}
-              >
-                新規セット
-              </button>
-              <button
-                type="button"
-                onClick={() => setUseExistingDeck(true)}
-                className={`px-3 py-1 rounded-md transition-all ${
-                  useExistingDeck ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
-                }`}
-              >
-                既存フォルダ
-              </button>
-            </div>
-          </div>
-        )}
-
-        {useExistingDeck ? (
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              追加先のフォルダを選択
-            </label>
-            <div className="relative">
-              <Folder className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <select
-                value={selectedDeckId}
-                onChange={(e) => setSelectedDeckId(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-3 text-sm text-slate-900 font-medium focus:outline-none focus:border-slate-800"
-              >
-                {decks.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name} ({d.description || '説明なし'})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <div>
-              <input
-                type="text"
-                placeholder='タイトル'
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="w-full bg-slate-50/70 border border-slate-200 focus:border-slate-800 rounded-xl px-4 py-3 text-base text-slate-900 placeholder-slate-400 font-bold outline-none transition-all"
-              />
-            </div>
-            <div>
-              <textarea
-                placeholder="説明を追加してください..."
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                rows={2}
-                className="w-full bg-slate-50/70 border border-slate-200 focus:border-slate-800 rounded-xl px-4 py-2.5 text-xs text-slate-900 placeholder-slate-400 outline-none transition-all resize-none"
-              />
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* 3. ツールバー（インポート ＆ 音声モデル ＆ 統合された音声対象パネル） */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1 relative">
-        <div className="flex flex-wrap items-center gap-2">
-          {/* インポート */}
-          <button
-            type="button"
-            onClick={() => setShowImportModal(!showImportModal)}
-            className="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold shadow-xs transition-all active:scale-95"
-          >
-            <FileText className="w-4 h-4 text-slate-500" />
-            <span>＋ インポート</span>
-          </button>
-
-          {/* 音声モデル切り替え */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => {
-                setShowTtsMenu(!showTtsMenu);
-                setShowModeMenu(false);
-              }}
-              className="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-xs font-bold shadow-xs transition-all active:scale-95"
-            >
-              <Volume2 className="w-4 h-4 text-slate-600 flex-shrink-0" />
-              <span className="text-slate-400 font-normal">モデル:</span>
-              <span className="text-slate-900 font-bold">{getCurrentVoiceLabel()}</span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 ml-0.5" />
-            </button>
-
-            {showTtsMenu && (
-              <div className="absolute left-0 top-full mt-2 w-60 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 z-30 animate-fade-in">
-                <div className="px-2.5 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                  発音モデルの選択
-                </div>
-                {(['web-speech', 'openai', 'elevenlabs', 'google-cloud'] as TTSProvider[]).map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => {
-                      if (onUpdateSettings) onUpdateSettings({ ...settings, ttsProvider: p });
-                      setShowTtsMenu(false);
-                    }}
-                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
-                      settings.ttsProvider === p
-                        ? 'bg-slate-900 text-white font-bold'
-                        : 'text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <span>{getProviderLabel(p)}</span>
-                    {settings.ttsProvider === p && <Check className="w-3.5 h-3.5" />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* 統合された音声対象選択パネル（表のみ / 裏のみ / 両方 / オフ） */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => {
-                setShowModeMenu(!showModeMenu);
-                setShowTtsMenu(false);
-              }}
-              className={`flex items-center space-x-1.5 px-3 py-2 rounded-xl border text-xs font-bold shadow-xs transition-all active:scale-95 ${
-                currentMode !== 'none'
-                  ? 'bg-white hover:bg-slate-100 border-slate-200 text-slate-900'
-                  : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-400'
-              }`}
-            >
-              {currentMode !== 'none' ? (
-                <Volume2 className="w-4 h-4 text-slate-600 flex-shrink-0" />
-              ) : (
-                <VolumeX className="w-4 h-4 text-slate-400 flex-shrink-0" />
-              )}
-              <span className="text-slate-400 font-normal">発音:</span>
-              <span className="text-slate-900 font-bold">{getModeLabel(currentMode)}</span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 ml-0.5" />
-            </button>
-
-            {showModeMenu && (
-              <div className="absolute left-0 top-full mt-2 w-48 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 z-30 animate-fade-in">
-                <div className="px-2.5 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                  音声の再生対象
-                </div>
-                {(
-                  [
-                    { mode: 'front', label: '表のみ' },
-                    { mode: 'back', label: '裏のみ' },
-                    { mode: 'both', label: '両方' },
-                    { mode: 'none', label: 'オフ (音声なし)' },
-                  ] as { mode: TTSMode; label: string }[]
-                ).map(({ mode, label }) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => handleSelectMode(mode)}
-                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
-                      currentMode === mode
-                        ? 'bg-slate-900 text-white font-bold'
-                        : 'text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <span>{label}</span>
-                    {currentMode === mode && <Check className="w-3.5 h-3.5" />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+      {/* 1. タイトルヘッダー ＆ 機能切り替えセグメントタブ */}
+      <div className="space-y-4 pb-2 border-b border-slate-200">
+        <div className="hidden md:block">
+          <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+            新規追加
+          </h2>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (confirm('すべてのカード入力をリセットしますか？')) {
-              setCardRows([{ id: '1', term: '', definition: '' }]);
-            }
-          }}
-
-          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all"
-          title="すべてのカード入力を消去"
-        >
-          <Trash2 className="w-4 h-4" />
-        </button>
-      </div>
-
-      {/* インポート展開エリア */}
-      {showImportModal && (
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3 animate-fade-in">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-800">
-              テキストから一括インポート (Quizlet / TSV / CSV 形式)
-            </span>
-            <button
-              onClick={() => setShowImportModal(false)}
-              className="p-1 text-slate-400 hover:text-slate-600 rounded-lg"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <p className="text-[11px] text-slate-500">
-            1行に1単語。「表 [タブまたはカンマ] 裏」の形式で貼り付けてください。
-          </p>
-          <textarea
-            value={importText}
-            onChange={(e) => setImportText(e.target.value)}
-            rows={5}
-            placeholder={`apple\tりんご\nbanana\tバナナ\norange\tオレンジ`}
-            className="w-full font-mono text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 text-slate-900 placeholder-slate-400 focus:outline-none focus:border-slate-800"
-          />
+        {/* フラッシュカード / ストーリー 切替 */}
+        <div className="grid grid-cols-2 gap-1.5 bg-slate-200/70 p-1.5 rounded-2xl">
           <button
             type="button"
-            onClick={handleApplyImport}
-            className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition"
+            onClick={() => setActiveSubTab('flashcard')}
+            className={`flex items-center justify-center space-x-2 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition-all ${
+              activeSubTab === 'flashcard'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
           >
-            リストにインポートして反映
+            <FlashcardIcon size={16} />
+            <span>フラッシュカード作成</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('story')}
+            className={`flex items-center justify-center space-x-2 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold transition-all ${
+              activeSubTab === 'story'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <BookOpen className="w-4 h-4" />
+            <span>ストーリー生成</span>
+          </button>
+        </div>
+      </div>
+
+      {activeSubTab === 'flashcard' ? (
+        <>
+          <div className="flex items-center justify-between px-1 -mt-2">
+            <p className="text-xs text-slate-500">
+              入力済み:{' '}
+              <span className="font-bold text-slate-900 font-mono">
+                {validCardCount}
+              </span>{' '}
+              枚のカード
+            </p>
+          </div>
+
+          {/* 2. セット情報入力 */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
+            {decks.length > 0 && (
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <span className="text-xs font-semibold text-slate-600">保存先</span>
+                <div className="flex bg-slate-100 p-0.5 rounded-lg text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setUseExistingDeck(false)}
+                    className={`px-3 py-1 rounded-md transition-all ${
+                      !useExistingDeck
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    新規セット
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUseExistingDeck(true)}
+                    className={`px-3 py-1 rounded-md transition-all ${
+                      useExistingDeck
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    既存フォルダ
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {useExistingDeck ? (
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  追加先のフォルダを選択
+                </label>
+                <div className="relative">
+                  <Folder className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <select
+                    value={selectedDeckId}
+                    onChange={(e) => setSelectedDeckId(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-3 text-sm text-slate-900 font-medium focus:outline-none focus:border-slate-800"
+                  >
+                    {decks.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name} ({d.description || '説明なし'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div>
+                  <input
+                    type="text"
+                    placeholder="タイトル"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    className="w-full bg-slate-50/70 border border-slate-200 focus:border-slate-800 rounded-xl px-4 py-3 text-base text-slate-900 placeholder-slate-400 font-bold outline-none transition-all"
+                  />
+                </div>
+                <div>
+                  <textarea
+                    placeholder="説明を追加してください..."
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    rows={2}
+                    className="w-full bg-slate-50/70 border border-slate-200 focus:border-slate-800 rounded-xl px-4 py-2.5 text-xs text-slate-900 placeholder-slate-400 outline-none transition-all resize-none"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 3. ツールバー */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1 relative">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* インポート */}
+              <button
+                type="button"
+                onClick={() => setShowImportModal(!showImportModal)}
+                className="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold shadow-xs transition-all active:scale-95"
+              >
+                <FileText className="w-4 h-4 text-slate-500" />
+                <span>＋ インポート</span>
+              </button>
+
+              {/* このカードセット専用の発音モデル選択 */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowTtsMenu(!showTtsMenu);
+                    setShowModeMenu(false);
+                  }}
+                  className="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-xs font-bold shadow-xs transition-all active:scale-95"
+                >
+                  <Volume2 className="w-4 h-4 text-slate-600 flex-shrink-0" />
+                  <span className="text-slate-400 font-normal">モデル(固定):</span>
+                  <span className="text-slate-900 font-bold">
+                    {getShortVoiceLabel(cardTtsProvider)}
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 ml-0.5" />
+                </button>
+
+                {showTtsMenu && (
+                  <div className="absolute left-0 top-full mt-2 w-64 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 z-30 animate-fade-in">
+                    <div className="px-2.5 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                      作成するカードの発音モデル（後から変更不可）
+                    </div>
+                    {(
+                      ['web-speech', 'elevenlabs', 'google-cloud'] as TTSProvider[]
+                    ).map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => {
+                          setCardTtsProvider(p);
+                          setShowTtsMenu(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
+                          cardTtsProvider === p
+                            ? 'bg-slate-900 text-white font-bold'
+                            : 'text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <span>{getProviderLabel(p)}</span>
+                        {cardTtsProvider === p && <Check className="w-3.5 h-3.5" />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 音声対象選択パネル */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowModeMenu(!showModeMenu);
+                    setShowTtsMenu(false);
+                  }}
+                  className={`flex items-center space-x-1.5 px-3 py-2 rounded-xl border text-xs font-bold shadow-xs transition-all active:scale-95 bg-white hover:bg-slate-100 border-slate-200 ${
+                    currentMode !== 'none' ? 'text-slate-900' : 'text-slate-400'
+                  }`}
+                >
+                  {currentMode !== 'none' ? (
+                    <Volume2 className="w-4 h-4 text-slate-600 flex-shrink-0" />
+                  ) : (
+                    <VolumeX className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                  )}
+                  <span className="text-slate-400 font-normal">発音:</span>
+                  <span className="text-slate-900 font-bold">
+                    {getModeLabel(currentMode)}
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 ml-0.5" />
+                </button>
+
+                {showModeMenu && (
+                  <div className="absolute left-0 top-full mt-2 w-48 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 z-30 animate-fade-in">
+                    <div className="px-2.5 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                      音声の再生対象
+                    </div>
+                    {(
+                      [
+                        { mode: 'front', label: '表のみ' },
+                        { mode: 'back', label: '裏のみ' },
+                        { mode: 'both', label: '両方' },
+                        { mode: 'none', label: 'オフ (音声なし)' },
+                      ] as { mode: TTSMode; label: string }[]
+                    ).map(({ mode, label }) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => handleSelectMode(mode)}
+                        className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
+                          currentMode === mode
+                            ? 'bg-slate-900 text-white font-bold'
+                            : 'text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <span>{label}</span>
+                        {currentMode === mode && <Check className="w-3.5 h-3.5" />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (confirm('すべてのカード入力をリセットしますか？')) {
+                  setCardRows([{ id: '1', term: '', definition: '' }]);
+                }
+              }}
+              className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-all"
+              title="すべてのカード入力を消去"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* インポート展開エリア */}
+          {showImportModal && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3 animate-fade-in">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-800">
+                  テキストから一括インポート
+                </span>
+                <button
+                  onClick={() => setShowImportModal(false)}
+                  className="p-1 text-slate-400 hover:text-slate-600 rounded-lg"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                1行に1単語。「表 [タブまたはカンマ] 裏」の形式で貼り付けてください。
+              </p>
+              <textarea
+                value={importText}
+                onChange={(e) => setImportText(e.target.value)}
+                rows={5}
+                placeholder={`apple\tりんご\nbanana\tバナナ\norange\tオレンジ`}
+                className="w-full font-mono text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 text-slate-900 placeholder-slate-400 focus:outline-none focus:border-slate-800"
+              />
+              <button
+                type="button"
+                onClick={handleApplyImport}
+                className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition"
+              >
+                リストにインポートして反映
+              </button>
+            </div>
+          )}
+
+          {/* 4. カード行リスト */}
+          <div className="space-y-4">
+            {cardRows.map((row, index) => (
+              <div
+                key={row.id}
+                className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm transition-all duration-200 hover:border-slate-300"
+              >
+                <div className="flex items-center justify-between pb-2 mb-3 border-b border-slate-100">
+                  <span className="text-xs font-bold text-slate-400 font-mono">
+                    {index + 1}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteRow(row.id)}
+                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                    title="このカードを削除"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <div className="flex items-center justify-between mb-1 pl-1">
+                      <span className="text-[11px] font-bold text-slate-600">
+                        表面
+                      </span>
+                      {settings.enableFrontTTS && row.term.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => handleTestAudio(row.term, `front-${row.id}`)}
+                          className={`flex items-center space-x-1 text-[10px] font-semibold text-slate-500 hover:text-slate-900 ${
+                            playingKey === `front-${row.id}`
+                              ? 'text-slate-900 animate-pulse font-bold'
+                              : ''
+                          }`}
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                          <span>試聴</span>
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="表を入力"
+                      value={row.term}
+                      onChange={(e) =>
+                        handleRowChange(row.id, 'term', e.target.value)
+                      }
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-slate-800 transition"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1 pl-1">
+                      <span className="text-[11px] font-bold text-slate-600">
+                        裏面
+                      </span>
+                      {settings.enableBackTTS && row.definition.trim() && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleTestAudio(row.definition, `back-${row.id}`)
+                          }
+                          className={`flex items-center space-x-1 text-[10px] font-semibold text-slate-500 hover:text-slate-900 ${
+                            playingKey === `back-${row.id}`
+                              ? 'text-slate-900 animate-pulse font-bold'
+                              : ''
+                          }`}
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                          <span>試聴</span>
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="裏を入力"
+                      value={row.definition}
+                      onChange={(e) =>
+                        handleRowChange(row.id, 'definition', e.target.value)
+                      }
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-slate-800 transition"
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* 5. カード追加ボタン */}
+          <button
+            type="button"
+            onClick={handleAddRow}
+            className="w-full py-4 rounded-2xl bg-white hover:bg-slate-50 border-2 border-dashed border-slate-300 hover:border-slate-400 text-slate-800 font-bold text-sm flex items-center justify-center space-x-2 shadow-xs transition-all active:scale-98"
+          >
+            <Plus className="w-5 h-5 stroke-[2.5]" />
+            <span>カードを追加する</span>
+          </button>
+
+          {/* 6. 最下部アクションボタン */}
+          <div className="flex items-center justify-end space-x-3 pt-2">
+            <button
+              type="button"
+              onClick={() => handleSaveCards(false)}
+              className="px-5 py-3 rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-800 font-bold text-xs shadow-xs transition-all active:scale-95"
+            >
+              作成する
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSaveCards(true)}
+              className="px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-md shadow-slate-900/20 transition-all active:scale-95"
+            >
+              作成して利用する
+            </button>
+          </div>
+        </>
+      ) : (
+        /* ==========================================
+           ストーリー生成パネル
+           ========================================== */
+        <div className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-sm space-y-5">
+
+          <div className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                生成モデル
+              </label>
+              <select
+                value={storyModel}
+                onChange={(e) => setStoryModel(e.target.value as StoryModelType)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
+              >
+                <option value="gemini-3.5-flash-lite">
+                  Gemini 3.5 Flash-Lite
+                </option>
+                <option value="gemini-4-hydrogen">
+                  Gemini 4 Hydrogen
+                </option>
+                <option value="gemini-4-neon">
+                  Gemini 4 Neon
+                </option>
+                <option value="gemini-4-carbon">
+                  Gemini 4 Carbon
+                </option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                発音モデル
+              </label>
+              <select
+                value={storyTtsProvider}
+                onChange={(e) => {
+                  setStoryErrorMsg(null);
+                  setStoryTtsProvider(e.target.value as TTSProvider);
+                }}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
+              >
+                <option value="web-speech">標準モデル</option>
+                <option value="elevenlabs">
+                  ElevenLabs
+                  {settings.elevenlabsApiKey?.trim() ? '' : ' [キー未設定]'}
+                </option>
+                <option value="google-cloud">
+                  Google Cloud TTS
+                  {settings.googleCloudApiKey?.trim() ? '' : ' [キー未設定]'}
+                </option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                使用する単語帳
+              </label>
+              <select
+                value={storyDeckId}
+                onChange={(e) => setStoryDeckId(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
+              >
+                <option value="all">すべての単語帳 ({cards.length}語)</option>
+                {decks.map((d) => {
+                  const count = cards.filter((c) => c.deckId === d.id).length;
+                  return (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({count}語)
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                長文の長さ
+              </label>
+              <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl">
+                {(
+                  [
+                    { key: 'short', label: '短め' },
+                    { key: 'medium', label: '標準' },
+                    { key: 'long', label: '長め' },
+                  ] as { key: StoryLengthType; label: string }[]
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setStoryLength(opt.key)}
+                    className={`py-2 rounded-lg text-xs transition-all ${
+                      storyLength === opt.key
+                        ? 'bg-white text-slate-900 font-extrabold shadow-2xs'
+                        : 'text-slate-600 font-semibold hover:text-slate-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {storyErrorMsg && (
+            <div className="flex items-start justify-between gap-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl px-3.5 py-3 text-xs">
+              <div className="flex items-start space-x-2">
+                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <span>{storyErrorMsg}</span>
+              </div>
+              <button
+                type="button"
+                onClick={onNavigateToSettings}
+                className="flex items-center space-x-1 font-bold text-rose-800 hover:underline flex-shrink-0"
+              >
+                <Settings className="w-3.5 h-3.5" />
+                <span>設定へ</span>
+              </button>
+            </div>
+          )}
+
+          {cards.length === 0 && (
+            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
+              単語がまだ登録されていません。先に「フラッシュカード作成」から単語を追加してください。
+            </p>
+          )}
+
+          <button
+            type="button"
+            onClick={handleGenerateStory}
+            disabled={isGeneratingStory || targetStoryCards.length === 0}
+            className="w-full py-3.5 px-6 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-sm flex items-center justify-center space-x-2 shadow-md shadow-slate-900/15 transition active:scale-[0.99]"
+          >
+            {isGeneratingStory ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>ストーリーを生成中...</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="w-4 h-4" />
+                <span>ストーリーを生成して開く</span>
+              </>
+            )}
           </button>
         </div>
       )}
-
-      {/* 4. カード行リスト（表・裏） */}
-      <div className="space-y-4">
-        {cardRows.map((row, index) => (
-          <div
-            key={row.id}
-            className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm transition-all duration-200 hover:border-slate-300"
-          >
-            <div className="flex items-center justify-between pb-2 mb-3 border-b border-slate-100">
-              <span className="text-xs font-bold text-slate-400 font-mono">
-                {index + 1}
-              </span>
-              <button
-                type="button"
-                onClick={() => handleDeleteRow(row.id)}
-                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
-                title="このカードを削除"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              {/* 表の入力 */}
-              <div>
-                <div className="flex items-center justify-between mb-1 pl-1">
-                  <span className="text-[11px] font-bold text-slate-600">表面</span>
-                  {settings.enableFrontTTS && row.term.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => handleTestAudio(row.term, `front-${row.id}`)}
-                      className={`flex items-center space-x-1 text-[10px] font-semibold text-slate-500 hover:text-slate-900 ${
-                        playingKey === `front-${row.id}` ? 'text-slate-900 animate-pulse font-bold' : ''
-                      }`}
-                    >
-                      <Volume2 className="w-3.5 h-3.5" />
-                      <span>試聴</span>
-                    </button>
-                  )}
-                </div>
-                <input
-                  type="text"
-                  placeholder="表を入力"
-                  value={row.term}
-                  onChange={(e) => handleRowChange(row.id, 'term', e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-slate-800 transition"
-                />
-              </div>
-
-              {/* 裏の入力 */}
-              <div>
-                <div className="flex items-center justify-between mb-1 pl-1">
-                  <span className="text-[11px] font-bold text-slate-600">裏面</span>
-                  {settings.enableBackTTS && row.definition.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => handleTestAudio(row.definition, `back-${row.id}`)}
-                      className={`flex items-center space-x-1 text-[10px] font-semibold text-slate-500 hover:text-slate-900 ${
-                        playingKey === `back-${row.id}` ? 'text-slate-900 animate-pulse font-bold' : ''
-                      }`}
-                    >
-                      <Volume2 className="w-3.5 h-3.5" />
-                      <span>試聴</span>
-                    </button>
-                  )}
-                </div>
-                <input
-                  type="text"
-                  placeholder="裏を入力"
-                  value={row.definition}
-                  onChange={(e) => handleRowChange(row.id, 'definition', e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-slate-800 transition"
-                />
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* 5. カード追加ボタン */}
-      <button
-        type="button"
-        onClick={handleAddRow}
-        className="w-full py-4 rounded-2xl bg-white hover:bg-slate-50 border-2 border-dashed border-slate-300 hover:border-slate-400 text-slate-800 font-bold text-sm flex items-center justify-center space-x-2 shadow-xs transition-all active:scale-98"
-      >
-        <Plus className="w-5 h-5 stroke-[2.5]" />
-        <span>カードを追加する</span>
-      </button>
-
-      {/* 6. 最下部アクションボタン */}
-      <div className="flex items-center justify-end space-x-3 pt-2">
-        <button
-          type="button"
-          onClick={() => handleSave(false)}
-          className="px-5 py-3 rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-800 font-bold text-xs shadow-xs transition-all active:scale-95"
-        >
-          作成する
-        </button>
-        <button
-          type="button"
-          onClick={() => handleSave(true)}
-          className="px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-md shadow-slate-900/20 transition-all active:scale-95"
-        >
-          作成して利用する
-        </button>
-      </div>
     </div>
   );
 };
-</file>
-
-<file path="public/manifest.json">
-{
-  "name": "Tangoist - FSRS 英単語",
-  "short_name": "Tangoist",
-  "description": "Anki FSRS x Quizlet風UIの英単語学習アプリ",
-  "start_url": "/",
-  "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#f8fafc",
-  "orientation": "portrait",
-  "icons": [
-    {
-      "src": "/icon.png",
-      "sizes": "1024x1024",
-      "type": "image/png",
-      "purpose": "any"
-    }
-  ]
-}
 </file>
 
 <file path="src/services/ttsService.ts">
@@ -2106,7 +2419,7 @@ import type {
   AppSettings,
   Flashcard,
   GeneratedStory,
-  StoryTTSProviderType,
+  TTSProvider,
 } from '../types';
 
 export interface TTSPlayResult {
@@ -2121,7 +2434,7 @@ const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
 // WebSpeech (無料・オフライン音声)
 export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
   return new Promise((resolve) => {
-    if (!window.speechSynthesis) return resolve();
+    if (typeof window === 'undefined' || !window.speechSynthesis) return resolve();
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'en-US';
@@ -2132,40 +2445,12 @@ export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
   });
 }
 
-// 有料TTSから音声Blobを取得する（overrideProvider指定時はそちらを優先）
-async function fetchTTSBlob(
+// 有料TTSから音声Blobを取得する（指定されたprovider固定）
+export async function fetchTTSBlob(
   text: string,
-  settings: AppSettings,
-  overrideProvider?: StoryTTSProviderType
+  provider: Exclude<TTSProvider, 'web-speech'>,
+  settings: AppSettings
 ): Promise<Blob> {
-  const provider = overrideProvider || settings.ttsProvider;
-
-  if (provider === 'openai') {
-    if (!settings.openaiApiKey?.trim()) {
-      throw new Error('設定画面で OpenAI APIキーを設定してください');
-    }
-    const res = await fetch('https://api.openai.com/v1/audio/speech', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${settings.openaiApiKey.trim()}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'tts-1',
-        input: text,
-        voice: settings.openaiVoice || 'alloy',
-        speed: settings.speechRate,
-      }),
-    });
-    if (!res.ok) {
-      const errJson = await res.json().catch(() => null);
-      const detailMsg =
-        errJson?.error?.message || JSON.stringify(errJson) || res.statusText;
-      throw new Error(`OpenAI TTS エラー (${res.status}): ${detailMsg}`);
-    }
-    return await res.blob();
-  }
-
   if (provider === 'elevenlabs') {
     if (!settings.elevenlabsApiKey?.trim()) {
       throw new Error('設定画面で ElevenLabs APIキーを設定してください');
@@ -2233,30 +2518,27 @@ async function fetchTTSBlob(
     return new Blob([bytes], { type: 'audio/mp3' });
   }
 
-  throw new Error('有効な発音モデル（OpenAI / ElevenLabs / Google Cloud）を選択してください');
+  throw new Error('有効な発音モデル（ElevenLabs / Google Cloud）を選択してください');
 }
 
-// 単なるテスト再生用（設定タブ・単語追加モーダル等で使用）
-export async function playTTS(
+// プレビュー・試聴用（新規追加タブ内で選択中のproviderでテスト再生）
+export async function playTTSPreview(
   text: string,
+  provider: TTSProvider,
   settings: AppSettings
 ): Promise<TTSPlayResult> {
-  if (settings.ttsProvider === 'web-speech') {
+  if (provider === 'web-speech') {
     await playWebSpeech(text, settings.speechRate);
     return { success: true };
   }
-  try {
-    const blob = await fetchTTSBlob(text, settings);
-    const audio = new Audio(URL.createObjectURL(blob));
-    audio.play();
-    return { success: true };
-  } catch (e: any) {
-    await playWebSpeech(text, settings.speechRate);
-    return { success: true, usedFallback: true, errorMessage: e.message };
-  }
+  const blob = await fetchTTSBlob(text, provider, settings);
+  const audio = new Audio(URL.createObjectURL(blob));
+  audio.playbackRate = settings.speechRate || 1.0;
+  await audio.play();
+  return { success: true };
 }
 
-// 表・裏それぞれに対応した音声再生・クラウド保存関数
+// カード音声再生：カード作成時に設定された ttsProvider を厳守し、他プロバイダーで上書きしない
 export async function playCardAudio(
   card: Flashcard,
   side: 'front' | 'back',
@@ -2264,40 +2546,47 @@ export async function playCardAudio(
   onCardUpdated?: (card: Flashcard) => void
 ): Promise<TTSPlayResult> {
   const text = side === 'front' ? card.term : card.definition;
-  const existingUrl = side === 'front' ? card.frontAudioUrl : card.backAudioUrl;
+  if (!text?.trim()) return { success: true };
 
-  // 1. 既にStorageに保存済みの音声URLがあればそのまま再生
-  if (existingUrl) {
-    const audio = new Audio(existingUrl);
-    audio.play().catch(() => {});
-    return { success: true };
-  }
-
-  // 2. 無料の端末音声の場合は保存を行わずに再生
-  if (settings.ttsProvider === 'web-speech') {
+  // 1. 作成時に標準音声（web-speech）で作成されたカードは常に標準音声で再生（後から上書き不可）
+  if (card.ttsProvider === 'web-speech') {
     await playWebSpeech(text, settings.speechRate);
     return { success: true };
   }
 
-  // 3. 有料TTS生成とSupabase Storageへの個別保存
+  // 2. 既に生成・保存済みの音声URLがある場合はそのまま再生（再生成・上書き不可）
+  const existingUrl = side === 'front' ? card.frontAudioUrl : card.backAudioUrl;
+  if (existingUrl) {
+    const audio = new Audio(existingUrl);
+    audio.playbackRate = settings.speechRate || 1.0;
+    await audio.play().catch(() => {});
+    return { success: true };
+  }
+
+  // 3. 特定の有料TTS（elevenlabs / google-cloud）で作成され、まだURLが未保存の場合のみ、その固定プロバイダーで生成・保存（upsert: falseで上書き防止）
   try {
-    const blob = await fetchTTSBlob(text, settings);
+    const blob = await fetchTTSBlob(text, card.ttsProvider, settings);
     const blobUrl = URL.createObjectURL(blob);
-    new Audio(blobUrl).play();
+    const audio = new Audio(blobUrl);
+    audio.playbackRate = settings.speechRate || 1.0;
+    audio.play().catch(() => {});
 
     const {
       data: { user },
     } = await supabase.auth.getUser();
+    let finalUrl = blobUrl;
+
     if (user) {
       const filePath = `${user.id}/${card.id}_${side}.mp3`;
       const { error } = await supabase.storage
         .from('card-audios')
-        .upload(filePath, blob, { contentType: 'audio/mp3', upsert: true });
+        .upload(filePath, blob, { contentType: 'audio/mp3', upsert: false });
 
-      if (!error) {
+      if (!error || error.message?.includes('already exists') || (error as any).statusCode === '409') {
         const {
           data: { publicUrl },
         } = supabase.storage.from('card-audios').getPublicUrl(filePath);
+        finalUrl = publicUrl;
         const dbField = side === 'front' ? 'front_audio_url' : 'back_audio_url';
 
         await supabase
@@ -2305,40 +2594,41 @@ export async function playCardAudio(
           .update({ [dbField]: publicUrl })
           .eq('id', card.id)
           .eq('user_id', user.id);
-
-        if (onCardUpdated) {
-          onCardUpdated({
-            ...card,
-            [side === 'front' ? 'frontAudioUrl' : 'backAudioUrl']: publicUrl,
-          });
-        }
       }
+    }
+
+    if (onCardUpdated) {
+      onCardUpdated({
+        ...card,
+        [side === 'front' ? 'frontAudioUrl' : 'backAudioUrl']: finalUrl,
+      });
     }
     return { success: true };
   } catch (e: any) {
+    // 一時的な再生フォールバックのみ行い、カードのttsProviderやURLは一切上書きしない
     await playWebSpeech(text, settings.speechRate);
     return { success: true, usedFallback: true, errorMessage: e.message };
   }
 }
 
-// ストーリー用音声取得・クラウド保存（標準音声フォールバックなし）
+// ストーリー用音声取得・クラウド保存（作成時に指定された ttsProvider 固定・上書き不可）
 export async function getOrUploadStoryAudio(
   story: GeneratedStory,
   settings: AppSettings,
   onStoryUpdated?: (updated: GeneratedStory) => void
 ): Promise<string> {
-  // 1. すでにPC等でクラウド保存された音声URLがあればAPIキー不要でそのまま使う
+  if (story.ttsProvider === 'web-speech') {
+    throw new Error('このストーリーは端末標準音声で作成されています。');
+  }
+
+  // 1. すでに保存済みの音声URLがあればそのまま返し、上書きしない
   if (story.audioUrl) {
     return story.audioUrl;
   }
 
-  // 2. ストーリー生成時に指定された発音モデルを使用（web-speechは不可）
-  const provider: StoryTTSProviderType =
-    story.ttsProvider ||
-    (settings.ttsProvider !== 'web-speech' ? settings.ttsProvider : 'openai');
-
+  // 2. ストーリー作成時に固定された有料TTSのみで生成
   const fullText = story.sentences.map((s) => s.en).join(' ');
-  const blob = await fetchTTSBlob(fullText, settings, provider);
+  const blob = await fetchTTSBlob(fullText, story.ttsProvider, settings);
 
   const {
     data: { user },
@@ -2348,9 +2638,9 @@ export async function getOrUploadStoryAudio(
     const filePath = `${user.id}/stories/${story.id}.mp3`;
     const { error } = await supabase.storage
       .from('card-audios')
-      .upload(filePath, blob, { contentType: 'audio/mp3', upsert: true });
+      .upload(filePath, blob, { contentType: 'audio/mp3', upsert: false });
 
-    if (!error) {
+    if (!error || error.message?.includes('already exists') || (error as any).statusCode === '409') {
       const {
         data: { publicUrl },
       } = supabase.storage.from('card-audios').getPublicUrl(filePath);
@@ -2366,14 +2656,15 @@ export async function getOrUploadStoryAudio(
     }
   }
 
-  return URL.createObjectURL(blob);
+  const localBlobUrl = URL.createObjectURL(blob);
+  onStoryUpdated?.({ ...story, audioUrl: localBlobUrl });
+  return localBlobUrl;
 }
 </file>
 
 <file path="src/components/StoryTab.tsx">
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
-  Sparkles,
   Play,
   Pause,
   RotateCcw,
@@ -2381,8 +2672,6 @@ import {
   Languages,
   Loader2,
   BookOpen,
-  Settings,
-  AlertCircle,
   Trash2,
   ChevronDown,
   Check,
@@ -2390,27 +2679,19 @@ import {
   Menu,
 } from 'lucide-react';
 import type {
-  Deck,
-  Flashcard,
   AppSettings,
   GeneratedStory,
-  StoryLengthType,
-  StoryModelType,
-  StoryTTSProviderType,
 } from '../types';
-import { generateStoryFromCards } from '../services/storyService';
 import { getOrUploadStoryAudio } from '../services/ttsService';
 
 interface StoryTabProps {
-  decks: Deck[];
-  cards: Flashcard[];
   stories: GeneratedStory[];
   settings: AppSettings;
-  onStoryCreated: (story: GeneratedStory) => void;
+  initialStoryId?: string | null;
   onStoryUpdated: (story: GeneratedStory) => void;
   onStoryDeleted: (storyId: string) => void;
   onOpenSidebar: () => void;
-  onNavigateToSettings: () => void;
+  onNavigateToCreateStory: () => void;
 }
 
 function formatTime(sec: number): string {
@@ -2421,37 +2702,24 @@ function formatTime(sec: number): string {
 }
 
 export const StoryTab: React.FC<StoryTabProps> = ({
-  decks,
-  cards,
   stories,
   settings,
-  onStoryCreated,
+  initialStoryId,
   onStoryUpdated,
   onStoryDeleted,
   onOpenSidebar,
-  onNavigateToSettings,
+  onNavigateToCreateStory,
 }) => {
-  // フラッシュカード式フローティングメニュー開閉状態
   const [isStoryMenuOpen, setIsStoryMenuOpen] = useState(false);
-  const [isCreateSectionOpen, setIsCreateSectionOpen] = useState(
-    () => stories.length === 0
-  );
-
-  // 生成設定ステート
-  const [selectedDeckId, setSelectedDeckId] = useState<string>('all');
-  const [selectedModel, setSelectedModel] =
-    useState<StoryModelType>('gemini-4-hydrogen');
-  const [selectedTtsProvider, setSelectedTtsProvider] =
-    useState<StoryTTSProviderType>(() =>
-      settings.ttsProvider !== 'web-speech' ? settings.ttsProvider : 'openai'
-    );
-  const [selectedLength, setSelectedLength] =
-    useState<StoryLengthType>('medium');
-
-  // 現在選択中のストーリーID
   const [selectedStoryId, setSelectedStoryId] = useState<string | null>(
-    () => stories[0]?.id ?? null
+    () => initialStoryId ?? stories[0]?.id ?? null
   );
+
+  useEffect(() => {
+    if (initialStoryId) {
+      setSelectedStoryId(initialStoryId);
+    }
+  }, [initialStoryId]);
 
   const story = useMemo(() => {
     if (stories.length === 0) return null;
@@ -2459,11 +2727,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   }, [stories, selectedStoryId]);
 
   const [showTranslation, setShowTranslation] = useState(false);
-  const [isGenerating, setIsGenerating] = useState(false);
   const [isPreparingAudio, setIsPreparingAudio] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // 音声再生ステート
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -2472,29 +2737,12 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const loadedAudioStoryIdRef = useRef<string | null>(null);
   const isPlayingRef = useRef<boolean>(false);
+  const webSpeechCancelRef = useRef<boolean>(false);
   const sentenceRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   const closeMenu = useCallback(() => {
     setIsStoryMenuOpen(false);
   }, []);
-
-  const targetCards = useMemo(() => {
-    if (selectedDeckId === 'all') return cards;
-    return cards.filter((c) => c.deckId === selectedDeckId);
-  }, [cards, selectedDeckId]);
-
-  const hasSelectedTtsKey = useMemo(() => {
-    if (selectedTtsProvider === 'openai') {
-      return Boolean(settings.openaiApiKey?.trim());
-    }
-    if (selectedTtsProvider === 'elevenlabs') {
-      return Boolean(settings.elevenlabsApiKey?.trim());
-    }
-    if (selectedTtsProvider === 'google-cloud') {
-      return Boolean(settings.googleCloudApiKey?.trim());
-    }
-    return false;
-  }, [selectedTtsProvider, settings]);
 
   const sentenceTimeline = useMemo(() => {
     if (!story || story.sentences.length === 0) return [];
@@ -2524,7 +2772,12 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
   const stopAllPlayback = useCallback((resetPosition = false) => {
     isPlayingRef.current = false;
+    webSpeechCancelRef.current = true;
     setIsPlaying(false);
+
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
 
     if (audioRef.current) {
       audioRef.current.pause();
@@ -2574,9 +2827,60 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     [sentenceTimeline]
   );
 
+  // 標準音声（web-speech）で作成されたストーリーの文単位シーケンシャル再生
+  const playWebSpeechStoryFrom = useCallback(
+    (startIndex: number) => {
+      if (!story || typeof window === 'undefined' || !window.speechSynthesis) return;
+      window.speechSynthesis.cancel();
+      webSpeechCancelRef.current = false;
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+
+      const speakSentence = (idx: number) => {
+        if (webSpeechCancelRef.current || !isPlayingRef.current) return;
+        if (idx >= story.sentences.length) {
+          stopAllPlayback(true);
+          return;
+        }
+        setActiveSentenceIdx(idx);
+        if (sentenceTimeline[idx]) {
+          setCurrentTime(sentenceTimeline[idx].start);
+        }
+
+        const uttr = new SpeechSynthesisUtterance(story.sentences[idx].en);
+        uttr.lang = 'en-US';
+        uttr.rate = settings.speechRate || 1.0;
+        uttr.onend = () => {
+          if (!webSpeechCancelRef.current && isPlayingRef.current) {
+            speakSentence(idx + 1);
+          }
+        };
+        uttr.onerror = () => {
+          stopAllPlayback(false);
+        };
+        window.speechSynthesis.speak(uttr);
+      };
+
+      speakSentence(Math.max(0, startIndex));
+    },
+    [story, sentenceTimeline, settings.speechRate, stopAllPlayback]
+  );
+
   const loadAndPlayAudio = useCallback(
-    async (startSec?: number) => {
+    async (startSec?: number, explicitSentenceIdx?: number) => {
       if (!story) return;
+
+      // 標準音声で作成されたストーリーは常にWeb Speechで再生（有料TTSで上書きしない）
+      if (story.ttsProvider === 'web-speech') {
+        const startIdx =
+          explicitSentenceIdx !== undefined
+            ? explicitSentenceIdx
+            : activeSentenceIdx >= 0
+            ? activeSentenceIdx
+            : 0;
+        playWebSpeechStoryFrom(startIdx);
+        return;
+      }
 
       if (audioRef.current && loadedAudioStoryIdRef.current === story.id) {
         if (typeof startSec === 'number') {
@@ -2635,7 +2939,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       } catch (err: any) {
         alert(
           err?.message ||
-            '音声の再生に失敗しました。設定画面でAPIキーを確認してください。'
+            '音声の再生に失敗しました。作成時に指定したTTSのAPIキーを設定画面で確認してください。'
         );
       } finally {
         setIsPreparingAudio(false);
@@ -2644,8 +2948,10 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     [
       story,
       settings,
+      activeSentenceIdx,
       onStoryUpdated,
       findSentenceIndexAtTime,
+      playWebSpeechStoryFrom,
       stopAllPlayback,
     ]
   );
@@ -2660,8 +2966,25 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   };
 
   const handleSeekBy = (deltaSec: number) => {
-    if (!story || effectiveDuration <= 0 || !audioRef.current) return;
+    if (!story) return;
+    if (story.ttsProvider === 'web-speech') {
+      const nextIdx = Math.max(
+        0,
+        Math.min(
+          story.sentences.length - 1,
+          (activeSentenceIdx < 0 ? 0 : activeSentenceIdx) + (deltaSec > 0 ? 1 : -1)
+        )
+      );
+      if (isPlaying) {
+        playWebSpeechStoryFrom(nextIdx);
+      } else {
+        setActiveSentenceIdx(nextIdx);
+        if (sentenceTimeline[nextIdx]) setCurrentTime(sentenceTimeline[nextIdx].start);
+      }
+      return;
+    }
 
+    if (effectiveDuration <= 0 || !audioRef.current) return;
     const targetSec = Math.max(
       0,
       Math.min(effectiveDuration - 0.1, currentTime + deltaSec)
@@ -2676,40 +2999,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const handleSentenceClick = async (idx: number) => {
     if (!story || !sentenceTimeline[idx]) return;
     const targetSec = sentenceTimeline[idx].start;
-    await loadAndPlayAudio(targetSec);
-  };
-
-  const handleGenerate = async () => {
-    setErrorMsg(null);
-    if (!hasSelectedTtsKey) {
-      setErrorMsg('選択した発音モデルのAPIキーを設定画面で登録してください。');
-      return;
-    }
-
-    stopAllPlayback(true);
-    setIsGenerating(true);
-    try {
-      const generated = await generateStoryFromCards(
-        targetCards,
-        selectedModel,
-        selectedLength,
-        selectedTtsProvider,
-        settings
-      );
-
-      // 選択した発音モデルで音声も同時に生成・保存
-      const audioUrl = await getOrUploadStoryAudio(generated, settings);
-      const storyWithAudio: GeneratedStory = { ...generated, audioUrl };
-
-      onStoryCreated(storyWithAudio);
-      setSelectedStoryId(storyWithAudio.id);
-      setIsCreateSectionOpen(false);
-      closeMenu();
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'ストーリーの生成に失敗しました。');
-    } finally {
-      setIsGenerating(false);
-    }
+    await loadAndPlayAudio(targetSec, idx);
   };
 
   const usedSet = useMemo(() => {
@@ -2746,7 +3036,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
   return (
     <div className="min-h-[100dvh] flex flex-col bg-slate-50 relative">
-      {/* ドロップダウン展開時の背面タップ検知オーバーレイ */}
       {isStoryMenuOpen && (
         <div
           className="fixed inset-0 z-30 bg-slate-900/5"
@@ -2754,10 +3043,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         />
       )}
 
-      {/* 上部フル幅ミニマルバー（タイトルはドロップダウントリガーのみ） */}
       <header className="sticky top-0 z-40 bg-slate-50/90 backdrop-blur-md px-4 sm:px-8 pt-3 pb-2.5 border-b border-slate-200/60">
         <div className="max-w-4xl mx-auto w-full flex items-center justify-between gap-2 relative">
-          {/* 左側：モバイル用サイドバー開閉 ＋ タイトル展開トリガー */}
           <div className="flex items-center space-x-1 min-w-0">
             <button
               type="button"
@@ -2773,14 +3060,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                if (isStoryMenuOpen) {
-                  closeMenu();
-                } else {
-                  if (stories.length === 0) setIsCreateSectionOpen(true);
-                  setIsStoryMenuOpen(true);
-                }
-              }}
+              onClick={() => setIsStoryMenuOpen((prev) => !prev)}
               className={`flex items-center space-x-2 px-3 py-1.5 rounded-xl text-sm sm:text-base font-extrabold transition-all active:scale-[0.98] min-w-0 ${
                 isStoryMenuOpen
                   ? 'bg-slate-200/80 text-slate-900'
@@ -2788,7 +3068,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               }`}
             >
               <span className="truncate max-w-[200px] sm:max-w-[440px]">
-                {story ? story.titleEn : 'ストーリーを選択 / 生成'}
+                {story ? story.titleEn : 'ストーリーを選択'}
               </span>
               {stories.length > 0 && (
                 <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 bg-slate-200/80 text-slate-700">
@@ -2803,7 +3083,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             </button>
           </div>
 
-          {/* 右側：日本語訳トグルボタン */}
           {story && (
             <button
               type="button"
@@ -2820,16 +3099,14 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             </button>
           )}
 
-          {/* フラッシュカード式の大きめフローティングパネル */}
           {isStoryMenuOpen && (
             <div className="absolute left-0 sm:left-4 top-full mt-1.5 w-[320px] sm:w-[360px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
-              {/* 1. 保存済みストーリー一覧 */}
               {stories.length > 0 && (
                 <>
                   <div className="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                     ストーリー一覧
                   </div>
-                  <div className="max-h-56 overflow-y-auto space-y-0.5">
+                  <div className="max-h-64 overflow-y-auto space-y-0.5">
                     {stories.map((s) => {
                       const isSelected = story?.id === s.id;
                       return (
@@ -2882,183 +3159,22 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 </>
               )}
 
-              {/* 2. 新しいストーリーを作成アコーディオン */}
               <button
                 type="button"
-                onClick={() => setIsCreateSectionOpen((prev) => !prev)}
-                className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-xs font-extrabold text-slate-800 hover:bg-slate-100/80 transition"
+                onClick={() => {
+                  closeMenu();
+                  onNavigateToCreateStory();
+                }}
+                className="w-full flex items-center space-x-2 px-3.5 py-2.5 rounded-2xl text-xs font-extrabold text-blue-600 hover:bg-blue-50 transition"
               >
-                <div className="flex items-center space-x-2">
-                  <Plus className="w-4 h-4 text-blue-600" />
-                  <span>新しいストーリーを生成</span>
-                </div>
-                <ChevronDown
-                  className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${
-                    isCreateSectionOpen ? 'rotate-180 text-slate-700' : ''
-                  }`}
-                />
+                <Plus className="w-4 h-4" />
+                <span>「新規追加」タブでストーリーを生成</span>
               </button>
-
-              {isCreateSectionOpen && (
-                <div className="mt-2 pt-2.5 px-2 pb-1 border-t border-slate-100 space-y-3">
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                      生成モデル (Gemini)
-                    </label>
-                    <select
-                      value={selectedModel}
-                      onChange={(e) =>
-                        setSelectedModel(e.target.value as StoryModelType)
-                      }
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800"
-                    >
-                      <option value="gemini-3.5-flash-lite">
-                        Gemini 3.5 Flash-Lite（最軽量・最速）
-                      </option>
-                      <option value="gemini-4-hydrogen">
-                        Gemini 4 Hydrogen（軽量・標準）
-                      </option>
-                      <option value="gemini-4-neon">
-                        Gemini 4 Neon（高性能・バランス）
-                      </option>
-                      <option value="gemini-4-carbon">
-                        Gemini 4 Carbon（最上位・熟考）
-                      </option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                      発音モデル (TTS)
-                    </label>
-                    <select
-                      value={selectedTtsProvider}
-                      onChange={(e) => {
-                        setErrorMsg(null);
-                        setSelectedTtsProvider(
-                          e.target.value as StoryTTSProviderType
-                        );
-                      }}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800"
-                    >
-                      <option value="openai">
-                        OpenAI TTS ({settings.openaiVoice || 'alloy'})
-                        {settings.openaiApiKey?.trim() ? '' : ' [キー未設定]'}
-                      </option>
-                      <option value="elevenlabs">
-                        ElevenLabs (Flash v2.5)
-                        {settings.elevenlabsApiKey?.trim()
-                          ? ''
-                          : ' [キー未設定]'}
-                      </option>
-                      <option value="google-cloud">
-                        Google Cloud TTS (Journey)
-                        {settings.googleCloudApiKey?.trim()
-                          ? ''
-                          : ' [キー未設定]'}
-                      </option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                      使用する単語帳
-                    </label>
-                    <select
-                      value={selectedDeckId}
-                      onChange={(e) => setSelectedDeckId(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:border-slate-800"
-                    >
-                      <option value="all">
-                        すべての単語帳 ({cards.length}語)
-                      </option>
-                      {decks.map((d) => {
-                        const count = cards.filter(
-                          (c) => c.deckId === d.id
-                        ).length;
-                        return (
-                          <option key={d.id} value={d.id}>
-                            {d.name} ({count}語)
-                          </option>
-                        );
-                      })}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                      長文の長さ
-                    </label>
-                    <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
-                      {(
-                        [
-                          { key: 'short', label: '短め' },
-                          { key: 'medium', label: '標準' },
-                          { key: 'long', label: '長め' },
-                        ] as { key: StoryLengthType; label: string }[]
-                      ).map((opt) => (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          onClick={() => setSelectedLength(opt.key)}
-                          className={`py-1.5 rounded-lg text-xs transition-all ${
-                            selectedLength === opt.key
-                              ? 'bg-white text-slate-900 font-extrabold shadow-2xs'
-                              : 'text-slate-600 font-semibold hover:text-slate-900'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {errorMsg && (
-                    <div className="flex items-start justify-between gap-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl px-2.5 py-2 text-[11px]">
-                      <div className="flex items-start space-x-1.5">
-                        <AlertCircle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
-                        <span>{errorMsg}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          closeMenu();
-                          onNavigateToSettings();
-                        }}
-                        className="flex items-center space-x-0.5 font-bold text-rose-800 hover:underline flex-shrink-0"
-                      >
-                        <Settings className="w-3 h-3" />
-                        <span>設定</span>
-                      </button>
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={handleGenerate}
-                    disabled={isGenerating || targetCards.length === 0}
-                    className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs flex items-center justify-center space-x-1.5 transition active:scale-[0.99]"
-                  >
-                    {isGenerating ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>生成中...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>生成する</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              )}
             </div>
           )}
         </div>
       </header>
 
-      {/* メインエリア：角丸カード枠なし・タブ内全体を使ったリーディングビュー */}
       <main className="flex-1 w-full max-w-4xl mx-auto px-5 sm:px-10 pt-5 pb-36">
         {!story ? (
           <div className="min-h-[60vh] flex flex-col items-center justify-center text-center px-4">
@@ -3067,30 +3183,25 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               ストーリーがまだありません
             </p>
             <p className="text-xs text-slate-400 mt-1 mb-6 max-w-xs leading-relaxed">
-              上部のタイトルメニューからモデルと長さを選んで新しいストーリーを生成できます
+              「新規追加」タブからモデルと音声を選んで新しいストーリーを生成できます
             </p>
             <button
               type="button"
-              onClick={() => {
-                setIsCreateSectionOpen(true);
-                setIsStoryMenuOpen(true);
-              }}
+              onClick={onNavigateToCreateStory}
               className="px-5 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center space-x-2 transition active:scale-95"
             >
-              <Sparkles className="w-4 h-4" />
-              <span>ストーリーを作成する</span>
+              <Plus className="w-4 h-4" />
+              <span>新規追加でストーリーを作成</span>
             </button>
           </div>
         ) : (
           <article className="space-y-8">
-            {/* 日本語訳ON時のみ、日本語タイトルを本文最上部に表示 */}
             {showTranslation && (
               <p className="text-xs sm:text-sm font-bold text-slate-500 pb-3 border-b border-slate-200/70">
                 {story.titleJa}
               </p>
             )}
 
-            {/* 本文エリア（カード枠なしの広々としたテキストレイアウト） */}
             <div className="space-y-3">
               {story.sentences.map((sentence, idx) => {
                 const isActive = idx === activeSentenceIdx;
@@ -3123,7 +3234,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               })}
             </div>
 
-            {/* 使用単語一覧（一番下に配置） */}
             {story.usedTerms.length > 0 && (
               <div className="pt-6 border-t border-slate-200/80 space-y-2.5">
                 <div className="text-[11px] font-bold text-slate-400">
@@ -3145,7 +3255,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         )}
       </main>
 
-      {/* 下部オーバーレイオーディオプレイヤー（角丸フローティングカード） */}
       {story && (
         <div className="fixed bottom-4 left-4 right-4 md:left-80 md:right-8 z-30 pointer-events-none">
           <div className="pointer-events-auto max-w-xl mx-auto bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-3xl shadow-xl shadow-slate-900/10 px-5 py-3.5">
@@ -3167,7 +3276,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 type="button"
                 onClick={() => handleSeekBy(-10)}
                 className="flex items-center space-x-1 px-3 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition active:scale-95"
-                aria-label="10秒戻す"
+                aria-label="戻す"
               >
                 <RotateCcw className="w-4 h-4" />
                 <span className="text-xs font-mono font-bold">-10s</span>
@@ -3193,7 +3302,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 type="button"
                 onClick={() => handleSeekBy(10)}
                 className="flex items-center space-x-1 px-3 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition active:scale-95"
-                aria-label="10秒進める"
+                aria-label="進める"
               >
                 <span className="text-xs font-mono font-bold">+10s</span>
                 <RotateCw className="w-4 h-4" />
@@ -3222,8 +3331,7 @@ import {
 } from 'lucide-react';
 import type { Deck, Flashcard, AppSettings } from '../types';
 import { isCardDue, getStateBadge } from '../services/fsrsService';
-import { playTTS } from '../services/ttsService';
-import { FlashcardIcon } from './icons/FlashcardIcon';
+import { playCardAudio } from '../services/ttsService';
 
 interface LibraryTabProps {
   decks: Deck[];
@@ -3252,6 +3360,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   onStartStudy,
   onDeleteDeck,
   onDeleteCard,
+  onCardUpdated,
   onResetDeck,
 }) => {
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(
@@ -3274,16 +3383,15 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     ? cards.filter((c) => c.deckId === selectedDeckId)
     : [];
 
-  const handlePlayWord = async (text: string, cardId: string) => {
-    setPlayingCardId(cardId);
+  const handlePlayWord = async (card: Flashcard) => {
+    setPlayingCardId(card.id);
     try {
-      await playTTS(text, settings);
+      await playCardAudio(card, 'front', settings, onCardUpdated);
     } finally {
       setPlayingCardId(null);
     }
   };
 
-  // 各フォルダのカード数・復習数を集計
   const decksWithStats = useMemo(() => {
     return decks.map((deck) => {
       const dCards = cards.filter((c) => c.deckId === deck.id);
@@ -3296,7 +3404,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     });
   }, [decks, cards]);
 
-  // 検索・フィルタリング・ソート
   const filteredDecks = useMemo(() => {
     const result = decksWithStats.filter((deck) => {
       const matchSearch =
@@ -3316,7 +3423,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     });
   }, [decksWithStats, searchQuery, activeFilter, sortBy]);
 
-  // 時系列（今週 / 今月 / 過去）でのセクション分け
   const groupedDecks = useMemo(() => {
     const groups: { [key: string]: typeof filteredDecks } = {};
     const now = new Date();
@@ -3346,7 +3452,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     return groups;
   }, [filteredDecks]);
 
-  // --- フォルダ詳細画面 ---
   if (selectedDeck) {
     const dueCount = deckCards.filter((c) => isCardDue(c)).length;
     const filteredCards = deckCards.filter(
@@ -3357,7 +3462,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
     return (
       <div className="space-y-4 pb-28 pt-1">
-        {/* ナビゲーションバー */}
         <div className="flex items-center justify-between">
           <button
             onClick={() => {
@@ -3371,7 +3475,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           </button>
         </div>
 
-        {/* フォルダヘッダーカード */}
         <div className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-xs">
           <div className="flex items-start justify-between mb-3">
             <div className="flex-1 pr-3">
@@ -3433,7 +3536,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
             </span>
           </div>
 
-          {/* 全幅の学習ボタン */}
           <button
             onClick={() => onStartStudy(selectedDeck.id, true)}
             disabled={deckCards.length === 0}
@@ -3448,7 +3550,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           </button>
         </div>
 
-        {/* 単語検索バー */}
         <div className="relative">
           <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
@@ -3460,7 +3561,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           />
         </div>
 
-        {/* カード一覧 */}
         <div className="space-y-2">
           {filteredCards.length === 0 ? (
             <div className="text-center py-12 text-slate-400 text-xs bg-white rounded-2xl border border-dashed border-slate-200">
@@ -3493,7 +3593,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
                   <div className="flex items-center space-x-1 flex-shrink-0">
                     <button
-                      onClick={() => handlePlayWord(card.term, card.id)}
+                      onClick={() => handlePlayWord(card)}
                       className={`p-2 rounded-xl transition ${
                         playingCardId === card.id
                           ? 'bg-blue-600 text-white'
@@ -3522,18 +3622,14 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     );
   }
 
-  // --- ライブラリートップ画面 ---
   return (
     <div className="space-y-4 pb-28 pt-1">
-      {/* 1. ヘッダー (大見出しのみ) */}
       <div className="hidden md:block px-1">
-  <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-    ライブラリー
-  </h2>
-</div>
+        <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+          ライブラリー
+        </h2>
+      </div>
 
-
-      {/* 2. ピル型タブバー */}
       <div className="flex items-center space-x-2 overflow-x-auto no-scrollbar py-1">
         {[
           { key: 'all', label: '学習セット' },
@@ -3555,7 +3651,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
         ))}
       </div>
 
-      {/* 3. ソート切り替え */}
       <div className="flex items-center justify-between px-1 pt-1">
         <button
           onClick={() => {
@@ -3576,7 +3671,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
         </button>
       </div>
 
-      {/* 4. 検索バー */}
       <div className="relative">
         <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
         <input
@@ -3588,13 +3682,12 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
         />
       </div>
 
-      {/* 5. 学習セット一覧 */}
       {Object.keys(groupedDecks).length === 0 ? (
         <div className="text-center py-16 bg-white rounded-3xl border border-dashed border-slate-200 p-6">
           <Layers className="w-10 h-10 text-slate-300 mx-auto mb-2" />
           <p className="text-sm font-bold text-slate-700">セットがありません</p>
           <p className="text-xs text-slate-400 mt-1">
-            サイドバーの"新しい単語セットを作成"から作成できます
+            サイドバーの「新規追加」から作成できます
           </p>
         </div>
       ) : (
@@ -3682,7 +3775,7 @@ import {
   Bell,
   Plus,
 } from 'lucide-react';
-import type { AppSettings, TTSProvider, Flashcard } from '../types';
+import type { AppSettings, Flashcard } from '../types';
 import { signInWithGoogle, signOut } from '../services/supabase';
 import {
   subscribePushNotification,
@@ -3706,14 +3799,6 @@ type SubViewType =
   | 'account'
   | 'about';
 
-function detectTTSProvider(key: string): TTSProvider {
-  const trimmed = key.trim();
-  if (!trimmed) return 'web-speech';
-  if (trimmed.startsWith('sk-')) return 'openai';
-  if (trimmed.startsWith('AIza')) return 'google-cloud';
-  return 'elevenlabs';
-}
-
 export const SettingsTab: React.FC<SettingsTabProps> = ({
   settings,
   user,
@@ -3721,7 +3806,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onBack,
 }) => {
   const [subView, setSubView] = useState<SubViewType>('menu');
-  const [showKey, setShowKey] = useState(false);
+  const [showElevenKey, setShowElevenKey] = useState(false);
+  const [showGoogleKey, setShowGoogleKey] = useState(false);
   const [saveToast, setSaveToast] = useState(false);
 
   const [showGeminiKey, setShowGeminiKey] = useState(false);
@@ -3734,39 +3820,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [newNotifyTime, setNewNotifyTime] = useState('12:00');
   const [pushLoading, setPushLoading] = useState(false);
 
-  const currentApiKey =
-    settings.ttsProvider === 'openai'
-      ? settings.openaiApiKey
-      : settings.ttsProvider === 'google-cloud'
-      ? settings.googleCloudApiKey
-      : settings.ttsProvider === 'elevenlabs'
-      ? settings.elevenlabsApiKey
-      : '';
-
-  const handleKeyInput = (rawVal: string) => {
-    const trimmed = rawVal.trim();
-    const detected = detectTTSProvider(trimmed);
-
-    onUpdateSettings({
-      ...settings,
-      ttsProvider: detected,
-      openaiApiKey: detected === 'openai' ? trimmed : settings.openaiApiKey,
-      googleCloudApiKey:
-        detected === 'google-cloud' ? trimmed : settings.googleCloudApiKey,
-      elevenlabsApiKey:
-        detected === 'elevenlabs' ? trimmed : settings.elevenlabsApiKey,
-    });
+  const showSaved = () => {
+    setSaveToast(true);
+    setTimeout(() => setSaveToast(false), 1200);
   };
 
-  const handleClearKey = () => {
-    onUpdateSettings({
-      ...settings,
-      ttsProvider: 'web-speech',
-      openaiApiKey: '',
-      googleCloudApiKey: '',
-      elevenlabsApiKey: '',
-    });
-    showSaved();
+  const handleSettingChange = (field: keyof AppSettings, value: any) => {
+    onUpdateSettings({ ...settings, [field]: value });
   };
 
   const handleClearGeminiKey = () => {
@@ -3809,38 +3869,17 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       }
 
       setLlmTestStatus('success');
-      setLlmTestMessage('接続成功：gemini-3.8-flash が利用可能です');
+      setLlmTestMessage('接続成功：Gemini API が利用可能です');
     } catch (err: any) {
       setLlmTestStatus('error');
       setLlmTestMessage(err?.message || '接続に失敗しました');
     }
   };
 
-  const handleSettingChange = (field: keyof AppSettings, value: any) => {
-    onUpdateSettings({ ...settings, [field]: value });
-  };
+  const configuredTtsCount =
+    (settings.elevenlabsApiKey?.trim() ? 1 : 0) +
+    (settings.googleCloudApiKey?.trim() ? 1 : 0);
 
-  const showSaved = () => {
-    setSaveToast(true);
-    setTimeout(() => setSaveToast(false), 1200);
-  };
-
-  const getProviderLabel = () => {
-    switch (settings.ttsProvider) {
-      case 'openai':
-        return 'OpenAI';
-      case 'google-cloud':
-        return 'Google Cloud';
-      case 'elevenlabs':
-        return 'ElevenLabs';
-      default:
-        return '端末標準';
-    }
-  };
-
-  const openAIVoices = ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'];
-
-  // 共通トップヘッダー（サブ画面は戻るボタン付き、トップ画面は他タブと同じ見出し）
   const renderHeader = (title: string, onArrowClick?: () => void) => {
     if (onArrowClick) {
       return (
@@ -3885,7 +3924,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         {renderHeader('設定', onBack)}
 
         <div className="space-y-5">
-          {/* トップ単独カード：アカウントを管理 */}
+          {/* アカウントを管理 */}
           <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs overflow-hidden">
             <button
               type="button"
@@ -3915,7 +3954,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               設定
             </h3>
             <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs divide-y divide-slate-100 overflow-hidden">
-              {/* 音声 */}
+              {/* 音声・TTSキー */}
               <button
                 type="button"
                 onClick={() => setSubView('tts')}
@@ -3924,18 +3963,20 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <div className="flex items-center space-x-3.5 min-w-0 pr-2">
                   <Volume2 className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
                   <span className="text-[15px] font-medium text-slate-900">
-                    音声
+                    音声・TTS APIキー
                   </span>
                 </div>
                 <div className="flex items-center space-x-2 flex-shrink-0">
                   <span className="text-xs font-medium text-slate-500">
-                    {getProviderLabel()}
+                    {configuredTtsCount > 0
+                      ? `APIキー ${configuredTtsCount}件`
+                      : 'キー未設定'}
                   </span>
                   <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
                 </div>
               </button>
 
-              {/* 1日の新規上限（インライン選択行） */}
+              {/* 1日の新規上限 */}
               <div className="relative w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 transition">
                 <div className="flex items-center space-x-3.5 min-w-0 pr-2">
                   <Layers className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
@@ -4017,7 +4058,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </div>
               </button>
 
-              {/* Gemini APIキー（語源マップ解析用） */}
+              {/* Gemini APIキー */}
               <button
                 type="button"
                 onClick={() => setSubView('llm')}
@@ -4066,88 +4107,129 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   }
 
   // ==========================================
-  // 2. 音声 詳細画面
+  // 2. 音声・TTS APIキー 詳細画面
   // ==========================================
   if (subView === 'tts') {
     return (
       <div className="pb-20 pt-1">
-        {renderHeader('音声', () => setSubView('menu'))}
+        {saveToast && (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
+            <Check className="w-3.5 h-3.5 text-emerald-400" />
+            <span>設定を保存しました</span>
+          </div>
+        )}
+
+        {renderHeader('音声・TTS APIキー', () => setSubView('menu'))}
 
         <div className="space-y-5">
           <div>
             <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              音声エンジン
+              有料TTS APIキー（新規追加時の選択用）
             </h3>
-            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-3">
-                  <Key className="w-5 h-5 text-slate-700 stroke-[1.85]" />
-                  <label className="text-[15px] font-medium text-slate-900">
-                    TTS APIキー
-                  </label>
-                </div>
-                <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-full">
-                  {getProviderLabel()}
-                </span>
-              </div>
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-5">
+              <p className="text-xs text-slate-500 leading-relaxed">
+                ここでAPIキーを登録しても、既存のフラッシュカードやストーリーの音声は上書きされません。使用する音声モデルは「新規追加」タブで作成する際にごとに固定されます。
+              </p>
 
-              <div className="relative flex items-center">
-                <input
-                  type={showKey ? 'text' : 'password'}
-                  placeholder="APIキーを貼り付け（未入力で端末標準音声）"
-                  value={currentApiKey}
-                  onChange={(e) => handleKeyInput(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
-                />
-                <div className="absolute right-3 flex items-center space-x-1.5">
-                  {currentApiKey && (
+              {/* ElevenLabs */}
+              <div className="space-y-2 pt-2 border-t border-slate-100">
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-bold text-slate-900">
+                    ElevenLabs APIキー
+                  </label>
+                  <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                    {settings.elevenlabsApiKey?.trim() ? '設定済み' : '未設定'}
+                  </span>
+                </div>
+                <div className="relative flex items-center">
+                  <input
+                    type={showElevenKey ? 'text' : 'password'}
+                    placeholder="xi-...（ElevenLabs APIキー）"
+                    value={settings.elevenlabsApiKey || ''}
+                    onChange={(e) =>
+                      handleSettingChange('elevenlabsApiKey', e.target.value.trim())
+                    }
+                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
+                  />
+                  <div className="absolute right-3 flex items-center space-x-1.5">
+                    {settings.elevenlabsApiKey && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleSettingChange('elevenlabsApiKey', '');
+                          showSaved();
+                        }}
+                        className="p-1 text-slate-400 hover:text-rose-500 transition"
+                        title="キーを消去"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={handleClearKey}
-                      className="p-1 text-slate-400 hover:text-rose-500 transition"
-                      title="キーを消去"
+                      onClick={() => setShowElevenKey(!showElevenKey)}
+                      className="p-1 text-slate-400 hover:text-slate-700 transition"
+                      title={showElevenKey ? '隠す' : '表示'}
                     >
-                      <X className="w-4 h-4" />
+                      {showElevenKey ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setShowKey(!showKey)}
-                    className="p-1 text-slate-400 hover:text-slate-700 transition"
-                    title={showKey ? '隠す' : '表示'}
-                  >
-                    {showKey ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
-                  </button>
+                  </div>
                 </div>
               </div>
 
-              {settings.ttsProvider === 'openai' && (
-                <div className="pt-1 space-y-2">
-                  <span className="text-xs font-bold text-slate-600 block">
-                    OpenAI ボイス
+              {/* Google Cloud TTS */}
+              <div className="space-y-2 pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-bold text-slate-900">
+                    Google Cloud TTS APIキー
+                  </label>
+                  <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                    {settings.googleCloudApiKey?.trim() ? '設定済み' : '未設定'}
                   </span>
-                  <div className="grid grid-cols-6 gap-1 bg-slate-100 border border-slate-200/80 p-1 rounded-2xl">
-                    {openAIVoices.map((v) => (
+                </div>
+                <div className="relative flex items-center">
+                  <input
+                    type={showGoogleKey ? 'text' : 'password'}
+                    placeholder="AIza...（Google Cloud APIキー）"
+                    value={settings.googleCloudApiKey || ''}
+                    onChange={(e) =>
+                      handleSettingChange('googleCloudApiKey', e.target.value.trim())
+                    }
+                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
+                  />
+                  <div className="absolute right-3 flex items-center space-x-1.5">
+                    {settings.googleCloudApiKey && (
                       <button
-                        key={v}
                         type="button"
-                        onClick={() => handleSettingChange('openaiVoice', v)}
-                        className={`py-1.5 rounded-xl text-[11px] capitalize transition ${
-                          settings.openaiVoice === v
-                            ? 'bg-slate-900 text-white font-bold shadow-2xs'
-                            : 'text-slate-600 hover:bg-white/70'
-                        }`}
+                        onClick={() => {
+                          handleSettingChange('googleCloudApiKey', '');
+                          showSaved();
+                        }}
+                        className="p-1 text-slate-400 hover:text-rose-500 transition"
+                        title="キーを消去"
                       >
-                        {v}
+                        <X className="w-4 h-4" />
                       </button>
-                    ))}
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowGoogleKey(!showGoogleKey)}
+                      className="p-1 text-slate-400 hover:text-slate-700 transition"
+                      title={showGoogleKey ? '隠す' : '表示'}
+                    >
+                      {showGoogleKey ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
                   </div>
                 </div>
-              )}
+              </div>
             </div>
           </div>
 
@@ -4297,7 +4379,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         {renderHeader('リマインド通知', () => setSubView('menu'))}
 
         <div className="space-y-5">
-          {/* ON / OFF メインスイッチ */}
           <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
             <label className="flex items-center justify-between cursor-pointer">
               <div>
@@ -4323,7 +4404,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
           {settings.notifyEnabled && (
             <>
-              {/* 溜まった時の自動集約設定 */}
               <div>
                 <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
                   FSRSカードの溜まり具合に応じた更新
@@ -4380,7 +4460,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </div>
               </div>
 
-              {/* 定時通知・回数上限 */}
               <div>
                 <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
                   指定時刻と1日の回数上限
@@ -4475,7 +4554,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         <div className="space-y-5">
           <div>
             <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              語源マップ解析エンジン
+              ストーリー生成・AI解析エンジン
             </h3>
             <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
               <div className="flex items-center justify-between">
@@ -4489,7 +4568,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   </label>
                 </div>
                 <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-full">
-                  gemini-3.8-flash
+                  Gemini
                 </span>
               </div>
 
@@ -4583,7 +4662,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               )}
 
               <p className="text-xs text-slate-500 leading-relaxed pt-1 border-t border-slate-100">
-                単語の接頭辞・語根・接尾辞の自動分解に使用します。APIキーはこの端末のブラウザ内にのみ保存され、クラウドには送信されません。
+                ストーリー生成等に使用します。APIキーはこの端末のブラウザ内にのみ保存され、クラウドには送信されません。
               </p>
             </div>
           </div>
@@ -4710,7 +4789,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       </div>
     </div>
   );
-};
+}
 </file>
 
 <file path="src/services/storageService.ts">
@@ -4721,6 +4800,7 @@ import type {
   ReviewHistory,
   StudyModeType,
   GeneratedStory,
+  TTSProvider,
 } from '../types';
 
 const DECKS_KEY = 'tangoist_decks';
@@ -4734,12 +4814,11 @@ const DEFAULT_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'; // Sarah (標準英�
 const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  ttsProvider: 'web-speech',
-  openaiApiKey: '',
-  openaiVoice: 'alloy',
   elevenlabsApiKey: '',
   elevenlabsVoiceId: DEFAULT_ELEVENLABS_VOICE_ID,
   googleCloudApiKey: '',
+  llmProvider: 'gemini',
+  geminiApiKey: '',
   speechRate: 1.0,
   autoPlayTTS: true,
   enableFrontTTS: true,
@@ -4754,6 +4833,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   notifyTimes: ['08:00', '20:00'],
   notifyMaxPerDay: 3,
 };
+
+function sanitizeTTSProvider(raw: any, hasAudioUrl: boolean): TTSProvider {
+  if (raw === 'elevenlabs' || raw === 'google-cloud' || raw === 'web-speech') {
+    return raw;
+  }
+  // 旧データに ttsProvider が未保存の場合、既に音声URLがあれば有料音声扱い、なければ標準音声に固定して上書きを防止
+  return hasAudioUrl ? 'elevenlabs' : 'web-speech';
+}
 
 export function getStoredDecks(): Deck[] {
   if (typeof window === 'undefined') return [];
@@ -4773,6 +4860,10 @@ export function getStoredCards(): Flashcard[] {
     const parsed = JSON.parse(raw);
     return parsed.map((card: any) => ({
       ...card,
+      ttsProvider: sanitizeTTSProvider(
+        card.ttsProvider,
+        Boolean(card.frontAudioUrl || card.backAudioUrl)
+      ),
       frontAudioUrl: card.frontAudioUrl,
       backAudioUrl: card.backAudioUrl,
       fsrs: {
@@ -4798,15 +4889,29 @@ export function getStoredSettings(): AppSettings {
     const parsed = JSON.parse(raw);
     const savedVoiceId = parsed.elevenlabsVoiceId;
     return {
-      ...DEFAULT_SETTINGS,
-      ...parsed,
+      elevenlabsApiKey: parsed.elevenlabsApiKey || '',
       elevenlabsVoiceId:
         !savedVoiceId || savedVoiceId === LEGACY_ELEVENLABS_VOICE_ID
           ? DEFAULT_ELEVENLABS_VOICE_ID
           : savedVoiceId,
+      googleCloudApiKey: parsed.googleCloudApiKey || '',
+      llmProvider: 'gemini',
+      geminiApiKey: parsed.geminiApiKey || '',
+      speechRate: parsed.speechRate ?? 1.0,
+      autoPlayTTS: parsed.autoPlayTTS ?? true,
       enableFrontTTS: parsed.enableFrontTTS ?? parsed.autoPlayTTS ?? true,
       enableBackTTS: parsed.enableBackTTS ?? false,
+      requestRetention: parsed.requestRetention ?? 0.9,
+      maximumInterval: parsed.maximumInterval ?? 36500,
+      syncKey: parsed.syncKey || '',
       newCardsPerDay: parsed.newCardsPerDay !== undefined ? parsed.newCardsPerDay : 20,
+      notifyEnabled: parsed.notifyEnabled ?? false,
+      notifyAutoAccumulate: parsed.notifyAutoAccumulate ?? true,
+      notifyMinDueCards: parsed.notifyMinDueCards ?? 5,
+      notifyTimes: Array.isArray(parsed.notifyTimes)
+        ? parsed.notifyTimes
+        : ['08:00', '20:00'],
+      notifyMaxPerDay: parsed.notifyMaxPerDay ?? 3,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -4820,8 +4925,6 @@ export function saveSettings(settings: AppSettings): void {
 // クラウドに保存する設定項目のみを抽出（APIキー等の機密情報は除外）
 export function extractCloudSettings(settings: AppSettings): Partial<AppSettings> {
   return {
-    ttsProvider: settings.ttsProvider,
-    openaiVoice: settings.openaiVoice,
     elevenlabsVoiceId: settings.elevenlabsVoiceId,
     speechRate: settings.speechRate,
     autoPlayTTS: settings.autoPlayTTS,
@@ -4845,10 +4948,24 @@ export function mergeCloudSettings(
 ): AppSettings {
   const merged: AppSettings = {
     ...localSettings,
-    ...cloudSettings,
-    openaiApiKey: localSettings.openaiApiKey,
+    elevenlabsVoiceId: cloudSettings.elevenlabsVoiceId ?? localSettings.elevenlabsVoiceId,
+    speechRate: cloudSettings.speechRate ?? localSettings.speechRate,
+    autoPlayTTS: cloudSettings.autoPlayTTS ?? localSettings.autoPlayTTS,
+    enableFrontTTS: cloudSettings.enableFrontTTS ?? localSettings.enableFrontTTS,
+    enableBackTTS: cloudSettings.enableBackTTS ?? localSettings.enableBackTTS,
+    requestRetention: cloudSettings.requestRetention ?? localSettings.requestRetention,
+    maximumInterval: cloudSettings.maximumInterval ?? localSettings.maximumInterval,
+    newCardsPerDay: cloudSettings.newCardsPerDay ?? localSettings.newCardsPerDay,
+    notifyEnabled: cloudSettings.notifyEnabled ?? localSettings.notifyEnabled,
+    notifyAutoAccumulate:
+      cloudSettings.notifyAutoAccumulate ?? localSettings.notifyAutoAccumulate,
+    notifyMinDueCards: cloudSettings.notifyMinDueCards ?? localSettings.notifyMinDueCards,
+    notifyTimes: cloudSettings.notifyTimes ?? localSettings.notifyTimes,
+    notifyMaxPerDay: cloudSettings.notifyMaxPerDay ?? localSettings.notifyMaxPerDay,
     elevenlabsApiKey: localSettings.elevenlabsApiKey,
     googleCloudApiKey: localSettings.googleCloudApiKey,
+    geminiApiKey: localSettings.geminiApiKey,
+    llmProvider: 'gemini',
     syncKey: localSettings.syncKey,
   };
 
@@ -4857,15 +4974,6 @@ export function mergeCloudSettings(
     merged.elevenlabsVoiceId === LEGACY_ELEVENLABS_VOICE_ID
   ) {
     merged.elevenlabsVoiceId = DEFAULT_ELEVENLABS_VOICE_ID;
-  }
-
-  // この端末にAPIキーが未設定の場合は端末標準音声にフォールバック
-  if (merged.ttsProvider === 'openai' && !merged.openaiApiKey) {
-    merged.ttsProvider = 'web-speech';
-  } else if (merged.ttsProvider === 'elevenlabs' && !merged.elevenlabsApiKey) {
-    merged.ttsProvider = 'web-speech';
-  } else if (merged.ttsProvider === 'google-cloud' && !merged.googleCloudApiKey) {
-    merged.ttsProvider = 'web-speech';
   }
 
   return merged;
@@ -4894,7 +5002,6 @@ export function logReview(log: Omit<ReviewHistory, 'id' | 'reviewedAt'>): Review
   return entry;
 }
 
-// --- クラウドDBデータ変換ヘルパー ---
 export function mapDBToDeck(row: any): Deck {
   return {
     id: row.id,
@@ -4907,11 +5014,13 @@ export function mapDBToDeck(row: any): Deck {
 }
 
 export function mapDBToCard(row: any): Flashcard {
+  const hasAudio = Boolean(row.front_audio_url || row.back_audio_url);
   return {
     id: row.id,
     deckId: row.deck_id,
     term: row.term,
     definition: row.definition,
+    ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
     frontAudioUrl: row.front_audio_url,
     backAudioUrl: row.back_audio_url,
     etymology: row.etymology ?? undefined,
@@ -5008,7 +5117,11 @@ export function getStoredStories(): GeneratedStory[] {
   const raw = localStorage.getItem(STORIES_KEY);
   if (!raw) return [];
   try {
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    return parsed.map((s: any) => ({
+      ...s,
+      ttsProvider: sanitizeTTSProvider(s.ttsProvider, Boolean(s.audioUrl)),
+    }));
   } catch {
     return [];
   }
@@ -5019,6 +5132,7 @@ export function saveStories(stories: GeneratedStory[]): void {
 }
 
 export function mapDBToStory(row: any): GeneratedStory {
+  const hasAudio = Boolean(row.audio_url);
   return {
     id: row.id,
     titleEn: row.title_en,
@@ -5027,7 +5141,7 @@ export function mapDBToStory(row: any): GeneratedStory {
     usedTerms: Array.isArray(row.used_terms) ? row.used_terms : [],
     model: row.model,
     length: row.length,
-    ttsProvider: row.tts_provider ?? undefined,
+    ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
     audioUrl: row.audio_url ?? undefined,
     createdAt: row.created_at,
   };
@@ -5039,7 +5153,7 @@ import type { Card as FSRSCard, Grade } from 'ts-fsrs';
 
 export type ReviewRating = Grade;
 
-export type TTSProvider = 'web-speech' | 'openai' | 'elevenlabs' | 'google-cloud';
+export type TTSProvider = 'web-speech' | 'elevenlabs' | 'google-cloud';
 
 export interface Deck {
   id: string;
@@ -5051,20 +5165,20 @@ export interface Deck {
 }
 
 export interface EtymologyRootItem {
-  canonicalKey: string; // ハブを束ねる統一キー（例: "cap / cept / ceiv / cip"）
-  surfaceForm: string;  // この単語内での実際の綴り（例: "cept"）
-  meaning: string;      // 語根のコア意味（例: "掴む、取る"）
-  origin?: string;      // 語源（例: "Latin" / "Greek"）
+  canonicalKey: string;
+  surfaceForm: string;
+  meaning: string;
+  origin?: string;
 }
 
 export interface EtymologyData {
-  isAnalyzable: boolean;       // 基礎語・固有名詞など分解不向きな単語は false
-  lemma: string;               // 原形（例: "predicted" -> "predict"）
-  inflections: string[];       // 活用形リスト（拡張機能の既知語除外フィルター用）
-  prefixIds: string[];         // affixMaster.ts の ID 配列
-  roots: EtymologyRootItem[];  // 語根
-  suffixIds: string[];         // affixMaster.ts の ID 配列
-  nuanceNote?: string;         // パーツから意味へのつながり（1行の補足）
+  isAnalyzable: boolean;
+  lemma: string;
+  inflections: string[];
+  prefixIds: string[];
+  roots: EtymologyRootItem[];
+  suffixIds: string[];
+  nuanceNote?: string;
 }
 
 export interface MorphemeMaster {
@@ -5080,6 +5194,7 @@ export interface Flashcard {
   deckId: string;
   term: string;
   definition: string;
+  ttsProvider: TTSProvider; // 作成時に固定（後から上書き不可）
   frontAudioUrl?: string;
   backAudioUrl?: string;
   etymology?: EtymologyData;
@@ -5103,13 +5218,10 @@ export interface ReviewHistory {
 }
 
 export interface AppSettings {
-  ttsProvider: TTSProvider;
-  openaiApiKey: string;
-  openaiVoice: string;
   elevenlabsApiKey: string;
   elevenlabsVoiceId: string;
   googleCloudApiKey: string;
-  llmProvider?: 'openai' | 'gemini';
+  llmProvider?: 'gemini';
   geminiApiKey?: string;
   speechRate: number;
   autoPlayTTS: boolean;
@@ -5123,7 +5235,7 @@ export interface AppSettings {
   notifyAutoAccumulate: boolean;
   notifyMinDueCards: number;
   notifyTimes: string[];
-  notifyMaxPerDay: number; 
+  notifyMaxPerDay: number;
 }
 
 export type TabType = 'study' | 'story' | 'library' | 'add' | 'settings' | 'calendar';
@@ -5136,7 +5248,7 @@ export type StoryModelType =
   | 'gemini-4-neon'
   | 'gemini-4-carbon';
 
-export type StoryTTSProviderType = 'openai' | 'elevenlabs' | 'google-cloud';
+export type StoryTTSProviderType = TTSProvider;
 
 export interface StorySentence {
   en: string;
@@ -5151,7 +5263,7 @@ export interface GeneratedStory {
   usedTerms: string[];
   model: StoryModelType;
   length: StoryLengthType;
-  ttsProvider?: StoryTTSProviderType;
+  ttsProvider: StoryTTSProviderType; // 作成時に固定（後から上書き不可）
   audioUrl?: string;
   createdAt: string;
 }
@@ -5164,7 +5276,6 @@ import { State } from 'ts-fsrs';
 import {
   Layers,
   BookOpen,
-  Headphones,
   Library,
   Settings,
   Plus,
@@ -5222,7 +5333,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentTab,
   onTabChange,
   dueCount,
-  totalDecks,
   cards,
   onSelectHistoryCard,
   user,
@@ -5247,7 +5357,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   }, [isSearching]);
 
-  // スマホのキーボード開閉・スクロールに合わせて実際の表示領域（visualViewport）に追従
   useEffect(() => {
     if (!isOpen || !isSearching) {
       setViewportStyle(null);
@@ -5276,7 +5385,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
   }, [isOpen, isSearching]);
 
-  // ドロワーが閉じたときに状態をリセット
   useEffect(() => {
     if (!isOpen) {
       setIsFilterOpen(false);
@@ -5295,7 +5403,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setSearchQuery('');
   };
 
-  // 通常サイドバー下部用の履歴リスト（FSRSのstate絞り込み対応）
   const historyCards = useMemo(() => {
     return [...cards]
       .sort(
@@ -5309,7 +5416,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       });
   }, [cards, filterState]);
 
-  // 検索画面用のリスト（全単語から検索）
   const searchResultCards = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return [...cards]
@@ -5346,7 +5452,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }[] = [
     {
       id: 'add',
-      label: '新しい単語セットを作成',
+      label: '新規追加',
       icon: <Plus className="w-4 h-4" />,
     },
     {
@@ -5373,17 +5479,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
   ];
 
-  // 検索ボタン押下時の専用ビュー（キーボード真上に検索バーをオーバーレイ固定）
   const searchViewContent = (
     <div className="relative flex flex-col h-full bg-slate-50 border-r border-slate-200/80 w-screen md:w-72 select-none overflow-hidden">
-      {/* 上部見出し */}
       <div className="px-5 pt-4 pb-2 bg-slate-50/90 backdrop-blur-xs flex-shrink-0 z-10">
         <span className="text-xs font-bold text-slate-500">
           {searchQuery.trim() ? '検索結果' : '最近'}
         </span>
       </div>
 
-      {/* 単語リスト（最下部まで広がり、検索バーの後ろを通過する） */}
       <div className="flex-1 overflow-y-auto overscroll-contain px-2.5 pb-24 space-y-0.5">
         {searchResultCards.length === 0 ? (
           <div className="px-4 py-12 text-center text-xs text-slate-400">
@@ -5421,7 +5524,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
 
-      {/* キーボード真上に固定されるオーバーレイ検索バー */}
       <div className="absolute bottom-0 left-0 right-0 z-20 px-3 pt-6 pb-3 bg-gradient-to-t from-slate-50 via-slate-50/85 to-transparent pointer-events-none flex items-center space-x-2.5">
         <div className="pointer-events-auto flex-1 flex items-center bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg shadow-slate-900/5 rounded-full px-4 py-2.5">
           <Search className="w-5 h-5 text-slate-500 mr-3 flex-shrink-0" />
@@ -5447,10 +5549,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     </div>
   );
 
-  // 通常のサイドバービュー
   const defaultSidebarContent = (
     <div className="flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-72 select-none">
-      {/* 1. ブランドヘッダー */}
       <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
         <button
           type="button"
@@ -5473,7 +5573,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
       </div>
 
-      {/* 2. メインナビゲーション（選択項目はグレー） */}
       <div className="px-3 py-1 space-y-0.5 flex-shrink-0">
         {navItems.map((item) => {
           const isActive = currentTab === item.id;
@@ -5511,7 +5610,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </div>
 
-      {/* 3. 下部スペース：追加した単語の履歴エリア */}
       <div className="flex-1 flex flex-col min-h-0 mt-3 pt-3 border-t border-slate-200/70 relative">
         <div className="flex items-center justify-between px-5 pb-1.5 flex-shrink-0 relative">
           <span className="text-xs font-bold text-slate-500 truncate pr-2">
@@ -5607,7 +5705,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-6 bg-gradient-to-t from-slate-50 to-transparent" />
       </div>
 
-      {/* 4. 下部アカウント＆設定エリア */}
       <div className="p-3 border-t border-slate-200/80 flex-shrink-0">
         <button
           type="button"
@@ -5654,12 +5751,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      {/* PC用：常設左サイドバー */}
       <aside className="hidden md:block h-screen sticky top-0 flex-shrink-0 z-30">
         {activeContent}
       </aside>
 
-      {/* モバイル用：スライドドロワー（検索時は全画面） */}
       {isOpen && (
         <div
           className="fixed left-0 right-0 z-50 md:hidden flex overflow-hidden"
@@ -5692,6 +5787,7 @@ import type {
   Flashcard,
   AppSettings,
   TabType,
+  TTSProvider,
   ReviewRating,
   StudyModeType,
   ReviewHistory,
@@ -5731,13 +5827,12 @@ import { CalendarTab } from './components/CalendarTab';
 import { clearActiveDueNotifications, syncAppBadge } from './services/pushService';
 
 const TAB_TITLES: Record<Exclude<TabType, 'study' | 'story'>, string> = {
-  add: '新しい学習セットを作成',
+  add: '新規追加',
   library: 'ライブラリー',
   calendar: 'スケジュール',
   settings: '設定',
 };
 
-// Supabaseの1,000件制限を回避してカードを全件取得するヘルパー
 async function fetchAllCards() {
   const PAGE_SIZE = 1000;
   let allRows: any[] = [];
@@ -5762,7 +5857,6 @@ async function fetchAllCards() {
   return allRows;
 }
 
-// Supabaseの1,000件制限を回避して学習履歴を全件取得するヘルパー
 async function fetchAllReviewLogs() {
   const PAGE_SIZE = 1000;
   let allRows: any[] = [];
@@ -5794,9 +5888,10 @@ export function App() {
   const [reviewLogs, setReviewLogs] = useState<ReviewHistory[]>(getReviewLogs());
   const [settings, setSettings] = useState<AppSettings>(getStoredSettings());
   const [currentTab, setCurrentTab] = useState<TabType>('study');
+  const [addInitialSubTab, setAddInitialSubTab] = useState<'flashcard' | 'story'>('flashcard');
+  const [activeStoryId, setActiveStoryId] = useState<string | null>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
-  // 学習モード（'fsrs' | 'normal'）と対象フォルダ（null = すべての単語帳）をローカルストレージから復元
   const [studyMode, setStudyMode] = useState<StudyModeType>(
     () => getStoredStudyTarget().studyMode
   );
@@ -5804,12 +5899,10 @@ export function App() {
     () => getStoredStudyTarget().selectedDeckId
   );
 
-  // カスタム特訓セッション
   const [customSession, setCustomSession] = useState<CustomStudySession | null>(
     null
   );
 
-  // サイドバーの履歴からライブラリ内の対象単語へジャンプするための状態
   const [libraryJumpTarget, setLibraryJumpTarget] = useState<{
     deckId: string | null;
     query: string;
@@ -5840,7 +5933,6 @@ export function App() {
           .order('created_at', { ascending: false }),
       ]);
 
-      // 1. フォルダの反映
       if (decksRes.status === 'fulfilled' && decksRes.value.data) {
         const mappedDecks = decksRes.value.data.map(mapDBToDeck);
         setDecks(mappedDecks);
@@ -5855,16 +5947,21 @@ export function App() {
         });
       }
 
-      // 2. カードの反映
       if (cardsRes.status === 'fulfilled' && cardsRes.value) {
-        const mappedCards = cardsRes.value.map(mapDBToCard);
+        const localMap = new Map(getStoredCards().map((c) => [c.id, c.ttsProvider]));
+        const mappedCards = cardsRes.value.map((row: any) => {
+          const mapped = mapDBToCard(row);
+          if (!row.tts_provider && localMap.has(mapped.id)) {
+            mapped.ttsProvider = localMap.get(mapped.id)!;
+          }
+          return mapped;
+        });
         setCards(mappedCards);
         saveCards(mappedCards);
       } else if (cardsRes.status === 'rejected') {
         console.error('カード取得エラー:', cardsRes.reason);
       }
 
-      // 3. 学習設定の反映
       if (settingsRes.status === 'fulfilled' && settingsRes.value.data?.settings) {
         const merged = mergeCloudSettings(
           getStoredSettings(),
@@ -5884,7 +5981,6 @@ export function App() {
         });
       }
 
-      // 4. 学習履歴の反映
       if (logsRes.status === 'fulfilled' && logsRes.value) {
         const dbLogs = logsRes.value;
         if (dbLogs.length === 0 && userId) {
@@ -5912,13 +6008,21 @@ export function App() {
         }
       }
 
-      // 5. ストーリーの反映
       if (
         storiesRes.status === 'fulfilled' &&
         !storiesRes.value.error &&
         storiesRes.value.data
       ) {
-        const mappedStories = storiesRes.value.data.map(mapDBToStory);
+        const localStoryMap = new Map(
+          getStoredStories().map((s) => [s.id, s.ttsProvider])
+        );
+        const mappedStories = storiesRes.value.data.map((row: any) => {
+          const mapped = mapDBToStory(row);
+          if (!row.tts_provider && localStoryMap.has(mapped.id)) {
+            mapped.ttsProvider = localStoryMap.get(mapped.id)!;
+          }
+          return mapped;
+        });
         setStories(mappedStories);
         saveStories(mappedStories);
       }
@@ -5957,7 +6061,6 @@ export function App() {
     };
   }, [syncWithCloud]);
 
-  // 1. 通知タップ時に瞬時にFSRSフラッシュカード画面へ移動する
   useEffect(() => {
     const switchToFsrsStudy = () => {
       setCustomSession(null);
@@ -5967,14 +6070,12 @@ export function App() {
       setCurrentTab('study');
     };
 
-    // アプリが閉じた状態から通知タップで起動した場合 (?study=fsrs)
     const params = new URLSearchParams(window.location.search);
     if (params.get('study') === 'fsrs') {
       switchToFsrsStudy();
       window.history.replaceState({}, '', window.location.pathname);
     }
 
-    // バックグラウンド起動中に通知タップされた場合
     const handleSwMessage = (event: MessageEvent) => {
       if (event.data?.type === 'OPEN_FSRS_STUDY') {
         switchToFsrsStudy();
@@ -5986,14 +6087,12 @@ export function App() {
     };
   }, []);
 
-  // サイドバー・アプリアイコンのバッジ表示用（FSRS復習の全件数）
   const dailyDueCards = useMemo(() => {
     const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
     return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount)
       .dueCards;
   }, [cards, reviewLogs, settings.newCardsPerDay]);
 
-  // 2. バッジ枚数を実際の復習待ち件数と常に同期（復習中・起動時・通知から開いた時すべてカバー）
   useEffect(() => {
     syncAppBadge(dailyDueCards.length);
     if (dailyDueCards.length === 0) {
@@ -6001,7 +6100,6 @@ export function App() {
     }
   }, [dailyDueCards.length]);
 
-  // 3. アプリを開いた時・フォアグラウンド復帰時に通知バーの通知を消し、バッジは現在の残数を維持する
   useEffect(() => {
     const handleOpenOrFocus = () => {
       if (document.visibilityState === 'visible') {
@@ -6020,7 +6118,6 @@ export function App() {
     };
   }, [dailyDueCards.length]);
 
-  // 学習画面に渡す現在のカード配列
   const activeStudyCards = useMemo(() => {
     if (customSession) {
       return customSession.cards;
@@ -6081,7 +6178,6 @@ export function App() {
     });
   }, []);
 
-  // サイドバーのタブ切替ハンドラ
   const handleTabChange = (tab: TabType) => {
     if (tab === 'library') {
       setLibraryJumpTarget({ deckId: null, query: '' });
@@ -6089,16 +6185,17 @@ export function App() {
     if (tab === 'study') {
       setCustomSession(null);
     }
+    if (tab === 'add') {
+      setAddInitialSubTab('flashcard');
+    }
     setCurrentTab(tab);
   };
 
-  // サイドバーの履歴単語タップ時のジャンプハンドラ
   const handleSelectHistoryCard = (card: Flashcard) => {
     setLibraryJumpTarget({ deckId: card.deckId, query: card.term });
     setCurrentTab('library');
   };
 
-  // モード・対象フォルダ切替ハンドラ
   const handleSelectStudyTarget = (
     mode: StudyModeType,
     deckId: string | null
@@ -6110,16 +6207,17 @@ export function App() {
     setCurrentTab('study');
   };
 
-  // ストーリー作成・更新・削除ハンドラ
   const handleStoryCreated = async (newStory: GeneratedStory) => {
     setStories((prev) => {
       const next = [newStory, ...prev];
       saveStories(next);
       return next;
     });
+    setActiveStoryId(newStory.id);
+    setCurrentTab('story');
 
     if (user) {
-      const { error } = await supabase.from('stories').insert({
+      const payload: Record<string, any> = {
         id: newStory.id,
         user_id: user.id,
         title_en: newStory.titleEn,
@@ -6128,11 +6226,14 @@ export function App() {
         used_terms: newStory.usedTerms,
         model: newStory.model,
         length: newStory.length,
+        tts_provider: newStory.ttsProvider,
         audio_url: newStory.audioUrl ?? null,
         created_at: newStory.createdAt,
-      });
+      };
+      const { error } = await supabase.from('stories').insert(payload);
       if (error) {
-        console.error('ストーリー保存エラー:', error);
+        const { tts_provider: _omit, ...fallbackPayload } = payload;
+        await supabase.from('stories').insert(fallbackPayload);
       }
     }
   };
@@ -6205,6 +6306,7 @@ export function App() {
   const handleCreateSet = async (
     deckInfo: { name: string; description: string; existingDeckId?: string },
     rawCards: { term: string; definition: string }[],
+    ttsProvider: TTSProvider,
     autoStudy = false
   ) => {
     let targetDeckId = deckInfo.existingDeckId;
@@ -6241,6 +6343,7 @@ export function App() {
       deckId: targetDeckId!,
       term: c.term,
       definition: c.definition,
+      ttsProvider,
       fsrs: createNewFSRSCard(),
       createdAt: new Date(now + idx).toISOString(),
     }));
@@ -6250,17 +6353,30 @@ export function App() {
     saveCards(nextCards);
 
     if (user) {
-      await supabase.from('cards').insert(
-        newCards.map((c) => ({
-          id: c.id,
-          deck_id: c.deckId,
-          term: c.term,
-          definition: c.definition,
-          fsrs: c.fsrs,
-          created_at: c.createdAt,
-          user_id: user.id,
-        }))
-      );
+      const rowsWithTts = newCards.map((c) => ({
+        id: c.id,
+        deck_id: c.deckId,
+        term: c.term,
+        definition: c.definition,
+        tts_provider: c.ttsProvider,
+        fsrs: c.fsrs,
+        created_at: c.createdAt,
+        user_id: user.id,
+      }));
+      const { error } = await supabase.from('cards').insert(rowsWithTts);
+      if (error) {
+        await supabase.from('cards').insert(
+          newCards.map((c) => ({
+            id: c.id,
+            deck_id: c.deckId,
+            term: c.term,
+            definition: c.definition,
+            fsrs: c.fsrs,
+            created_at: c.createdAt,
+            user_id: user.id,
+          }))
+        );
+      }
     }
 
     if (autoStudy) {
@@ -6377,19 +6493,23 @@ export function App() {
             onExitCustomSession={() => {
               setCustomSession(null);
             }}
-            onNavigateToAdd={() => setCurrentTab('add')}
+            onNavigateToAdd={() => {
+              setAddInitialSubTab('flashcard');
+              setCurrentTab('add');
+            }}
           />
         ) : currentTab === 'story' ? (
           <StoryTab
-            decks={decks}
-            cards={cards}
             stories={stories}
             settings={settings}
-            onStoryCreated={handleStoryCreated}
+            initialStoryId={activeStoryId}
             onStoryUpdated={handleStoryUpdated}
             onStoryDeleted={handleStoryDeleted}
             onOpenSidebar={() => setIsSidebarOpen(true)}
-            onNavigateToSettings={() => setCurrentTab('settings')}
+            onNavigateToCreateStory={() => {
+              setAddInitialSubTab('story');
+              setCurrentTab('add');
+            }}
           />
         ) : (
           <>
@@ -6419,7 +6539,10 @@ export function App() {
                     handleSelectStudyTarget('normal', deckId)
                   }
                   onCardUpdated={handleUpdateSingleCard}
-                  onAddCardToDeck={() => setCurrentTab('add')}
+                  onAddCardToDeck={() => {
+                    setAddInitialSubTab('flashcard');
+                    setCurrentTab('add');
+                  }}
                   onDeleteDeck={handleDeleteDeck}
                   onDeleteCard={handleDeleteCard}
                   onResetCard={handleResetCard}
@@ -6429,10 +6552,15 @@ export function App() {
 
               {currentTab === 'add' && (
                 <AddModal
+                  key={addInitialSubTab}
                   decks={decks}
+                  cards={cards}
                   settings={settings}
+                  initialSubTab={addInitialSubTab}
                   onCreateSet={handleCreateSet}
+                  onStoryCreated={handleStoryCreated}
                   onUpdateSettings={handleUpdateSettings}
+                  onNavigateToSettings={() => setCurrentTab('settings')}
                 />
               )}
               {currentTab === 'settings' && (
@@ -6487,7 +6615,7 @@ import {
   getFSRSDueCards,
 } from '../services/fsrsService';
 import { getTodayNewCardsCount } from '../services/storageService';
-import { playTTS } from '../services/ttsService';
+import { playCardAudio } from '../services/ttsService';
 
 export type { StudyModeType };
 
@@ -6535,6 +6663,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   customSession,
   settings,
   onCardReviewed,
+  onCardUpdated,
   onOpenSidebar,
   onSelectTarget,
   onExitCustomSession,
@@ -6543,7 +6672,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const isNormalMode = studyMode === 'normal' || Boolean(customSession);
   const isReverse = Boolean(customSession?.reverseCard);
 
-  // 2段階シャッフル状態（OFF: 追加順 / ON: シャッフル）
   const [isShuffleEnabled, setIsShuffleEnabled] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return localStorage.getItem(SHUFFLE_PREF_KEY) === 'true';
@@ -6557,16 +6685,13 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const [restartKey, setRestartKey] = useState(0);
 
-  // ドロップダウン＆フォルダアコーディオンの開閉
   const [isModeMenuOpen, setIsModeMenuOpen] = useState(false);
   const [isFolderListOpen, setIsFolderListOpen] = useState(false);
 
-  // スワイプ・ドラッグの物理動作
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
 
-  // 退場アニメーション用
   const [isExiting, setIsExiting] = useState(false);
   const [exitRating, setExitRating] = useState<ReviewRating | null>(null);
 
@@ -6575,7 +6700,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     setIsFolderListOpen(false);
   }, []);
 
-  // モードや対象デッキ、カスタムセッションが切り替わったときにセッション全体をリセット
   const sessionSignature = `${
     customSession
       ? `custom-${customSession.title}`
@@ -6596,12 +6720,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     }
   }, [sessionSignature, cards, isShuffleEnabled]);
 
-  // 最初からやり直す
   const handleRestart = useCallback(() => {
     setRestartKey((prev) => prev + 1);
   }, []);
 
-  // ドロップダウン内の枚数表示用データ
   const todayNewCount = useMemo(() => getTodayNewCardsCount(allCards), [allCards]);
 
   const allFsrsDueCount = useMemo(() => {
@@ -6628,7 +6750,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const isFsrsCompletedCard =
     isCompleted && !isNormalMode && !customSession && allCards.length > 0;
 
-  // シャッフル2段階トグル処理（OFF: 追加順 ⇄ ON: シャッフル）
   const handleToggleShuffle = useCallback(() => {
     const nextEnabled = !isShuffleEnabled;
     setIsShuffleEnabled(nextEnabled);
@@ -6647,20 +6768,19 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     }
   }, [isShuffleEnabled, studyQueue, currentIndex]);
 
-  // 音声再生
+  // 音声再生（カード作成時に固定された ttsProvider で再生）
   const handlePlayAudio = useCallback(
-    async (textToSpeak: string) => {
-      if (!textToSpeak) return;
+    async (cardToPlay: Flashcard, side: 'front' | 'back') => {
       setIsPlayingAudio(true);
       try {
-        await playTTS(textToSpeak, settings);
+        await playCardAudio(cardToPlay, side, settings, onCardUpdated);
       } catch (err) {
         console.error(err);
       } finally {
         setIsPlayingAudio(false);
       }
     },
-    [settings]
+    [settings, onCardUpdated]
   );
 
   // 表面表示時の自動再生
@@ -6671,7 +6791,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       settings.autoPlayTTS &&
       settings.enableFrontTTS
     ) {
-      handlePlayAudio(currentCard.term);
+      handlePlayAudio(currentCard, 'front');
     }
   }, [
     isReverse,
@@ -6686,9 +6806,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   useEffect(() => {
     if (isFlipped && currentCard) {
       if (isReverse) {
-        handlePlayAudio(currentCard.term);
+        handlePlayAudio(currentCard, 'front');
       } else if (settings.autoPlayTTS && settings.enableBackTTS) {
-        handlePlayAudio(currentCard.definition);
+        handlePlayAudio(currentCard, 'back');
       }
     }
   }, [
@@ -6700,12 +6820,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     handlePlayAudio,
   ]);
 
-  // 評価処理
   const handleRate = useCallback(
     (rating: ReviewRating) => {
       if (!currentCard) return;
 
-      // 通常モード（FSRSに反映せず次のカードへ進むだけ）
       if (isNormalMode) {
         setIsFlipped(false);
         setDragOffset({ x: 0, y: 0 });
@@ -6745,7 +6863,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     ]
   );
 
-  // MacBook / PC向けキーボードショートカット
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isExiting || isModeMenuOpen) return;
@@ -6763,9 +6880,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       } else if (e.key === 'r' || e.key === 'R') {
         e.preventDefault();
         if (isReverse) {
-          if (isFlipped) handlePlayAudio(currentCard.term);
+          if (isFlipped) handlePlayAudio(currentCard, 'front');
         } else {
-          handlePlayAudio(isFlipped ? currentCard.definition : currentCard.term);
+          handlePlayAudio(currentCard, isFlipped ? 'back' : 'front');
         }
       } else if (e.key === '1') {
         handleRate(Rating.Again);
@@ -6791,7 +6908,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     handleRate,
   ]);
 
-  // スワイプ距離による判定
   const getSwipeRating = (dx: number): ReviewRating | null => {
     if (isNormalMode) {
       if (dx <= -80) return Rating.Again;
@@ -6811,7 +6927,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     ? getSwipeRating(dragOffset.x)
     : null;
 
-  // 通常カードのポインター操作
   const handlePointerDown = (e: React.PointerEvent) => {
     if (isExiting || isModeMenuOpen) return;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
@@ -6860,7 +6975,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     dragStartRef.current = null;
   };
 
-  // FSRS完了専用カードのポインター操作（どの方向へのスワイプでも通常モードへ切替）
   const handleCompletePointerDown = (e: React.PointerEvent) => {
     if (isExiting || isModeMenuOpen) return;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
@@ -6998,7 +7112,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
   return (
     <div className="h-[100dvh] flex flex-col justify-between bg-slate-50 select-none overflow-hidden relative">
-      {/* ドロップダウン展開時の背面タップ検知オーバーレイ */}
       {isModeMenuOpen && (
         <div
           className="fixed inset-0 z-30 bg-slate-900/5"
@@ -7006,10 +7119,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         />
       )}
 
-      {/* 上部ミニマルバー */}
       <div className="px-4 pt-3 pb-1 max-w-2xl mx-auto w-full flex-shrink-0 z-40">
         <div className="flex items-center justify-between gap-2 relative">
-          {/* 左側：語源マップ特訓中は「マップへ戻る」、通常時は「サイドバー＋モード切替」 */}
           {customSession ? (
             <div className="flex items-center space-x-2 min-w-0">
               {onExitCustomSession && (
@@ -7043,7 +7154,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 <Menu className="w-5 h-5" />
               </button>
 
-              {/* トリガーボタン */}
               <button
                 type="button"
                 onClick={() => {
@@ -7074,7 +7184,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </div>
           )}
 
-          {/* 右側：2段階トグル式シャッフルボタン（ON時は上に黒い点） */}
           <div className="flex items-center space-x-2 flex-shrink-0">
             {!isCompleted && studyQueue.length > 1 && (
               <button
@@ -7101,10 +7210,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             )}
           </div>
 
-          {/* 中央配置の大きめフローティングパネル */}
           {!customSession && isModeMenuOpen && (
             <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[290px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
-              {/* 1. モード選択 */}
               <div className="space-y-1">
                 <button
                   type="button"
@@ -7147,10 +7254,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 </button>
               </div>
 
-              {/* 区切り線 */}
               <div className="my-2 border-t border-slate-100" />
 
-              {/* 2. 対象フォルダ */}
               <button
                 type="button"
                 onClick={() => setIsFolderListOpen((prev) => !prev)}
@@ -7169,7 +7274,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 />
               </button>
 
-              {/* 展開されるフォルダ一覧 */}
               {isFolderListOpen && (
                 <div className="mt-1 pt-1.5 border-t border-slate-100 max-h-56 overflow-y-auto space-y-0.5">
                   <button
@@ -7244,7 +7348,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           )}
         </div>
 
-        {/* 枚数表示 ＋ 太めプログレスバー */}
         {studyQueue.length > 0 && (
           <div className="mt-8 max-w-xl mx-auto w-full">
             <div className="flex justify-end items-center mb-1.5 px-0.5">
@@ -7262,10 +7365,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         )}
       </div>
 
-      {/* メインエリア：FSRS完了スワイプカード / その他完了画面 / 通常カード表示 */}
       <div className="flex-1 flex items-center justify-center px-4 pb-6 pt-2 max-w-xl mx-auto w-full relative touch-none overflow-hidden">
         {isFsrsCompletedCard ? (
-          /* FSRS復習完了専用のスワイプカード */
           <div className="w-full h-full max-h-[640px] relative">
             <div
               className="w-full h-full cursor-grab active:cursor-grabbing relative z-10"
@@ -7338,7 +7439,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
             <p className="text-slate-500 max-w-xs mb-8 text-xs leading-relaxed">
               {allCards.length === 0
-                ? '新しい学習セットを作成すると、ここにフラッシュカードが表示されます。'
+                ? '「新規追加」タブから単語を作成すると、ここにフラッシュカードが表示されます。'
                 : customSession
                 ? `全 ${cards.length} 語の逆引き特訓を完了しました。`
                 : `${
@@ -7468,7 +7569,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                           onPointerUp={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
-                            handlePlayAudio(currentCard.term);
+                            handlePlayAudio(currentCard, 'front');
                           }}
                           aria-label="表面の発音を再生"
                           className={`p-3.5 rounded-full border border-slate-200 text-slate-700 transition-colors duration-150 ${
@@ -7530,9 +7631,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                           onClick={(e) => {
                             e.stopPropagation();
                             handlePlayAudio(
-                              isReverse
-                                ? currentCard.term
-                                : currentCard.definition
+                              currentCard,
+                              isReverse ? 'front' : 'back'
                             );
                           }}
                           aria-label="裏面の発音を再生"
