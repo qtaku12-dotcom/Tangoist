@@ -205,7 +205,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'library',
       label: 'ライブラリ',
       icon: <Library className="w-4 h-4" />,
-      badge: totalDecks > 0 ? totalDecks : undefined,
     },
     {
       id: 'calendar',
