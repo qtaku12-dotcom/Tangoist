@@ -43,7 +43,7 @@ import { LibraryTab } from './components/LibraryTab';
 import { AddModal } from './components/AddModal';
 import { SettingsTab } from './components/SettingsTab';
 import { CalendarTab } from './components/CalendarTab';
-import { clearActiveDueNotifications } from './services/pushService';
+import { clearActiveDueNotifications, syncAppBadge } from './services/pushService';
 
 const TAB_TITLES: Record<Exclude<TabType, 'study' | 'story'>, string> = {
   add: '新しい学習セットを作成',
@@ -272,79 +272,68 @@ export function App() {
     };
   }, [syncWithCloud]);
 
-// 1. 通知タップ時に瞬時にFSRSフラッシュカード画面へ移動する
-useEffect(() => {
-  const switchToFsrsStudy = () => {
-    setCustomSession(null);
-    setStudyMode('fsrs');
-    setSelectedDeckId(null);
-    saveStudyTarget('fsrs', null);
-    setCurrentTab('study');
-  };
+  // 1. 通知タップ時に瞬時にFSRSフラッシュカード画面へ移動する
+  useEffect(() => {
+    const switchToFsrsStudy = () => {
+      setCustomSession(null);
+      setStudyMode('fsrs');
+      setSelectedDeckId(null);
+      saveStudyTarget('fsrs', null);
+      setCurrentTab('study');
+    };
 
-  // アプリが閉じた状態から通知タップで起動した場合 (?study=fsrs)
-  const params = new URLSearchParams(window.location.search);
-  if (params.get('study') === 'fsrs') {
-    switchToFsrsStudy();
-    window.history.replaceState({}, '', window.location.pathname);
-  }
-
-  // バックグラウンド起動中に通知タップされた場合
-  const handleSwMessage = (event: MessageEvent) => {
-    if (event.data?.type === 'OPEN_FSRS_STUDY') {
+    // アプリが閉じた状態から通知タップで起動した場合 (?study=fsrs)
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('study') === 'fsrs') {
       switchToFsrsStudy();
+      window.history.replaceState({}, '', window.location.pathname);
     }
-  };
-  navigator.serviceWorker?.addEventListener('message', handleSwMessage);
-  return () => {
-    navigator.serviceWorker?.removeEventListener('message', handleSwMessage);
-  };
-}, []);
 
-  // サイドバーのバッジ表示用（FSRS復習の全件数）
+    // バックグラウンド起動中に通知タップされた場合
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'OPEN_FSRS_STUDY') {
+        switchToFsrsStudy();
+      }
+    };
+    navigator.serviceWorker?.addEventListener('message', handleSwMessage);
+    return () => {
+      navigator.serviceWorker?.removeEventListener('message', handleSwMessage);
+    };
+  }, []);
+
+  // サイドバー・アプリアイコンのバッジ表示用（FSRS復習の全件数）
   const dailyDueCards = useMemo(() => {
     const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
     return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount)
       .dueCards;
   }, [cards, reviewLogs, settings.newCardsPerDay]);
 
-  // 2. 復習待ちが0枚になったらスマホの通知欄に残っている通知も自動で消す
-useEffect(() => {
-  if (dailyDueCards.length === 0) {
-    clearActiveDueNotifications();
-  }
-}, [dailyDueCards.length]);
-
-  // 2. 復習待ちが0枚になったらスマホの通知欄に残っている通知も自動で消す
+  // 2. バッジ枚数を実際の復習待ち件数と常に同期（復習中・起動時・通知から開いた時すべてカバー）
   useEffect(() => {
+    syncAppBadge(dailyDueCards.length);
     if (dailyDueCards.length === 0) {
       clearActiveDueNotifications();
     }
   }, [dailyDueCards.length]);
 
-  // 3. アプリアイコンから直接開いた（またはフォアグラウンドに戻った）ときにも通知バーとバッジを消す
+  // 3. アプリを開いた時・フォアグラウンド復帰時に通知バーの通知を消し、バッジは現在の残数を維持する
   useEffect(() => {
-    const clearOnOpen = () => {
-      clearActiveDueNotifications();
-      if ('clearAppBadge' in navigator) {
-        (navigator as any).clearAppBadge().catch(() => {});
-      }
-    };
-
-    clearOnOpen();
-
-    const handleVisibility = () => {
+    const handleOpenOrFocus = () => {
       if (document.visibilityState === 'visible') {
-        clearOnOpen();
+        clearActiveDueNotifications();
+        syncAppBadge(dailyDueCards.length);
       }
     };
 
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, []);
+    handleOpenOrFocus();
 
+    document.addEventListener('visibilitychange', handleOpenOrFocus);
+    window.addEventListener('focus', handleOpenOrFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', handleOpenOrFocus);
+      window.removeEventListener('focus', handleOpenOrFocus);
+    };
+  }, [dailyDueCards.length]);
 
   // 学習画面に渡す現在のカード配列
   const activeStudyCards = useMemo(() => {

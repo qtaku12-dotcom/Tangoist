@@ -1,6 +1,5 @@
 import { supabase } from './supabase';
 
-// 4行目付近：戻り値型を変更
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
@@ -83,17 +82,37 @@ export async function unsubscribePushNotification(userId: string): Promise<void>
   }
 }
 
-// アプリ内で復習が終わったとき、スマホの通知欄に残っている集約通知を自動で消す
+// スマホの通知欄に残っている通知を確実に消す
 export async function clearActiveDueNotifications(): Promise<void> {
-  if (!('serviceWorker' in navigator)) return;
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
   try {
-    const registration = await navigator.serviceWorker.getRegistration();
-    if (!registration) return;
-    const notifications = await registration.getNotifications({
-      tag: 'tangoist-fsrs-due',
-    });
+    const registration = await navigator.serviceWorker.ready;
+
+    // 1. SWスレッド側に直接消去させる（モバイルPWAで最も確実）
+    if (registration.active) {
+      registration.active.postMessage({ type: 'CLEAR_NOTIFICATIONS' });
+    } else if (navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_NOTIFICATIONS' });
+    }
+
+    // 2. フォールバックとしてメインスレッドからも全通知を取得して閉じる
+    const notifications = await registration.getNotifications();
     notifications.forEach((n) => n.close());
   } catch {
     // 無視
+  }
+}
+
+// アプリアイコンのバッジを現在の復習待ち枚数と同期する（0枚のときだけ消す）
+export async function syncAppBadge(dueCount: number): Promise<void> {
+  if (typeof navigator === 'undefined') return;
+  try {
+    if (dueCount > 0 && 'setAppBadge' in navigator) {
+      await (navigator as any).setAppBadge(dueCount);
+    } else if (dueCount <= 0 && 'clearAppBadge' in navigator) {
+      await (navigator as any).clearAppBadge();
+    }
+  } catch {
+
   }
 }

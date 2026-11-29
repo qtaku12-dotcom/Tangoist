@@ -63,12 +63,9 @@ self.addEventListener('push', (event) => {
   );
 });
 
-// 通知タップ時：瞬時にフラッシュカード（FSRS）画面を開く
+// 通知タップ時：瞬時にフラッシュカード（FSRS）画面を開く（バッジはアプリ側の残数同期に任せる）
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  if ('clearAppBadge' in self.navigator) {
-    self.navigator.clearAppBadge().catch(() => {});
-  }
 
   const targetUrl = event.notification.data?.url || '/?study=fsrs';
 
@@ -90,3 +87,15 @@ self.addEventListener('notificationclick', (event) => {
       })
   );
 });
+
+// アプリ本体から通知消去リクエストを受け取ったとき、SW側から確実に通知バーを消す
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'CLEAR_NOTIFICATIONS') {
+    event.waitUntil(
+      self.registration.getNotifications().then((list) => {
+        list.forEach((n) => n.close());
+      })
+    );
+  }
+});
+

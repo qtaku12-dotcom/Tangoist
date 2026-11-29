@@ -43,6 +43,7 @@ The content is organized as follows:
 public/
   icon.png
   manifest.json
+  sw.js
 src/
   components/
     icons/
@@ -56,6 +57,7 @@ src/
     StoryTab.tsx
   services/
     fsrsService.ts
+    pushService.ts
     storageService.ts
     storyService.ts
     supabase.ts
@@ -66,6 +68,20 @@ src/
   index.css
   main.tsx
   vite-env.d.ts
+supabase/
+  .temp/
+    cli-latest
+    gotrue-version
+    linked-project.json
+    pooler-url
+    postgres-version
+    project-ref
+    rest-version
+    storage-migration
+    storage-version
+  functions/
+    send-fsrs-push/
+      index.ts
 .gitignore
 index.html
 package.json
@@ -134,19 +150,6 @@ This section contains the contents of the repository's files.
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.4);
 }
-</file>
-
-<file path="src/main.tsx">
-import React from 'react';
-import ReactDOM from 'react-dom/client';
-import App from './App';
-import './index.css';
-
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
-);
 </file>
 
 <file path="src/vite-env.d.ts">
@@ -512,6 +515,108 @@ export function getFSRSDueCards(
 }
 </file>
 
+<file path="src/services/pushService.ts">
+import { supabase } from './supabase';
+
+// 4行目付近：戻り値型を変更
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(new ArrayBuffer(rawData.length));
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+// Service Workerの登録（アプリ起動時に呼ぶ）
+export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+    return null;
+  }
+  try {
+    return await navigator.serviceWorker.register('/sw.js');
+  } catch (err) {
+    console.error('Service Worker 登録エラー:', err);
+    return null;
+  }
+}
+
+// Push通知の許可取得＆Supabaseへの購読情報保存
+export async function subscribePushNotification(userId: string): Promise<void> {
+  if (!('Notification' in window) || !('PushManager' in window)) {
+    throw new Error('この端末・ブラウザはプッシュ通知に対応していません（ホーム画面に追加してお試しください）');
+  }
+
+  const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
+  if (!vapidPublicKey) {
+    throw new Error('環境変数 VITE_VAPID_PUBLIC_KEY が設定されていません');
+  }
+
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') {
+    throw new Error('通知の権限が許可されませんでした。端末の設定から通知をオンにしてください');
+  }
+
+  const registration = await navigator.serviceWorker.ready;
+  let subscription = await registration.pushManager.getSubscription();
+
+  if (!subscription) {
+    subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+    });
+  }
+
+  const subJson = subscription.toJSON();
+  const { error } = await supabase.from('push_subscriptions').upsert(
+    {
+      user_id: userId,
+      endpoint: subJson.endpoint,
+      subscription: subJson,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'endpoint' }
+  );
+
+  if (error) {
+    throw new Error('購読情報の保存に失敗しました: ' + error.message);
+  }
+}
+
+// 購読解除
+export async function unsubscribePushNotification(userId: string): Promise<void> {
+  if (!('serviceWorker' in navigator)) return;
+  const registration = await navigator.serviceWorker.ready;
+  const subscription = await registration.pushManager.getSubscription();
+  if (subscription) {
+    const endpoint = subscription.endpoint;
+    await subscription.unsubscribe();
+    await supabase
+      .from('push_subscriptions')
+      .delete()
+      .eq('user_id', userId)
+      .eq('endpoint', endpoint);
+  }
+}
+
+// アプリ内で復習が終わったとき、スマホの通知欄に残っている集約通知を自動で消す
+export async function clearActiveDueNotifications(): Promise<void> {
+  if (!('serviceWorker' in navigator)) return;
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (!registration) return;
+    const notifications = await registration.getNotifications({
+      tag: 'tangoist-fsrs-due',
+    });
+    notifications.forEach((n) => n.close());
+  } catch {
+    // 無視
+  }
+}
+</file>
+
 <file path="src/services/supabase.ts">
 import { createClient } from '@supabase/supabase-js';
 
@@ -542,6 +647,58 @@ export async function signOut() {
     alert('ログアウトに失敗しました: ' + error.message);
   }
 }
+</file>
+
+<file path="src/main.tsx">
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import App from './App';
+import './index.css';
+import { registerServiceWorker } from './services/pushService';
+
+registerServiceWorker();
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>
+);
+</file>
+
+<file path="supabase/.temp/cli-latest">
+v3.4.0
+</file>
+
+<file path="supabase/.temp/gotrue-version">
+v2.199.0
+</file>
+
+<file path="supabase/.temp/linked-project.json">
+{"ref":"bonwmptpsiftmvqrvoit","name":"Tangoist","organization_id":"hvskswzvqturzrsqklyk","organization_slug":"hvskswzvqturzrsqklyk"}
+</file>
+
+<file path="supabase/.temp/pooler-url">
+postgresql://postgres.bonwmptpsiftmvqrvoit@aws-1-eu-central-1.pooler.supabase.com:5432/postgres
+</file>
+
+<file path="supabase/.temp/postgres-version">
+17.11.0.011
+</file>
+
+<file path="supabase/.temp/project-ref">
+bonwmptpsiftmvqrvoit
+</file>
+
+<file path="supabase/.temp/rest-version">
+v14.18
+</file>
+
+<file path="supabase/.temp/storage-migration">
+s3-multipart-uploads-parts-index
+</file>
+
+<file path="supabase/.temp/storage-version">
+v1.100.0
 </file>
 
 <file path=".gitignore">
@@ -702,6 +859,30 @@ export async function generateStoryFromCards(
 }
 </file>
 
+<file path="index.html">
+<!DOCTYPE html>
+<html lang="ja" class="h-full">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#f8fafc" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Tangoist" />
+    <meta name="description" content="Anki FSRS x Quizlet-style UI 英単語学習アプリ" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" type="image/png" href="/icon.png" />
+    <link rel="apple-touch-icon" href="/icon.png" />
+
+    <title>Tangoist - FSRS 英単語カード</title>
+  </head>
+  <body class="h-full bg-slate-50 text-slate-900 select-none overflow-x-hidden font-sans antialiased">
+    <div id="root" class="h-full"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+</file>
+
 <file path="vercel.json">
 {
   "headers": [
@@ -725,6 +906,101 @@ export async function generateStoryFromCards(
     }
   ]
 }
+</file>
+
+<file path="public/sw.js">
+const NOTIFICATION_TAG = 'tangoist-fsrs-due';
+
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
+// Web Push 受信時（1つの通知を上書き更新）
+self.addEventListener('push', (event) => {
+  if (!event.data) return;
+
+  let payload = {};
+  try {
+    payload = event.data.json();
+  } catch {
+    payload = { title: 'Tangoist', body: event.data.text() };
+  }
+
+  const dueCount = payload.dueCount || 0;
+
+  // 復習待ちが0枚になった場合は残っている通知とバッジを消す
+  if (dueCount <= 0 && payload.clearIfZero) {
+    event.waitUntil(
+      Promise.all([
+        self.registration.getNotifications({ tag: NOTIFICATION_TAG }).then((list) => {
+          list.forEach((n) => n.close());
+        }),
+        'clearAppBadge' in self.navigator
+          ? self.navigator.clearAppBadge().catch(() => {})
+          : Promise.resolve(),
+      ])
+    );
+    return;
+  }
+
+  const title = payload.title || 'Tangoist 復習リマインダー';
+  const options = {
+    body: payload.body || `復習待ちが ${dueCount} 枚溜まっています`,
+    icon: '/icon.png',
+    badge: '/icon.png',
+    tag: NOTIFICATION_TAG, // 同じタグで1つの通知に集約・上書き
+    renotify: Boolean(payload.renotify), // 指定時刻のみ音を鳴らし、自動カウント更新時はサイレントにする
+    data: {
+      url: '/?study=fsrs',
+    },
+  };
+
+  const badgePromise =
+    'setAppBadge' in self.navigator
+      ? dueCount > 0
+        ? self.navigator.setAppBadge(dueCount).catch(() => {})
+        : self.navigator.clearAppBadge().catch(() => {})
+      : Promise.resolve();
+
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(title, options),
+      badgePromise,
+    ])
+  );
+});
+
+// 通知タップ時：瞬時にフラッシュカード（FSRS）画面を開く
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  if ('clearAppBadge' in self.navigator) {
+    self.navigator.clearAppBadge().catch(() => {});
+  }
+
+  const targetUrl = event.notification.data?.url || '/?study=fsrs';
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((clientList) => {
+        // すでに開いているTangoistのウィンドウがあればフォーカスしてメッセージを送信
+        for (const client of clientList) {
+          if ('focus' in client) {
+            client.postMessage({ type: 'OPEN_FSRS_STUDY' });
+            return client.focus();
+          }
+        }
+        // 開いていなければ新しく開く
+        if (self.clients.openWindow) {
+          return self.clients.openWindow(targetUrl);
+        }
+      })
+  );
+});
 </file>
 
 <file path="src/components/CalendarTab.tsx">
@@ -1004,28 +1280,195 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ cards, reviewLogs }) =
 };
 </file>
 
-<file path="index.html">
-<!DOCTYPE html>
-<html lang="ja" class="h-full">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#f8fafc" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="Tangoist" />
-    <meta name="description" content="Anki FSRS x Quizlet-style UI 英単語学習アプリ" />
-    <link rel="manifest" href="/manifest.json" />
-    <link rel="icon" type="image/png" href="/icon.png" />
-    <link rel="apple-touch-icon" href="/icon.png" />
+<file path="supabase/functions/send-fsrs-push/index.ts">
+// @ts-nocheck
+import { createClient } from 'npm:@supabase/supabase-js@2';
+import webpush from 'npm:web-push@3.6.7';
 
-    <title>Tangoist - FSRS 英単語カード</title>
-  </head>
-  <body class="h-full bg-slate-50 text-slate-900 select-none overflow-x-hidden font-sans antialiased">
-    <div id="root" class="h-full"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
-</html>
+const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const vapidPublicKey = Deno.env.get('VAPID_PUBLIC_KEY')!;
+const vapidPrivateKey = Deno.env.get('VAPID_PRIVATE_KEY')!;
+const cronSecret = Deno.env.get('CRON_SECRET') || '';
+
+webpush.setVapidDetails(
+  'mailto:noreply@example.com',
+  vapidPublicKey,
+  vapidPrivateKey
+);
+
+Deno.serve(async (req) => {
+  if (cronSecret && req.headers.get('x-cron-secret') !== cronSecret) {
+    return new Response('Unauthorized', { status: 401 });
+  }
+
+  const supabase = createClient(supabaseUrl, serviceRoleKey);
+  const now = new Date();
+  const nowIso = now.toISOString();
+
+  const jstDate = new Date(now.getTime() + 9 * 60 * 60 * 1000);
+  const todayStr = jstDate.toISOString().slice(0, 10);
+  const currentMinutes = jstDate.getUTCHours() * 60 + jstDate.getUTCMinutes();
+
+  const { data: userSettingsList } = await supabase
+    .from('user_settings')
+    .select('user_id, settings');
+
+  if (!userSettingsList || userSettingsList.length === 0) {
+    return Response.json({ sent: 0, debug: ['no user_settings'] });
+  }
+
+  let sentCount = 0;
+  const debug: any[] = [];
+
+  for (const row of userSettingsList) {
+    const s = row.settings || {};
+    if (!s.notifyEnabled) {
+      debug.push({ user: row.user_id, skip: 'notifyEnabled is false' });
+      continue;
+    }
+
+    const userId = row.user_id;
+    const minDue = s.notifyMinDueCards ?? 5;
+    const maxPerDay = s.notifyMaxPerDay ?? 3;
+    const autoAccumulate = s.notifyAutoAccumulate ?? true;
+    const notifyTimes: string[] = Array.isArray(s.notifyTimes) ? s.notifyTimes : [];
+
+    const { data: subs } = await supabase
+      .from('push_subscriptions')
+      .select('endpoint, subscription')
+      .eq('user_id', userId);
+
+    if (!subs || subs.length === 0) {
+      debug.push({ user: userId, skip: 'no push_subscriptions' });
+      continue;
+    }
+
+    const { data: dueCountData, error: countErr } = await supabase
+      .rpc('get_user_due_count', { target_user_id: userId });
+
+    if (countErr) {
+      debug.push({ user: userId, countErr: countErr.message });
+      continue;
+    }
+
+    const dueCount = dueCountData ?? 0;
+
+
+    const { data: stateRow } = await supabase
+      .from('notification_states')
+      .select('*')
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    const prevCount = stateRow?.last_notified_due_count ?? 0;
+    const dailyCount =
+      stateRow?.last_scheduled_date === todayStr
+        ? stateRow.daily_scheduled_count
+        : 0;
+    const lastSlot = stateRow?.last_triggered_slot ?? '';
+
+    if (dueCount === 0) {
+      if (prevCount > 0) {
+        await supabase.from('notification_states').upsert({
+          user_id: userId,
+          last_notified_due_count: 0,
+          daily_scheduled_count: dailyCount,
+          last_scheduled_date: todayStr,
+          last_triggered_slot: lastSlot,
+          updated_at: nowIso,
+        });
+        for (const sub of subs) {
+          await webpush
+            .sendNotification(
+              sub.subscription,
+              JSON.stringify({ dueCount: 0, clearIfZero: true })
+            )
+            .catch(() => {});
+        }
+      }
+      debug.push({ user: userId, skip: 'dueCount is 0' });
+      continue;
+    }
+
+    if (dueCount < minDue) {
+      debug.push({ user: userId, skip: `dueCount(${dueCount}) < minDue(${minDue})` });
+      continue;
+    }
+
+    let matchedSlot = '';
+    for (const timeStr of notifyTimes) {
+      const [hh, mm] = timeStr.split(':').map(Number);
+      const targetMinutes = hh * 60 + mm;
+      if (Math.abs(currentMinutes - targetMinutes) <= 7) {
+        matchedSlot = `${todayStr} ${timeStr}`;
+        break;
+      }
+    }
+
+    const isScheduledTrigger =
+      matchedSlot !== '' &&
+      matchedSlot !== lastSlot &&
+      dailyCount < maxPerDay;
+
+    const isAccumulateTrigger =
+      !isScheduledTrigger && autoAccumulate && dueCount !== prevCount;
+
+    if (!isScheduledTrigger && !isAccumulateTrigger) {
+      debug.push({
+        user: userId,
+        skip: 'trigger condition not met',
+        dueCount,
+        prevCount,
+        autoAccumulate,
+      });
+      continue;
+    }
+
+    const payload = JSON.stringify({
+      title: 'Tangoist 復習リマインダー',
+      body: `現在 ${dueCount} 枚のカードが復習期日を迎えています。タップしてすぐ開始！`,
+      dueCount,
+      renotify: isScheduledTrigger,
+    });
+
+    let userSent = 0;
+    for (const sub of subs) {
+      try {
+        await webpush.sendNotification(sub.subscription, payload);
+        sentCount++;
+        userSent++;
+      } catch (err: any) {
+        console.error('Push failed:', err);
+        debug.push({
+          user: userId,
+          pushError: err?.message || String(err),
+          statusCode: err?.statusCode,
+          body: err?.body,
+        });
+        if (err?.statusCode === 404 || err?.statusCode === 410) {
+          await supabase
+            .from('push_subscriptions')
+            .delete()
+            .eq('endpoint', sub.endpoint);
+        }
+      }
+    }
+
+    if (userSent > 0) {
+      await supabase.from('notification_states').upsert({
+        user_id: userId,
+        last_notified_due_count: dueCount,
+        daily_scheduled_count: isScheduledTrigger ? dailyCount + 1 : dailyCount,
+        last_scheduled_date: todayStr,
+        last_triggered_slot: isScheduledTrigger ? matchedSlot : lastSlot,
+        updated_at: nowIso,
+      });
+    }
+  }
+
+  return Response.json({ sent: sentCount, debug });
+});
 </file>
 
 <file path="src/services/ttsService.ts">
@@ -3161,6 +3604,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   maximumInterval: 36500,
   syncKey: '',
   newCardsPerDay: 20,
+  notifyEnabled: false,
+  notifyAutoAccumulate: true,
+  notifyMinDueCards: 5,
+  notifyTimes: ['08:00', '20:00'],
+  notifyMaxPerDay: 3,
 };
 
 export function getStoredDecks(): Deck[] {
@@ -3233,6 +3681,11 @@ export function extractCloudSettings(settings: AppSettings): Partial<AppSettings
     requestRetention: settings.requestRetention,
     maximumInterval: settings.maximumInterval,
     newCardsPerDay: settings.newCardsPerDay,
+    notifyEnabled: settings.notifyEnabled,
+    notifyAutoAccumulate: settings.notifyAutoAccumulate,
+    notifyMinDueCards: settings.notifyMinDueCards,
+    notifyTimes: settings.notifyTimes,
+    notifyMaxPerDay: settings.notifyMaxPerDay,
   };
 }
 
@@ -3517,6 +3970,11 @@ export interface AppSettings {
   maximumInterval: number;
   syncKey: string;
   newCardsPerDay: number;
+  notifyEnabled: boolean;
+  notifyAutoAccumulate: boolean;
+  notifyMinDueCards: number;
+  notifyTimes: string[];
+  notifyMaxPerDay: number; 
 }
 
 export type TabType = 'study' | 'story' | 'library' | 'add' | 'settings' | 'calendar';
@@ -3569,9 +4027,15 @@ import {
   CheckCircle2,
   AlertCircle,
   Loader2,
+  Bell,
+  Plus,
 } from 'lucide-react';
 import type { AppSettings, TTSProvider, Flashcard } from '../types';
 import { signInWithGoogle, signOut } from '../services/supabase';
+import {
+  subscribePushNotification,
+  unsubscribePushNotification,
+} from '../services/pushService';
 
 interface SettingsTabProps {
   settings: AppSettings;
@@ -3581,7 +4045,14 @@ interface SettingsTabProps {
   onBack?: () => void;
 }
 
-type SubViewType = 'menu' | 'tts' | 'fsrs' | 'llm' | 'account' | 'about';
+type SubViewType =
+  | 'menu'
+  | 'tts'
+  | 'fsrs'
+  | 'llm'
+  | 'notifications'
+  | 'account'
+  | 'about';
 
 function detectTTSProvider(key: string): TTSProvider {
   const trimmed = key.trim();
@@ -3606,6 +4077,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     'idle' | 'testing' | 'success' | 'error'
   >('idle');
   const [llmTestMessage, setLlmTestMessage] = useState('');
+
+  // 通知設定用のステート
+  const [newNotifyTime, setNewNotifyTime] = useState('12:00');
+  const [pushLoading, setPushLoading] = useState(false);
 
   const currentApiKey =
     settings.ttsProvider === 'openai'
@@ -3870,6 +4345,26 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </div>
               </button>
 
+              {/* リマインド通知 */}
+              <button
+                type="button"
+                onClick={() => setSubView('notifications')}
+                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <Bell className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
+                    リマインド通知
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2 flex-shrink-0">
+                  <span className="text-xs font-medium text-slate-500">
+                    {settings.notifyEnabled ? 'オン' : 'オフ'}
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
+                </div>
+              </button>
+
               {/* Gemini APIキー（語源マップ解析用） */}
               <button
                 type="button"
@@ -4098,7 +4593,220 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   }
 
   // ==========================================
-  // 4. Gemini APIキー 詳細画面
+  // 4. リマインド通知 詳細画面
+  // ==========================================
+  if (subView === 'notifications') {
+    const handleTogglePush = async (enabled: boolean) => {
+      if (!user) {
+        alert(
+          '通知機能を利用するには「アカウントを管理」からGoogleログインしてください。'
+        );
+        return;
+      }
+      setPushLoading(true);
+      try {
+        if (enabled) {
+          await subscribePushNotification(user.id);
+        } else {
+          await unsubscribePushNotification(user.id);
+        }
+        handleSettingChange('notifyEnabled', enabled);
+        showSaved();
+      } catch (err: any) {
+        alert(err?.message || '通知設定に失敗しました');
+      } finally {
+        setPushLoading(false);
+      }
+    };
+
+    const handleAddTime = () => {
+      if (!newNotifyTime) return;
+      const current = settings.notifyTimes || [];
+      if (!current.includes(newNotifyTime)) {
+        const next = [...current, newNotifyTime].sort();
+        handleSettingChange('notifyTimes', next);
+      }
+    };
+
+    const handleRemoveTime = (target: string) => {
+      const next = (settings.notifyTimes || []).filter((t) => t !== target);
+      handleSettingChange('notifyTimes', next);
+    };
+
+    return (
+      <div className="pb-20 pt-1">
+        {saveToast && (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
+            <Check className="w-3.5 h-3.5 text-emerald-400" />
+            <span>設定を保存しました</span>
+          </div>
+        )}
+
+        {renderHeader('リマインド通知', () => setSubView('menu'))}
+
+        <div className="space-y-5">
+          {/* ON / OFF メインスイッチ */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+            <label className="flex items-center justify-between cursor-pointer">
+              <div>
+                <span className="text-[15px] font-bold text-slate-900 block">
+                  スマホへ通知を送る
+                </span>
+                <span className="text-xs text-slate-500">
+                  1つの通知カードに復習枚数を集約して表示します
+                </span>
+              </div>
+              {pushLoading ? (
+                <Loader2 className="w-5 h-5 animate-spin text-slate-500" />
+              ) : (
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.notifyEnabled)}
+                  onChange={(e) => handleTogglePush(e.target.checked)}
+                  className="w-4 h-4 rounded accent-slate-900 cursor-pointer"
+                />
+              )}
+            </label>
+          </div>
+
+          {settings.notifyEnabled && (
+            <>
+              {/* 溜まった時の自動集約設定 */}
+              <div>
+                <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+                  FSRSカードの溜まり具合に応じた更新
+                </h3>
+                <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <div className="pr-3">
+                      <span className="text-[15px] font-medium text-slate-900 block">
+                        溜まるたびに件数を自動更新
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        通知を増やさず、既存の通知の枚数だけを静かに更新します
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.notifyAutoAccumulate)}
+                      onChange={(e) =>
+                        handleSettingChange(
+                          'notifyAutoAccumulate',
+                          e.target.checked
+                        )
+                      }
+                      className="w-4 h-4 rounded accent-slate-900 cursor-pointer flex-shrink-0"
+                    />
+                  </label>
+
+                  <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                    <div className="pr-3">
+                      <span className="text-[15px] font-medium text-slate-900 block">
+                        通知し始める枚数
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        復習待ちがこの枚数以上になったら通知
+                      </span>
+                    </div>
+                    <select
+                      value={settings.notifyMinDueCards ?? 5}
+                      onChange={(e) =>
+                        handleSettingChange(
+                          'notifyMinDueCards',
+                          Number(e.target.value)
+                        )
+                      }
+                      className="bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 flex-shrink-0"
+                    >
+                      <option value={1}>1枚以上</option>
+                      <option value={5}>5枚以上</option>
+                      <option value={10}>10枚以上</option>
+                      <option value={20}>20枚以上</option>
+                      <option value={30}>30枚以上</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* 定時通知・回数上限 */}
+              <div>
+                <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+                  指定時刻と1日の回数上限
+                </h3>
+                <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[15px] font-medium text-slate-900 pr-3">
+                      1日の定時通知の最大回数
+                    </span>
+                    <select
+                      value={settings.notifyMaxPerDay ?? 3}
+                      onChange={(e) =>
+                        handleSettingChange(
+                          'notifyMaxPerDay',
+                          Number(e.target.value)
+                        )
+                      }
+                      className="bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 flex-shrink-0"
+                    >
+                      <option value={1}>1日 1回まで</option>
+                      <option value={2}>1日 2回まで</option>
+                      <option value={3}>1日 3回まで</option>
+                      <option value={5}>1日 5回まで</option>
+                      <option value={99}>制限なし</option>
+                    </select>
+                  </div>
+
+                  <div className="pt-3 border-t border-slate-100 space-y-3">
+                    <span className="text-xs font-bold text-slate-600 block">
+                      リマインドする時刻
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      {(settings.notifyTimes || []).map((t) => (
+                        <span
+                          key={t}
+                          className="inline-flex items-center space-x-1.5 bg-slate-100 text-slate-800 px-3 py-1.5 rounded-xl text-xs font-mono font-bold"
+                        >
+                          <span>{t}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveTime(t)}
+                            className="text-slate-400 hover:text-rose-500 transition"
+                            aria-label={`${t} を削除`}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center space-x-2 pt-1">
+                      <input
+                        type="time"
+                        value={newNotifyTime}
+                        onChange={(e) => setNewNotifyTime(e.target.value)}
+                        className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono font-bold text-slate-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddTime}
+                        className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center space-x-1 transition active:scale-95"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>時刻を追加</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // 5. Gemini APIキー 詳細画面
   // ==========================================
   if (subView === 'llm') {
     return (
@@ -4233,7 +4941,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   }
 
   // ==========================================
-  // 5. アカウントを管理 詳細画面
+  // 6. アカウントを管理 詳細画面
   // ==========================================
   if (subView === 'account') {
     return (
@@ -4312,7 +5020,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   }
 
   // ==========================================
-  // 6. ヘルプ・アプリ情報 詳細画面
+  // 7. ヘルプ・アプリ情報 詳細画面
   // ==========================================
   return (
     <div className="pb-20 pt-1">
@@ -4925,6 +5633,7 @@ import { LibraryTab } from './components/LibraryTab';
 import { AddModal } from './components/AddModal';
 import { SettingsTab } from './components/SettingsTab';
 import { CalendarTab } from './components/CalendarTab';
+import { clearActiveDueNotifications } from './services/pushService';
 
 const TAB_TITLES: Record<Exclude<TabType, 'study' | 'story'>, string> = {
   add: '新しい学習セットを作成',
@@ -5153,12 +5862,79 @@ export function App() {
     };
   }, [syncWithCloud]);
 
+// 1. 通知タップ時に瞬時にFSRSフラッシュカード画面へ移動する
+useEffect(() => {
+  const switchToFsrsStudy = () => {
+    setCustomSession(null);
+    setStudyMode('fsrs');
+    setSelectedDeckId(null);
+    saveStudyTarget('fsrs', null);
+    setCurrentTab('study');
+  };
+
+  // アプリが閉じた状態から通知タップで起動した場合 (?study=fsrs)
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('study') === 'fsrs') {
+    switchToFsrsStudy();
+    window.history.replaceState({}, '', window.location.pathname);
+  }
+
+  // バックグラウンド起動中に通知タップされた場合
+  const handleSwMessage = (event: MessageEvent) => {
+    if (event.data?.type === 'OPEN_FSRS_STUDY') {
+      switchToFsrsStudy();
+    }
+  };
+  navigator.serviceWorker?.addEventListener('message', handleSwMessage);
+  return () => {
+    navigator.serviceWorker?.removeEventListener('message', handleSwMessage);
+  };
+}, []);
+
   // サイドバーのバッジ表示用（FSRS復習の全件数）
   const dailyDueCards = useMemo(() => {
     const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
     return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount)
       .dueCards;
   }, [cards, reviewLogs, settings.newCardsPerDay]);
+
+  // 2. 復習待ちが0枚になったらスマホの通知欄に残っている通知も自動で消す
+useEffect(() => {
+  if (dailyDueCards.length === 0) {
+    clearActiveDueNotifications();
+  }
+}, [dailyDueCards.length]);
+
+  // 2. 復習待ちが0枚になったらスマホの通知欄に残っている通知も自動で消す
+  useEffect(() => {
+    if (dailyDueCards.length === 0) {
+      clearActiveDueNotifications();
+    }
+  }, [dailyDueCards.length]);
+
+  // 3. アプリアイコンから直接開いた（またはフォアグラウンドに戻った）ときにも通知バーとバッジを消す
+  useEffect(() => {
+    const clearOnOpen = () => {
+      clearActiveDueNotifications();
+      if ('clearAppBadge' in navigator) {
+        (navigator as any).clearAppBadge().catch(() => {});
+      }
+    };
+
+    clearOnOpen();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        clearOnOpen();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
+
 
   // 学習画面に渡す現在のカード配列
   const activeStudyCards = useMemo(() => {
