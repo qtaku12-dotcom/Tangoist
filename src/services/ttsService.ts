@@ -12,6 +12,9 @@ export interface TTSPlayResult {
   errorMessage?: string;
 }
 
+const DEFAULT_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'; // Sarah (標準英語ボイス)
+const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
+
 // WebSpeech (無料・オフライン音声)
 export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
   return new Promise((resolve) => {
@@ -51,7 +54,12 @@ async function fetchTTSBlob(
         speed: settings.speechRate,
       }),
     });
-    if (!res.ok) throw new Error('OpenAI TTS API エラー');
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => null);
+      const detailMsg =
+        errJson?.error?.message || JSON.stringify(errJson) || res.statusText;
+      throw new Error(`OpenAI TTS エラー (${res.status}): ${detailMsg}`);
+    }
     return await res.blob();
   }
 
@@ -59,7 +67,12 @@ async function fetchTTSBlob(
     if (!settings.elevenlabsApiKey?.trim()) {
       throw new Error('設定画面で ElevenLabs APIキーを設定してください');
     }
-    const voiceId = settings.elevenlabsVoiceId || '21m00Tcm4TlvDq8ikWAM';
+    const voiceId =
+      !settings.elevenlabsVoiceId ||
+      settings.elevenlabsVoiceId === LEGACY_ELEVENLABS_VOICE_ID
+        ? DEFAULT_ELEVENLABS_VOICE_ID
+        : settings.elevenlabsVoiceId;
+
     const res = await fetch(
       `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`,
       {
@@ -74,7 +87,12 @@ async function fetchTTSBlob(
         }),
       }
     );
-    if (!res.ok) throw new Error('ElevenLabs API エラー');
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => null);
+      const detailMsg =
+        errJson?.detail?.message || JSON.stringify(errJson) || res.statusText;
+      throw new Error(`ElevenLabs エラー (${res.status}): ${detailMsg}`);
+    }
     return await res.blob();
   }
 
@@ -97,7 +115,12 @@ async function fetchTTSBlob(
         }),
       }
     );
-    if (!res.ok) throw new Error('Google Cloud TTS API エラー');
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => null);
+      const detailMsg =
+        errJson?.error?.message || JSON.stringify(errJson) || res.statusText;
+      throw new Error(`Google Cloud TTS エラー (${res.status}): ${detailMsg}`);
+    }
     const data = await res.json();
     const binary = atob(data.audioContent);
     const bytes = new Uint8Array(binary.length);
@@ -163,7 +186,6 @@ export async function playCardAudio(
       data: { user },
     } = await supabase.auth.getUser();
     if (user) {
-      // 表と裏で別々のファイル名でアップロード
       const filePath = `${user.id}/${card.id}_${side}.mp3`;
       const { error } = await supabase.storage
         .from('card-audios')

@@ -1,17 +1,28 @@
-import type { Deck, Flashcard, AppSettings, ReviewHistory, StudyModeType } from '../types';
+import type {
+  Deck,
+  Flashcard,
+  AppSettings,
+  ReviewHistory,
+  StudyModeType,
+  GeneratedStory,
+} from '../types';
 
 const DECKS_KEY = 'tangoist_decks';
 const CARDS_KEY = 'tangoist_cards';
 const SETTINGS_KEY = 'tangoist_settings';
 const LOGS_KEY = 'tangoist_review_logs';
 const STUDY_TARGET_KEY = 'tangoist_study_target';
+const STORIES_KEY = 'tangoist_stories';
+
+const DEFAULT_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'; // Sarah (標準英語ボイス)
+const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   ttsProvider: 'web-speech',
   openaiApiKey: '',
   openaiVoice: 'alloy',
   elevenlabsApiKey: '',
-  elevenlabsVoiceId: '21m00Tcm4TlvDq8ikWAM',
+  elevenlabsVoiceId: DEFAULT_ELEVENLABS_VOICE_ID,
   googleCloudApiKey: '',
   speechRate: 1.0,
   autoPlayTTS: true,
@@ -69,9 +80,14 @@ export function getStoredSettings(): AppSettings {
   if (!raw) return DEFAULT_SETTINGS;
   try {
     const parsed = JSON.parse(raw);
+    const savedVoiceId = parsed.elevenlabsVoiceId;
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      elevenlabsVoiceId:
+        !savedVoiceId || savedVoiceId === LEGACY_ELEVENLABS_VOICE_ID
+          ? DEFAULT_ELEVENLABS_VOICE_ID
+          : savedVoiceId,
       enableFrontTTS: parsed.enableFrontTTS ?? parsed.autoPlayTTS ?? true,
       enableBackTTS: parsed.enableBackTTS ?? false,
       newCardsPerDay: parsed.newCardsPerDay !== undefined ? parsed.newCardsPerDay : 20,
@@ -119,6 +135,13 @@ export function mergeCloudSettings(
     googleCloudApiKey: localSettings.googleCloudApiKey,
     syncKey: localSettings.syncKey,
   };
+
+  if (
+    !merged.elevenlabsVoiceId ||
+    merged.elevenlabsVoiceId === LEGACY_ELEVENLABS_VOICE_ID
+  ) {
+    merged.elevenlabsVoiceId = DEFAULT_ELEVENLABS_VOICE_ID;
+  }
 
   // この端末にAPIキーが未設定の場合は端末標準音声にフォールバック
   if (merged.ttsProvider === 'openai' && !merged.openaiApiKey) {
@@ -203,7 +226,6 @@ export function getTodayNewCardsCount(
   startOfToday.setHours(0, 0, 0, 0);
   const startOfTodayMs = startOfToday.getTime();
 
-  // レビューログから今日初めてレビューされたカードIDを集計
   const logs = customLogs ?? getReviewLogs();
   const firstReviewTimes = new Map<string, number>();
   logs.forEach((log) => {
@@ -221,7 +243,6 @@ export function getTodayNewCardsCount(
     }
   });
 
-  // ログが未記録の場合のフォールバック (reps === 1 かつ last_review が今日)
   cards.forEach((card) => {
     if (!firstReviewTimes.has(card.id) && card.fsrs.last_review) {
       const lrTime = new Date(card.fsrs.last_review).getTime();
@@ -262,15 +283,9 @@ export function getStoredStudyTarget(): StoredStudyTarget {
   }
 }
 
-
 export function saveStudyTarget(studyMode: StudyModeType, selectedDeckId: string | null): void {
   localStorage.setItem(STUDY_TARGET_KEY, JSON.stringify({ studyMode, selectedDeckId }));
 }
-
-// --- src/services/storageService.ts の末尾に追記 ---
-import type { GeneratedStory } from '../types';
-
-const STORIES_KEY = 'tangoist_stories';
 
 export function getStoredStories(): GeneratedStory[] {
   if (typeof window === 'undefined') return [];
