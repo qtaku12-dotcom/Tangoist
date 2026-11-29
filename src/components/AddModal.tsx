@@ -334,9 +334,6 @@ export const AddModal: React.FC<AddModalProps> = ({
           <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
             新規追加
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            フラッシュカードの作成とストーリー生成を行えます（選択した音声モデルは作成後に上書きされません）
-          </p>
         </div>
 
         {/* フラッシュカード / ストーリー 切替 */}
@@ -378,9 +375,6 @@ export const AddModal: React.FC<AddModalProps> = ({
               </span>{' '}
               枚のカード
             </p>
-            <span className="text-[11px] text-slate-400">
-              ※発音モデルは作成時に固定されます
-            </span>
           </div>
 
           {/* 2. セット情報入力 */}
@@ -594,7 +588,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3 animate-fade-in">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-800">
-                  テキストから一括インポート (Quizlet / TSV / CSV 形式)
+                  テキストから一括インポート
                 </span>
                 <button
                   onClick={() => setShowImportModal(false)}
@@ -746,19 +740,11 @@ export const AddModal: React.FC<AddModalProps> = ({
            ストーリー生成パネル
            ========================================== */
         <div className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-sm space-y-5">
-          <div>
-            <h3 className="text-base font-extrabold text-slate-900">
-              登録単語から新しいストーリーを生成
-            </h3>
-            <p className="text-xs text-slate-500 mt-1">
-              選択した発音モデル（TTS）は生成されたストーリーに固定され、後から別のTTSで上書きされることはありません。
-            </p>
-          </div>
 
           <div className="space-y-4">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                生成モデル (Gemini)
+                生成モデル
               </label>
               <select
                 value={storyModel}
@@ -766,23 +752,23 @@ export const AddModal: React.FC<AddModalProps> = ({
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
               >
                 <option value="gemini-3.5-flash-lite">
-                  Gemini 3.5 Flash-Lite（最軽量・最速）
+                  Gemini 3.5 Flash-Lite
                 </option>
                 <option value="gemini-4-hydrogen">
-                  Gemini 4 Hydrogen（軽量・標準）
+                  Gemini 4 Hydrogen
                 </option>
                 <option value="gemini-4-neon">
-                  Gemini 4 Neon（高性能・バランス）
+                  Gemini 4 Neon
                 </option>
                 <option value="gemini-4-carbon">
-                  Gemini 4 Carbon（最上位・熟考）
+                  Gemini 4 Carbon
                 </option>
               </select>
             </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                発音モデル (TTS・作成時に固定)
+                発音モデル
               </label>
               <select
                 value={storyTtsProvider}
@@ -792,13 +778,13 @@ export const AddModal: React.FC<AddModalProps> = ({
                 }}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
               >
-                <option value="web-speech">端末標準音声（無料・オフライン）</option>
+                <option value="web-speech">標準モデル</option>
                 <option value="elevenlabs">
-                  ElevenLabs (Flash v2.5)
+                  ElevenLabs
                   {settings.elevenlabsApiKey?.trim() ? '' : ' [キー未設定]'}
                 </option>
                 <option value="google-cloud">
-                  Google Cloud TTS (Journey)
+                  Google Cloud TTS
                   {settings.googleCloudApiKey?.trim() ? '' : ' [キー未設定]'}
                 </option>
               </select>
