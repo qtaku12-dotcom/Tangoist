@@ -320,7 +320,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <span
                   className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full ${
                     item.badgeHighlight
-                      ? 'bg-slate-700 text-white shadow-2xs'
+                      ? 'bg-blue-600 text-white shadow-2xs'
                       : 'bg-slate-200/80 text-slate-600'
                   }`}
                 >
@@ -436,7 +436,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           aria-label="設定・アカウント"
           className={`relative rounded-full transition active:scale-95 flex-shrink-0 ${
             currentTab === 'settings'
-              ? 'ring-2 ring-slate-900 ring-offset-2'
+              ? 'ring-2 ring-blue-600 ring-offset-2'
               : 'hover:opacity-85'
           }`}
         >
@@ -464,8 +464,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={() => handleSelectTab('add')}
           className={`flex items-center justify-center space-x-1.5 px-5 py-2.5 rounded-full text-sm font-bold shadow-md transition-all active:scale-95 ${
             currentTab === 'add'
-              ? 'bg-slate-800 text-white ring-2 ring-slate-900/20'
-              : 'bg-slate-900 hover:bg-slate-800 text-white shadow-slate-900/15'
+              ? 'bg-blue-700 text-white ring-2 ring-blue-600/25 shadow-blue-600/20'
+              : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/20'
           }`}
         >
           <Plus className="w-4 h-4 stroke-[2.5]" />
