@@ -4,6 +4,7 @@ import type {
   Flashcard,
   GeneratedStory,
   TTSProvider,
+  WordTiming,
 } from '../types';
 
 export interface TTSPlayResult {
@@ -29,7 +30,7 @@ export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
   });
 }
 
-// 有料TTSから音声Blobを取得する（指定されたprovider固定）
+// 有料TTSから音声Blobを取得する（単発カード再生用）
 export async function fetchTTSBlob(
   text: string,
   provider: Exclude<TTSProvider, 'web-speech'>,
@@ -105,7 +106,99 @@ export async function fetchTTSBlob(
   throw new Error('有効な発音モデル（ElevenLabs / Google Cloud）を選択してください');
 }
 
-// プレビュー・試聴用（新規追加タブ内で選択中のproviderでテスト再生）
+// ElevenLabs with-timestamps API を使って音声Blobと単語ごとのタイムスタンプを取得
+async function fetchElevenLabsWithTimestamps(
+  story: GeneratedStory,
+  settings: AppSettings
+): Promise<{ blob: Blob; wordTimings: WordTiming[] }> {
+  if (!settings.elevenlabsApiKey?.trim()) {
+    throw new Error('設定画面で ElevenLabs APIキーを設定してください');
+  }
+  const voiceId =
+    !settings.elevenlabsVoiceId ||
+    settings.elevenlabsVoiceId === LEGACY_ELEVENLABS_VOICE_ID
+      ? DEFAULT_ELEVENLABS_VOICE_ID
+      : settings.elevenlabsVoiceId;
+
+  // 各文を半角スペース1つで連結して送信（インデックス対応を100%一致させるため）
+  const sentenceTexts = story.sentences.map((s) => s.en.trim());
+  const fullText = sentenceTexts.join(' ');
+
+  const res = await fetch(
+    `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}/with-timestamps`,
+    {
+      method: 'POST',
+      headers: {
+        'xi-api-key': settings.elevenlabsApiKey.trim(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        text: fullText,
+        model_id: 'eleven_flash_v2_5',
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => null);
+    const detailMsg =
+      errJson?.detail?.message || JSON.stringify(errJson) || res.statusText;
+    throw new Error(`ElevenLabs エラー (${res.status}): ${detailMsg}`);
+  }
+
+  const data = await res.json();
+  const base64Audio: string = data.audio_base64;
+  const alignment = data.alignment || data.normalized_alignment;
+
+  const binary = atob(base64Audio);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: 'audio/mp3' });
+
+  const startTimes: number[] = alignment?.character_start_times_seconds || [];
+  const endTimes: number[] = alignment?.character_end_times_seconds || [];
+
+  const wordTimings: WordTiming[] = [];
+  let charCursor = 0;
+
+  sentenceTexts.forEach((sentenceStr, sentenceIdx) => {
+    // 空白以外の連続文字列（句読点付きの単語単位）を抽出
+    const regex = /\S+/g;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(sentenceStr)) !== null) {
+      const wordText = match[0];
+      const globalStartChar = charCursor + match.index;
+      const globalEndChar = globalStartChar + wordText.length - 1;
+
+      const start =
+        startTimes[globalStartChar] !== undefined
+          ? startTimes[globalStartChar]
+          : wordTimings.length > 0
+          ? wordTimings[wordTimings.length - 1].end
+          : 0;
+
+      const end =
+        endTimes[globalEndChar] !== undefined
+          ? endTimes[globalEndChar]
+          : start + 0.25;
+
+      wordTimings.push({
+        word: wordText,
+        sentenceIdx,
+        start,
+        end,
+      });
+    }
+    // 次の文との連結スペース分 (+1) を進める
+    charCursor += sentenceStr.length + 1;
+  });
+
+  return { blob, wordTimings };
+}
+
+// プレビュー・試聴用
 export async function playTTSPreview(
   text: string,
   provider: TTSProvider,
@@ -122,7 +215,7 @@ export async function playTTSPreview(
   return { success: true };
 }
 
-// カード音声再生：カード作成時に設定された ttsProvider を厳守し、他プロバイダーで上書きしない
+// カード音声再生
 export async function playCardAudio(
   card: Flashcard,
   side: 'front' | 'back',
@@ -132,13 +225,11 @@ export async function playCardAudio(
   const text = side === 'front' ? card.term : card.definition;
   if (!text?.trim()) return { success: true };
 
-  // 1. 作成時に標準音声（web-speech）で作成されたカードは常に標準音声で再生（後から上書き不可）
   if (card.ttsProvider === 'web-speech') {
     await playWebSpeech(text, settings.speechRate);
     return { success: true };
   }
 
-  // 2. 既に生成・保存済みの音声URLがある場合はそのまま再生（再生成・上書き不可）
   const existingUrl = side === 'front' ? card.frontAudioUrl : card.backAudioUrl;
   if (existingUrl) {
     const audio = new Audio(existingUrl);
@@ -147,7 +238,6 @@ export async function playCardAudio(
     return { success: true };
   }
 
-  // 3. 特定の有料TTS（elevenlabs / google-cloud）で作成され、まだURLが未保存の場合のみ、その固定プロバイダーで生成・保存（upsert: falseで上書き防止）
   try {
     const blob = await fetchTTSBlob(text, card.ttsProvider, settings);
     const blobUrl = URL.createObjectURL(blob);
@@ -166,7 +256,11 @@ export async function playCardAudio(
         .from('card-audios')
         .upload(filePath, blob, { contentType: 'audio/mp3', upsert: false });
 
-      if (!error || error.message?.includes('already exists') || (error as any).statusCode === '409') {
+      if (
+        !error ||
+        error.message?.includes('already exists') ||
+        (error as any).statusCode === '409'
+      ) {
         const {
           data: { publicUrl },
         } = supabase.storage.from('card-audios').getPublicUrl(filePath);
@@ -189,30 +283,37 @@ export async function playCardAudio(
     }
     return { success: true };
   } catch (e: any) {
-    // 一時的な再生フォールバックのみ行い、カードのttsProviderやURLは一切上書きしない
     await playWebSpeech(text, settings.speechRate);
     return { success: true, usedFallback: true, errorMessage: e.message };
   }
 }
 
-// ストーリー用音声取得・クラウド保存（作成時に指定された ttsProvider 固定・上書き不可）
+// ストーリー用音声取得・クラウド保存（ElevenLabs時は with-timestamps で単語タイミングも保存）
 export async function getOrUploadStoryAudio(
   story: GeneratedStory,
   settings: AppSettings,
   onStoryUpdated?: (updated: GeneratedStory) => void
-): Promise<string> {
+): Promise<{ audioUrl: string; wordTimings?: WordTiming[] }> {
   if (story.ttsProvider === 'web-speech') {
     throw new Error('このストーリーは端末標準音声で作成されています。');
   }
 
-  // 1. すでに保存済みの音声URLがあればそのまま返し、上書きしない
+  // すでに音声URLが保存済みの場合（ElevenLabsで未取得のタイムスタンプがある場合は補完可能）
   if (story.audioUrl) {
-    return story.audioUrl;
+    return { audioUrl: story.audioUrl, wordTimings: story.wordTimings };
   }
 
-  // 2. ストーリー作成時に固定された有料TTSのみで生成
-  const fullText = story.sentences.map((s) => s.en).join(' ');
-  const blob = await fetchTTSBlob(fullText, story.ttsProvider, settings);
+  let blob: Blob;
+  let wordTimings: WordTiming[] | undefined = undefined;
+
+  if (story.ttsProvider === 'elevenlabs') {
+    const result = await fetchElevenLabsWithTimestamps(story, settings);
+    blob = result.blob;
+    wordTimings = result.wordTimings;
+  } else {
+    const fullText = story.sentences.map((s) => s.en.trim()).join(' ');
+    blob = await fetchTTSBlob(fullText, story.ttsProvider, settings);
+  }
 
   const {
     data: { user },
@@ -224,23 +325,41 @@ export async function getOrUploadStoryAudio(
       .from('card-audios')
       .upload(filePath, blob, { contentType: 'audio/mp3', upsert: false });
 
-    if (!error || error.message?.includes('already exists') || (error as any).statusCode === '409') {
+    if (
+      !error ||
+      error.message?.includes('already exists') ||
+      (error as any).statusCode === '409'
+    ) {
       const {
         data: { publicUrl },
       } = supabase.storage.from('card-audios').getPublicUrl(filePath);
 
-      await supabase
+      const updatePayload: Record<string, any> = { audio_url: publicUrl };
+      if (wordTimings) {
+        updatePayload.word_timings = wordTimings;
+      }
+
+      const { error: dbErr } = await supabase
         .from('stories')
-        .update({ audio_url: publicUrl })
+        .update(updatePayload)
         .eq('id', story.id)
         .eq('user_id', user.id);
 
-      onStoryUpdated?.({ ...story, audioUrl: publicUrl });
-      return publicUrl;
+      // word_timingsカラム未作成環境でもaudio_urlだけは保存するフォールバック
+      if (dbErr && wordTimings) {
+        await supabase
+          .from('stories')
+          .update({ audio_url: publicUrl })
+          .eq('id', story.id)
+          .eq('user_id', user.id);
+      }
+
+      onStoryUpdated?.({ ...story, audioUrl: publicUrl, wordTimings });
+      return { audioUrl: publicUrl, wordTimings };
     }
   }
 
   const localBlobUrl = URL.createObjectURL(blob);
-  onStoryUpdated?.({ ...story, audioUrl: localBlobUrl });
-  return localBlobUrl;
+  onStoryUpdated?.({ ...story, audioUrl: localBlobUrl, wordTimings });
+  return { audioUrl: localBlobUrl, wordTimings };
 }

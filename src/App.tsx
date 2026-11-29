@@ -447,6 +447,7 @@ export function App() {
         length: newStory.length,
         tts_provider: newStory.ttsProvider,
         audio_url: newStory.audioUrl ?? null,
+        word_timings: newStory.wordTimings ?? null,
         created_at: newStory.createdAt,
       };
       const { error } = await supabase.from('stories').insert(payload);

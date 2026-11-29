@@ -348,6 +348,8 @@ export function mapDBToStory(row: any): GeneratedStory {
     length: row.length,
     ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
     audioUrl: row.audio_url ?? undefined,
+    wordTimings: Array.isArray(row.word_timings) ? row.word_timings : undefined,
     createdAt: row.created_at,
   };
 }
+

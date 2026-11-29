@@ -104,6 +104,13 @@ export interface StorySentence {
   ja: string;
 }
 
+export interface WordTiming {
+  word: string;
+  sentenceIdx: number;
+  start: number;
+  end: number;
+}
+
 export interface GeneratedStory {
   id: string;
   titleEn: string;
@@ -114,6 +121,8 @@ export interface GeneratedStory {
   length: StoryLengthType;
   ttsProvider: StoryTTSProviderType; // 作成時に固定（後から上書き不可）
   audioUrl?: string;
+  wordTimings?: WordTiming[];
   createdAt: string;
 }
+
 

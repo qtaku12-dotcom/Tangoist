@@ -310,8 +310,11 @@ export const AddModal: React.FC<AddModalProps> = ({
 
       let storyToSave: GeneratedStory = generated;
       if (storyTtsProvider !== 'web-speech') {
-        const audioUrl = await getOrUploadStoryAudio(generated, settings);
-        storyToSave = { ...generated, audioUrl };
+        const { audioUrl, wordTimings } = await getOrUploadStoryAudio(
+          generated,
+          settings
+        );
+        storyToSave = { ...generated, audioUrl, wordTimings };
       }
 
       onStoryCreated(storyToSave);

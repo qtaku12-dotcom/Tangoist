@@ -16,6 +16,7 @@ import {
 import type {
   AppSettings,
   GeneratedStory,
+  WordTiming,
 } from '../types';
 import { getOrUploadStoryAudio } from '../services/ttsService';
 
@@ -27,6 +28,15 @@ interface StoryTabProps {
   onStoryDeleted: (storyId: string) => void;
   onOpenSidebar: () => void;
   onNavigateToCreateStory: () => void;
+}
+
+interface TokenWord {
+  globalWordIdx: number;
+  sentenceIdx: number;
+  wordInSentenceIdx: number;
+  text: string;
+  charStartInSentence: number;
+  charEndInSentence: number;
 }
 
 function formatTime(sec: number): string {
@@ -67,65 +77,143 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [activeSentenceIdx, setActiveSentenceIdx] = useState<number>(-1);
+  const [activeWordIdx, setActiveWordIdx] = useState<number>(-1);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const loadedAudioStoryIdRef = useRef<string | null>(null);
   const isPlayingRef = useRef<boolean>(false);
   const webSpeechCancelRef = useRef<boolean>(false);
-  const sentenceRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const rafIdRef = useRef<number | null>(null);
+  const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
 
   const closeMenu = useCallback(() => {
     setIsStoryMenuOpen(false);
   }, []);
 
-  const sentenceTimeline = useMemo(() => {
-    if (!story || story.sentences.length === 0) return [];
+  // ストーリー全文を単語トークン一覧へ分解
+  const { tokensBySentence, allTokens } = useMemo(() => {
+    if (!story) return { tokensBySentence: [] as TokenWord[][], allTokens: [] as TokenWord[] };
+    const bySentence: TokenWord[][] = [];
+    const flat: TokenWord[] = [];
+    let globalIdx = 0;
+
+    story.sentences.forEach((s, sentenceIdx) => {
+      const sentenceTokens: TokenWord[] = [];
+      const regex = /\S+/g;
+      let match: RegExpExecArray | null;
+      let wordInSentenceIdx = 0;
+
+      while ((match = regex.exec(s.en)) !== null) {
+        const token: TokenWord = {
+          globalWordIdx: globalIdx++,
+          sentenceIdx,
+          wordInSentenceIdx: wordInSentenceIdx++,
+          text: match[0],
+          charStartInSentence: match.index,
+          charEndInSentence: match.index + match[0].length,
+        };
+        sentenceTokens.push(token);
+        flat.push(token);
+      }
+      bySentence.push(sentenceTokens);
+    });
+
+    return { tokensBySentence: bySentence, allTokens: flat };
+  }, [story]);
+
+  // 単語ごとのタイムライン（ElevenLabsのwith-timestampsがあればそれを優先、なければ句読点重み付き近似）
+  const wordTimeline: WordTiming[] = useMemo(() => {
+    if (!story || allTokens.length === 0) return [];
+
+    if (
+      story.wordTimings &&
+      story.wordTimings.length === allTokens.length
+    ) {
+      return story.wordTimings;
+    }
+
     const totalChars =
       story.sentences.reduce((sum, s) => sum + s.en.length, 0) || 1;
     const totalSec =
       duration > 0 ? duration : totalChars / (13 * (settings.speechRate || 1.0));
 
-    let acc = 0;
-    return story.sentences.map((s) => {
-      const ratio = s.en.length / totalChars;
-      const segDuration = ratio * totalSec;
-      const start = acc;
-      const end = acc + segDuration;
-      acc = end;
-      return { start, end };
+    const weights = allTokens.map((t) => {
+      let w = Math.max(2, t.text.replace(/[^A-Za-z0-9]/g, '').length);
+      if (/[.!?]["']?$/.test(t.text)) w += 6;
+      else if (/[,;:]["']?$/.test(t.text)) w += 3;
+      return w;
     });
-  }, [story, duration, settings.speechRate]);
+
+    const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+    let acc = 0;
+
+    return allTokens.map((t, idx) => {
+      const seg = (weights[idx] / totalWeight) * totalSec;
+      const start = acc;
+      const end = acc + seg;
+      acc = end;
+      return {
+        word: t.text,
+        sentenceIdx: t.sentenceIdx,
+        start,
+        end,
+      };
+    });
+  }, [story, allTokens, duration, settings.speechRate]);
 
   const effectiveDuration = useMemo(() => {
     if (duration > 0) return duration;
-    if (sentenceTimeline.length > 0) {
-      return sentenceTimeline[sentenceTimeline.length - 1].end;
+    if (wordTimeline.length > 0) {
+      return wordTimeline[wordTimeline.length - 1].end;
     }
     return 0;
-  }, [duration, sentenceTimeline]);
+  }, [duration, wordTimeline]);
 
-  const stopAllPlayback = useCallback((resetPosition = false) => {
-    isPlayingRef.current = false;
-    webSpeechCancelRef.current = true;
-    setIsPlaying(false);
-
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
-
-    if (audioRef.current) {
-      audioRef.current.pause();
-      if (resetPosition) {
-        audioRef.current.currentTime = 0;
+  const findWordIndexAtTime = useCallback(
+    (sec: number): number => {
+      if (wordTimeline.length === 0) return -1;
+      for (let i = 0; i < wordTimeline.length; i++) {
+        if (sec < wordTimeline[i].end) {
+          return i;
+        }
       }
-    }
+      return wordTimeline.length - 1;
+    },
+    [wordTimeline]
+  );
 
-    if (resetPosition) {
-      setCurrentTime(0);
-      setActiveSentenceIdx(-1);
+  const stopRafLoop = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
     }
   }, []);
+
+  const stopAllPlayback = useCallback(
+    (resetPosition = false) => {
+      isPlayingRef.current = false;
+      webSpeechCancelRef.current = true;
+      setIsPlaying(false);
+      stopRafLoop();
+
+      if (typeof window !== 'undefined' && window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
+
+      if (audioRef.current) {
+        audioRef.current.pause();
+        if (resetPosition) {
+          audioRef.current.currentTime = 0;
+        }
+      }
+
+      if (resetPosition) {
+        setCurrentTime(0);
+        setActiveWordIdx(-1);
+      }
+    },
+    [stopRafLoop]
+  );
 
   useEffect(() => {
     stopAllPlayback(true);
@@ -140,80 +228,106 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     };
   }, [stopAllPlayback]);
 
+  // 再生中の単語が画面外に行かないよう緩やかに追従
   useEffect(() => {
-    if (activeSentenceIdx >= 0 && isPlaying) {
-      const el = sentenceRefs.current[activeSentenceIdx];
+    if (activeWordIdx >= 0 && isPlaying) {
+      const el = wordRefs.current[activeWordIdx];
       el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
-  }, [activeSentenceIdx, isPlaying]);
+  }, [activeWordIdx, isPlaying]);
 
-  const findSentenceIndexAtTime = useCallback(
-    (sec: number): number => {
-      if (sentenceTimeline.length === 0) return -1;
-      for (let i = 0; i < sentenceTimeline.length; i++) {
-        if (sec >= sentenceTimeline[i].start && sec < sentenceTimeline[i].end) {
-          return i;
-        }
-      }
-      return sec >= sentenceTimeline[sentenceTimeline.length - 1].end
-        ? sentenceTimeline.length - 1
-        : 0;
-    },
-    [sentenceTimeline]
-  );
+  // 60fpsでaudio.currentTimeを監視し、単語ハイライトを遅延ゼロで更新
+  const startAudioSyncLoop = useCallback(() => {
+    stopRafLoop();
+    const tick = () => {
+      if (!isPlayingRef.current || !audioRef.current) return;
+      const t = audioRef.current.currentTime;
+      setCurrentTime(t);
+      setActiveWordIdx(findWordIndexAtTime(t));
+      rafIdRef.current = requestAnimationFrame(tick);
+    };
+    rafIdRef.current = requestAnimationFrame(tick);
+  }, [findWordIndexAtTime, stopRafLoop]);
 
-  // 標準音声（web-speech）で作成されたストーリーの文単位シーケンシャル再生
-  const playWebSpeechStoryFrom = useCallback(
-    (startIndex: number) => {
+  // 端末標準音声（web-speech）の単語境界イベント（onboundary）同期再生
+  const playWebSpeechStoryFromSentence = useCallback(
+    (startSentenceIdx: number) => {
       if (!story || typeof window === 'undefined' || !window.speechSynthesis) return;
       window.speechSynthesis.cancel();
       webSpeechCancelRef.current = false;
       isPlayingRef.current = true;
       setIsPlaying(true);
 
-      const speakSentence = (idx: number) => {
+      const speakSentence = (sIdx: number) => {
         if (webSpeechCancelRef.current || !isPlayingRef.current) return;
-        if (idx >= story.sentences.length) {
+        if (sIdx >= story.sentences.length) {
           stopAllPlayback(true);
           return;
         }
-        setActiveSentenceIdx(idx);
-        if (sentenceTimeline[idx]) {
-          setCurrentTime(sentenceTimeline[idx].start);
+
+        const sentenceTokens = tokensBySentence[sIdx] || [];
+        if (sentenceTokens.length > 0) {
+          const firstGlobalIdx = sentenceTokens[0].globalWordIdx;
+          setActiveWordIdx(firstGlobalIdx);
+          if (wordTimeline[firstGlobalIdx]) {
+            setCurrentTime(wordTimeline[firstGlobalIdx].start);
+          }
         }
 
-        const uttr = new SpeechSynthesisUtterance(story.sentences[idx].en);
+        const uttr = new SpeechSynthesisUtterance(story.sentences[sIdx].en);
         uttr.lang = 'en-US';
         uttr.rate = settings.speechRate || 1.0;
+
+        uttr.onboundary = (event) => {
+          if (webSpeechCancelRef.current || !isPlayingRef.current) return;
+          if (event.name === 'word' || event.charIndex !== undefined) {
+            const charIdx = event.charIndex;
+            const matched =
+              sentenceTokens.find(
+                (t) =>
+                  charIdx >= t.charStartInSentence &&
+                  charIdx <= t.charEndInSentence
+              ) ||
+              sentenceTokens.find((t) => t.charStartInSentence >= charIdx);
+
+            if (matched) {
+              setActiveWordIdx(matched.globalWordIdx);
+              if (wordTimeline[matched.globalWordIdx]) {
+                setCurrentTime(wordTimeline[matched.globalWordIdx].start);
+              }
+            }
+          }
+        };
+
         uttr.onend = () => {
           if (!webSpeechCancelRef.current && isPlayingRef.current) {
-            speakSentence(idx + 1);
+            speakSentence(sIdx + 1);
           }
         };
         uttr.onerror = () => {
           stopAllPlayback(false);
         };
+
         window.speechSynthesis.speak(uttr);
       };
 
-      speakSentence(Math.max(0, startIndex));
+      speakSentence(Math.max(0, startSentenceIdx));
     },
-    [story, sentenceTimeline, settings.speechRate, stopAllPlayback]
+    [story, tokensBySentence, wordTimeline, settings.speechRate, stopAllPlayback]
   );
 
   const loadAndPlayAudio = useCallback(
     async (startSec?: number, explicitSentenceIdx?: number) => {
       if (!story) return;
 
-      // 標準音声で作成されたストーリーは常にWeb Speechで再生（有料TTSで上書きしない）
       if (story.ttsProvider === 'web-speech') {
-        const startIdx =
+        const startSIdx =
           explicitSentenceIdx !== undefined
             ? explicitSentenceIdx
-            : activeSentenceIdx >= 0
-            ? activeSentenceIdx
+            : activeWordIdx >= 0 && allTokens[activeWordIdx]
+            ? allTokens[activeWordIdx].sentenceIdx
             : 0;
-        playWebSpeechStoryFrom(startIdx);
+        playWebSpeechStoryFromSentence(startSIdx);
         return;
       }
 
@@ -221,24 +335,25 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         if (typeof startSec === 'number') {
           audioRef.current.currentTime = startSec;
           setCurrentTime(startSec);
-          setActiveSentenceIdx(findSentenceIndexAtTime(startSec));
+          setActiveWordIdx(findWordIndexAtTime(startSec));
         }
         isPlayingRef.current = true;
         setIsPlaying(true);
         audioRef.current.playbackRate = settings.speechRate || 1.0;
         await audioRef.current.play();
+        startAudioSyncLoop();
         return;
       }
 
       setIsPreparingAudio(true);
       try {
-        const audioSrc = await getOrUploadStoryAudio(
+        const { audioUrl } = await getOrUploadStoryAudio(
           story,
           settings,
           onStoryUpdated
         );
 
-        const audio = new Audio(audioSrc);
+        const audio = new Audio(audioUrl);
         audio.playbackRate = settings.speechRate || 1.0;
 
         audio.onloadedmetadata = () => {
@@ -248,12 +363,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
           if (typeof startSec === 'number') {
             audio.currentTime = startSec;
           }
-        };
-
-        audio.ontimeupdate = () => {
-          const t = audio.currentTime;
-          setCurrentTime(t);
-          setActiveSentenceIdx(findSentenceIndexAtTime(t));
         };
 
         audio.onended = () => {
@@ -267,10 +376,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
         if (typeof startSec === 'number') {
           setCurrentTime(startSec);
-          setActiveSentenceIdx(findSentenceIndexAtTime(startSec));
+          setActiveWordIdx(findWordIndexAtTime(startSec));
         }
 
         await audio.play();
+        startAudioSyncLoop();
       } catch (err: any) {
         alert(
           err?.message ||
@@ -283,10 +393,12 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     [
       story,
       settings,
-      activeSentenceIdx,
+      activeWordIdx,
+      allTokens,
       onStoryUpdated,
-      findSentenceIndexAtTime,
-      playWebSpeechStoryFrom,
+      findWordIndexAtTime,
+      playWebSpeechStoryFromSentence,
+      startAudioSyncLoop,
       stopAllPlayback,
     ]
   );
@@ -303,18 +415,27 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const handleSeekBy = (deltaSec: number) => {
     if (!story) return;
     if (story.ttsProvider === 'web-speech') {
+      const currentSentenceIdx =
+        activeWordIdx >= 0 && allTokens[activeWordIdx]
+          ? allTokens[activeWordIdx].sentenceIdx
+          : 0;
       const nextIdx = Math.max(
         0,
         Math.min(
           story.sentences.length - 1,
-          (activeSentenceIdx < 0 ? 0 : activeSentenceIdx) + (deltaSec > 0 ? 1 : -1)
+          currentSentenceIdx + (deltaSec > 0 ? 1 : -1)
         )
       );
       if (isPlaying) {
-        playWebSpeechStoryFrom(nextIdx);
+        playWebSpeechStoryFromSentence(nextIdx);
       } else {
-        setActiveSentenceIdx(nextIdx);
-        if (sentenceTimeline[nextIdx]) setCurrentTime(sentenceTimeline[nextIdx].start);
+        const firstToken = tokensBySentence[nextIdx]?.[0];
+        if (firstToken) {
+          setActiveWordIdx(firstToken.globalWordIdx);
+          if (wordTimeline[firstToken.globalWordIdx]) {
+            setCurrentTime(wordTimeline[firstToken.globalWordIdx].start);
+          }
+        }
       }
       return;
     }
@@ -322,44 +443,74 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     if (effectiveDuration <= 0 || !audioRef.current) return;
     const targetSec = Math.max(
       0,
-      Math.min(effectiveDuration - 0.1, currentTime + deltaSec)
+      Math.min(effectiveDuration - 0.05, currentTime + deltaSec)
     );
-    const targetIdx = findSentenceIndexAtTime(targetSec);
+    const targetIdx = findWordIndexAtTime(targetSec);
 
     audioRef.current.currentTime = targetSec;
     setCurrentTime(targetSec);
-    setActiveSentenceIdx(targetIdx);
+    setActiveWordIdx(targetIdx);
   };
 
-  const handleSentenceClick = async (idx: number) => {
-    if (!story || !sentenceTimeline[idx]) return;
-    const targetSec = sentenceTimeline[idx].start;
-    await loadAndPlayAudio(targetSec, idx);
+  // 任意の単語をタップしたらその単語の開始秒数から即座に再生
+  const handleWordClick = async (token: TokenWord) => {
+    if (!story) return;
+    const timing = wordTimeline[token.globalWordIdx];
+    const targetSec = timing ? timing.start : 0;
+    await loadAndPlayAudio(targetSec, token.sentenceIdx);
   };
 
   const usedSet = useMemo(() => {
     return new Set((story?.usedTerms || []).map((t) => t.toLowerCase()));
   }, [story]);
 
-  const renderHighlightedEnglish = (sentence: string) => {
-    if (usedSet.size === 0) return sentence;
-    const parts = sentence.split(/(\b[A-Za-z']+\b)/g);
-    return parts.map((part, i) => {
-      const lower = part.toLowerCase();
-      const isTarget =
-        usedSet.has(lower) ||
+  const isTargetVocabWord = useCallback(
+    (wordText: string) => {
+      if (usedSet.size === 0) return false;
+      const clean = wordText.replace(/^[^A-Za-z']+|[^A-Za-z']+$/g, '').toLowerCase();
+      if (!clean) return false;
+      return (
+        usedSet.has(clean) ||
         Array.from(usedSet).some(
-          (term) => lower.startsWith(term) && lower.length <= term.length + 3
-        );
-      return isTarget ? (
-        <span
-          key={i}
-          className="underline decoration-blue-400/80 decoration-2 underline-offset-4 font-bold text-slate-950"
-        >
-          {part}
-        </span>
-      ) : (
-        <React.Fragment key={i}>{part}</React.Fragment>
+          (term) => clean.startsWith(term) && clean.length <= term.length + 3
+        )
+      );
+    },
+    [usedSet]
+  );
+
+  // 1文内の単語群をレンダリング（単語ごとの黄色ハイライト＋学習単語アンダーライン）
+  const renderSentenceWords = (sentenceIdx: number) => {
+    const tokens = tokensBySentence[sentenceIdx] || [];
+    return tokens.map((token, idx) => {
+      const isHighlighted = token.globalWordIdx === activeWordIdx;
+      const isVocab = isTargetVocabWord(token.text);
+
+      return (
+        <React.Fragment key={token.globalWordIdx}>
+          <span
+            ref={(el) => {
+              wordRefs.current[token.globalWordIdx] = el;
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleWordClick(token);
+            }}
+            title="タップしてこの単語から再生"
+            className={`inline rounded-md px-0.5 -mx-0.5 transition-colors duration-75 cursor-pointer ${
+              isHighlighted
+                ? 'bg-amber-200 text-slate-950 font-semibold'
+                : 'hover:bg-slate-200/70'
+            } ${
+              isVocab
+                ? 'underline decoration-blue-400/80 decoration-2 underline-offset-4 font-bold text-slate-950'
+                : ''
+            }`}
+          >
+            {token.text}
+          </span>
+          {idx < tokens.length - 1 ? ' ' : ''}
+        </React.Fragment>
       );
     });
   };
@@ -537,37 +688,33 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               </p>
             )}
 
-            <div className="space-y-3">
-              {story.sentences.map((sentence, idx) => {
-                const isActive = idx === activeSentenceIdx;
-
-                return (
+            {/* 日本語訳OFF時は自然な段落（詰めた表示）、ON時は1文ごとの対訳レイアウト */}
+            {showTranslation ? (
+              <div className="space-y-4">
+                {story.sentences.map((sentence, idx) => (
                   <div
                     key={idx}
-                    ref={(el) => {
-                      sentenceRefs.current[idx] = el;
-                    }}
-                    onClick={() => handleSentenceClick(idx)}
-                    title="タップしてこの文から再生"
-                    className={`rounded-2xl px-3.5 py-2.5 -mx-3.5 transition-all cursor-pointer ${
-                      isActive
-                        ? 'bg-amber-100/80 text-slate-950'
-                        : 'hover:bg-slate-200/50 text-slate-800'
-                    }`}
+                    className="rounded-2xl px-3 py-2 -mx-3 transition-colors"
                   >
-                    <p className="text-base sm:text-lg leading-relaxed font-medium select-text">
-                      {renderHighlightedEnglish(sentence.en)}
+                    <p className="text-base sm:text-lg leading-relaxed font-medium text-slate-800 select-text">
+                      {renderSentenceWords(idx)}
                     </p>
-
-                    {showTranslation && (
-                      <p className="text-xs sm:text-sm text-slate-500 mt-1.5 leading-relaxed select-text">
-                        {sentence.ja}
-                      </p>
-                    )}
+                    <p className="text-xs sm:text-sm text-slate-500 mt-1.5 leading-relaxed select-text">
+                      {sentence.ja}
+                    </p>
                   </div>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-base sm:text-lg leading-[1.9] font-medium text-slate-800 select-text">
+                {story.sentences.map((_, idx) => (
+                  <React.Fragment key={idx}>
+                    {renderSentenceWords(idx)}
+                    {idx < story.sentences.length - 1 ? ' ' : ''}
+                  </React.Fragment>
+                ))}
+              </p>
+            )}
 
             {story.usedTerms.length > 0 && (
               <div className="pt-6 border-t border-slate-200/80 space-y-2.5">
@@ -596,7 +743,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             <div className="mb-2.5">
               <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-blue-600 rounded-full transition-all duration-150"
+                  className="h-full bg-blue-600 rounded-full transition-all duration-100"
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
