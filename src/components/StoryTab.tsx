@@ -556,11 +556,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               <span className="truncate max-w-[200px] sm:max-w-[440px]">
                 {story ? story.titleEn : 'ストーリーを選択'}
               </span>
-              {stories.length > 0 && (
-                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 bg-slate-200/80 text-slate-700">
-                  {stories.length}件
-                </span>
-              )}
               <ChevronDown
                 className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
                   isStoryMenuOpen ? 'rotate-180 text-slate-700' : ''
@@ -590,7 +585,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               {stories.length > 0 && (
                 <>
                   <div className="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    ストーリー一覧
+                    ストーリー
                   </div>
                   <div className="max-h-64 overflow-y-auto space-y-0.5">
                     {stories.map((s) => {
@@ -622,40 +617,12 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                               </div>
                             </div>
                           </button>
-
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (confirm(`「${s.titleEn}」を削除しますか？`)) {
-                                onStoryDeleted(s.id);
-                              }
-                            }}
-                            className="p-2 text-slate-300 hover:text-rose-600 rounded-xl transition flex-shrink-0"
-                            title="削除"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
                         </div>
                       );
                     })}
                   </div>
-
-                  <div className="my-2 border-t border-slate-100" />
                 </>
               )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  closeMenu();
-                  onNavigateToCreateStory();
-                }}
-                className="w-full flex items-center space-x-2 px-3.5 py-2.5 rounded-2xl text-xs font-extrabold text-blue-600 hover:bg-blue-50 transition"
-              >
-                <Plus className="w-4 h-4" />
-                <span>「新規追加」タブでストーリーを生成</span>
-              </button>
             </div>
           )}
         </div>
@@ -669,7 +636,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               ストーリーがまだありません
             </p>
             <p className="text-xs text-slate-400 mt-1 mb-6 max-w-xs leading-relaxed">
-              「新規追加」タブからモデルと音声を選んで新しいストーリーを生成できます
+              「新規作成」タブからモデルと音声を選んで新しいストーリーを生成できます
             </p>
             <button
               type="button"
@@ -677,7 +644,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               className="px-5 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center space-x-2 transition active:scale-95"
             >
               <Plus className="w-4 h-4" />
-              <span>新規追加でストーリーを作成</span>
+              <span>新規作成でストーリーを作成</span>
             </button>
           </div>
         ) : (

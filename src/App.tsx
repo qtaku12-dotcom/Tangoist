@@ -47,7 +47,7 @@ import { CalendarTab } from './components/CalendarTab';
 import { clearActiveDueNotifications, syncAppBadge } from './services/pushService';
 
 const TAB_TITLES: Record<Exclude<TabType, 'study' | 'story' | 'calendar'>, string> = {
-  add: '新規追加',
+  add: '新規作成',
   library: 'ライブラリー',
   settings: '設定',
 };

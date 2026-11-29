@@ -368,7 +368,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           <Layers className="w-10 h-10 text-slate-300 mx-auto mb-2" />
           <p className="text-sm font-bold text-slate-700">セットがありません</p>
           <p className="text-xs text-slate-400 mt-1">
-            サイドバーの「新規追加」から作成できます
+            サイドバーの「新規作成」から作成できます
           </p>
         </div>
       ) : (

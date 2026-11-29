@@ -843,7 +843,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
             <p className="text-slate-500 max-w-xs mb-8 text-xs leading-relaxed">
               {allCards.length === 0
-                ? '「新規追加」タブから単語を作成すると、ここにフラッシュカードが表示されます。'
+                ? '「新規作成」タブから単語を作成すると、ここにフラッシュカードが表示されます。'
                 : customSession
                 ? `全 ${cards.length} 語の逆引き特訓を完了しました。`
                 : `${

@@ -335,7 +335,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       <div className="space-y-4 pb-2 border-b border-slate-200">
         <div className="hidden md:block">
           <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-            新規追加
+            新規作成
           </h2>
         </div>
 

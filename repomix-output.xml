@@ -341,6 +341,28 @@ npm run preview
 }
 </file>
 
+<file path="vite.config.ts">
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
+
+// https://vitejs.dev/config/
+export default defineConfig({
+  plugins: [
+    react(),
+    tailwindcss(),
+  ],
+  server: {
+    port: 3000,
+    host: true,
+  },
+  build: {
+    // 警告の閾値を 1000 kB (1MB) に引き上げ
+    chunkSizeWarningLimit: 1000,
+  },
+});
+</file>
+
 <file path="src/components/icons/FlashcardIcon.tsx">
 import React from 'react';
 
@@ -605,28 +627,6 @@ dist
 /.env
 </file>
 
-<file path="vite.config.ts">
-import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
-
-// https://vitejs.dev/config/
-export default defineConfig({
-  plugins: [
-    react(),
-    tailwindcss(),
-  ],
-  server: {
-    port: 3000,
-    host: true,
-  },
-  build: {
-    // 警告の閾値を 1000 kB (1MB) に引き上げ
-    chunkSizeWarningLimit: 1000,
-  },
-});
-</file>
-
 <file path="src/services/pushService.ts">
 import { supabase } from './supabase';
 
@@ -795,283 +795,6 @@ export async function syncAppBadge(dueCount: number): Promise<void> {
     }
   ]
 }
-</file>
-
-<file path="src/components/CalendarTab.tsx">
-import React, { useState, useMemo } from 'react';
-import { State } from 'ts-fsrs';
-import { ChevronRight, ChevronLeft, Check } from 'lucide-react';
-import type { Flashcard, ReviewHistory } from '../types';
-import { getReviewLogs } from '../services/storageService';
-
-interface CalendarTabProps {
-  cards: Flashcard[];
-  reviewLogs?: ReviewHistory[];
-}
-
-export const CalendarTab: React.FC<CalendarTabProps> = ({ cards, reviewLogs }) => {
-  const today = useMemo(() => new Date(), []);
-  const todayKey = useMemo(() => {
-    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-  }, [today]);
-  const [viewDate, setViewDate] = useState<Date>(
-    new Date(today.getFullYear(), today.getMonth(), 1)
-  );
-
-  const activeDays = useMemo(() => {
-    const days = new Set<string>();
-    try {
-      const logs = reviewLogs ?? getReviewLogs();
-      logs.forEach((log) => {
-        const d = new Date(log.reviewedAt);
-        days.add(
-          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-        );
-      });
-    } catch (e) {
-      console.error(e);
-    }
-    return days;
-  }, [reviewLogs]);
-
-  const dueCountByDate = useMemo(() => {
-    const counts: Record<string, number> = {};
-    const startOfToday = new Date(
-      today.getFullYear(),
-      today.getMonth(),
-      today.getDate()
-    ).getTime();
-
-    cards.forEach((card) => {
-      if (card.fsrs.state === State.New) return;
-      const dueDate = new Date(card.fsrs.due);
-      const startOfDue = new Date(
-        dueDate.getFullYear(),
-        dueDate.getMonth(),
-        dueDate.getDate()
-      ).getTime();
-      const targetDate = startOfDue <= startOfToday ? today : dueDate;
-      const key = `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}-${String(targetDate.getDate()).padStart(2, '0')}`;
-      counts[key] = (counts[key] || 0) + 1;
-    });
-
-    return counts;
-  }, [cards, today]);
-
-  const calendarDays = useMemo(() => {
-    const year = viewDate.getFullYear();
-    const month = viewDate.getMonth();
-    const firstDayIndex = new Date(year, month, 1).getDay();
-    const lastDate = new Date(year, month + 1, 0).getDate();
-    const prevMonthLastDate = new Date(year, month, 0).getDate();
-
-    const days: {
-      key: string;
-      dayNumber: number;
-      isCurrentMonth: boolean;
-      isToday: boolean;
-      count: number;
-    }[] = [];
-
-    for (let i = firstDayIndex - 1; i >= 0; i--) {
-      const d = prevMonthLastDate - i;
-      const date = new Date(year, month - 1, d);
-      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      days.push({
-        key,
-        dayNumber: d,
-        isCurrentMonth: false,
-        isToday: false,
-        count: dueCountByDate[key] || 0,
-      });
-    }
-
-    for (let d = 1; d <= lastDate; d++) {
-      const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      const isToday =
-        today.getFullYear() === year &&
-        today.getMonth() === month &&
-        today.getDate() === d;
-      days.push({
-        key,
-        dayNumber: d,
-        isCurrentMonth: true,
-        isToday,
-        count: dueCountByDate[key] || 0,
-      });
-    }
-
-    const remainingDays = 7 - (days.length % 7);
-    if (remainingDays < 7) {
-      for (let d = 1; d <= remainingDays; d++) {
-        const date = new Date(year, month + 1, d);
-        const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-        days.push({
-          key,
-          dayNumber: d,
-          isCurrentMonth: false,
-          isToday: false,
-          count: dueCountByDate[key] || 0,
-        });
-      }
-    }
-
-    return days;
-  }, [viewDate, dueCountByDate, today]);
-
-  return (
-    <div className="space-y-5 pb-16 pt-1">
-      <div className="px-1">
-        <h2 className="hidden md:block text-2xl font-black text-slate-900 tracking-tight">
-          スケジュール
-        </h2>
-        <p className="text-xs text-slate-500 md:mt-1">
-          連続達成記録と今後の復習予定を確認できます
-        </p>
-      </div>
-
-      <div className="bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-sm space-y-4">
-        <div className="flex items-center justify-between pb-1">
-          <span className="text-base font-bold text-slate-800 font-mono px-1">
-            {viewDate.getFullYear()}年 {viewDate.getMonth() + 1}月
-          </span>
-          <div className="flex items-center space-x-1">
-            <button
-              type="button"
-              onClick={() =>
-                setViewDate(new Date(today.getFullYear(), today.getMonth(), 1))
-              }
-              className="px-2 py-1 text-xs font-bold text-blue-600 hover:bg-blue-50 rounded-lg transition"
-            >
-              今月
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setViewDate(
-                  new Date(viewDate.getFullYear(), viewDate.getMonth() - 1, 1)
-                )
-              }
-              className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
-              aria-label="前月"
-            >
-              <ChevronLeft className="w-5 h-5" />
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setViewDate(
-                  new Date(viewDate.getFullYear(), viewDate.getMonth() + 1, 1)
-                )
-              }
-              className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
-              aria-label="次月"
-            >
-              <ChevronRight className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-slate-400">
-          <span className="text-rose-400">日</span>
-          <span>月</span>
-          <span>火</span>
-          <span>水</span>
-          <span>木</span>
-          <span>金</span>
-          <span className="text-blue-500">土</span>
-        </div>
-
-        <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
-          {calendarDays.map((day, index) => {
-            const isCompleted =
-              day.count === 0 &&
-              (day.isToday || (day.key < todayKey && activeDays.has(day.key)));
-
-            const prevDay = index > 0 ? calendarDays[index - 1] : null;
-            const nextDay =
-              index < calendarDays.length - 1 ? calendarDays[index + 1] : null;
-
-            const isPrevCompleted = prevDay
-              ? prevDay.count === 0 &&
-                (prevDay.isToday ||
-                  (prevDay.key < todayKey && activeDays.has(prevDay.key)))
-              : false;
-            const isNextCompleted = nextDay
-              ? nextDay.count === 0 &&
-                (nextDay.isToday ||
-                  (nextDay.key < todayKey && activeDays.has(nextDay.key)))
-              : false;
-
-            const connectsPrev =
-              isCompleted && isPrevCompleted && index % 7 !== 0;
-            const connectsNext =
-              isCompleted && isNextCompleted && index % 7 !== 6;
-
-            const roundedClass = isCompleted
-              ? connectsPrev && connectsNext
-                ? 'rounded-none'
-                : connectsPrev
-                ? 'rounded-r-xl rounded-l-none'
-                : connectsNext
-                ? 'rounded-l-xl rounded-r-none'
-                : 'rounded-xl'
-              : 'rounded-xl';
-
-            const borderClass = isCompleted
-              ? `border-t border-b border-emerald-300 bg-emerald-50 ${
-                  connectsPrev ? 'border-l-0' : 'border-l border-emerald-300'
-                } ${connectsNext ? 'border-r-0' : 'border-r border-emerald-300'}`
-              : day.isToday
-              ? 'bg-blue-50/50 border-2 border-blue-600 shadow-xs'
-              : day.isCurrentMonth
-              ? 'bg-slate-50 text-slate-800 border-transparent hover:border-slate-200'
-              : 'bg-slate-50/30 text-slate-300 border-transparent';
-
-            return (
-              <div
-                key={day.key}
-                className={`relative flex flex-col items-center justify-between p-1 sm:p-1.5 min-h-[58px] sm:min-h-[64px] border transition-all ${roundedClass} ${borderClass}`}
-              >
-                {connectsNext && (
-                  <div className="absolute -right-1 sm:-right-1.5 top-[-1px] bottom-[-1px] w-1 sm:w-1.5 bg-emerald-50 border-t border-b border-emerald-300 z-10 pointer-events-none" />
-                )}
-
-                <span
-                  className={`text-[11px] font-mono font-bold leading-tight ${
-                    isCompleted
-                      ? day.isToday
-                        ? 'text-emerald-900 font-extrabold underline decoration-2 decoration-emerald-500 underline-offset-2'
-                        : 'text-emerald-700'
-                      : day.isToday
-                      ? 'text-blue-600'
-                      : day.isCurrentMonth
-                      ? 'text-slate-700'
-                      : 'text-slate-300'
-                  }`}
-                >
-                  {day.dayNumber}
-                </span>
-
-                <div className="w-full flex justify-center mt-auto min-h-[18px]">
-                  {day.count > 0 ? (
-                    <span className="text-[9px] sm:text-[10px] font-mono font-extrabold px-1.5 py-0.5 rounded-md whitespace-nowrap leading-none bg-blue-600 text-white shadow-xs">
-                      {day.count}個
-                    </span>
-                  ) : isCompleted ? (
-                    <span className="text-emerald-600 drop-shadow-sm mb-0.5">
-                      <Check className="w-4 h-4 sm:w-5 sm:h-5 stroke-[3]" />
-                    </span>
-                  ) : null}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
-};
 </file>
 
 <file path="src/services/storyService.ts">
@@ -1835,8 +1558,11 @@ export const AddModal: React.FC<AddModalProps> = ({
 
       let storyToSave: GeneratedStory = generated;
       if (storyTtsProvider !== 'web-speech') {
-        const audioUrl = await getOrUploadStoryAudio(generated, settings);
-        storyToSave = { ...generated, audioUrl };
+        const { audioUrl, wordTimings } = await getOrUploadStoryAudio(
+          generated,
+          settings
+        );
+        storyToSave = { ...generated, audioUrl, wordTimings };
       }
 
       onStoryCreated(storyToSave);
@@ -2413,6 +2139,429 @@ export const AddModal: React.FC<AddModalProps> = ({
 };
 </file>
 
+<file path="src/components/CalendarTab.tsx">
+import React, { useState, useMemo, useRef } from 'react';
+import { State } from 'ts-fsrs';
+import {
+  ChevronRight,
+  ChevronLeft,
+  ChevronDown,
+  Menu,
+} from 'lucide-react';
+import type { Flashcard, ReviewHistory } from '../types';
+import { getReviewLogs } from '../services/storageService';
+
+interface CalendarTabProps {
+  cards: Flashcard[];
+  reviewLogs?: ReviewHistory[];
+  onOpenSidebar: () => void;
+}
+
+function formatDateKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate()
+  ).padStart(2, '0')}`;
+}
+
+export const CalendarTab: React.FC<CalendarTabProps> = ({
+  cards,
+  reviewLogs,
+  onOpenSidebar,
+}) => {
+  const today = useMemo(() => new Date(), []);
+  const todayKey = useMemo(() => formatDateKey(today), [today]);
+
+  const [viewDate, setViewDate] = useState<Date>(
+    new Date(today.getFullYear(), today.getMonth(), 1)
+  );
+  const [isMonthPickerOpen, setIsMonthPickerOpen] = useState(false);
+
+  // 横スワイプ用のステート
+  const [dragX, setDragX] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  // 過去に学習（復習）したユニーク単語数を日付ごとに集計
+  const reviewedCountByDate = useMemo(() => {
+    const setsByDate: Record<string, Set<string>> = {};
+    try {
+      const logs = reviewLogs ?? getReviewLogs();
+      logs.forEach((log) => {
+        const key = formatDateKey(new Date(log.reviewedAt));
+        if (!setsByDate[key]) setsByDate[key] = new Set();
+        setsByDate[key].add(log.cardId);
+      });
+    } catch (e) {
+      console.error(e);
+    }
+
+    const counts: Record<string, number> = {};
+    Object.entries(setsByDate).forEach(([key, set]) => {
+      counts[key] = set.size;
+    });
+    return counts;
+  }, [reviewLogs]);
+
+  // 今日以降の復習予定単語数を日付ごとに集計
+  const dueCountByDate = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const startOfToday = new Date(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate()
+    ).getTime();
+
+    cards.forEach((card) => {
+      if (card.fsrs.state === State.New) return;
+      const dueDate = new Date(card.fsrs.due);
+      const startOfDue = new Date(
+        dueDate.getFullYear(),
+        dueDate.getMonth(),
+        dueDate.getDate()
+      ).getTime();
+      const targetDate = startOfDue <= startOfToday ? today : dueDate;
+      const key = formatDateKey(targetDate);
+      counts[key] = (counts[key] || 0) + 1;
+    });
+
+    return counts;
+  }, [cards, today]);
+
+  const calendarDays = useMemo(() => {
+    const year = viewDate.getFullYear();
+    const month = viewDate.getMonth();
+    const firstDayIndex = new Date(year, month, 1).getDay();
+    const lastDate = new Date(year, month + 1, 0).getDate();
+    const prevMonthLastDate = new Date(year, month, 0).getDate();
+
+    const days: {
+      key: string;
+      dayNumber: number;
+      isCurrentMonth: boolean;
+      isToday: boolean;
+      reviewedCount: number;
+      dueCount: number;
+    }[] = [];
+
+    for (let i = firstDayIndex - 1; i >= 0; i--) {
+      const d = prevMonthLastDate - i;
+      const date = new Date(year, month - 1, d);
+      const key = formatDateKey(date);
+      days.push({
+        key,
+        dayNumber: d,
+        isCurrentMonth: false,
+        isToday: false,
+        reviewedCount: reviewedCountByDate[key] || 0,
+        dueCount: dueCountByDate[key] || 0,
+      });
+    }
+
+    for (let d = 1; d <= lastDate; d++) {
+      const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const isToday = key === todayKey;
+      days.push({
+        key,
+        dayNumber: d,
+        isCurrentMonth: true,
+        isToday,
+        reviewedCount: reviewedCountByDate[key] || 0,
+        dueCount: dueCountByDate[key] || 0,
+      });
+    }
+
+    const remainingDays = 7 - (days.length % 7);
+    if (remainingDays < 7) {
+      for (let d = 1; d <= remainingDays; d++) {
+        const date = new Date(year, month + 1, d);
+        const key = formatDateKey(date);
+        days.push({
+          key,
+          dayNumber: d,
+          isCurrentMonth: false,
+          isToday: false,
+          reviewedCount: reviewedCountByDate[key] || 0,
+          dueCount: dueCountByDate[key] || 0,
+        });
+      }
+    }
+
+    return days;
+  }, [viewDate, reviewedCountByDate, dueCountByDate, todayKey]);
+
+  const rowCount = Math.ceil(calendarDays.length / 7);
+
+  const goToPrevMonth = () => {
+    setViewDate((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1));
+  };
+
+  const goToNextMonth = () => {
+    setViewDate((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1));
+  };
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    if (isMonthPickerOpen) return;
+    if ((e.target as HTMLElement).closest('button')) return;
+    pointerStartRef.current = { x: e.clientX, y: e.clientY };
+    setIsDragging(true);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (!isDragging || !pointerStartRef.current) return;
+    const dx = e.clientX - pointerStartRef.current.x;
+    const dy = e.clientY - pointerStartRef.current.y;
+
+    if (Math.abs(dx) > Math.abs(dy)) {
+      setDragX(dx * 0.35);
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent) => {
+    if (!isDragging || !pointerStartRef.current) return;
+    const dx = e.clientX - pointerStartRef.current.x;
+    const dy = e.clientY - pointerStartRef.current.y;
+
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
+      if (dx < 0) {
+        goToNextMonth();
+      } else {
+        goToPrevMonth();
+      }
+    }
+
+    setIsDragging(false);
+    setDragX(0);
+    pointerStartRef.current = null;
+  };
+
+  return (
+    <div
+      className="flex-1 flex flex-col w-full h-full bg-white select-none overflow-hidden touch-pan-y relative"
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+    >
+      {/* ドロップダウン展開時の背景オーバーレイ */}
+      {isMonthPickerOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-slate-900/5"
+          onClick={() => setIsMonthPickerOpen(false)}
+        />
+      )}
+
+      {/* トップヘッダーバー（メニューボタン + 年月ドロップダウン + 今月/前後ボタン） */}
+      <header className="relative z-40 flex items-center justify-between px-4 sm:px-6 py-2.5 bg-white flex-shrink-0">
+        <div className="flex items-center space-x-1 min-w-0">
+          <button
+            type="button"
+            onClick={() => {
+              setIsMonthPickerOpen(false);
+              onOpenSidebar();
+            }}
+            className="md:hidden p-2 -ml-2 rounded-xl text-slate-700 hover:text-slate-900 hover:bg-slate-100 transition active:scale-95 flex-shrink-0"
+            aria-label="サイドバーを開く"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+
+          {/* Googleカレンダー風の年月ドロップダウンボタン */}
+          <button
+            type="button"
+            onClick={() => setIsMonthPickerOpen((prev) => !prev)}
+            className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl text-lg sm:text-xl font-extrabold tracking-tight transition active:scale-[0.98] ${
+              isMonthPickerOpen
+                ? 'bg-slate-100 text-slate-900'
+                : 'text-slate-900 hover:bg-slate-100/80'
+            }`}
+          >
+            <span className="font-mono">
+              {viewDate.getFullYear()}年{viewDate.getMonth() + 1}月
+            </span>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-500 transition-transform duration-200 ${
+                isMonthPickerOpen ? 'rotate-180 text-slate-900' : ''
+              }`}
+            />
+          </button>
+        </div>
+
+        {/* 右側の「今月」＆前月・次月ボタン（PCや微調整用） */}
+        <div className="flex items-center space-x-1">
+          <button
+            type="button"
+            onClick={() => {
+              setViewDate(new Date(today.getFullYear(), today.getMonth(), 1));
+              setIsMonthPickerOpen(false);
+            }}
+            className="px-2.5 py-1 text-xs font-bold text-blue-600 hover:bg-blue-50 rounded-lg transition"
+          >
+            今月
+          </button>
+          <button
+            type="button"
+            onClick={goToPrevMonth}
+            className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
+            aria-label="前月"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            onClick={goToNextMonth}
+            className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
+            aria-label="次月"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* 年月クイック選択ドロップダウン */}
+        {isMonthPickerOpen && (
+          <div className="absolute left-4 sm:left-6 top-full mt-1 w-72 bg-white border border-slate-200/90 rounded-3xl shadow-2xl shadow-slate-900/12 p-4 z-50 animate-fade-in">
+            {/* 年の切り替え */}
+            <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
+              <button
+                type="button"
+                onClick={() =>
+                  setViewDate(
+                    new Date(viewDate.getFullYear() - 1, viewDate.getMonth(), 1)
+                  )
+                }
+                className="p-1.5 rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition"
+                aria-label="前年"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <span className="text-sm font-extrabold font-mono text-slate-900">
+                {viewDate.getFullYear()}年
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setViewDate(
+                    new Date(viewDate.getFullYear() + 1, viewDate.getMonth(), 1)
+                  )
+                }
+                className="p-1.5 rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition"
+                aria-label="翌年"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* 1月〜12月グリッド */}
+            <div className="grid grid-cols-4 gap-1.5">
+              {Array.from({ length: 12 }, (_, m) => {
+                const isSelected = viewDate.getMonth() === m;
+                const isCurrentRealMonth =
+                  today.getFullYear() === viewDate.getFullYear() &&
+                  today.getMonth() === m;
+
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => {
+                      setViewDate(new Date(viewDate.getFullYear(), m, 1));
+                      setIsMonthPickerOpen(false);
+                    }}
+                    className={`py-2 rounded-xl text-xs font-mono font-bold transition ${
+                      isSelected
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : isCurrentRealMonth
+                        ? 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {m + 1}月
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </header>
+
+      {/* 曜日ヘッダー */}
+      <div className="grid grid-cols-7 border-b border-slate-200 bg-white text-center text-[11px] font-bold text-slate-400 py-1.5 flex-shrink-0">
+        <span className="text-rose-400">日</span>
+        <span>月</span>
+        <span>火</span>
+        <span>水</span>
+        <span>木</span>
+        <span>金</span>
+        <span className="text-blue-500">土</span>
+      </div>
+
+      {/* カレンダー本体（画面下部まで全面表示） */}
+      <div
+        className="flex-1 grid grid-cols-7 min-h-0"
+        style={{
+          gridTemplateRows: `repeat(${rowCount}, minmax(0, 1fr))`,
+          transform: `translate3d(${dragX}px, 0, 0)`,
+          transition: isDragging ? 'none' : 'transform 0.2s ease-out',
+        }}
+      >
+        {calendarDays.map((day, idx) => {
+          const isLastCol = idx % 7 === 6;
+          const isLastRow = idx >= calendarDays.length - 7;
+          const isPast = day.key < todayKey;
+          const isFuture = day.key > todayKey;
+
+          const badgeClass = `text-[10px] sm:text-[11px] font-mono font-extrabold px-1.5 py-0.5 rounded-md whitespace-nowrap leading-none ${
+            day.isCurrentMonth
+              ? 'bg-blue-600 text-white shadow-2xs'
+              : 'bg-blue-200/70 text-blue-700'
+          }`;
+
+          return (
+            <div
+              key={day.key}
+              className={`flex flex-col items-center justify-start pt-1.5 px-1 sm:pt-2 sm:px-2 ${
+                !isLastCol ? 'border-r border-slate-100' : ''
+              } ${!isLastRow ? 'border-b border-slate-100' : ''} ${
+                day.isToday
+                  ? 'bg-blue-50/70 ring-2 ring-inset ring-blue-600'
+                  : day.isCurrentMonth
+                  ? 'bg-white'
+                  : 'bg-slate-50/60'
+              }`}
+            >
+              {/* 日付数字 */}
+              <span
+                className={`h-6 flex items-center justify-center text-xs font-mono font-bold ${
+                  day.isToday
+                    ? 'text-blue-700 font-extrabold'
+                    : day.isCurrentMonth
+                    ? 'text-slate-800'
+                    : 'text-slate-300'
+                }`}
+              >
+                {day.dayNumber}
+              </span>
+
+              {/* 日付数字のすぐ下に単語数表示 */}
+              <div className="w-full flex flex-col items-center gap-1 mt-1">
+                {/* 過去日、または今日すでに学習した単語数 */}
+                {(isPast || day.isToday) && day.reviewedCount > 0 && (
+                  <span className={badgeClass}>{day.reviewedCount}個</span>
+                )}
+
+                {/* 今日・未来の復習予定単語数 */}
+                {(isFuture || day.isToday) && day.dueCount > 0 && (
+                  <span className={badgeClass}>{day.dueCount}個</span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+</file>
+
 <file path="src/services/ttsService.ts">
 import { supabase } from './supabase';
 import type {
@@ -2420,6 +2569,7 @@ import type {
   Flashcard,
   GeneratedStory,
   TTSProvider,
+  WordTiming,
 } from '../types';
 
 export interface TTSPlayResult {
@@ -2445,7 +2595,7 @@ export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
   });
 }
 
-// 有料TTSから音声Blobを取得する（指定されたprovider固定）
+// 有料TTSから音声Blobを取得する（単発カード再生用）
 export async function fetchTTSBlob(
   text: string,
   provider: Exclude<TTSProvider, 'web-speech'>,
@@ -2521,7 +2671,99 @@ export async function fetchTTSBlob(
   throw new Error('有効な発音モデル（ElevenLabs / Google Cloud）を選択してください');
 }
 
-// プレビュー・試聴用（新規追加タブ内で選択中のproviderでテスト再生）
+// ElevenLabs with-timestamps API を使って音声Blobと単語ごとのタイムスタンプを取得
+async function fetchElevenLabsWithTimestamps(
+  story: GeneratedStory,
+  settings: AppSettings
+): Promise<{ blob: Blob; wordTimings: WordTiming[] }> {
+  if (!settings.elevenlabsApiKey?.trim()) {
+    throw new Error('設定画面で ElevenLabs APIキーを設定してください');
+  }
+  const voiceId =
+    !settings.elevenlabsVoiceId ||
+    settings.elevenlabsVoiceId === LEGACY_ELEVENLABS_VOICE_ID
+      ? DEFAULT_ELEVENLABS_VOICE_ID
+      : settings.elevenlabsVoiceId;
+
+  // 各文を半角スペース1つで連結して送信（インデックス対応を100%一致させるため）
+  const sentenceTexts = story.sentences.map((s) => s.en.trim());
+  const fullText = sentenceTexts.join(' ');
+
+  const res = await fetch(
+    `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}/with-timestamps`,
+    {
+      method: 'POST',
+      headers: {
+        'xi-api-key': settings.elevenlabsApiKey.trim(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        text: fullText,
+        model_id: 'eleven_flash_v2_5',
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => null);
+    const detailMsg =
+      errJson?.detail?.message || JSON.stringify(errJson) || res.statusText;
+    throw new Error(`ElevenLabs エラー (${res.status}): ${detailMsg}`);
+  }
+
+  const data = await res.json();
+  const base64Audio: string = data.audio_base64;
+  const alignment = data.alignment || data.normalized_alignment;
+
+  const binary = atob(base64Audio);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: 'audio/mp3' });
+
+  const startTimes: number[] = alignment?.character_start_times_seconds || [];
+  const endTimes: number[] = alignment?.character_end_times_seconds || [];
+
+  const wordTimings: WordTiming[] = [];
+  let charCursor = 0;
+
+  sentenceTexts.forEach((sentenceStr, sentenceIdx) => {
+    // 空白以外の連続文字列（句読点付きの単語単位）を抽出
+    const regex = /\S+/g;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(sentenceStr)) !== null) {
+      const wordText = match[0];
+      const globalStartChar = charCursor + match.index;
+      const globalEndChar = globalStartChar + wordText.length - 1;
+
+      const start =
+        startTimes[globalStartChar] !== undefined
+          ? startTimes[globalStartChar]
+          : wordTimings.length > 0
+          ? wordTimings[wordTimings.length - 1].end
+          : 0;
+
+      const end =
+        endTimes[globalEndChar] !== undefined
+          ? endTimes[globalEndChar]
+          : start + 0.25;
+
+      wordTimings.push({
+        word: wordText,
+        sentenceIdx,
+        start,
+        end,
+      });
+    }
+    // 次の文との連結スペース分 (+1) を進める
+    charCursor += sentenceStr.length + 1;
+  });
+
+  return { blob, wordTimings };
+}
+
+// プレビュー・試聴用
 export async function playTTSPreview(
   text: string,
   provider: TTSProvider,
@@ -2538,7 +2780,7 @@ export async function playTTSPreview(
   return { success: true };
 }
 
-// カード音声再生：カード作成時に設定された ttsProvider を厳守し、他プロバイダーで上書きしない
+// カード音声再生
 export async function playCardAudio(
   card: Flashcard,
   side: 'front' | 'back',
@@ -2548,13 +2790,11 @@ export async function playCardAudio(
   const text = side === 'front' ? card.term : card.definition;
   if (!text?.trim()) return { success: true };
 
-  // 1. 作成時に標準音声（web-speech）で作成されたカードは常に標準音声で再生（後から上書き不可）
   if (card.ttsProvider === 'web-speech') {
     await playWebSpeech(text, settings.speechRate);
     return { success: true };
   }
 
-  // 2. 既に生成・保存済みの音声URLがある場合はそのまま再生（再生成・上書き不可）
   const existingUrl = side === 'front' ? card.frontAudioUrl : card.backAudioUrl;
   if (existingUrl) {
     const audio = new Audio(existingUrl);
@@ -2563,7 +2803,6 @@ export async function playCardAudio(
     return { success: true };
   }
 
-  // 3. 特定の有料TTS（elevenlabs / google-cloud）で作成され、まだURLが未保存の場合のみ、その固定プロバイダーで生成・保存（upsert: falseで上書き防止）
   try {
     const blob = await fetchTTSBlob(text, card.ttsProvider, settings);
     const blobUrl = URL.createObjectURL(blob);
@@ -2582,7 +2821,11 @@ export async function playCardAudio(
         .from('card-audios')
         .upload(filePath, blob, { contentType: 'audio/mp3', upsert: false });
 
-      if (!error || error.message?.includes('already exists') || (error as any).statusCode === '409') {
+      if (
+        !error ||
+        error.message?.includes('already exists') ||
+        (error as any).statusCode === '409'
+      ) {
         const {
           data: { publicUrl },
         } = supabase.storage.from('card-audios').getPublicUrl(filePath);
@@ -2605,30 +2848,37 @@ export async function playCardAudio(
     }
     return { success: true };
   } catch (e: any) {
-    // 一時的な再生フォールバックのみ行い、カードのttsProviderやURLは一切上書きしない
     await playWebSpeech(text, settings.speechRate);
     return { success: true, usedFallback: true, errorMessage: e.message };
   }
 }
 
-// ストーリー用音声取得・クラウド保存（作成時に指定された ttsProvider 固定・上書き不可）
+// ストーリー用音声取得・クラウド保存（ElevenLabs時は with-timestamps で単語タイミングも保存）
 export async function getOrUploadStoryAudio(
   story: GeneratedStory,
   settings: AppSettings,
   onStoryUpdated?: (updated: GeneratedStory) => void
-): Promise<string> {
+): Promise<{ audioUrl: string; wordTimings?: WordTiming[] }> {
   if (story.ttsProvider === 'web-speech') {
     throw new Error('このストーリーは端末標準音声で作成されています。');
   }
 
-  // 1. すでに保存済みの音声URLがあればそのまま返し、上書きしない
+  // すでに音声URLが保存済みの場合（ElevenLabsで未取得のタイムスタンプがある場合は補完可能）
   if (story.audioUrl) {
-    return story.audioUrl;
+    return { audioUrl: story.audioUrl, wordTimings: story.wordTimings };
   }
 
-  // 2. ストーリー作成時に固定された有料TTSのみで生成
-  const fullText = story.sentences.map((s) => s.en).join(' ');
-  const blob = await fetchTTSBlob(fullText, story.ttsProvider, settings);
+  let blob: Blob;
+  let wordTimings: WordTiming[] | undefined = undefined;
+
+  if (story.ttsProvider === 'elevenlabs') {
+    const result = await fetchElevenLabsWithTimestamps(story, settings);
+    blob = result.blob;
+    wordTimings = result.wordTimings;
+  } else {
+    const fullText = story.sentences.map((s) => s.en.trim()).join(' ');
+    blob = await fetchTTSBlob(fullText, story.ttsProvider, settings);
+  }
 
   const {
     data: { user },
@@ -2640,680 +2890,44 @@ export async function getOrUploadStoryAudio(
       .from('card-audios')
       .upload(filePath, blob, { contentType: 'audio/mp3', upsert: false });
 
-    if (!error || error.message?.includes('already exists') || (error as any).statusCode === '409') {
+    if (
+      !error ||
+      error.message?.includes('already exists') ||
+      (error as any).statusCode === '409'
+    ) {
       const {
         data: { publicUrl },
       } = supabase.storage.from('card-audios').getPublicUrl(filePath);
 
-      await supabase
+      const updatePayload: Record<string, any> = { audio_url: publicUrl };
+      if (wordTimings) {
+        updatePayload.word_timings = wordTimings;
+      }
+
+      const { error: dbErr } = await supabase
         .from('stories')
-        .update({ audio_url: publicUrl })
+        .update(updatePayload)
         .eq('id', story.id)
         .eq('user_id', user.id);
 
-      onStoryUpdated?.({ ...story, audioUrl: publicUrl });
-      return publicUrl;
+      // word_timingsカラム未作成環境でもaudio_urlだけは保存するフォールバック
+      if (dbErr && wordTimings) {
+        await supabase
+          .from('stories')
+          .update({ audio_url: publicUrl })
+          .eq('id', story.id)
+          .eq('user_id', user.id);
+      }
+
+      onStoryUpdated?.({ ...story, audioUrl: publicUrl, wordTimings });
+      return { audioUrl: publicUrl, wordTimings };
     }
   }
 
   const localBlobUrl = URL.createObjectURL(blob);
-  onStoryUpdated?.({ ...story, audioUrl: localBlobUrl });
-  return localBlobUrl;
+  onStoryUpdated?.({ ...story, audioUrl: localBlobUrl, wordTimings });
+  return { audioUrl: localBlobUrl, wordTimings };
 }
-</file>
-
-<file path="src/components/StoryTab.tsx">
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import {
-  Play,
-  Pause,
-  RotateCcw,
-  RotateCw,
-  Languages,
-  Loader2,
-  BookOpen,
-  Trash2,
-  ChevronDown,
-  Check,
-  Plus,
-  Menu,
-} from 'lucide-react';
-import type {
-  AppSettings,
-  GeneratedStory,
-} from '../types';
-import { getOrUploadStoryAudio } from '../services/ttsService';
-
-interface StoryTabProps {
-  stories: GeneratedStory[];
-  settings: AppSettings;
-  initialStoryId?: string | null;
-  onStoryUpdated: (story: GeneratedStory) => void;
-  onStoryDeleted: (storyId: string) => void;
-  onOpenSidebar: () => void;
-  onNavigateToCreateStory: () => void;
-}
-
-function formatTime(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
-  const mins = Math.floor(s / 60);
-  const rem = s % 60;
-  return `${mins}:${String(rem).padStart(2, '0')}`;
-}
-
-export const StoryTab: React.FC<StoryTabProps> = ({
-  stories,
-  settings,
-  initialStoryId,
-  onStoryUpdated,
-  onStoryDeleted,
-  onOpenSidebar,
-  onNavigateToCreateStory,
-}) => {
-  const [isStoryMenuOpen, setIsStoryMenuOpen] = useState(false);
-  const [selectedStoryId, setSelectedStoryId] = useState<string | null>(
-    () => initialStoryId ?? stories[0]?.id ?? null
-  );
-
-  useEffect(() => {
-    if (initialStoryId) {
-      setSelectedStoryId(initialStoryId);
-    }
-  }, [initialStoryId]);
-
-  const story = useMemo(() => {
-    if (stories.length === 0) return null;
-    return stories.find((s) => s.id === selectedStoryId) || stories[0];
-  }, [stories, selectedStoryId]);
-
-  const [showTranslation, setShowTranslation] = useState(false);
-  const [isPreparingAudio, setIsPreparingAudio] = useState(false);
-
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
-  const [activeSentenceIdx, setActiveSentenceIdx] = useState<number>(-1);
-
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const loadedAudioStoryIdRef = useRef<string | null>(null);
-  const isPlayingRef = useRef<boolean>(false);
-  const webSpeechCancelRef = useRef<boolean>(false);
-  const sentenceRefs = useRef<(HTMLDivElement | null)[]>([]);
-
-  const closeMenu = useCallback(() => {
-    setIsStoryMenuOpen(false);
-  }, []);
-
-  const sentenceTimeline = useMemo(() => {
-    if (!story || story.sentences.length === 0) return [];
-    const totalChars =
-      story.sentences.reduce((sum, s) => sum + s.en.length, 0) || 1;
-    const totalSec =
-      duration > 0 ? duration : totalChars / (13 * (settings.speechRate || 1.0));
-
-    let acc = 0;
-    return story.sentences.map((s) => {
-      const ratio = s.en.length / totalChars;
-      const segDuration = ratio * totalSec;
-      const start = acc;
-      const end = acc + segDuration;
-      acc = end;
-      return { start, end };
-    });
-  }, [story, duration, settings.speechRate]);
-
-  const effectiveDuration = useMemo(() => {
-    if (duration > 0) return duration;
-    if (sentenceTimeline.length > 0) {
-      return sentenceTimeline[sentenceTimeline.length - 1].end;
-    }
-    return 0;
-  }, [duration, sentenceTimeline]);
-
-  const stopAllPlayback = useCallback((resetPosition = false) => {
-    isPlayingRef.current = false;
-    webSpeechCancelRef.current = true;
-    setIsPlaying(false);
-
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
-
-    if (audioRef.current) {
-      audioRef.current.pause();
-      if (resetPosition) {
-        audioRef.current.currentTime = 0;
-      }
-    }
-
-    if (resetPosition) {
-      setCurrentTime(0);
-      setActiveSentenceIdx(-1);
-    }
-  }, []);
-
-  useEffect(() => {
-    stopAllPlayback(true);
-    audioRef.current = null;
-    loadedAudioStoryIdRef.current = null;
-    setDuration(0);
-  }, [story?.id, stopAllPlayback]);
-
-  useEffect(() => {
-    return () => {
-      stopAllPlayback(true);
-    };
-  }, [stopAllPlayback]);
-
-  useEffect(() => {
-    if (activeSentenceIdx >= 0 && isPlaying) {
-      const el = sentenceRefs.current[activeSentenceIdx];
-      el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-  }, [activeSentenceIdx, isPlaying]);
-
-  const findSentenceIndexAtTime = useCallback(
-    (sec: number): number => {
-      if (sentenceTimeline.length === 0) return -1;
-      for (let i = 0; i < sentenceTimeline.length; i++) {
-        if (sec >= sentenceTimeline[i].start && sec < sentenceTimeline[i].end) {
-          return i;
-        }
-      }
-      return sec >= sentenceTimeline[sentenceTimeline.length - 1].end
-        ? sentenceTimeline.length - 1
-        : 0;
-    },
-    [sentenceTimeline]
-  );
-
-  // 標準音声（web-speech）で作成されたストーリーの文単位シーケンシャル再生
-  const playWebSpeechStoryFrom = useCallback(
-    (startIndex: number) => {
-      if (!story || typeof window === 'undefined' || !window.speechSynthesis) return;
-      window.speechSynthesis.cancel();
-      webSpeechCancelRef.current = false;
-      isPlayingRef.current = true;
-      setIsPlaying(true);
-
-      const speakSentence = (idx: number) => {
-        if (webSpeechCancelRef.current || !isPlayingRef.current) return;
-        if (idx >= story.sentences.length) {
-          stopAllPlayback(true);
-          return;
-        }
-        setActiveSentenceIdx(idx);
-        if (sentenceTimeline[idx]) {
-          setCurrentTime(sentenceTimeline[idx].start);
-        }
-
-        const uttr = new SpeechSynthesisUtterance(story.sentences[idx].en);
-        uttr.lang = 'en-US';
-        uttr.rate = settings.speechRate || 1.0;
-        uttr.onend = () => {
-          if (!webSpeechCancelRef.current && isPlayingRef.current) {
-            speakSentence(idx + 1);
-          }
-        };
-        uttr.onerror = () => {
-          stopAllPlayback(false);
-        };
-        window.speechSynthesis.speak(uttr);
-      };
-
-      speakSentence(Math.max(0, startIndex));
-    },
-    [story, sentenceTimeline, settings.speechRate, stopAllPlayback]
-  );
-
-  const loadAndPlayAudio = useCallback(
-    async (startSec?: number, explicitSentenceIdx?: number) => {
-      if (!story) return;
-
-      // 標準音声で作成されたストーリーは常にWeb Speechで再生（有料TTSで上書きしない）
-      if (story.ttsProvider === 'web-speech') {
-        const startIdx =
-          explicitSentenceIdx !== undefined
-            ? explicitSentenceIdx
-            : activeSentenceIdx >= 0
-            ? activeSentenceIdx
-            : 0;
-        playWebSpeechStoryFrom(startIdx);
-        return;
-      }
-
-      if (audioRef.current && loadedAudioStoryIdRef.current === story.id) {
-        if (typeof startSec === 'number') {
-          audioRef.current.currentTime = startSec;
-          setCurrentTime(startSec);
-          setActiveSentenceIdx(findSentenceIndexAtTime(startSec));
-        }
-        isPlayingRef.current = true;
-        setIsPlaying(true);
-        audioRef.current.playbackRate = settings.speechRate || 1.0;
-        await audioRef.current.play();
-        return;
-      }
-
-      setIsPreparingAudio(true);
-      try {
-        const audioSrc = await getOrUploadStoryAudio(
-          story,
-          settings,
-          onStoryUpdated
-        );
-
-        const audio = new Audio(audioSrc);
-        audio.playbackRate = settings.speechRate || 1.0;
-
-        audio.onloadedmetadata = () => {
-          if (audio.duration && isFinite(audio.duration)) {
-            setDuration(audio.duration);
-          }
-          if (typeof startSec === 'number') {
-            audio.currentTime = startSec;
-          }
-        };
-
-        audio.ontimeupdate = () => {
-          const t = audio.currentTime;
-          setCurrentTime(t);
-          setActiveSentenceIdx(findSentenceIndexAtTime(t));
-        };
-
-        audio.onended = () => {
-          stopAllPlayback(true);
-        };
-
-        audioRef.current = audio;
-        loadedAudioStoryIdRef.current = story.id;
-        isPlayingRef.current = true;
-        setIsPlaying(true);
-
-        if (typeof startSec === 'number') {
-          setCurrentTime(startSec);
-          setActiveSentenceIdx(findSentenceIndexAtTime(startSec));
-        }
-
-        await audio.play();
-      } catch (err: any) {
-        alert(
-          err?.message ||
-            '音声の再生に失敗しました。作成時に指定したTTSのAPIキーを設定画面で確認してください。'
-        );
-      } finally {
-        setIsPreparingAudio(false);
-      }
-    },
-    [
-      story,
-      settings,
-      activeSentenceIdx,
-      onStoryUpdated,
-      findSentenceIndexAtTime,
-      playWebSpeechStoryFrom,
-      stopAllPlayback,
-    ]
-  );
-
-  const handleTogglePlay = async () => {
-    if (!story) return;
-    if (isPlaying) {
-      stopAllPlayback(false);
-      return;
-    }
-    await loadAndPlayAudio();
-  };
-
-  const handleSeekBy = (deltaSec: number) => {
-    if (!story) return;
-    if (story.ttsProvider === 'web-speech') {
-      const nextIdx = Math.max(
-        0,
-        Math.min(
-          story.sentences.length - 1,
-          (activeSentenceIdx < 0 ? 0 : activeSentenceIdx) + (deltaSec > 0 ? 1 : -1)
-        )
-      );
-      if (isPlaying) {
-        playWebSpeechStoryFrom(nextIdx);
-      } else {
-        setActiveSentenceIdx(nextIdx);
-        if (sentenceTimeline[nextIdx]) setCurrentTime(sentenceTimeline[nextIdx].start);
-      }
-      return;
-    }
-
-    if (effectiveDuration <= 0 || !audioRef.current) return;
-    const targetSec = Math.max(
-      0,
-      Math.min(effectiveDuration - 0.1, currentTime + deltaSec)
-    );
-    const targetIdx = findSentenceIndexAtTime(targetSec);
-
-    audioRef.current.currentTime = targetSec;
-    setCurrentTime(targetSec);
-    setActiveSentenceIdx(targetIdx);
-  };
-
-  const handleSentenceClick = async (idx: number) => {
-    if (!story || !sentenceTimeline[idx]) return;
-    const targetSec = sentenceTimeline[idx].start;
-    await loadAndPlayAudio(targetSec, idx);
-  };
-
-  const usedSet = useMemo(() => {
-    return new Set((story?.usedTerms || []).map((t) => t.toLowerCase()));
-  }, [story]);
-
-  const renderHighlightedEnglish = (sentence: string) => {
-    if (usedSet.size === 0) return sentence;
-    const parts = sentence.split(/(\b[A-Za-z']+\b)/g);
-    return parts.map((part, i) => {
-      const lower = part.toLowerCase();
-      const isTarget =
-        usedSet.has(lower) ||
-        Array.from(usedSet).some(
-          (term) => lower.startsWith(term) && lower.length <= term.length + 3
-        );
-      return isTarget ? (
-        <span
-          key={i}
-          className="underline decoration-blue-400/80 decoration-2 underline-offset-4 font-bold text-slate-950"
-        >
-          {part}
-        </span>
-      ) : (
-        <React.Fragment key={i}>{part}</React.Fragment>
-      );
-    });
-  };
-
-  const progressPct =
-    effectiveDuration > 0
-      ? Math.min(100, (currentTime / effectiveDuration) * 100)
-      : 0;
-
-  return (
-    <div className="min-h-[100dvh] flex flex-col bg-slate-50 relative">
-      {isStoryMenuOpen && (
-        <div
-          className="fixed inset-0 z-30 bg-slate-900/5"
-          onClick={closeMenu}
-        />
-      )}
-
-      <header className="sticky top-0 z-40 bg-slate-50/90 backdrop-blur-md px-4 sm:px-8 pt-3 pb-2.5 border-b border-slate-200/60">
-        <div className="max-w-4xl mx-auto w-full flex items-center justify-between gap-2 relative">
-          <div className="flex items-center space-x-1 min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                closeMenu();
-                onOpenSidebar();
-              }}
-              className="md:hidden p-2.5 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
-              aria-label="サイドバーを開く"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsStoryMenuOpen((prev) => !prev)}
-              className={`flex items-center space-x-2 px-3 py-1.5 rounded-xl text-sm sm:text-base font-extrabold transition-all active:scale-[0.98] min-w-0 ${
-                isStoryMenuOpen
-                  ? 'bg-slate-200/80 text-slate-900'
-                  : 'hover:bg-slate-200/60 text-slate-900'
-              }`}
-            >
-              <span className="truncate max-w-[200px] sm:max-w-[440px]">
-                {story ? story.titleEn : 'ストーリーを選択'}
-              </span>
-              {stories.length > 0 && (
-                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 bg-slate-200/80 text-slate-700">
-                  {stories.length}件
-                </span>
-              )}
-              <ChevronDown
-                className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
-                  isStoryMenuOpen ? 'rotate-180 text-slate-700' : ''
-                }`}
-              />
-            </button>
-          </div>
-
-          {story && (
-            <button
-              type="button"
-              onClick={() => setShowTranslation((prev) => !prev)}
-              aria-pressed={showTranslation}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition flex-shrink-0 active:scale-95 ${
-                showTranslation
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'bg-slate-200/70 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              <Languages className="w-3.5 h-3.5" />
-              <span>日本語訳</span>
-            </button>
-          )}
-
-          {isStoryMenuOpen && (
-            <div className="absolute left-0 sm:left-4 top-full mt-1.5 w-[320px] sm:w-[360px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
-              {stories.length > 0 && (
-                <>
-                  <div className="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    ストーリー一覧
-                  </div>
-                  <div className="max-h-64 overflow-y-auto space-y-0.5">
-                    {stories.map((s) => {
-                      const isSelected = story?.id === s.id;
-                      return (
-                        <div
-                          key={s.id}
-                          className="flex items-center justify-between rounded-2xl hover:bg-slate-100/80 transition pr-1.5"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedStoryId(s.id);
-                              closeMenu();
-                            }}
-                            className="flex-1 flex items-start space-x-2.5 px-3 py-2.5 text-left min-w-0"
-                          >
-                            <span className="w-4 flex items-center justify-center pt-0.5 flex-shrink-0">
-                              {isSelected && (
-                                <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
-                              )}
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="text-[13px] font-bold text-slate-900 truncate">
-                                {s.titleEn}
-                              </div>
-                              <div className="text-[11px] text-slate-500 truncate">
-                                {s.titleJa}
-                              </div>
-                            </div>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (confirm(`「${s.titleEn}」を削除しますか？`)) {
-                                onStoryDeleted(s.id);
-                              }
-                            }}
-                            className="p-2 text-slate-300 hover:text-rose-600 rounded-xl transition flex-shrink-0"
-                            title="削除"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div className="my-2 border-t border-slate-100" />
-                </>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  closeMenu();
-                  onNavigateToCreateStory();
-                }}
-                className="w-full flex items-center space-x-2 px-3.5 py-2.5 rounded-2xl text-xs font-extrabold text-blue-600 hover:bg-blue-50 transition"
-              >
-                <Plus className="w-4 h-4" />
-                <span>「新規追加」タブでストーリーを生成</span>
-              </button>
-            </div>
-          )}
-        </div>
-      </header>
-
-      <main className="flex-1 w-full max-w-4xl mx-auto px-5 sm:px-10 pt-5 pb-36">
-        {!story ? (
-          <div className="min-h-[60vh] flex flex-col items-center justify-center text-center px-4">
-            <BookOpen className="w-12 h-12 text-slate-300 mb-3" />
-            <p className="text-base font-bold text-slate-700">
-              ストーリーがまだありません
-            </p>
-            <p className="text-xs text-slate-400 mt-1 mb-6 max-w-xs leading-relaxed">
-              「新規追加」タブからモデルと音声を選んで新しいストーリーを生成できます
-            </p>
-            <button
-              type="button"
-              onClick={onNavigateToCreateStory}
-              className="px-5 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center space-x-2 transition active:scale-95"
-            >
-              <Plus className="w-4 h-4" />
-              <span>新規追加でストーリーを作成</span>
-            </button>
-          </div>
-        ) : (
-          <article className="space-y-8">
-            {showTranslation && (
-              <p className="text-xs sm:text-sm font-bold text-slate-500 pb-3 border-b border-slate-200/70">
-                {story.titleJa}
-              </p>
-            )}
-
-            <div className="space-y-3">
-              {story.sentences.map((sentence, idx) => {
-                const isActive = idx === activeSentenceIdx;
-
-                return (
-                  <div
-                    key={idx}
-                    ref={(el) => {
-                      sentenceRefs.current[idx] = el;
-                    }}
-                    onClick={() => handleSentenceClick(idx)}
-                    title="タップしてこの文から再生"
-                    className={`rounded-2xl px-3.5 py-2.5 -mx-3.5 transition-all cursor-pointer ${
-                      isActive
-                        ? 'bg-amber-100/80 text-slate-950'
-                        : 'hover:bg-slate-200/50 text-slate-800'
-                    }`}
-                  >
-                    <p className="text-base sm:text-lg leading-relaxed font-medium select-text">
-                      {renderHighlightedEnglish(sentence.en)}
-                    </p>
-
-                    {showTranslation && (
-                      <p className="text-xs sm:text-sm text-slate-500 mt-1.5 leading-relaxed select-text">
-                        {sentence.ja}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {story.usedTerms.length > 0 && (
-              <div className="pt-6 border-t border-slate-200/80 space-y-2.5">
-                <div className="text-[11px] font-bold text-slate-400">
-                  使用された単語
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {story.usedTerms.map((term, idx) => (
-                    <span
-                      key={`${term}-${idx}`}
-                      className="text-xs font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200/70"
-                    >
-                      {term}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-          </article>
-        )}
-      </main>
-
-      {story && (
-        <div className="fixed bottom-4 left-4 right-4 md:left-80 md:right-8 z-30 pointer-events-none">
-          <div className="pointer-events-auto max-w-xl mx-auto bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-3xl shadow-xl shadow-slate-900/10 px-5 py-3.5">
-            <div className="mb-2.5">
-              <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-blue-600 rounded-full transition-all duration-150"
-                  style={{ width: `${progressPct}%` }}
-                />
-              </div>
-              <div className="flex justify-between text-[10px] font-mono font-bold text-slate-400 mt-1">
-                <span>{formatTime(currentTime)}</span>
-                <span>{formatTime(effectiveDuration)}</span>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-center space-x-6">
-              <button
-                type="button"
-                onClick={() => handleSeekBy(-10)}
-                className="flex items-center space-x-1 px-3 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition active:scale-95"
-                aria-label="戻す"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span className="text-xs font-mono font-bold">-10s</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleTogglePlay}
-                disabled={isPreparingAudio}
-                className="w-12 h-12 rounded-full bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white flex items-center justify-center shadow-md shadow-blue-600/25 transition active:scale-95"
-                aria-label={isPlaying ? '一時停止' : '再生'}
-              >
-                {isPreparingAudio ? (
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                ) : isPlaying ? (
-                  <Pause className="w-5 h-5 fill-white" />
-                ) : (
-                  <Play className="w-5 h-5 fill-white ml-0.5" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleSeekBy(10)}
-                className="flex items-center space-x-1 px-3 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition active:scale-95"
-                aria-label="進める"
-              >
-                <span className="text-xs font-mono font-bold">+10s</span>
-                <RotateCw className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-};
 </file>
 
 <file path="src/components/LibraryTab.tsx">
@@ -3744,6 +3358,807 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
               </div>
             </div>
           ))}
+        </div>
+      )}
+    </div>
+  );
+};
+</file>
+
+<file path="src/components/StoryTab.tsx">
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import {
+  Play,
+  Pause,
+  RotateCcw,
+  RotateCw,
+  Languages,
+  Loader2,
+  BookOpen,
+  Trash2,
+  ChevronDown,
+  Check,
+  Plus,
+  Menu,
+} from 'lucide-react';
+import type {
+  AppSettings,
+  GeneratedStory,
+  WordTiming,
+} from '../types';
+import { getOrUploadStoryAudio } from '../services/ttsService';
+
+interface StoryTabProps {
+  stories: GeneratedStory[];
+  settings: AppSettings;
+  initialStoryId?: string | null;
+  onStoryUpdated: (story: GeneratedStory) => void;
+  onStoryDeleted: (storyId: string) => void;
+  onOpenSidebar: () => void;
+  onNavigateToCreateStory: () => void;
+}
+
+interface TokenWord {
+  globalWordIdx: number;
+  sentenceIdx: number;
+  wordInSentenceIdx: number;
+  text: string;
+  charStartInSentence: number;
+  charEndInSentence: number;
+}
+
+function formatTime(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${mins}:${String(rem).padStart(2, '0')}`;
+}
+
+export const StoryTab: React.FC<StoryTabProps> = ({
+  stories,
+  settings,
+  initialStoryId,
+  onStoryUpdated,
+  onStoryDeleted,
+  onOpenSidebar,
+  onNavigateToCreateStory,
+}) => {
+  const [isStoryMenuOpen, setIsStoryMenuOpen] = useState(false);
+  const [selectedStoryId, setSelectedStoryId] = useState<string | null>(
+    () => initialStoryId ?? stories[0]?.id ?? null
+  );
+
+  useEffect(() => {
+    if (initialStoryId) {
+      setSelectedStoryId(initialStoryId);
+    }
+  }, [initialStoryId]);
+
+  const story = useMemo(() => {
+    if (stories.length === 0) return null;
+    return stories.find((s) => s.id === selectedStoryId) || stories[0];
+  }, [stories, selectedStoryId]);
+
+  const [showTranslation, setShowTranslation] = useState(false);
+  const [isPreparingAudio, setIsPreparingAudio] = useState(false);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [activeWordIdx, setActiveWordIdx] = useState<number>(-1);
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const loadedAudioStoryIdRef = useRef<string | null>(null);
+  const isPlayingRef = useRef<boolean>(false);
+  const webSpeechCancelRef = useRef<boolean>(false);
+  const rafIdRef = useRef<number | null>(null);
+  const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
+
+  const closeMenu = useCallback(() => {
+    setIsStoryMenuOpen(false);
+  }, []);
+
+  // ストーリー全文を単語トークン一覧へ分解
+  const { tokensBySentence, allTokens } = useMemo(() => {
+    if (!story) return { tokensBySentence: [] as TokenWord[][], allTokens: [] as TokenWord[] };
+    const bySentence: TokenWord[][] = [];
+    const flat: TokenWord[] = [];
+    let globalIdx = 0;
+
+    story.sentences.forEach((s, sentenceIdx) => {
+      const sentenceTokens: TokenWord[] = [];
+      const regex = /\S+/g;
+      let match: RegExpExecArray | null;
+      let wordInSentenceIdx = 0;
+
+      while ((match = regex.exec(s.en)) !== null) {
+        const token: TokenWord = {
+          globalWordIdx: globalIdx++,
+          sentenceIdx,
+          wordInSentenceIdx: wordInSentenceIdx++,
+          text: match[0],
+          charStartInSentence: match.index,
+          charEndInSentence: match.index + match[0].length,
+        };
+        sentenceTokens.push(token);
+        flat.push(token);
+      }
+      bySentence.push(sentenceTokens);
+    });
+
+    return { tokensBySentence: bySentence, allTokens: flat };
+  }, [story]);
+
+  // 単語ごとのタイムライン（ElevenLabsのwith-timestampsがあればそれを優先、なければ句読点重み付き近似）
+  const wordTimeline: WordTiming[] = useMemo(() => {
+    if (!story || allTokens.length === 0) return [];
+
+    if (
+      story.wordTimings &&
+      story.wordTimings.length === allTokens.length
+    ) {
+      return story.wordTimings;
+    }
+
+    const totalChars =
+      story.sentences.reduce((sum, s) => sum + s.en.length, 0) || 1;
+    const totalSec =
+      duration > 0 ? duration : totalChars / (13 * (settings.speechRate || 1.0));
+
+    const weights = allTokens.map((t) => {
+      let w = Math.max(2, t.text.replace(/[^A-Za-z0-9]/g, '').length);
+      if (/[.!?]["']?$/.test(t.text)) w += 6;
+      else if (/[,;:]["']?$/.test(t.text)) w += 3;
+      return w;
+    });
+
+    const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+    let acc = 0;
+
+    return allTokens.map((t, idx) => {
+      const seg = (weights[idx] / totalWeight) * totalSec;
+      const start = acc;
+      const end = acc + seg;
+      acc = end;
+      return {
+        word: t.text,
+        sentenceIdx: t.sentenceIdx,
+        start,
+        end,
+      };
+    });
+  }, [story, allTokens, duration, settings.speechRate]);
+
+  const effectiveDuration = useMemo(() => {
+    if (duration > 0) return duration;
+    if (wordTimeline.length > 0) {
+      return wordTimeline[wordTimeline.length - 1].end;
+    }
+    return 0;
+  }, [duration, wordTimeline]);
+
+  const findWordIndexAtTime = useCallback(
+    (sec: number): number => {
+      if (wordTimeline.length === 0) return -1;
+      for (let i = 0; i < wordTimeline.length; i++) {
+        if (sec < wordTimeline[i].end) {
+          return i;
+        }
+      }
+      return wordTimeline.length - 1;
+    },
+    [wordTimeline]
+  );
+
+  const stopRafLoop = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+  }, []);
+
+  const stopAllPlayback = useCallback(
+    (resetPosition = false) => {
+      isPlayingRef.current = false;
+      webSpeechCancelRef.current = true;
+      setIsPlaying(false);
+      stopRafLoop();
+
+      if (typeof window !== 'undefined' && window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
+
+      if (audioRef.current) {
+        audioRef.current.pause();
+        if (resetPosition) {
+          audioRef.current.currentTime = 0;
+        }
+      }
+
+      if (resetPosition) {
+        setCurrentTime(0);
+        setActiveWordIdx(-1);
+      }
+    },
+    [stopRafLoop]
+  );
+
+  useEffect(() => {
+    stopAllPlayback(true);
+    audioRef.current = null;
+    loadedAudioStoryIdRef.current = null;
+    setDuration(0);
+  }, [story?.id, stopAllPlayback]);
+
+  useEffect(() => {
+    return () => {
+      stopAllPlayback(true);
+    };
+  }, [stopAllPlayback]);
+
+  // 再生中の単語が画面外に行かないよう緩やかに追従
+  useEffect(() => {
+    if (activeWordIdx >= 0 && isPlaying) {
+      const el = wordRefs.current[activeWordIdx];
+      el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [activeWordIdx, isPlaying]);
+
+  // 60fpsでaudio.currentTimeを監視し、単語ハイライトを遅延ゼロで更新
+  const startAudioSyncLoop = useCallback(() => {
+    stopRafLoop();
+    const tick = () => {
+      if (!isPlayingRef.current || !audioRef.current) return;
+      const t = audioRef.current.currentTime;
+      setCurrentTime(t);
+      setActiveWordIdx(findWordIndexAtTime(t));
+      rafIdRef.current = requestAnimationFrame(tick);
+    };
+    rafIdRef.current = requestAnimationFrame(tick);
+  }, [findWordIndexAtTime, stopRafLoop]);
+
+  // 端末標準音声（web-speech）の単語境界イベント（onboundary）同期再生
+  const playWebSpeechStoryFromSentence = useCallback(
+    (startSentenceIdx: number) => {
+      if (!story || typeof window === 'undefined' || !window.speechSynthesis) return;
+      window.speechSynthesis.cancel();
+      webSpeechCancelRef.current = false;
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+
+      const speakSentence = (sIdx: number) => {
+        if (webSpeechCancelRef.current || !isPlayingRef.current) return;
+        if (sIdx >= story.sentences.length) {
+          stopAllPlayback(true);
+          return;
+        }
+
+        const sentenceTokens = tokensBySentence[sIdx] || [];
+        if (sentenceTokens.length > 0) {
+          const firstGlobalIdx = sentenceTokens[0].globalWordIdx;
+          setActiveWordIdx(firstGlobalIdx);
+          if (wordTimeline[firstGlobalIdx]) {
+            setCurrentTime(wordTimeline[firstGlobalIdx].start);
+          }
+        }
+
+        const uttr = new SpeechSynthesisUtterance(story.sentences[sIdx].en);
+        uttr.lang = 'en-US';
+        uttr.rate = settings.speechRate || 1.0;
+
+        uttr.onboundary = (event) => {
+          if (webSpeechCancelRef.current || !isPlayingRef.current) return;
+          if (event.name === 'word' || event.charIndex !== undefined) {
+            const charIdx = event.charIndex;
+            const matched =
+              sentenceTokens.find(
+                (t) =>
+                  charIdx >= t.charStartInSentence &&
+                  charIdx <= t.charEndInSentence
+              ) ||
+              sentenceTokens.find((t) => t.charStartInSentence >= charIdx);
+
+            if (matched) {
+              setActiveWordIdx(matched.globalWordIdx);
+              if (wordTimeline[matched.globalWordIdx]) {
+                setCurrentTime(wordTimeline[matched.globalWordIdx].start);
+              }
+            }
+          }
+        };
+
+        uttr.onend = () => {
+          if (!webSpeechCancelRef.current && isPlayingRef.current) {
+            speakSentence(sIdx + 1);
+          }
+        };
+        uttr.onerror = () => {
+          stopAllPlayback(false);
+        };
+
+        window.speechSynthesis.speak(uttr);
+      };
+
+      speakSentence(Math.max(0, startSentenceIdx));
+    },
+    [story, tokensBySentence, wordTimeline, settings.speechRate, stopAllPlayback]
+  );
+
+  const loadAndPlayAudio = useCallback(
+    async (startSec?: number, explicitSentenceIdx?: number) => {
+      if (!story) return;
+
+      if (story.ttsProvider === 'web-speech') {
+        const startSIdx =
+          explicitSentenceIdx !== undefined
+            ? explicitSentenceIdx
+            : activeWordIdx >= 0 && allTokens[activeWordIdx]
+            ? allTokens[activeWordIdx].sentenceIdx
+            : 0;
+        playWebSpeechStoryFromSentence(startSIdx);
+        return;
+      }
+
+      if (audioRef.current && loadedAudioStoryIdRef.current === story.id) {
+        if (typeof startSec === 'number') {
+          audioRef.current.currentTime = startSec;
+          setCurrentTime(startSec);
+          setActiveWordIdx(findWordIndexAtTime(startSec));
+        }
+        isPlayingRef.current = true;
+        setIsPlaying(true);
+        audioRef.current.playbackRate = settings.speechRate || 1.0;
+        await audioRef.current.play();
+        startAudioSyncLoop();
+        return;
+      }
+
+      setIsPreparingAudio(true);
+      try {
+        const { audioUrl } = await getOrUploadStoryAudio(
+          story,
+          settings,
+          onStoryUpdated
+        );
+
+        const audio = new Audio(audioUrl);
+        audio.playbackRate = settings.speechRate || 1.0;
+
+        audio.onloadedmetadata = () => {
+          if (audio.duration && isFinite(audio.duration)) {
+            setDuration(audio.duration);
+          }
+          if (typeof startSec === 'number') {
+            audio.currentTime = startSec;
+          }
+        };
+
+        audio.onended = () => {
+          stopAllPlayback(true);
+        };
+
+        audioRef.current = audio;
+        loadedAudioStoryIdRef.current = story.id;
+        isPlayingRef.current = true;
+        setIsPlaying(true);
+
+        if (typeof startSec === 'number') {
+          setCurrentTime(startSec);
+          setActiveWordIdx(findWordIndexAtTime(startSec));
+        }
+
+        await audio.play();
+        startAudioSyncLoop();
+      } catch (err: any) {
+        alert(
+          err?.message ||
+            '音声の再生に失敗しました。作成時に指定したTTSのAPIキーを設定画面で確認してください。'
+        );
+      } finally {
+        setIsPreparingAudio(false);
+      }
+    },
+    [
+      story,
+      settings,
+      activeWordIdx,
+      allTokens,
+      onStoryUpdated,
+      findWordIndexAtTime,
+      playWebSpeechStoryFromSentence,
+      startAudioSyncLoop,
+      stopAllPlayback,
+    ]
+  );
+
+  const handleTogglePlay = async () => {
+    if (!story) return;
+    if (isPlaying) {
+      stopAllPlayback(false);
+      return;
+    }
+    await loadAndPlayAudio();
+  };
+
+  const handleSeekBy = (deltaSec: number) => {
+    if (!story) return;
+    if (story.ttsProvider === 'web-speech') {
+      const currentSentenceIdx =
+        activeWordIdx >= 0 && allTokens[activeWordIdx]
+          ? allTokens[activeWordIdx].sentenceIdx
+          : 0;
+      const nextIdx = Math.max(
+        0,
+        Math.min(
+          story.sentences.length - 1,
+          currentSentenceIdx + (deltaSec > 0 ? 1 : -1)
+        )
+      );
+      if (isPlaying) {
+        playWebSpeechStoryFromSentence(nextIdx);
+      } else {
+        const firstToken = tokensBySentence[nextIdx]?.[0];
+        if (firstToken) {
+          setActiveWordIdx(firstToken.globalWordIdx);
+          if (wordTimeline[firstToken.globalWordIdx]) {
+            setCurrentTime(wordTimeline[firstToken.globalWordIdx].start);
+          }
+        }
+      }
+      return;
+    }
+
+    if (effectiveDuration <= 0 || !audioRef.current) return;
+    const targetSec = Math.max(
+      0,
+      Math.min(effectiveDuration - 0.05, currentTime + deltaSec)
+    );
+    const targetIdx = findWordIndexAtTime(targetSec);
+
+    audioRef.current.currentTime = targetSec;
+    setCurrentTime(targetSec);
+    setActiveWordIdx(targetIdx);
+  };
+
+  // 任意の単語をタップしたらその単語の開始秒数から即座に再生
+  const handleWordClick = async (token: TokenWord) => {
+    if (!story) return;
+    const timing = wordTimeline[token.globalWordIdx];
+    const targetSec = timing ? timing.start : 0;
+    await loadAndPlayAudio(targetSec, token.sentenceIdx);
+  };
+
+  const usedSet = useMemo(() => {
+    return new Set((story?.usedTerms || []).map((t) => t.toLowerCase()));
+  }, [story]);
+
+  const isTargetVocabWord = useCallback(
+    (wordText: string) => {
+      if (usedSet.size === 0) return false;
+      const clean = wordText.replace(/^[^A-Za-z']+|[^A-Za-z']+$/g, '').toLowerCase();
+      if (!clean) return false;
+      return (
+        usedSet.has(clean) ||
+        Array.from(usedSet).some(
+          (term) => clean.startsWith(term) && clean.length <= term.length + 3
+        )
+      );
+    },
+    [usedSet]
+  );
+
+  // 1文内の単語群をレンダリング（単語ごとの黄色ハイライト＋学習単語アンダーライン）
+  const renderSentenceWords = (sentenceIdx: number) => {
+    const tokens = tokensBySentence[sentenceIdx] || [];
+    return tokens.map((token, idx) => {
+      const isHighlighted = token.globalWordIdx === activeWordIdx;
+      const isVocab = isTargetVocabWord(token.text);
+
+      return (
+        <React.Fragment key={token.globalWordIdx}>
+          <span
+            ref={(el) => {
+              wordRefs.current[token.globalWordIdx] = el;
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleWordClick(token);
+            }}
+            title="タップしてこの単語から再生"
+            className={`inline rounded-md px-0.5 -mx-0.5 transition-colors duration-75 cursor-pointer ${
+              isHighlighted
+                ? 'bg-amber-200 text-slate-950 font-semibold'
+                : 'hover:bg-slate-200/70'
+            } ${
+              isVocab
+                ? 'underline decoration-blue-400/80 decoration-2 underline-offset-4 font-bold text-slate-950'
+                : ''
+            }`}
+          >
+            {token.text}
+          </span>
+          {idx < tokens.length - 1 ? ' ' : ''}
+        </React.Fragment>
+      );
+    });
+  };
+
+  const progressPct =
+    effectiveDuration > 0
+      ? Math.min(100, (currentTime / effectiveDuration) * 100)
+      : 0;
+
+  return (
+    <div className="min-h-[100dvh] flex flex-col bg-slate-50 relative">
+      {isStoryMenuOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-slate-900/5"
+          onClick={closeMenu}
+        />
+      )}
+
+      <header className="sticky top-0 z-40 bg-slate-50/90 backdrop-blur-md px-4 sm:px-8 pt-3 pb-2.5 border-b border-slate-200/60">
+        <div className="max-w-4xl mx-auto w-full flex items-center justify-between gap-2 relative">
+          <div className="flex items-center space-x-1 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                closeMenu();
+                onOpenSidebar();
+              }}
+              className="md:hidden p-2.5 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
+              aria-label="サイドバーを開く"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsStoryMenuOpen((prev) => !prev)}
+              className={`flex items-center space-x-2 px-3 py-1.5 rounded-xl text-sm sm:text-base font-extrabold transition-all active:scale-[0.98] min-w-0 ${
+                isStoryMenuOpen
+                  ? 'bg-slate-200/80 text-slate-900'
+                  : 'hover:bg-slate-200/60 text-slate-900'
+              }`}
+            >
+              <span className="truncate max-w-[200px] sm:max-w-[440px]">
+                {story ? story.titleEn : 'ストーリーを選択'}
+              </span>
+              {stories.length > 0 && (
+                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 bg-slate-200/80 text-slate-700">
+                  {stories.length}件
+                </span>
+              )}
+              <ChevronDown
+                className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
+                  isStoryMenuOpen ? 'rotate-180 text-slate-700' : ''
+                }`}
+              />
+            </button>
+          </div>
+
+          {story && (
+            <button
+              type="button"
+              onClick={() => setShowTranslation((prev) => !prev)}
+              aria-pressed={showTranslation}
+              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition flex-shrink-0 active:scale-95 ${
+                showTranslation
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'bg-slate-200/70 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <Languages className="w-3.5 h-3.5" />
+              <span>日本語訳</span>
+            </button>
+          )}
+
+          {isStoryMenuOpen && (
+            <div className="absolute left-0 sm:left-4 top-full mt-1.5 w-[320px] sm:w-[360px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
+              {stories.length > 0 && (
+                <>
+                  <div className="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                    ストーリー一覧
+                  </div>
+                  <div className="max-h-64 overflow-y-auto space-y-0.5">
+                    {stories.map((s) => {
+                      const isSelected = story?.id === s.id;
+                      return (
+                        <div
+                          key={s.id}
+                          className="flex items-center justify-between rounded-2xl hover:bg-slate-100/80 transition pr-1.5"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedStoryId(s.id);
+                              closeMenu();
+                            }}
+                            className="flex-1 flex items-start space-x-2.5 px-3 py-2.5 text-left min-w-0"
+                          >
+                            <span className="w-4 flex items-center justify-center pt-0.5 flex-shrink-0">
+                              {isSelected && (
+                                <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                              )}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[13px] font-bold text-slate-900 truncate">
+                                {s.titleEn}
+                              </div>
+                              <div className="text-[11px] text-slate-500 truncate">
+                                {s.titleJa}
+                              </div>
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (confirm(`「${s.titleEn}」を削除しますか？`)) {
+                                onStoryDeleted(s.id);
+                              }
+                            }}
+                            className="p-2 text-slate-300 hover:text-rose-600 rounded-xl transition flex-shrink-0"
+                            title="削除"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="my-2 border-t border-slate-100" />
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  closeMenu();
+                  onNavigateToCreateStory();
+                }}
+                className="w-full flex items-center space-x-2 px-3.5 py-2.5 rounded-2xl text-xs font-extrabold text-blue-600 hover:bg-blue-50 transition"
+              >
+                <Plus className="w-4 h-4" />
+                <span>「新規追加」タブでストーリーを生成</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </header>
+
+      <main className="flex-1 w-full max-w-4xl mx-auto px-5 sm:px-10 pt-5 pb-36">
+        {!story ? (
+          <div className="min-h-[60vh] flex flex-col items-center justify-center text-center px-4">
+            <BookOpen className="w-12 h-12 text-slate-300 mb-3" />
+            <p className="text-base font-bold text-slate-700">
+              ストーリーがまだありません
+            </p>
+            <p className="text-xs text-slate-400 mt-1 mb-6 max-w-xs leading-relaxed">
+              「新規追加」タブからモデルと音声を選んで新しいストーリーを生成できます
+            </p>
+            <button
+              type="button"
+              onClick={onNavigateToCreateStory}
+              className="px-5 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center space-x-2 transition active:scale-95"
+            >
+              <Plus className="w-4 h-4" />
+              <span>新規追加でストーリーを作成</span>
+            </button>
+          </div>
+        ) : (
+          <article className="space-y-8">
+            {showTranslation && (
+              <p className="text-xs sm:text-sm font-bold text-slate-500 pb-3 border-b border-slate-200/70">
+                {story.titleJa}
+              </p>
+            )}
+
+            {/* 日本語訳OFF時は自然な段落（詰めた表示）、ON時は1文ごとの対訳レイアウト */}
+            {showTranslation ? (
+              <div className="space-y-4">
+                {story.sentences.map((sentence, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-2xl px-3 py-2 -mx-3 transition-colors"
+                  >
+                    <p className="text-base sm:text-lg leading-relaxed font-medium text-slate-800 select-text">
+                      {renderSentenceWords(idx)}
+                    </p>
+                    <p className="text-xs sm:text-sm text-slate-500 mt-1.5 leading-relaxed select-text">
+                      {sentence.ja}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-base sm:text-lg leading-[1.9] font-medium text-slate-800 select-text">
+                {story.sentences.map((_, idx) => (
+                  <React.Fragment key={idx}>
+                    {renderSentenceWords(idx)}
+                    {idx < story.sentences.length - 1 ? ' ' : ''}
+                  </React.Fragment>
+                ))}
+              </p>
+            )}
+
+            {story.usedTerms.length > 0 && (
+              <div className="pt-6 border-t border-slate-200/80 space-y-2.5">
+                <div className="text-[11px] font-bold text-slate-400">
+                  使用された単語
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {story.usedTerms.map((term, idx) => (
+                    <span
+                      key={`${term}-${idx}`}
+                      className="text-xs font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200/70"
+                    >
+                      {term}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </article>
+        )}
+      </main>
+
+      {story && (
+        <div className="fixed bottom-4 left-4 right-4 md:left-80 md:right-8 z-30 pointer-events-none">
+          <div className="pointer-events-auto max-w-xl mx-auto bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-3xl shadow-xl shadow-slate-900/10 px-5 py-3.5">
+            <div className="mb-2.5">
+              <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-blue-600 rounded-full transition-all duration-100"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+              <div className="flex justify-between text-[10px] font-mono font-bold text-slate-400 mt-1">
+                <span>{formatTime(currentTime)}</span>
+                <span>{formatTime(effectiveDuration)}</span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-center space-x-6">
+              <button
+                type="button"
+                onClick={() => handleSeekBy(-10)}
+                className="flex items-center space-x-1 px-3 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition active:scale-95"
+                aria-label="戻す"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span className="text-xs font-mono font-bold">-10s</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleTogglePlay}
+                disabled={isPreparingAudio}
+                className="w-12 h-12 rounded-full bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white flex items-center justify-center shadow-md shadow-blue-600/25 transition active:scale-95"
+                aria-label={isPlaying ? '一時停止' : '再生'}
+              >
+                {isPreparingAudio ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : isPlaying ? (
+                  <Pause className="w-5 h-5 fill-white" />
+                ) : (
+                  <Play className="w-5 h-5 fill-white ml-0.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSeekBy(10)}
+                className="flex items-center space-x-1 px-3 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition active:scale-95"
+                aria-label="進める"
+              >
+                <span className="text-xs font-mono font-bold">+10s</span>
+                <RotateCw className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -5143,6 +5558,7 @@ export function mapDBToStory(row: any): GeneratedStory {
     length: row.length,
     ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
     audioUrl: row.audio_url ?? undefined,
+    wordTimings: Array.isArray(row.word_timings) ? row.word_timings : undefined,
     createdAt: row.created_at,
   };
 }
@@ -5255,6 +5671,13 @@ export interface StorySentence {
   ja: string;
 }
 
+export interface WordTiming {
+  word: string;
+  sentenceIdx: number;
+  start: number;
+  end: number;
+}
+
 export interface GeneratedStory {
   id: string;
   titleEn: string;
@@ -5265,6 +5688,7 @@ export interface GeneratedStory {
   length: StoryLengthType;
   ttsProvider: StoryTTSProviderType; // 作成時に固定（後から上書き不可）
   audioUrl?: string;
+  wordTimings?: WordTiming[];
   createdAt: string;
 }
 </file>
@@ -5826,10 +6250,9 @@ import { SettingsTab } from './components/SettingsTab';
 import { CalendarTab } from './components/CalendarTab';
 import { clearActiveDueNotifications, syncAppBadge } from './services/pushService';
 
-const TAB_TITLES: Record<Exclude<TabType, 'study' | 'story'>, string> = {
+const TAB_TITLES: Record<Exclude<TabType, 'study' | 'story' | 'calendar'>, string> = {
   add: '新規追加',
   library: 'ライブラリー',
-  calendar: 'スケジュール',
   settings: '設定',
 };
 
@@ -6228,6 +6651,7 @@ export function App() {
         length: newStory.length,
         tts_provider: newStory.ttsProvider,
         audio_url: newStory.audioUrl ?? null,
+        word_timings: newStory.wordTimings ?? null,
         created_at: newStory.createdAt,
       };
       const { error } = await supabase.from('stories').insert(payload);
@@ -6511,6 +6935,15 @@ export function App() {
               setCurrentTab('add');
             }}
           />
+          ) : currentTab === 'calendar' ? (
+          <div className="h-[100dvh] flex flex-col bg-white overflow-hidden">
+            <CalendarTab
+              cards={cards}
+              reviewLogs={reviewLogs}
+              onOpenSidebar={() => setIsSidebarOpen(true)}
+            />
+          </div>
+
         ) : (
           <>
             <header className="md:hidden sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md px-4 py-2.5 flex items-center space-x-2">
@@ -6571,9 +7004,6 @@ export function App() {
                   onUpdateSettings={handleUpdateSettings}
                 />
               )}
-              {currentTab === 'calendar' && (
-                <CalendarTab cards={cards} reviewLogs={reviewLogs} />
-              )}
             </main>
           </>
         )}
@@ -6590,7 +7020,6 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { Rating } from 'ts-fsrs';
 import {
   Volume2,
-  Sparkles,
   Shuffle,
   Menu,
   Layers,
@@ -7037,7 +7466,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             subText: 'text-rose-400',
             badge: 'bg-white text-rose-700 border-rose-200',
             label: '分からない',
-            subLabel: '次へ',
             interval: '',
           };
         case Rating.Good:
@@ -7047,7 +7475,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             subText: 'text-blue-500',
             badge: 'bg-white text-blue-800 border-blue-200',
             label: '分かる',
-            subLabel: '次へ',
             interval: '',
           };
         default:
@@ -7404,11 +7831,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   </div>
                 ) : (
                   <div className="flex flex-col items-center justify-center select-none">
-                    <div className="w-16 h-16 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 mb-6">
-                      <Sparkles className="w-8 h-8" />
-                    </div>
                     <h2 className="text-2xl sm:text-3xl font-black text-slate-900 mb-3 tracking-tight">
-                      今日のFSRS復習は完了！
+                      今日のFSRS復習は完了
                     </h2>
                     <p className="text-xs sm:text-sm text-slate-500 max-w-xs leading-relaxed mb-10">
                       {deck
@@ -7416,7 +7840,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         : '復習期日のカードがすべて終わりました。'}
                     </p>
                     <div className="inline-flex items-center space-x-2 text-xs font-bold text-slate-400 bg-slate-100/80 px-4 py-2 rounded-full">
-                      <span>どこかにスワイプして通常モードへ</span>
+                      <span>スワイプして通常モードへ</span>
                     </div>
                   </div>
                 )}
@@ -7425,9 +7849,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           </div>
         ) : isCompleted ? (
           <div className="w-full bg-white border border-slate-200/90 rounded-3xl p-8 text-center shadow-sm flex flex-col items-center justify-center animate-fade-in">
-            <div className="w-16 h-16 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 mb-5">
-              <Sparkles className="w-8 h-8" />
-            </div>
+
 
             <h2 className="text-2xl font-black text-slate-900 mb-2 tracking-tight">
               {allCards.length === 0

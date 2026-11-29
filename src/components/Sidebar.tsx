@@ -180,7 +180,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }[] = [
     {
       id: 'add',
-      label: '新規追加',
+      label: '新規作成',
       icon: <Plus className="w-4 h-4" />,
     },
     {
