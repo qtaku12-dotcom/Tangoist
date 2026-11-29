@@ -745,7 +745,7 @@ export function App() {
                 スケジュール
               </h1>
             </header>
-            <CalendarTab cards={cards} reviewLogs={reviewLogs} />
+            <CalendarTab cards={cards} reviewLogs={reviewLogs} onOpenSidebar={() => setIsSidebarOpen(true)} />
           </div>
         ) : (
           <>

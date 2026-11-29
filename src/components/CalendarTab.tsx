@@ -1,12 +1,18 @@
 import React, { useState, useMemo, useRef } from 'react';
 import { State } from 'ts-fsrs';
-import { ChevronRight, ChevronLeft } from 'lucide-react';
+import {
+  ChevronRight,
+  ChevronLeft,
+  ChevronDown,
+  Menu,
+} from 'lucide-react';
 import type { Flashcard, ReviewHistory } from '../types';
 import { getReviewLogs } from '../services/storageService';
 
 interface CalendarTabProps {
   cards: Flashcard[];
   reviewLogs?: ReviewHistory[];
+  onOpenSidebar: () => void;
 }
 
 function formatDateKey(date: Date): string {
@@ -15,13 +21,18 @@ function formatDateKey(date: Date): string {
   ).padStart(2, '0')}`;
 }
 
-export const CalendarTab: React.FC<CalendarTabProps> = ({ cards, reviewLogs }) => {
+export const CalendarTab: React.FC<CalendarTabProps> = ({
+  cards,
+  reviewLogs,
+  onOpenSidebar,
+}) => {
   const today = useMemo(() => new Date(), []);
   const todayKey = useMemo(() => formatDateKey(today), [today]);
 
   const [viewDate, setViewDate] = useState<Date>(
     new Date(today.getFullYear(), today.getMonth(), 1)
   );
+  const [isMonthPickerOpen, setIsMonthPickerOpen] = useState(false);
 
   // 横スワイプ用のステート
   const [dragX, setDragX] = useState(0);
@@ -147,6 +158,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ cards, reviewLogs }) =
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    if (isMonthPickerOpen) return;
     if ((e.target as HTMLElement).closest('button')) return;
     pointerStartRef.current = { x: e.clientX, y: e.clientY };
     setIsDragging(true);
@@ -157,7 +169,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ cards, reviewLogs }) =
     const dx = e.clientX - pointerStartRef.current.x;
     const dy = e.clientY - pointerStartRef.current.y;
 
-    // 縦方向のスクロール操作と誤認しないよう横移動が大きいときだけ追従
     if (Math.abs(dx) > Math.abs(dy)) {
       setDragX(dx * 0.35);
     }
@@ -183,23 +194,64 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ cards, reviewLogs }) =
 
   return (
     <div
-      className="flex-1 flex flex-col w-full h-full bg-white select-none overflow-hidden touch-pan-y"
+      className="flex-1 flex flex-col w-full h-full bg-white select-none overflow-hidden touch-pan-y relative"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
     >
-      {/* ヘッダーバー（年月・今月・前後ボタン） */}
-      <div className="flex items-center justify-between px-4 sm:px-6 py-2.5 border-b border-slate-200 flex-shrink-0 bg-white">
-        <span className="text-base sm:text-lg font-extrabold text-slate-900 font-mono">
-          {viewDate.getFullYear()}年 {viewDate.getMonth() + 1}月
-        </span>
+      {/* ドロップダウン展開時の背景オーバーレイ */}
+      {isMonthPickerOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-slate-900/5"
+          onClick={() => setIsMonthPickerOpen(false)}
+        />
+      )}
+
+      {/* トップヘッダーバー（メニューボタン + 年月ドロップダウン + 今月/前後ボタン） */}
+      <header className="relative z-40 flex items-center justify-between px-4 sm:px-6 py-2.5 bg-white flex-shrink-0">
+        <div className="flex items-center space-x-1 min-w-0">
+          <button
+            type="button"
+            onClick={() => {
+              setIsMonthPickerOpen(false);
+              onOpenSidebar();
+            }}
+            className="md:hidden p-2 -ml-2 rounded-xl text-slate-700 hover:text-slate-900 hover:bg-slate-100 transition active:scale-95 flex-shrink-0"
+            aria-label="サイドバーを開く"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+
+          {/* Googleカレンダー風の年月ドロップダウンボタン */}
+          <button
+            type="button"
+            onClick={() => setIsMonthPickerOpen((prev) => !prev)}
+            className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl text-lg sm:text-xl font-extrabold tracking-tight transition active:scale-[0.98] ${
+              isMonthPickerOpen
+                ? 'bg-slate-100 text-slate-900'
+                : 'text-slate-900 hover:bg-slate-100/80'
+            }`}
+          >
+            <span className="font-mono">
+              {viewDate.getFullYear()}年{viewDate.getMonth() + 1}月
+            </span>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-500 transition-transform duration-200 ${
+                isMonthPickerOpen ? 'rotate-180 text-slate-900' : ''
+              }`}
+            />
+          </button>
+        </div>
+
+        {/* 右側の「今月」＆前月・次月ボタン（PCや微調整用） */}
         <div className="flex items-center space-x-1">
           <button
             type="button"
-            onClick={() =>
-              setViewDate(new Date(today.getFullYear(), today.getMonth(), 1))
-            }
+            onClick={() => {
+              setViewDate(new Date(today.getFullYear(), today.getMonth(), 1));
+              setIsMonthPickerOpen(false);
+            }}
             className="px-2.5 py-1 text-xs font-bold text-blue-600 hover:bg-blue-50 rounded-lg transition"
           >
             今月
@@ -221,10 +273,76 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ cards, reviewLogs }) =
             <ChevronRight className="w-5 h-5" />
           </button>
         </div>
-      </div>
+
+        {/* 年月クイック選択ドロップダウン */}
+        {isMonthPickerOpen && (
+          <div className="absolute left-4 sm:left-6 top-full mt-1 w-72 bg-white border border-slate-200/90 rounded-3xl shadow-2xl shadow-slate-900/12 p-4 z-50 animate-fade-in">
+            {/* 年の切り替え */}
+            <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
+              <button
+                type="button"
+                onClick={() =>
+                  setViewDate(
+                    new Date(viewDate.getFullYear() - 1, viewDate.getMonth(), 1)
+                  )
+                }
+                className="p-1.5 rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition"
+                aria-label="前年"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <span className="text-sm font-extrabold font-mono text-slate-900">
+                {viewDate.getFullYear()}年
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setViewDate(
+                    new Date(viewDate.getFullYear() + 1, viewDate.getMonth(), 1)
+                  )
+                }
+                className="p-1.5 rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition"
+                aria-label="翌年"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* 1月〜12月グリッド */}
+            <div className="grid grid-cols-4 gap-1.5">
+              {Array.from({ length: 12 }, (_, m) => {
+                const isSelected = viewDate.getMonth() === m;
+                const isCurrentRealMonth =
+                  today.getFullYear() === viewDate.getFullYear() &&
+                  today.getMonth() === m;
+
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => {
+                      setViewDate(new Date(viewDate.getFullYear(), m, 1));
+                      setIsMonthPickerOpen(false);
+                    }}
+                    className={`py-2 rounded-xl text-xs font-mono font-bold transition ${
+                      isSelected
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : isCurrentRealMonth
+                        ? 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {m + 1}月
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </header>
 
       {/* 曜日ヘッダー */}
-      <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50/70 text-center text-[11px] font-bold text-slate-400 py-1.5 flex-shrink-0">
+      <div className="grid grid-cols-7 border-b border-slate-200 bg-white text-center text-[11px] font-bold text-slate-400 py-1.5 flex-shrink-0">
         <span className="text-rose-400">日</span>
         <span>月</span>
         <span>火</span>
@@ -249,14 +367,20 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ cards, reviewLogs }) =
           const isPast = day.key < todayKey;
           const isFuture = day.key > todayKey;
 
+          const badgeClass = `text-[10px] sm:text-[11px] font-mono font-extrabold px-1.5 py-0.5 rounded-md whitespace-nowrap leading-none ${
+            day.isCurrentMonth
+              ? 'bg-blue-600 text-white shadow-2xs'
+              : 'bg-blue-200/70 text-blue-700'
+          }`;
+
           return (
             <div
               key={day.key}
-              className={`flex flex-col items-center justify-between p-1.5 sm:p-2 ${
+              className={`flex flex-col items-center justify-start pt-1.5 px-1 sm:pt-2 sm:px-2 ${
                 !isLastCol ? 'border-r border-slate-100' : ''
               } ${!isLastRow ? 'border-b border-slate-100' : ''} ${
                 day.isToday
-                  ? 'bg-blue-50/40'
+                  ? 'bg-blue-50/70 ring-2 ring-inset ring-blue-600'
                   : day.isCurrentMonth
                   ? 'bg-white'
                   : 'bg-slate-50/60'
@@ -264,9 +388,9 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ cards, reviewLogs }) =
             >
               {/* 日付数字 */}
               <span
-                className={`w-6 h-6 flex items-center justify-center rounded-full text-xs font-mono font-bold ${
+                className={`h-6 flex items-center justify-center text-xs font-mono font-bold ${
                   day.isToday
-                    ? 'bg-blue-600 text-white'
+                    ? 'text-blue-700 font-extrabold'
                     : day.isCurrentMonth
                     ? 'text-slate-800'
                     : 'text-slate-300'
@@ -275,32 +399,16 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ cards, reviewLogs }) =
                 {day.dayNumber}
               </span>
 
-              {/* 単語数表示（過去の実績 / 今日・未来の復習予定） */}
-              <div className="w-full flex flex-col items-center gap-1 mt-auto">
+              {/* 日付数字のすぐ下に単語数表示 */}
+              <div className="w-full flex flex-col items-center gap-1 mt-1">
                 {/* 過去日、または今日すでに学習した単語数 */}
                 {(isPast || day.isToday) && day.reviewedCount > 0 && (
-                  <span
-                    className={`text-[10px] sm:text-[11px] font-mono font-bold px-1.5 py-0.5 rounded-md whitespace-nowrap leading-none ${
-                      day.isCurrentMonth
-                        ? 'bg-slate-200/85 text-slate-700'
-                        : 'bg-slate-100 text-slate-400'
-                    }`}
-                  >
-                    {day.reviewedCount}個
-                  </span>
+                  <span className={badgeClass}>{day.reviewedCount}個</span>
                 )}
 
                 {/* 今日・未来の復習予定単語数 */}
                 {(isFuture || day.isToday) && day.dueCount > 0 && (
-                  <span
-                    className={`text-[10px] sm:text-[11px] font-mono font-extrabold px-1.5 py-0.5 rounded-md whitespace-nowrap leading-none ${
-                      day.isCurrentMonth
-                        ? 'bg-blue-600 text-white shadow-2xs'
-                        : 'bg-blue-200/70 text-blue-700'
-                    }`}
-                  >
-                    {day.dueCount}個
-                  </span>
+                  <span className={badgeClass}>{day.dueCount}個</span>
                 )}
               </div>
             </div>
@@ -310,4 +418,5 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ cards, reviewLogs }) =
     </div>
   );
 };
+
 
