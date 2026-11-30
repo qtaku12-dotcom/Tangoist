@@ -4,6 +4,7 @@ import { State } from 'ts-fsrs';
 import {
   Layers,
   BookOpen,
+  MessageCircle,
   Library,
   Plus,
   Search,
@@ -188,6 +189,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'story',
       label: 'ストーリー',
       icon: <BookOpen className="w-4 h-4" />,
+    },
+    {
+      id: 'talk',
+      label: 'トーク',
+      icon: <MessageCircle className="w-4 h-4" />,
     },
     {
       id: 'library',

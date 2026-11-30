@@ -40,13 +40,14 @@ import { createNewFSRSCard, getFSRSDueCards } from './services/fsrsService';
 import { Sidebar } from './components/Sidebar';
 import { FlashcardStudy } from './components/FlashcardStudy';
 import { StoryTab } from './components/StoryTab';
+import { TalkTab } from './components/TalkTab';
 import { LibraryTab } from './components/LibraryTab';
 import { AddModal } from './components/AddModal';
 import { SettingsTab } from './components/SettingsTab';
 import { CalendarTab } from './components/CalendarTab';
 import { clearActiveDueNotifications, syncAppBadge } from './services/pushService';
 
-const TAB_TITLES: Record<Exclude<TabType, 'study' | 'story' | 'calendar'>, string> = {
+const TAB_TITLES: Record<Exclude<TabType, 'study' | 'story' | 'calendar' | 'talk'>, string> = {
   add: '新規作成',
   library: 'ライブラリー',
   settings: '設定',
@@ -728,6 +729,19 @@ export function App() {
             onOpenSidebar={() => setIsSidebarOpen(true)}
             onNavigateToCreateStory={() => {
               setAddInitialSubTab('story');
+              setCurrentTab('add');
+            }}
+          />
+
+        ) : currentTab === 'talk' ? (
+          <TalkTab
+            cards={cards}
+            decks={decks}
+            settings={settings}
+            onOpenSidebar={() => setIsSidebarOpen(true)}
+            onNavigateToSettings={() => setCurrentTab('settings')}
+            onNavigateToAdd={() => {
+              setAddInitialSubTab('flashcard');
               setCurrentTab('add');
             }}
           />

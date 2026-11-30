@@ -43,7 +43,7 @@ export interface Flashcard {
   deckId: string;
   term: string;
   definition: string;
-  ttsProvider: TTSProvider; // 作成時に固定（後から上書き不可）
+  ttsProvider: TTSProvider;
   frontAudioUrl?: string;
   backAudioUrl?: string;
   etymology?: EtymologyData;
@@ -87,7 +87,7 @@ export interface AppSettings {
   notifyMaxPerDay: number;
 }
 
-export type TabType = 'study' | 'story' | 'library' | 'add' | 'settings' | 'calendar';
+export type TabType = 'study' | 'story' | 'talk' | 'library' | 'add' | 'settings' | 'calendar';
 export type StudyModeType = 'fsrs' | 'normal';
 
 export type StoryLengthType = 'short' | 'medium' | 'long';
@@ -119,10 +119,25 @@ export interface GeneratedStory {
   usedTerms: string[];
   model: StoryModelType;
   length: StoryLengthType;
-  ttsProvider: StoryTTSProviderType; // 作成時に固定（後から上書き不可）
+  ttsProvider: StoryTTSProviderType;
   audioUrl?: string;
   wordTimings?: WordTiming[];
   createdAt: string;
 }
 
+export interface TalkChoice {
+  en: string;
+  ja: string;
+  isCorrect: boolean;
+}
+
+export interface TalkQuestion {
+  id: string;
+  targetCard: Flashcard;
+  partnerEn: string;
+  partnerJa: string;
+  choices: TalkChoice[];
+  explanationJa: string;
+  createdAt: string;
+}
 
