@@ -12,9 +12,9 @@ import {
   Plus,
   Layers,
   BookOpen,
-  Bot,
   Languages,
   MessageCircle,
+  RotateCcw,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -98,7 +98,8 @@ export const TalkTab: React.FC<TalkTabProps> = ({
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const lastPickedCardIdRef = useRef<string | null>(null);
-  const initialLoadedRef = useRef<boolean>(false);
+  const prevFilterKeyRef = useRef<string | null>(null);
+  const requestIdRef = useRef<number>(0);
 
   const closeAllMenus = useCallback(() => {
     setIsModelMenuOpen(false);
@@ -165,20 +166,28 @@ export const TalkTab: React.FC<TalkTabProps> = ({
   // 最新のメッセージへ自動スクロール
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [rounds, isGenerating]);
+  }, [rounds, isGenerating, errorMsg]);
 
   // ランダムに単語を1つ選んで新しいトークメッセージを生成
   const loadNextQuestion = useCallback(
     async (customPool?: Flashcard[]) => {
       const pool = customPool ?? filteredCards;
+      const reqId = ++requestIdRef.current;
       setErrorMsg(null);
 
       if (!settings.geminiApiKey?.trim()) {
+        setIsGenerating(false);
         setErrorMsg('設定画面で Gemini APIキーを登録してください。');
         return;
       }
 
       if (pool.length === 0) {
+        setIsGenerating(false);
+        setRounds((prev) =>
+          prev.length > 0 && prev[prev.length - 1].selectedChoiceIdx === null
+            ? prev.slice(0, -1)
+            : prev
+        );
         setErrorMsg(
           `「${selectedDeckName}（${currentStateLabel}）」に該当する単語がありません。右上のドロップダウンから別のフォルダまたはステータスを選択してください。`
         );
@@ -200,6 +209,8 @@ export const TalkTab: React.FC<TalkTabProps> = ({
           selectedModel,
           settings
         );
+        if (reqId !== requestIdRef.current) return;
+
         setRounds((prev) => {
           const hasUnanswered =
             prev.length > 0 && prev[prev.length - 1].selectedChoiceIdx === null;
@@ -207,9 +218,12 @@ export const TalkTab: React.FC<TalkTabProps> = ({
           return [...base, { question, selectedChoiceIdx: null }];
         });
       } catch (err: any) {
+        if (reqId !== requestIdRef.current) return;
         setErrorMsg(err?.message || 'メッセージの生成に失敗しました。');
       } finally {
-        setIsGenerating(false);
+        if (reqId === requestIdRef.current) {
+          setIsGenerating(false);
+        }
       }
     },
     [
@@ -221,16 +235,18 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     ]
   );
 
-  // 初回表示時に条件を満たしていれば自動で最初のトークを開始
+  // 初回表示時およびフォルダ・ステータス変更時に自動でメッセージを取得
+  const filterKey = `${selectedDeckId ?? 'all'}-${
+    useAllStates ? 'all' : selectedState
+  }`;
+
   useEffect(() => {
-    if (initialLoadedRef.current) return;
-    if (cards.length > 0 && settings.geminiApiKey?.trim()) {
-      initialLoadedRef.current = true;
-      if (filteredCards.length > 0) {
-        loadNextQuestion(filteredCards);
-      }
-    }
-  }, [cards.length, filteredCards, settings.geminiApiKey, loadNextQuestion]);
+    if (cards.length === 0) return;
+    if (prevFilterKeyRef.current === filterKey) return;
+    prevFilterKeyRef.current = filterKey;
+
+    loadNextQuestion(filteredCards);
+  }, [cards.length, filterKey, filteredCards, loadNextQuestion]);
 
   const activeRound = rounds.length > 0 ? rounds[rounds.length - 1] : null;
   const isWaitingReply =
@@ -238,6 +254,7 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     activeRound?.selectedChoiceIdx === null &&
     !isGenerating;
 
+  // 回答を選択すると同時に矢継ぎ早に次のメッセージを生成
   const handleSelectChoice = (choiceIdx: number) => {
     if (!activeRound || activeRound.selectedChoiceIdx !== null) return;
 
@@ -246,6 +263,8 @@ export const TalkTab: React.FC<TalkTabProps> = ({
         idx === prev.length - 1 ? { ...r, selectedChoiceIdx: choiceIdx } : r
       )
     );
+
+    loadNextQuestion();
   };
 
   const toggleTranslation = (questionId: string) => {
@@ -549,9 +568,9 @@ export const TalkTab: React.FC<TalkTabProps> = ({
         </div>
       </header>
 
-      {/* 中央：対話タイムライン（背景：白） */}
+      {/* 中央：対話タイムライン（アイコン・名前なし、白背景） */}
       <main className="flex-1 overflow-y-auto bg-white px-3 sm:px-6 py-5">
-        <div className="max-w-2xl mx-auto space-y-6">
+        <div className="max-w-2xl mx-auto space-y-5">
           {cards.length === 0 ? (
             <div className="min-h-[50vh] flex flex-col items-center justify-center text-center px-4">
               <MessageCircle className="w-12 h-12 text-blue-200 mb-3" />
@@ -570,26 +589,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                 <span>新規作成で単語を追加</span>
               </button>
             </div>
-          ) : rounds.length === 0 && !isGenerating && !errorMsg ? (
-            <div className="min-h-[50vh] flex flex-col items-center justify-center text-center px-4">
-              <div className="w-14 h-14 rounded-full bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 mb-3">
-                <MessageCircle className="w-7 h-7" />
-              </div>
-              <p className="text-base font-extrabold text-slate-900">
-                英会話トークを始めましょう
-              </p>
-              <p className="text-xs text-slate-500 mt-1 mb-5">
-                対象: {selectedDeckName}（{currentStateLabel}：{filteredCards.length}
-                語）
-              </p>
-              <button
-                type="button"
-                onClick={() => loadNextQuestion()}
-                className="px-6 py-3 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-extrabold shadow-md shadow-blue-600/20 transition active:scale-95"
-              >
-                メッセージを受信する
-              </button>
-            </div>
           ) : (
             rounds.map((round) => {
               const { question, selectedChoiceIdx } = round;
@@ -599,63 +598,53 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                   ? question.choices[selectedChoiceIdx]
                   : null;
               const correctChoice = question.choices.find((c) => c.isCorrect);
-              const showJa =
-                isAnswered || Boolean(showTranslations[question.id]);
+              // 回答後に自動展開せず、翻訳ボタン押下時のみ表示
+              const showJa = Boolean(showTranslations[question.id]);
 
               return (
-                <div key={question.id} className="space-y-4">
-                  {/* 1. 相手（AIパートナー）の出題メッセージ（左側・白背景） */}
-                  <div className="flex items-start space-x-2.5">
-                    <div className="w-9 h-9 rounded-full bg-blue-600 text-white flex items-center justify-center flex-shrink-0 shadow-xs mt-0.5">
-                      <Bot className="w-5 h-5" />
-                    </div>
-
-                    <div className="max-w-[82%] sm:max-w-[75%]">
-                      <div className="text-[11px] font-bold text-slate-500 mb-1 ml-1">
-                        AI Partner
-                      </div>
-                      <div className="flex items-end space-x-1.5">
-                        <div className="bg-white text-slate-900 rounded-2xl rounded-tl-xs px-4 py-3 shadow-xs border border-slate-200">
-                          <p className="text-sm sm:text-[15px] leading-relaxed font-medium select-text">
-                            {renderHighlightedMessage(
-                              question.partnerEn,
-                              question.targetCard.term
-                            )}
-                          </p>
-                          {showJa && question.partnerJa && (
-                            <p className="text-xs text-slate-500 mt-2 pt-2 border-t border-slate-100 leading-relaxed select-text">
-                              {question.partnerJa}
-                            </p>
-                          )}
-                        </div>
-
-                        {!isAnswered && (
-                          <button
-                            type="button"
-                            onClick={() => toggleTranslation(question.id)}
-                            className={`p-1.5 rounded-full transition flex-shrink-0 ${
-                              showJa
-                                ? 'bg-blue-600 text-white'
-                                : 'text-blue-600 hover:bg-blue-50'
-                            }`}
-                            title="日本語訳を表示"
-                          >
-                            <Languages className="w-3.5 h-3.5" />
-                          </button>
+                <div key={question.id} className="space-y-3.5">
+                  {/* 1. 相手の出題メッセージ（左側・メッセージのみ） */}
+                  <div className="flex items-end justify-start space-x-1.5">
+                    <div className="max-w-[85%] sm:max-w-[78%] bg-white text-slate-900 rounded-2xl rounded-tl-xs px-4 py-3 shadow-xs border border-slate-200">
+                      <p className="text-sm sm:text-[15px] leading-relaxed font-medium select-text">
+                        {renderHighlightedMessage(
+                          question.partnerEn,
+                          question.targetCard.term
                         )}
-                      </div>
+                      </p>
+                      {showJa && question.partnerJa && (
+                        <p className="text-xs text-slate-500 mt-2 pt-2 border-t border-slate-100 leading-relaxed select-text">
+                          {question.partnerJa}
+                        </p>
+                      )}
                     </div>
+
+                    {/* 翻訳ボタンは回答後にのみ表示 */}
+                    {isAnswered && (
+                      <button
+                        type="button"
+                        onClick={() => toggleTranslation(question.id)}
+                        className={`p-1.5 rounded-full border transition flex-shrink-0 ${
+                          showJa
+                            ? 'bg-blue-600 text-white border-blue-600'
+                            : 'bg-white text-blue-600 border-blue-200 hover:bg-blue-50'
+                        }`}
+                        title="日本語訳を表示"
+                      >
+                        <Languages className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
 
                   {/* 2. 自分の返答メッセージ（右側・白背景 ＋ 下部に👍/❌絵文字） */}
                   {isAnswered && chosen && (
                     <>
                       <div className="flex flex-col items-end">
-                        <div className="max-w-[82%] sm:max-w-[75%] bg-white text-slate-900 rounded-2xl rounded-tr-xs px-4 py-3 shadow-xs border border-slate-200">
+                        <div className="max-w-[85%] sm:max-w-[78%] bg-white text-slate-900 rounded-2xl rounded-tr-xs px-4 py-3 shadow-xs border border-slate-200">
                           <p className="text-sm sm:text-[15px] leading-relaxed font-semibold select-text">
                             {chosen.en}
                           </p>
-                          {chosen.ja && (
+                          {showJa && chosen.ja && (
                             <p className="text-xs text-slate-500 mt-1.5 pt-1.5 border-t border-slate-100 leading-relaxed select-text">
                               {chosen.ja}
                             </p>
@@ -668,12 +657,8 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                         </div>
                       </div>
 
-                      {/* 3. 相手の返信メッセージ内での正誤判定・解説（左側・白背景） */}
-                      <div className="flex items-start space-x-2.5">
-                        <div className="w-9 h-9 rounded-full bg-blue-600 text-white flex items-center justify-center flex-shrink-0 shadow-xs mt-0.5">
-                          <Bot className="w-5 h-5" />
-                        </div>
-
+                      {/* 3. 相手の返信メッセージ内での正誤判定・解説（左側・メッセージのみ） */}
+                      <div className="flex justify-start">
                         <div className="max-w-[85%] sm:max-w-[78%] bg-white text-slate-900 rounded-2xl rounded-tl-xs px-4 py-3 shadow-xs border border-slate-200 space-y-2 text-xs sm:text-[13px]">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="font-extrabold text-slate-900">
@@ -694,9 +679,11 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                               <span className="font-semibold">
                                 {correctChoice.en}
                               </span>
-                              <span className="text-slate-500 block sm:inline sm:ml-1">
-                                （{correctChoice.ja}）
-                              </span>
+                              {showJa && correctChoice.ja && (
+                                <span className="text-slate-500 block sm:inline sm:ml-1">
+                                  （{correctChoice.ja}）
+                                </span>
+                              )}
                             </div>
                           )}
 
@@ -714,12 +701,9 @@ export const TalkTab: React.FC<TalkTabProps> = ({
             })
           )}
 
-          {/* ローディング中の相手タイピング風吹き出し */}
+          {/* ローディング中のメッセージ吹き出し（アイコンなし） */}
           {isGenerating && (
-            <div className="flex items-start space-x-2.5">
-              <div className="w-9 h-9 rounded-full bg-blue-600 text-white flex items-center justify-center flex-shrink-0 shadow-xs">
-                <Bot className="w-5 h-5" />
-              </div>
+            <div className="flex justify-start">
               <div className="bg-white rounded-2xl rounded-tl-xs px-4 py-3 shadow-xs border border-slate-200 flex items-center space-x-2 text-xs font-bold text-slate-500">
                 <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
                 <span>メッセージを入力中...</span>
@@ -734,7 +718,7 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                 <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
                 <span className="leading-relaxed">{errorMsg}</span>
               </div>
-              {!settings.geminiApiKey?.trim() && (
+              {!settings.geminiApiKey?.trim() ? (
                 <button
                   type="button"
                   onClick={onNavigateToSettings}
@@ -743,7 +727,16 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                   <Settings className="w-3.5 h-3.5" />
                   <span>設定へ</span>
                 </button>
-              )}
+              ) : filteredCards.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => loadNextQuestion()}
+                  className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold flex items-center space-x-1 flex-shrink-0 transition active:scale-95"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>再試行</span>
+                </button>
+              ) : null}
             </div>
           )}
 
@@ -751,65 +744,30 @@ export const TalkTab: React.FC<TalkTabProps> = ({
         </div>
       </main>
 
-      {/* 下部：自分のメッセージ欄（4択の返答パネル・白背景＆青ボタン） */}
-      <footer className="bg-white border-t border-slate-200/80 px-3 sm:px-6 py-3 flex-shrink-0 z-20">
-        <div className="max-w-2xl mx-auto w-full">
-          {isWaitingReply && activeRound ? (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between px-1">
-                <span className="text-[11px] font-bold text-slate-500">
-                  自分のメッセージ欄（返答を4択から選択）
-                </span>
-                <span className="text-[11px] font-bold text-blue-600">
-                  出題語: {activeRound.question.targetCard.term}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {activeRound.question.choices.map((choice, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => handleSelectChoice(idx)}
-                    className="group flex items-center justify-between text-left bg-white hover:bg-blue-50 border border-blue-200 hover:border-blue-600 rounded-2xl px-3.5 py-2.5 shadow-2xs transition active:scale-[0.99]"
-                  >
-                    <span className="text-xs sm:text-[13px] font-semibold text-slate-800 group-hover:text-blue-700 leading-snug pr-2">
-                      {choice.en}
-                    </span>
-                    <span className="w-6 h-6 rounded-full bg-blue-600 group-hover:bg-blue-700 text-white flex items-center justify-center flex-shrink-0 transition">
-                      <Send className="w-3 h-3" />
-                    </span>
-                  </button>
-                ))}
-              </div>
+      {/* 下部：回答待ちのときのみ表示する自分のメッセージ欄（4択） */}
+      {isWaitingReply && activeRound && (
+        <footer className="bg-white border-t border-slate-200/80 px-3 sm:px-6 py-3 flex-shrink-0 z-20">
+          <div className="max-w-2xl mx-auto w-full">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {activeRound.question.choices.map((choice, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => handleSelectChoice(idx)}
+                  className="group flex items-center justify-between text-left bg-white hover:bg-blue-50 border border-blue-200 hover:border-blue-600 rounded-2xl px-3.5 py-2.5 shadow-2xs transition active:scale-[0.99]"
+                >
+                  <span className="text-xs sm:text-[13px] font-semibold text-slate-800 group-hover:text-blue-700 leading-snug pr-2">
+                    {choice.en}
+                  </span>
+                  <span className="w-6 h-6 rounded-full bg-blue-600 group-hover:bg-blue-700 text-white flex items-center justify-center flex-shrink-0 transition">
+                    <Send className="w-3 h-3" />
+                  </span>
+                </button>
+              ))}
             </div>
-          ) : (
-            <div className="flex items-center justify-between gap-3">
-              <div className="text-xs text-slate-500 truncate pl-1">
-                {selectedDeckName} • {currentStateLabel}（{filteredCards.length}語）
-              </div>
-              <button
-                type="button"
-                onClick={() => loadNextQuestion()}
-                disabled={isGenerating || cards.length === 0}
-                className="px-5 py-2.5 rounded-full bg-blue-600 hover:bg-blue-700 disabled:bg-blue-200 disabled:text-white text-white text-xs sm:text-sm font-extrabold flex items-center space-x-1.5 shadow-md shadow-blue-600/20 transition active:scale-95 flex-shrink-0"
-              >
-                {isGenerating ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>生成中...</span>
-                  </>
-                ) : (
-                  <>
-                    <Send className="w-3.5 h-3.5" />
-                    <span>次のトークへ</span>
-                  </>
-                )}
-              </button>
-            </div>
-          )}
-        </div>
-      </footer>
+          </div>
+        </footer>
+      )}
     </div>
   );
 };
