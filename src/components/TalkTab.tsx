@@ -5,7 +5,6 @@ import {
   Menu,
   ChevronDown,
   Check,
-  Volume2,
   Send,
   Loader2,
   AlertCircle,
@@ -14,8 +13,6 @@ import {
   Layers,
   BookOpen,
   Bot,
-  CheckCircle2,
-  XCircle,
   Languages,
   MessageCircle,
 } from 'lucide-react';
@@ -27,7 +24,6 @@ import type {
   TalkQuestion,
 } from '../types';
 import { generateTalkQuestion } from '../services/talkService';
-import { playWebSpeech } from '../services/ttsService';
 
 interface TalkTabProps {
   cards: Flashcard[];
@@ -41,7 +37,6 @@ interface TalkTabProps {
 interface ChatRound {
   question: TalkQuestion;
   selectedChoiceIdx: number | null;
-  answeredAt?: string;
 }
 
 const MODEL_OPTIONS: { value: StoryModelType; label: string; shortLabel: string }[] = [
@@ -245,16 +240,10 @@ export const TalkTab: React.FC<TalkTabProps> = ({
 
   const handleSelectChoice = (choiceIdx: number) => {
     if (!activeRound || activeRound.selectedChoiceIdx !== null) return;
-    const nowTime = new Date().toLocaleTimeString('ja-JP', {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
 
     setRounds((prev) =>
       prev.map((r, idx) =>
-        idx === prev.length - 1
-          ? { ...r, selectedChoiceIdx: choiceIdx, answeredAt: nowTime }
-          : r
+        idx === prev.length - 1 ? { ...r, selectedChoiceIdx: choiceIdx } : r
       )
     );
   };
@@ -561,8 +550,8 @@ export const TalkTab: React.FC<TalkTabProps> = ({
       </header>
 
       {/* 中央：対話タイムライン（背景：白） */}
-      <main className="flex-1 overflow-y-auto bg-white px-3 sm:px-6 py-4">
-        <div className="max-w-2xl mx-auto space-y-5">
+      <main className="flex-1 overflow-y-auto bg-white px-3 sm:px-6 py-5">
+        <div className="max-w-2xl mx-auto space-y-6">
           {cards.length === 0 ? (
             <div className="min-h-[50vh] flex flex-col items-center justify-center text-center px-4">
               <MessageCircle className="w-12 h-12 text-blue-200 mb-3" />
@@ -603,7 +592,7 @@ export const TalkTab: React.FC<TalkTabProps> = ({
             </div>
           ) : (
             rounds.map((round) => {
-              const { question, selectedChoiceIdx, answeredAt } = round;
+              const { question, selectedChoiceIdx } = round;
               const isAnswered = selectedChoiceIdx !== null;
               const chosen =
                 selectedChoiceIdx !== null
@@ -615,7 +604,7 @@ export const TalkTab: React.FC<TalkTabProps> = ({
 
               return (
                 <div key={question.id} className="space-y-4">
-                  {/* 相手（AIパートナー）の吹き出し（左側・白ベース＋枠線） */}
+                  {/* 1. 相手（AIパートナー）の出題メッセージ（左側・白背景） */}
                   <div className="flex items-start space-x-2.5">
                     <div className="w-9 h-9 rounded-full bg-blue-600 text-white flex items-center justify-center flex-shrink-0 shadow-xs mt-0.5">
                       <Bot className="w-5 h-5" />
@@ -640,113 +629,83 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                           )}
                         </div>
 
-                        <div className="flex flex-col items-start space-y-1 flex-shrink-0 pb-0.5">
-                          <div className="flex items-center space-x-0.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                playWebSpeech(
-                                  question.partnerEn,
-                                  settings.speechRate || 1.0
-                                )
-                              }
-                              className="p-1 rounded-full text-blue-600 hover:bg-blue-50 transition"
-                              title="英文を読み上げ"
-                            >
-                              <Volume2 className="w-3.5 h-3.5" />
-                            </button>
-                            {!isAnswered && (
-                              <button
-                                type="button"
-                                onClick={() => toggleTranslation(question.id)}
-                                className={`p-1 rounded-full transition ${
-                                  showJa
-                                    ? 'bg-blue-600 text-white'
-                                    : 'text-blue-600 hover:bg-blue-50'
-                                }`}
-                                title="日本語訳を表示"
-                              >
-                                <Languages className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                          <span className="text-[10px] text-slate-400 font-mono">
-                            {question.createdAt}
-                          </span>
-                        </div>
+                        {!isAnswered && (
+                          <button
+                            type="button"
+                            onClick={() => toggleTranslation(question.id)}
+                            className={`p-1.5 rounded-full transition flex-shrink-0 ${
+                              showJa
+                                ? 'bg-blue-600 text-white'
+                                : 'text-blue-600 hover:bg-blue-50'
+                            }`}
+                            title="日本語訳を表示"
+                          >
+                            <Languages className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
 
-                  {/* 自分の返答吹き出し（右側・ブルーに統一） */}
+                  {/* 2. 自分の返答メッセージ（右側・白背景 ＋ 下部に👍/❌絵文字） */}
                   {isAnswered && chosen && (
                     <>
-                      <div className="flex justify-end items-end space-x-1.5">
-                        <div className="flex flex-col items-end text-[10px] text-slate-400 leading-tight pb-0.5 flex-shrink-0">
-                          <span className="font-bold text-blue-600">既読</span>
-                          <span className="font-mono">{answeredAt}</span>
-                        </div>
-
-                        <div className="max-w-[82%] sm:max-w-[75%] bg-blue-600 text-white rounded-2xl rounded-tr-xs px-4 py-3 shadow-sm shadow-blue-600/15">
+                      <div className="flex flex-col items-end">
+                        <div className="max-w-[82%] sm:max-w-[75%] bg-white text-slate-900 rounded-2xl rounded-tr-xs px-4 py-3 shadow-xs border border-slate-200">
                           <p className="text-sm sm:text-[15px] leading-relaxed font-semibold select-text">
                             {chosen.en}
                           </p>
                           {chosen.ja && (
-                            <p className="text-xs text-blue-100 mt-1.5 pt-1.5 border-t border-white/20 leading-relaxed select-text">
+                            <p className="text-xs text-slate-500 mt-1.5 pt-1.5 border-t border-slate-100 leading-relaxed select-text">
                               {chosen.ja}
                             </p>
                           )}
                         </div>
+
+                        {/* 自分のメッセージ直下の絵文字リアクション */}
+                        <div className="-mt-2 mr-3 z-10 bg-white border border-slate-200 rounded-full px-2 py-0.5 shadow-xs text-sm leading-none">
+                          {chosen.isCorrect ? '👍' : '❌'}
+                        </div>
                       </div>
 
-                      {/* 正誤判定＆解説カード（白背景ベース） */}
-                      <div
-                        className={`mx-auto max-w-lg bg-white rounded-2xl px-4 py-3 border text-xs space-y-1.5 shadow-xs ${
-                          chosen.isCorrect
-                            ? 'border-blue-200 text-slate-900'
-                            : 'border-rose-200 text-slate-900'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center space-x-1.5 font-extrabold text-sm">
-                            {chosen.isCorrect ? (
-                              <>
-                                <CheckCircle2 className="w-4 h-4 text-blue-600" />
-                                <span className="text-blue-700">
-                                  正解！自然な返答です
-                                </span>
-                              </>
-                            ) : (
-                              <>
-                                <XCircle className="w-4 h-4 text-rose-600" />
-                                <span className="text-rose-600">
-                                  おしい！不自然な返答です
-                                </span>
-                              </>
-                            )}
-                          </div>
-                          <span className="font-bold bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-200/70 text-blue-700 truncate">
-                            {question.targetCard.term}：{question.targetCard.definition}
-                          </span>
+                      {/* 3. 相手の返信メッセージ内での正誤判定・解説（左側・白背景） */}
+                      <div className="flex items-start space-x-2.5">
+                        <div className="w-9 h-9 rounded-full bg-blue-600 text-white flex items-center justify-center flex-shrink-0 shadow-xs mt-0.5">
+                          <Bot className="w-5 h-5" />
                         </div>
 
-                        {!chosen.isCorrect && correctChoice && (
-                          <div className="pt-1 text-slate-800">
-                            <span className="font-bold text-blue-600">
-                              最適な返答:{' '}
+                        <div className="max-w-[85%] sm:max-w-[78%] bg-white text-slate-900 rounded-2xl rounded-tl-xs px-4 py-3 shadow-xs border border-slate-200 space-y-2 text-xs sm:text-[13px]">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-extrabold text-slate-900">
+                              {chosen.isCorrect
+                                ? '👍 正解！自然な返答です。'
+                                : '❌ おしい！文脈に合わない返答です。'}
                             </span>
-                            <span className="font-semibold">{correctChoice.en}</span>
-                            <span className="text-slate-500 ml-1">
-                              （{correctChoice.ja}）
+                            <span className="text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200/70 px-2.5 py-0.5 rounded-full">
+                              {question.targetCard.term}：{question.targetCard.definition}
                             </span>
                           </div>
-                        )}
 
-                        {question.explanationJa && (
-                          <p className="text-slate-600 leading-relaxed pt-0.5">
-                            {question.explanationJa}
-                          </p>
-                        )}
+                          {!chosen.isCorrect && correctChoice && (
+                            <div className="pt-1.5 border-t border-slate-100 text-slate-800 leading-relaxed select-text">
+                              <span className="font-bold text-blue-600">
+                                最適な返答:{' '}
+                              </span>
+                              <span className="font-semibold">
+                                {correctChoice.en}
+                              </span>
+                              <span className="text-slate-500 block sm:inline sm:ml-1">
+                                （{correctChoice.ja}）
+                              </span>
+                            </div>
+                          )}
+
+                          {question.explanationJa && (
+                            <p className="text-slate-600 leading-relaxed pt-1 border-t border-slate-100 select-text">
+                              {question.explanationJa}
+                            </p>
+                          )}
+                        </div>
                       </div>
                     </>
                   )}
