@@ -13,6 +13,7 @@ import type {
   ReviewHistory,
   CustomStudySession,
   GeneratedStory,
+  TalkRound,
 } from './types';
 import {
   getStoredDecks,
@@ -35,6 +36,9 @@ import {
   getStoredStories,
   saveStories,
   mapDBToStory,
+  getStoredTalkRounds,
+  saveTalkRounds,
+  mapDBToTalkRound,
 } from './services/storageService';
 import { createNewFSRSCard, getFSRSDueCards } from './services/fsrsService';
 import { Sidebar } from './components/Sidebar';
@@ -47,7 +51,10 @@ import { SettingsTab } from './components/SettingsTab';
 import { CalendarTab } from './components/CalendarTab';
 import { clearActiveDueNotifications, syncAppBadge } from './services/pushService';
 
-const TAB_TITLES: Record<Exclude<TabType, 'study' | 'story' | 'calendar' | 'talk'>, string> = {
+const TAB_TITLES: Record<
+  Exclude<TabType, 'study' | 'story' | 'talk' | 'calendar'>,
+  string
+> = {
   add: '新規作成',
   library: 'ライブラリー',
   settings: '設定',
@@ -100,11 +107,36 @@ async function fetchAllReviewLogs() {
   return allRows;
 }
 
+async function fetchAllTalkRounds() {
+  const PAGE_SIZE = 1000;
+  let allRows: any[] = [];
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('talk_rounds')
+      .select('*')
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (error) throw error;
+    if (!data || data.length === 0) break;
+
+    allRows = allRows.concat(data);
+    if (data.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return allRows;
+}
+
 export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [decks, setDecks] = useState<Deck[]>(getStoredDecks());
   const [cards, setCards] = useState<Flashcard[]>(getStoredCards());
   const [stories, setStories] = useState<GeneratedStory[]>(getStoredStories());
+  const [talkRounds, setTalkRounds] = useState<TalkRound[]>(getStoredTalkRounds());
   const [reviewLogs, setReviewLogs] = useState<ReviewHistory[]>(getReviewLogs());
   const [settings, setSettings] = useState<AppSettings>(getStoredSettings());
   const [currentTab, setCurrentTab] = useState<TabType>('study');
@@ -136,6 +168,7 @@ export function App() {
         logsRes,
         settingsRes,
         storiesRes,
+        talkRoundsRes,
       ] = await Promise.allSettled([
         supabase.from('decks').select('*'),
         fetchAllCards(),
@@ -151,6 +184,7 @@ export function App() {
           .from('stories')
           .select('*')
           .order('created_at', { ascending: false }),
+        fetchAllTalkRounds(),
       ]);
 
       if (decksRes.status === 'fulfilled' && decksRes.value.data) {
@@ -245,6 +279,49 @@ export function App() {
         });
         setStories(mappedStories);
         saveStories(mappedStories);
+      }
+
+      if (talkRoundsRes.status === 'fulfilled' && talkRoundsRes.value) {
+        const dbRounds = talkRoundsRes.value.map(mapDBToTalkRound);
+        const localRounds = getStoredTalkRounds();
+        const dbMap = new Map(dbRounds.map((r) => [r.id, r]));
+
+        // ローカルにのみ存在する未同期の会話があればクラウドへアップロード
+        const unsyncedLocal = localRounds.filter((r) => !dbMap.has(r.id));
+        if (unsyncedLocal.length > 0 && userId) {
+          await supabase.from('talk_rounds').upsert(
+            unsyncedLocal.map((r) => ({
+              id: r.id,
+              user_id: userId,
+              question: r.question,
+              selected_choice_idx: r.selectedChoiceIdx,
+              created_at: r.createdAt,
+            }))
+          );
+        }
+
+        const mergedMap = new Map<string, TalkRound>();
+        [...dbRounds, ...localRounds].forEach((r) => {
+          const existing = mergedMap.get(r.id);
+          if (
+            !existing ||
+            (existing.selectedChoiceIdx === null && r.selectedChoiceIdx !== null)
+          ) {
+            mergedMap.set(r.id, r);
+          }
+        });
+
+        const mergedRounds = Array.from(mergedMap.values()).sort(
+          (a, b) =>
+            new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+        );
+        setTalkRounds(mergedRounds);
+        saveTalkRounds(mergedRounds);
+      } else if (talkRoundsRes.status === 'rejected') {
+        console.warn(
+          'トーク履歴取得スキップ（テーブル未作成等）:',
+          talkRoundsRes.reason
+        );
       }
     } catch (e) {
       console.error('クラウド同期エラー:', e);
@@ -485,6 +562,83 @@ export function App() {
       }
     }
   };
+
+  const handleTalkRoundCreated = useCallback(
+    async (newRound: TalkRound, replacedRoundId?: string) => {
+      setTalkRounds((prev) => {
+        const filtered = replacedRoundId
+          ? prev.filter((r) => r.id !== replacedRoundId)
+          : prev;
+        const next = [...filtered, newRound];
+        saveTalkRounds(next);
+        return next;
+      });
+
+      if (user) {
+        if (replacedRoundId) {
+          await supabase
+            .from('talk_rounds')
+            .delete()
+            .eq('id', replacedRoundId)
+            .eq('user_id', user.id);
+        }
+        const { error } = await supabase.from('talk_rounds').upsert({
+          id: newRound.id,
+          user_id: user.id,
+          question: newRound.question,
+          selected_choice_idx: newRound.selectedChoiceIdx,
+          created_at: newRound.createdAt,
+        });
+        if (error) {
+          console.error('トーク作成保存エラー:', error);
+        }
+      }
+    },
+    [user]
+  );
+
+  const handleTalkRoundAnswered = useCallback(
+    async (roundId: string, choiceIdx: number) => {
+      setTalkRounds((prev) => {
+        const next = prev.map((r) =>
+          r.id === roundId ? { ...r, selectedChoiceIdx: choiceIdx } : r
+        );
+        saveTalkRounds(next);
+        return next;
+      });
+
+      if (user) {
+        const { error } = await supabase
+          .from('talk_rounds')
+          .update({ selected_choice_idx: choiceIdx })
+          .eq('id', roundId)
+          .eq('user_id', user.id);
+        if (error) {
+          console.error('トーク回答保存エラー:', error);
+        }
+      }
+    },
+    [user]
+  );
+
+  const handleRemoveUnansweredTalkRound = useCallback(
+    async (roundId: string) => {
+      setTalkRounds((prev) => {
+        const next = prev.filter((r) => r.id !== roundId);
+        saveTalkRounds(next);
+        return next;
+      });
+
+      if (user) {
+        await supabase
+          .from('talk_rounds')
+          .delete()
+          .eq('id', roundId)
+          .eq('user_id', user.id);
+      }
+    },
+    [user]
+  );
 
   const handleCardReviewed = async (
     updatedCard: Flashcard,
@@ -732,12 +886,15 @@ export function App() {
               setCurrentTab('add');
             }}
           />
-
         ) : currentTab === 'talk' ? (
           <TalkTab
             cards={cards}
             decks={decks}
+            rounds={talkRounds}
             settings={settings}
+            onRoundCreated={handleTalkRoundCreated}
+            onRoundAnswered={handleTalkRoundAnswered}
+            onRemoveUnansweredRound={handleRemoveUnansweredTalkRound}
             onOpenSidebar={() => setIsSidebarOpen(true)}
             onNavigateToSettings={() => setCurrentTab('settings')}
             onNavigateToAdd={() => {
@@ -745,7 +902,7 @@ export function App() {
               setCurrentTab('add');
             }}
           />
-          ) : currentTab === 'calendar' ? (
+        ) : currentTab === 'calendar' ? (
           <div className="h-[100dvh] flex flex-col bg-white overflow-hidden">
             <CalendarTab
               cards={cards}
@@ -753,7 +910,6 @@ export function App() {
               onOpenSidebar={() => setIsSidebarOpen(true)}
             />
           </div>
-
         ) : (
           <>
             <header className="md:hidden sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md px-4 py-2.5 flex items-center space-x-2">
@@ -806,6 +962,7 @@ export function App() {
                   onNavigateToSettings={() => setCurrentTab('settings')}
                 />
               )}
+
               {currentTab === 'settings' && (
                 <SettingsTab
                   settings={settings}

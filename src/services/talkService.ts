@@ -116,21 +116,24 @@ export async function generateTalkQuestion(
     throw new Error('トーク問題の生成に失敗しました。もう一度お試しください。');
   }
 
-  // 正解が1つもない場合の安全処理
   if (!rawChoices.some((c) => c.isCorrect)) {
     rawChoices[0].isCorrect = true;
   }
 
+  const nowIso = new Date().toISOString();
+
   return {
-    id: `talk-${Date.now()}`,
-    targetCard: card,
+    id: `talk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    targetCard: {
+      id: card.id,
+      deckId: card.deckId,
+      term: card.term,
+      definition: card.definition,
+    },
     partnerEn: String(parsed.partnerEn).trim(),
     partnerJa: String(parsed.partnerJa || '').trim(),
     choices: shuffleArray(rawChoices),
     explanationJa: String(parsed.explanationJa || '').trim(),
-    createdAt: new Date().toLocaleTimeString('ja-JP', {
-      hour: '2-digit',
-      minute: '2-digit',
-    }),
+    createdAt: nowIso,
   };
 }

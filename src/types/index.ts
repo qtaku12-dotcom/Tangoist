@@ -133,11 +133,24 @@ export interface TalkChoice {
 
 export interface TalkQuestion {
   id: string;
-  targetCard: Flashcard;
+  targetCard: {
+    id: string;
+    deckId: string;
+    term: string;
+    definition: string;
+  };
   partnerEn: string;
   partnerJa: string;
   choices: TalkChoice[];
   explanationJa: string;
   createdAt: string;
 }
+
+export interface TalkRound {
+  id: string;
+  question: TalkQuestion;
+  selectedChoiceIdx: number | null;
+  createdAt: string;
+}
+
 
