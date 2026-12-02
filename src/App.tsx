@@ -994,10 +994,11 @@ export function App() {
             </header>
 
             <main className="flex-1 max-w-2xl mx-auto w-full px-4 pt-2 md:pt-6">
-              {currentTab === 'library' && (
+                {currentTab === 'library' && (
                 <LibraryTab
                   decks={decks}
                   cards={cards}
+                  stories={stories}
                   settings={settings}
                   initialDeckId={libraryJumpTarget.deckId}
                   initialSearchQuery={libraryJumpTarget.query}
@@ -1014,8 +1015,14 @@ export function App() {
                   onDeleteCard={handleDeleteCard}
                   onResetCard={handleResetCard}
                   onResetDeck={handleResetDeck}
+                  onOpenStory={(storyId) => {
+                    setActiveStoryId(storyId);
+                    setCurrentTab('story');
+                  }}
+                  onDeleteStory={handleStoryDeleted}
                 />
               )}
+
 
               {currentTab === 'add' && (
                 <AddModal

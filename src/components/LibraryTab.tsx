@@ -1,24 +1,30 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import {
-  Search,
   Play,
   Trash2,
   Volume2,
   ArrowLeft,
   RotateCcw,
   ChevronRight,
-  SlidersHorizontal,
   Layers,
   Pencil,
   X,
+  BookOpen,
 } from 'lucide-react';
-import type { Deck, Flashcard, AppSettings, TTSProvider } from '../types';
+import type {
+  Deck,
+  Flashcard,
+  AppSettings,
+  TTSProvider,
+  GeneratedStory,
+} from '../types';
 import { isCardDue, getStateBadge } from '../services/fsrsService';
 import { playCardAudio, playTTSPreview } from '../services/ttsService';
 
 interface LibraryTabProps {
   decks: Deck[];
   cards: Flashcard[];
+  stories: GeneratedStory[];
   settings: AppSettings;
   initialDeckId?: string | null;
   initialSearchQuery?: string;
@@ -33,14 +39,25 @@ interface LibraryTabProps {
   ) => Promise<void> | void;
   onResetCard: (cardId: string) => void;
   onResetDeck: (deckId: string) => void;
+  onOpenStory: (storyId: string) => void;
+  onDeleteStory: (storyId: string) => void;
 }
 
-type FilterType = 'all' | 'due' | 'recent';
-type SortType = 'newest' | 'due' | 'count';
+function formatDateTime(isoString: string): string {
+  const d = new Date(isoString);
+  if (isNaN(d.getTime())) return '';
+  const year = d.getFullYear();
+  const month = d.getMonth() + 1;
+  const day = d.getDate();
+  const hours = String(d.getHours()).padStart(2, '0');
+  const minutes = String(d.getMinutes()).padStart(2, '0');
+  return `${year}年${month}月${day}日 ${hours}:${minutes}`;
+}
 
 export const LibraryTab: React.FC<LibraryTabProps> = ({
   decks,
   cards,
+  stories,
   settings,
   initialDeckId,
   initialSearchQuery,
@@ -50,14 +67,18 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   onCardUpdated,
   onEditCard,
   onResetDeck,
+  onOpenStory,
+  onDeleteStory,
 }) => {
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(
     initialDeckId ?? null
   );
-  const [searchQuery, setSearchQuery] = useState(initialSearchQuery ?? '');
-  const [activeFilter, setActiveFilter] = useState<FilterType>('all');
-  const [sortBy, setSortBy] = useState<SortType>('newest');
+  const [highlightQuery, setHighlightQuery] = useState(initialSearchQuery ?? '');
   const [playingCardId, setPlayingCardId] = useState<string | null>(null);
+
+  // セクションごとの全件表示トグル（初期状態は写真のようにコンパクトに3件まで表示、>ボタンで全件展開）
+  const [showAllDecks, setShowAllDecks] = useState(false);
+  const [showAllStories, setShowAllStories] = useState(false);
 
   // 単語編集モーダル用ステート
   const [editingCard, setEditingCard] = useState<Flashcard | null>(null);
@@ -71,7 +92,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   useEffect(() => {
     if (initialDeckId !== undefined) {
       setSelectedDeckId(initialDeckId);
-      setSearchQuery(initialSearchQuery ?? '');
+      setHighlightQuery(initialSearchQuery ?? '');
     }
   }, [initialDeckId, initialSearchQuery]);
 
@@ -157,73 +178,49 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     }
   };
 
-  const decksWithStats = useMemo(() => {
-    return decks.map((deck) => {
-      const dCards = cards.filter((c) => c.deckId === deck.id);
-      const dueCount = dCards.filter((c) => isCardDue(c)).length;
-      return {
-        ...deck,
-        cardCount: dCards.length,
-        dueCount,
-      };
-    });
+  // デッキ一覧（新しい順）
+  const sortedDecks = useMemo(() => {
+    return [...decks]
+      .map((deck) => {
+        const dCards = cards.filter((c) => c.deckId === deck.id);
+        const dueCount = dCards.filter((c) => isCardDue(c)).length;
+        return {
+          ...deck,
+          cardCount: dCards.length,
+          dueCount,
+        };
+      })
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
   }, [decks, cards]);
 
-  const filteredDecks = useMemo(() => {
-    const result = decksWithStats.filter((deck) => {
-      const matchSearch =
-        deck.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (deck.description &&
-          deck.description.toLowerCase().includes(searchQuery.toLowerCase()));
+  // ストーリー一覧（新しい順）
+  const sortedStories = useMemo(() => {
+    return [...stories].sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  }, [stories]);
 
-      if (!matchSearch) return false;
-      if (activeFilter === 'due') return deck.dueCount > 0;
-      return true;
-    });
+  const visibleDecks = showAllDecks ? sortedDecks : sortedDecks.slice(0, 3);
+  const visibleStories = showAllStories
+    ? sortedStories
+    : sortedStories.slice(0, 4);
 
-    return result.sort((a, b) => {
-      if (sortBy === 'due') return b.dueCount - a.dueCount;
-      if (sortBy === 'count') return b.cardCount - a.cardCount;
-      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-    });
-  }, [decksWithStats, searchQuery, activeFilter, sortBy]);
-
-  const groupedDecks = useMemo(() => {
-    const groups: { [key: string]: typeof filteredDecks } = {};
-    const now = new Date();
-
-    filteredDecks.forEach((deck) => {
-      const d = new Date(deck.createdAt);
-      const diffDays = Math.floor(
-        (now.getTime() - d.getTime()) / (1000 * 60 * 60 * 24)
-      );
-
-      let section = '以前';
-      if (diffDays <= 7) {
-        section = '今週';
-      } else if (
-        d.getFullYear() === now.getFullYear() &&
-        d.getMonth() === now.getMonth()
-      ) {
-        section = '今月';
-      } else if (!isNaN(d.getFullYear())) {
-        section = `${d.getFullYear()}年 ${d.getMonth() + 1}月`;
-      }
-
-      if (!groups[section]) groups[section] = [];
-      groups[section].push(deck);
-    });
-
-    return groups;
-  }, [filteredDecks]);
-
+  // ==========================================
+  // デッキ詳細（単語一覧・編集画面）
+  // ==========================================
   if (selectedDeck) {
     const dueCount = deckCards.filter((c) => isCardDue(c)).length;
-    const filteredCards = deckCards.filter(
-      (c) =>
-        c.term.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        c.definition.toLowerCase().includes(searchQuery.toLowerCase())
-    );
+    const displayCards = highlightQuery.trim()
+      ? deckCards.filter(
+          (c) =>
+            c.term.toLowerCase().includes(highlightQuery.toLowerCase()) ||
+            c.definition.toLowerCase().includes(highlightQuery.toLowerCase())
+        )
+      : deckCards;
 
     return (
       <div className="space-y-4 pb-28 pt-1">
@@ -231,20 +228,30 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           <button
             onClick={() => {
               setSelectedDeckId(null);
-              setSearchQuery('');
+              setHighlightQuery('');
             }}
             className="flex items-center space-x-1 text-xs text-blue-600 hover:text-blue-700 font-bold py-1.5 px-2 -ml-2 rounded-xl transition hover:bg-blue-50"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>ライブラリーに戻る</span>
           </button>
+
+          {highlightQuery.trim() && (
+            <button
+              type="button"
+              onClick={() => setHighlightQuery('')}
+              className="text-xs font-bold text-slate-500 hover:text-slate-800 px-2.5 py-1 rounded-lg bg-slate-100"
+            >
+              全カードを表示 ({deckCards.length}語)
+            </button>
+          )}
         </div>
 
         <div className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-xs">
           <div className="flex items-start justify-between mb-3">
             <div className="flex-1 pr-3">
               <span className="text-[11px] font-bold text-blue-600 bg-blue-50 px-2.5 py-0.5 rounded-full inline-block mb-1.5">
-                学習セット
+                デッキ
               </span>
               <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
                 {selectedDeck.name}
@@ -311,28 +318,17 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
             }`}
           >
             <Play className="w-4 h-4 fill-white" />
-            <span>このセットを学習</span>
+            <span>このデッキを学習</span>
           </button>
         </div>
 
-        <div className="relative">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            placeholder="このセットの単語を検索..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-white border border-slate-200 focus:border-blue-600 focus:ring-4 focus:ring-blue-100 rounded-xl pl-10 pr-4 py-2.5 text-xs text-slate-900 placeholder-slate-400 outline-none transition shadow-2xs"
-          />
-        </div>
-
         <div className="space-y-2">
-          {filteredCards.length === 0 ? (
+          {displayCards.length === 0 ? (
             <div className="text-center py-12 text-slate-400 text-xs bg-white rounded-2xl border border-dashed border-slate-200">
-              カードが見つかりません
+              カードがありません
             </div>
           ) : (
-            filteredCards.map((card) => {
+            displayCards.map((card) => {
               const stateBadge = getStateBadge(card.fsrs.state);
 
               return (
@@ -421,7 +417,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
               </div>
 
               <form onSubmit={handleSaveEdit} className="space-y-4">
-                {/* 表面 */}
                 <div>
                   <div className="flex items-center justify-between mb-1.5 px-1">
                     <label className="text-xs font-bold text-slate-700">
@@ -451,7 +446,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                   />
                 </div>
 
-                {/* 裏面 */}
                 <div>
                   <div className="flex items-center justify-between mb-1.5 px-1">
                     <label className="text-xs font-bold text-slate-700">
@@ -481,7 +475,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                   />
                 </div>
 
-                {/* 発音モデル */}
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5 px-1">
                     発音モデル
@@ -533,130 +526,169 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     );
   }
 
+  // ==========================================
+  // ライブラリートップ（上：デッキ / 下：ストーリー）
+  // ==========================================
   return (
-    <div className="space-y-4 pb-28 pt-1">
+    <div className="space-y-8 pb-28 pt-2">
       <div className="hidden md:block px-1">
         <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-          ライブラリー
+          ライブラリ
         </h2>
       </div>
 
-      <div className="flex items-center space-x-2 overflow-x-auto no-scrollbar py-1">
-        {[
-          { key: 'all', label: '学習セット' },
-          { key: 'due', label: '復習あり' },
-          { key: 'recent', label: 'すべて' },
-        ].map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            onClick={() => setActiveFilter(tab.key as FilterType)}
-            className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-all ${
-              activeFilter === tab.key
-                ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/25 ring-2 ring-blue-600/20'
-                : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="flex items-center justify-between px-1 pt-1">
-        <button
-          onClick={() => {
-            setSortBy((prev) =>
-              prev === 'newest' ? 'due' : prev === 'due' ? 'count' : 'newest'
-            );
-          }}
-          className="flex items-center space-x-1.5 text-xs font-bold text-slate-600 hover:text-blue-600 transition"
-        >
-          <span>
-            {sortBy === 'newest'
-              ? '全部の学習セット'
-              : sortBy === 'due'
-              ? '復習待ちが多い順'
-              : '単語数が多い順'}
-          </span>
-          <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
-        </button>
-      </div>
-
-      <div className="relative">
-        <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-        <input
-          type="text"
-          placeholder="検索"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="w-full bg-white border border-slate-200 focus:border-blue-600 focus:ring-4 focus:ring-blue-100 rounded-2xl pl-10 pr-4 py-3 text-xs text-slate-900 placeholder-slate-400 outline-none transition shadow-2xs"
-        />
-      </div>
-
-      {Object.keys(groupedDecks).length === 0 ? (
-        <div className="text-center py-16 bg-white rounded-3xl border border-dashed border-slate-200 p-6">
-          <Layers className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-          <p className="text-sm font-bold text-slate-700">セットがありません</p>
-          <p className="text-xs text-slate-400 mt-1">
-            サイドバーの「新規作成」から作成できます
-          </p>
+      {/* 上段セクション：デッキ */}
+      <section className="space-y-3.5">
+        <div className="flex items-center justify-between px-1">
+          <h3 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
+            デッキ
+          </h3>
+          {sortedDecks.length > 3 && (
+            <button
+              type="button"
+              onClick={() => setShowAllDecks((prev) => !prev)}
+              className="w-9 h-9 rounded-full bg-slate-200/75 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition active:scale-95"
+              aria-label={showAllDecks ? '折りたたむ' : 'すべてのデッキを表示'}
+              title={showAllDecks ? '折りたたむ' : 'すべて表示'}
+            >
+              <ChevronRight
+                className={`w-4 h-4 transition-transform duration-200 ${
+                  showAllDecks ? 'rotate-90' : ''
+                }`}
+              />
+            </button>
+          )}
         </div>
-      ) : (
-        <div className="space-y-5">
-          {Object.entries(groupedDecks).map(([section, deckList]) => (
-            <div key={section} className="space-y-1.5">
-              <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-1">
-                {section}
-              </div>
 
-              <div className="space-y-1.5">
-                {deckList.map((deck) => (
-                  <div
-                    key={deck.id}
-                    onClick={() => setSelectedDeckId(deck.id)}
-                    className="group bg-white hover:bg-blue-50/40 border border-slate-200/80 hover:border-blue-200 rounded-2xl p-3.5 flex items-center justify-between cursor-pointer transition-all active:scale-[0.99] shadow-2xs"
-                  >
-                    <div className="flex items-center space-x-3.5 min-w-0 flex-1 pr-3">
-                      <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 flex-shrink-0 group-hover:scale-105 group-hover:bg-blue-600 group-hover:text-white transition-all shadow-2xs">
-                        <Layers className="w-5 h-5" />
-                      </div>
+        {sortedDecks.length === 0 ? (
+          <div className="bg-slate-100/80 rounded-3xl p-8 text-center">
+            <Layers className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+            <p className="text-sm font-bold text-slate-700">
+              デッキがありません
+            </p>
+            <p className="text-xs text-slate-400 mt-1">
+              「新規作成」から単語セットを作成できます
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {visibleDecks.map((deck) => (
+              <div
+                key={deck.id}
+                onClick={() => setSelectedDeckId(deck.id)}
+                className="group bg-slate-100/85 hover:bg-slate-200/75 rounded-3xl px-5 py-4 flex items-center justify-between cursor-pointer transition-all active:scale-[0.99]"
+              >
+                <div className="flex items-start space-x-4 min-w-0 flex-1 pr-3">
+                  <div className="pt-0.5 text-slate-700 flex-shrink-0">
+                    <Layers className="w-5 h-5 stroke-[1.8]" />
+                  </div>
 
-                      <div className="min-w-0 flex-1">
-                        <h3 className="font-bold text-[14px] sm:text-base text-slate-900 group-hover:text-blue-600 transition-colors truncate">
-                          {deck.name}
-                        </h3>
-                        <p className="text-[11px] text-slate-500 mt-0.5 flex items-center space-x-1.5 truncate">
-                          <span>単語カードのセット</span>
-                          <span>•</span>
-                          <span>{deck.cardCount}用語</span>
-                          {deck.dueCount > 0 && (
-                            <>
-                              <span>•</span>
-                              <span className="font-bold text-blue-600">
-                                復習 {deck.dueCount}
-                              </span>
-                            </>
-                          )}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center space-x-2 flex-shrink-0">
-                      {deck.dueCount > 0 ? (
-                        <span className="text-[10px] font-bold bg-blue-600 text-white px-2 py-0.5 rounded-full shadow-2xs">
-                          復習
-                        </span>
-                      ) : (
-                        <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-blue-600 group-hover:translate-x-0.5 transition" />
-                      )}
+                  <div className="min-w-0 flex-1">
+                    <h4 className="text-[15px] sm:text-base font-bold text-slate-900 truncate">
+                      {deck.name}
+                    </h4>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 mt-1">
+                      <span>{formatDateTime(deck.createdAt)}</span>
+                      <span>•</span>
+                      <span>{deck.cardCount}語</span>
                     </div>
                   </div>
-                ))}
+                </div>
+
+                {deck.dueCount > 0 && (
+                  <span className="text-[11px] font-bold bg-blue-600 text-white px-2.5 py-0.5 rounded-full flex-shrink-0">
+                    復習 {deck.dueCount}
+                  </span>
+                )}
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* 下段セクション：ストーリー */}
+      <section className="space-y-3.5">
+        <div className="flex items-center justify-between px-1">
+          <h3 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
+            ストーリー
+          </h3>
+          {sortedStories.length > 4 && (
+            <button
+              type="button"
+              onClick={() => setShowAllStories((prev) => !prev)}
+              className="w-9 h-9 rounded-full bg-slate-200/75 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition active:scale-95"
+              aria-label={
+                showAllStories ? '折りたたむ' : 'すべてのストーリーを表示'
+              }
+              title={showAllStories ? '折りたたむ' : 'すべて表示'}
+            >
+              <ChevronRight
+                className={`w-4 h-4 transition-transform duration-200 ${
+                  showAllStories ? 'rotate-90' : ''
+                }`}
+              />
+            </button>
+          )}
         </div>
-      )}
+
+        {sortedStories.length === 0 ? (
+          <div className="bg-slate-100/80 rounded-3xl p-8 text-center">
+            <BookOpen className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+            <p className="text-sm font-bold text-slate-700">
+              ストーリーがありません
+            </p>
+            <p className="text-xs text-slate-400 mt-1">
+              「新規作成」のストーリー生成から作成できます
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {visibleStories.map((story) => (
+              <div
+                key={story.id}
+                onClick={() => onOpenStory(story.id)}
+                className="group bg-slate-100/85 hover:bg-slate-200/75 rounded-3xl px-5 py-4 flex items-start justify-between cursor-pointer transition-all active:scale-[0.99]"
+              >
+                <div className="flex items-start space-x-3.5 min-w-0 flex-1 pr-2">
+                  <div className="pt-0.5 text-slate-700 flex-shrink-0">
+                    <BookOpen className="w-5 h-5 stroke-[1.8]" />
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <h4 className="text-[15px] font-bold text-slate-900 truncate">
+                      {story.titleEn}
+                    </h4>
+                    <p className="text-xs text-slate-600 truncate mt-0.5">
+                      {story.titleJa}
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-1.5">
+                      {formatDateTime(story.createdAt)}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (
+                      confirm(`ストーリー「${story.titleEn}」を削除しますか？`)
+                    ) {
+                      onDeleteStory(story.id);
+                    }
+                  }}
+                  className="p-1.5 -mr-1 text-slate-400 hover:text-rose-600 hover:bg-white/80 rounded-xl transition flex-shrink-0"
+                  title="ストーリーを削除"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 };
+
+
