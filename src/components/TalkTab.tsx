@@ -38,28 +38,7 @@ interface TalkTabProps {
   onNavigateToAdd: () => void;
 }
 
-const MODEL_OPTIONS: { value: StoryModelType; label: string; shortLabel: string }[] = [
-  {
-    value: 'gemini-3.5-flash-lite',
-    label: 'Gemini 3.5 Flash-Lite',
-    shortLabel: '3.5 Flash-Lite',
-  },
-  {
-    value: 'gemini-4-hydrogen',
-    label: 'Gemini 4 Hydrogen',
-    shortLabel: '4 Hydrogen',
-  },
-  {
-    value: 'gemini-4-neon',
-    label: 'Gemini 4 Neon',
-    shortLabel: '4 Neon',
-  },
-  {
-    value: 'gemini-4-carbon',
-    label: 'Gemini 4 Carbon',
-    shortLabel: '4 Carbon',
-  },
-];
+const FIXED_TALK_MODEL: StoryModelType = 'gemini-3.5-flash-lite';
 
 const STATE_OPTIONS: { value: State | 'all'; label: string }[] = [
   { value: 'all', label: 'すべて' },
@@ -81,11 +60,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
   onNavigateToSettings,
   onNavigateToAdd,
 }) => {
-  // 左ドロップダウン：Geminiモデル選定
-  const [selectedModel, setSelectedModel] =
-    useState<StoryModelType>('gemini-4-hydrogen');
-  const [isModelMenuOpen, setIsModelMenuOpen] = useState(false);
-
   // 右ドロップダウン：フォルダ選定 ＆ 内部ドロップダウン（ステータス選定）
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
   const [selectedState, setSelectedState] = useState<State>(State.New);
@@ -110,7 +84,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
   const requestIdRef = useRef<number>(0);
 
   const closeAllMenus = useCallback(() => {
-    setIsModelMenuOpen(false);
     setIsFolderMenuOpen(false);
     setIsStateSubMenuOpen(false);
   }, []);
@@ -164,12 +137,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
       STATE_OPTIONS.find((s) => s.value === selectedState)?.label || '新規'
     );
   }, [selectedState, useAllStates]);
-
-  const currentModelOption = useMemo(
-    () =>
-      MODEL_OPTIONS.find((m) => m.value === selectedModel) || MODEL_OPTIONS[1],
-    [selectedModel]
-  );
 
   // 初回マウント時は即座に最下部へ移動し、以降の会話追加時はスムーズにスクロール
   useEffect(() => {
@@ -225,7 +192,7 @@ export const TalkTab: React.FC<TalkTabProps> = ({
       try {
         const question = await generateTalkQuestion(
           randomCard,
-          selectedModel,
+          FIXED_TALK_MODEL,
           settings
         );
         if (reqId !== requestIdRef.current) return;
@@ -250,7 +217,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     [
       filteredCards,
       settings,
-      selectedModel,
       selectedDeckName,
       currentStateLabel,
       onRoundCreated,
@@ -331,84 +297,28 @@ export const TalkTab: React.FC<TalkTabProps> = ({
   return (
     <div className="h-[100dvh] flex flex-col bg-white select-none overflow-hidden relative">
       {/* ドロップダウン展開時のオーバーレイ */}
-      {(isModelMenuOpen || isFolderMenuOpen) && (
+      {isFolderMenuOpen && (
         <div
           className="fixed inset-0 z-30 bg-slate-900/5"
           onClick={closeAllMenus}
         />
       )}
 
-      {/* 上部ヘッダー（左：Geminiモデル選定ドロップダウン / 右：フォルダ＆ステータス選定ドロップダウン） */}
+      {/* 上部ヘッダー（フォルダ＆ステータス選定ドロップダウン） */}
       <header className="relative z-40 bg-white border-b border-slate-200/80 px-3 sm:px-6 py-2.5 flex-shrink-0">
-        <div className="max-w-3xl mx-auto w-full flex items-center justify-between gap-2 relative">
-          {/* 左側：モバイルメニューボタン ＋ Geminiモデル選定ドロップダウン */}
-          <div className="flex items-center space-x-1 min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                closeAllMenus();
-                onOpenSidebar();
-              }}
-              className="md:hidden p-2 -ml-1.5 rounded-xl text-slate-600 hover:text-blue-600 hover:bg-blue-50 transition active:scale-95 flex-shrink-0"
-              aria-label="サイドバーを開く"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsModelMenuOpen((prev) => !prev);
-                  setIsFolderMenuOpen(false);
-                  setIsStateSubMenuOpen(false);
-                }}
-                className={`flex items-center space-x-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs sm:text-sm font-extrabold border transition active:scale-[0.98] ${
-                  isModelMenuOpen
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                    : 'bg-white hover:bg-blue-50 text-slate-800 border-slate-200 hover:border-blue-200'
-                }`}
-              >
-                <span className="truncate max-w-[110px] sm:max-w-[180px]">
-                  {currentModelOption.shortLabel}
-                </span>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 flex-shrink-0 transition-transform duration-200 ${
-                    isModelMenuOpen ? 'rotate-180 text-white' : 'text-slate-400'
-                  }`}
-                />
-              </button>
-
-              {isModelMenuOpen && (
-                <div className="absolute left-0 top-full mt-1.5 w-60 bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/10 p-1.5 z-50 animate-fade-in">
-                  <div className="px-3 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    Gemini モデルを選択
-                  </div>
-                  {MODEL_OPTIONS.map((opt) => {
-                    const isSelected = selectedModel === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => {
-                          setSelectedModel(opt.value);
-                          setIsModelMenuOpen(false);
-                        }}
-                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs transition ${
-                          isSelected
-                            ? 'bg-blue-600 text-white font-bold'
-                            : 'text-slate-700 hover:bg-blue-50 hover:text-blue-700 font-medium'
-                        }`}
-                      >
-                        <span>{opt.label}</span>
-                        {isSelected && <Check className="w-3.5 h-3.5" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
+        <div className="max-w-3xl mx-auto w-full flex items-center justify-between md:justify-end gap-2 relative">
+          {/* 左側：モバイルメニューボタン */}
+          <button
+            type="button"
+            onClick={() => {
+              closeAllMenus();
+              onOpenSidebar();
+            }}
+            className="md:hidden p-2 -ml-1.5 rounded-xl text-slate-600 hover:text-blue-600 hover:bg-blue-50 transition active:scale-95 flex-shrink-0"
+            aria-label="サイドバーを開く"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
 
           {/* 右側：対象フォルダ選定ドロップダウン（内部にステータス選択ドロップダウンを内蔵） */}
           <div className="relative min-w-0">
@@ -416,7 +326,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
               type="button"
               onClick={() => {
                 setIsFolderMenuOpen((prev) => !prev);
-                setIsModelMenuOpen(false);
               }}
               className={`flex items-center space-x-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs sm:text-sm font-extrabold border transition active:scale-[0.98] max-w-full ${
                 isFolderMenuOpen
@@ -424,7 +333,7 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                   : 'bg-white hover:bg-blue-50 text-slate-800 border-slate-200 hover:border-blue-200'
               }`}
             >
-              <span className="truncate max-w-[95px] sm:max-w-[170px]">
+              <span className="truncate max-w-[140px] sm:max-w-[200px]">
                 {selectedDeckName}
               </span>
               <span
@@ -801,4 +710,5 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     </div>
   );
 };
+
 
