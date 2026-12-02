@@ -761,6 +761,30 @@ export function App() {
     }
   };
 
+  const handleEditDeck = async (
+    deckId: string,
+    updates: { name: string; description: string }
+  ) => {
+    const nextDecks = decks.map((d) =>
+      d.id === deckId
+        ? { ...d, name: updates.name, description: updates.description }
+        : d
+    );
+    setDecks(nextDecks);
+    saveDecks(nextDecks);
+
+    if (user) {
+      await supabase
+        .from('decks')
+        .update({
+          name: updates.name,
+          description: updates.description,
+        })
+        .eq('id', deckId)
+        .eq('user_id', user.id);
+    }
+  };
+
   const handleDeleteDeck = async (deckId: string) => {
     const nextDecks = decks.filter((d) => d.id !== deckId);
     const nextCards = cards.filter((c) => c.deckId !== deckId);
@@ -994,7 +1018,7 @@ export function App() {
             </header>
 
             <main className="flex-1 max-w-2xl mx-auto w-full px-4 pt-2 md:pt-6">
-                {currentTab === 'library' && (
+              {currentTab === 'library' && (
                 <LibraryTab
                   decks={decks}
                   cards={cards}
@@ -1006,6 +1030,7 @@ export function App() {
                     handleSelectStudyTarget('normal', deckId)
                   }
                   onCardUpdated={handleUpdateSingleCard}
+                  onEditDeck={handleEditDeck}
                   onEditCard={handleEditCard}
                   onAddCardToDeck={() => {
                     setAddInitialSubTab('flashcard');
@@ -1022,7 +1047,6 @@ export function App() {
                   onDeleteStory={handleStoryDeleted}
                 />
               )}
-
 
               {currentTab === 'add' && (
                 <AddModal

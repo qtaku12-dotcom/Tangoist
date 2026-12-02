@@ -30,6 +30,10 @@ interface LibraryTabProps {
   initialSearchQuery?: string;
   onStartStudy: (deckId: string, isPractice?: boolean) => void;
   onAddCardToDeck: (deckId: string) => void;
+  onEditDeck: (
+    deckId: string,
+    updates: { name: string; description: string }
+  ) => Promise<void> | void;
   onDeleteDeck: (deckId: string) => void;
   onDeleteCard: (cardId: string) => void;
   onCardUpdated: (card: Flashcard) => void;
@@ -62,6 +66,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   initialDeckId,
   initialSearchQuery,
   onStartStudy,
+  onEditDeck,
   onDeleteDeck,
   onDeleteCard,
   onCardUpdated,
@@ -76,9 +81,14 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   const [highlightQuery, setHighlightQuery] = useState(initialSearchQuery ?? '');
   const [playingCardId, setPlayingCardId] = useState<string | null>(null);
 
-  // セクションごとの全件表示トグル（初期状態は写真のようにコンパクトに3件まで表示、>ボタンで全件展開）
   const [showAllDecks, setShowAllDecks] = useState(false);
   const [showAllStories, setShowAllStories] = useState(false);
+
+  // デッキ編集モーダル用ステート
+  const [isEditingDeck, setIsEditingDeck] = useState(false);
+  const [editDeckName, setEditDeckName] = useState('');
+  const [editDeckDescription, setEditDeckDescription] = useState('');
+  const [isSavingDeck, setIsSavingDeck] = useState(false);
 
   // 単語編集モーダル用ステート
   const [editingCard, setEditingCard] = useState<Flashcard | null>(null);
@@ -100,6 +110,40 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   const deckCards = selectedDeckId
     ? cards.filter((c) => c.deckId === selectedDeckId)
     : [];
+
+  const openDeckEditModal = () => {
+    if (!selectedDeck) return;
+    setEditDeckName(selectedDeck.name);
+    setEditDeckDescription(selectedDeck.description || '');
+    setIsEditingDeck(true);
+  };
+
+  const closeDeckEditModal = () => {
+    if (isSavingDeck) return;
+    setIsEditingDeck(false);
+  };
+
+  const handleSaveDeckEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedDeck) return;
+
+    const trimmedName = editDeckName.trim();
+    if (!trimmedName) {
+      alert('デッキ名を入力してください。');
+      return;
+    }
+
+    setIsSavingDeck(true);
+    try {
+      await onEditDeck(selectedDeck.id, {
+        name: trimmedName,
+        description: editDeckDescription.trim(),
+      });
+      setIsEditingDeck(false);
+    } finally {
+      setIsSavingDeck(false);
+    }
+  };
 
   const handlePlayWord = async (card: Flashcard) => {
     setPlayingCardId(card.id);
@@ -178,7 +222,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     }
   };
 
-  // デッキ一覧（新しい順）
   const sortedDecks = useMemo(() => {
     return [...decks]
       .map((deck) => {
@@ -196,7 +239,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
       );
   }, [decks, cards]);
 
-  // ストーリー一覧（新しい順）
   const sortedStories = useMemo(() => {
     return [...stories].sort(
       (a, b) =>
@@ -265,6 +307,15 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
             <div className="flex items-center space-x-1">
               <button
+                type="button"
+                onClick={openDeckEditModal}
+                className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition"
+                title="デッキを編集"
+              >
+                <Pencil className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   if (
                     confirm(
@@ -280,6 +331,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                 <RotateCcw className="w-4 h-4" />
               </button>
               <button
+                type="button"
                 onClick={() => {
                   if (confirm(`${selectedDeck.name}を削除しますか？`)) {
                     onDeleteDeck(selectedDeck.id);
@@ -391,6 +443,79 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
             })
           )}
         </div>
+
+        {/* デッキ編集モーダル */}
+        {isEditingDeck && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-fade-in"
+            onClick={closeDeckEditModal}
+          >
+            <div
+              className="w-full max-w-md bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <h3 className="text-base font-extrabold text-slate-900">
+                  デッキを編集
+                </h3>
+                <button
+                  type="button"
+                  onClick={closeDeckEditModal}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition"
+                  aria-label="閉じる"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveDeckEdit} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5 px-1">
+                    デッキ名
+                  </label>
+                  <input
+                    type="text"
+                    value={editDeckName}
+                    onChange={(e) => setEditDeckName(e.target.value)}
+                    placeholder="デッキ名を入力"
+                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-900 outline-none transition"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5 px-1">
+                    説明（任意）
+                  </label>
+                  <textarea
+                    value={editDeckDescription}
+                    onChange={(e) => setEditDeckDescription(e.target.value)}
+                    placeholder="説明を入力..."
+                    rows={3}
+                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 outline-none transition resize-none"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end space-x-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={closeDeckEditModal}
+                    disabled={isSavingDeck}
+                    className="px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition"
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingDeck}
+                    className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm shadow-blue-600/20 transition active:scale-95"
+                  >
+                    {isSavingDeck ? '保存中...' : '保存する'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
 
         {/* 単語編集モーダル */}
         {editingCard && (
