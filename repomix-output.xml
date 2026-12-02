@@ -2588,8 +2588,8 @@ export const AddModal: React.FC<AddModalProps> = ({
 
   const hasTtsKeyFor = (provider: TTSProvider): boolean => {
     if (provider === 'web-speech') return true;
+    if (provider === 'gemini-tts') return Boolean(settings.geminiApiKey?.trim());
     if (provider === 'elevenlabs') return Boolean(settings.elevenlabsApiKey?.trim());
-    if (provider === 'google-cloud') return Boolean(settings.googleCloudApiKey?.trim());
     return false;
   };
 
@@ -2597,10 +2597,10 @@ export const AddModal: React.FC<AddModalProps> = ({
     switch (provider) {
       case 'web-speech':
         return '端末標準';
+      case 'gemini-tts':
+        return 'Gemini TTS';
       case 'elevenlabs':
         return 'ElevenLabs';
-      case 'google-cloud':
-        return 'Google Cloud';
     }
   };
 
@@ -2608,10 +2608,10 @@ export const AddModal: React.FC<AddModalProps> = ({
     switch (provider) {
       case 'web-speech':
         return '端末標準音声 (無料)';
+      case 'gemini-tts':
+        return `Gemini TTS${settings.geminiApiKey?.trim() ? '' : ' [キー未設定]'}`;
       case 'elevenlabs':
         return `ElevenLabs${settings.elevenlabsApiKey?.trim() ? '' : ' [キー未設定]'}`;
-      case 'google-cloud':
-        return `Google Cloud${settings.googleCloudApiKey?.trim() ? '' : ' [キー未設定]'}`;
     }
   };
 
@@ -2644,7 +2644,7 @@ export const AddModal: React.FC<AddModalProps> = ({
   const handleTestAudio = async (text: string, key: string) => {
     if (!text.trim()) return;
     if (!hasTtsKeyFor(cardTtsProvider)) {
-      alert('選択した有料TTSのAPIキーが設定されていません。設定タブで登録してください。');
+      alert('選択した発音モデルのAPIキーが設定されていません。設定タブで登録してください。');
       return;
     }
     setPlayingKey(key);
@@ -2978,7 +2978,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                       作成するカードの発音モデル（後から変更不可）
                     </div>
                     {(
-                      ['web-speech', 'elevenlabs', 'google-cloud'] as TTSProvider[]
+                      ['web-speech', 'gemini-tts', 'elevenlabs'] as TTSProvider[]
                     ).map((p) => (
                       <button
                         key={p}
@@ -3228,7 +3228,6 @@ export const AddModal: React.FC<AddModalProps> = ({
            ストーリー生成パネル
            ========================================== */
         <div className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-sm space-y-5">
-
           <div className="space-y-4">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -3267,13 +3266,13 @@ export const AddModal: React.FC<AddModalProps> = ({
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
               >
                 <option value="web-speech">標準モデル</option>
+                <option value="gemini-tts">
+                  Gemini TTS
+                  {settings.geminiApiKey?.trim() ? '' : ' [キー未設定]'}
+                </option>
                 <option value="elevenlabs">
                   ElevenLabs
                   {settings.elevenlabsApiKey?.trim() ? '' : ' [キー未設定]'}
-                </option>
-                <option value="google-cloud">
-                  Google Cloud TTS
-                  {settings.googleCloudApiKey?.trim() ? '' : ' [キー未設定]'}
                 </option>
               </select>
             </div>
@@ -3409,7 +3408,7 @@ export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
   });
 }
 
-// 有料TTSから音声Blobを取得する（単発カード再生用）
+// クラウドTTSから音声Blobを取得する（単発カード再生用）
 export async function fetchTTSBlob(
   text: string,
   provider: Exclude<TTSProvider, 'web-speech'>,
@@ -3448,21 +3447,32 @@ export async function fetchTTSBlob(
     return await res.blob();
   }
 
-  if (provider === 'google-cloud') {
-    if (!settings.googleCloudApiKey?.trim()) {
-      throw new Error('設定画面で Google Cloud APIキーを設定してください');
+  if (provider === 'gemini-tts') {
+    const apiKey = settings.geminiApiKey?.trim();
+    if (!apiKey) {
+      throw new Error('設定画面で Gemini APIキーを設定してください');
     }
     const res = await fetch(
-      `https://texttospeech.googleapis.com/v1/text:synthesize?key=${settings.googleCloudApiKey.trim()}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent?key=${apiKey}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          input: { text },
-          voice: { languageCode: 'en-US', name: 'en-US-Journey-F' },
-          audioConfig: {
-            audioEncoding: 'MP3',
-            speakingRate: settings.speechRate || 1.0,
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text }],
+            },
+          ],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: {
+                  voiceName: 'Kore',
+                },
+              },
+            },
           },
         }),
       }
@@ -3471,18 +3481,26 @@ export async function fetchTTSBlob(
       const errJson = await res.json().catch(() => null);
       const detailMsg =
         errJson?.error?.message || JSON.stringify(errJson) || res.statusText;
-      throw new Error(`Google Cloud TTS エラー (${res.status}): ${detailMsg}`);
+      throw new Error(`Gemini TTS エラー (${res.status}): ${detailMsg}`);
     }
     const data = await res.json();
-    const binary = atob(data.audioContent);
+    const parts = data.candidates?.[0]?.content?.parts || [];
+    const audioPart = parts.find((p: any) => p.inlineData?.data);
+
+    if (!audioPart?.inlineData?.data) {
+      throw new Error('Gemini TTS から音声データが返されませんでした');
+    }
+
+    const mimeType = audioPart.inlineData.mimeType || 'audio/wav';
+    const binary = atob(audioPart.inlineData.data);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) {
       bytes[i] = binary.charCodeAt(i);
     }
-    return new Blob([bytes], { type: 'audio/mp3' });
+    return new Blob([bytes], { type: mimeType });
   }
 
-  throw new Error('有効な発音モデル（ElevenLabs / Google Cloud）を選択してください');
+  throw new Error('有効な発音モデル（Gemini TTS / ElevenLabs）を選択してください');
 }
 
 // ElevenLabs with-timestamps API を使って音声Blobと単語ごとのタイムスタンプを取得
@@ -3630,10 +3648,14 @@ export async function playCardAudio(
     let finalUrl = blobUrl;
 
     if (user) {
-      const filePath = `${user.id}/${card.id}_${side}.mp3`;
+      const isWav = card.ttsProvider === 'gemini-tts';
+      const ext = isWav ? 'wav' : 'mp3';
+      const contentType = isWav ? 'audio/wav' : 'audio/mp3';
+      const filePath = `${user.id}/${card.id}_${side}.${ext}`;
+
       const { error } = await supabase.storage
         .from('card-audios')
-        .upload(filePath, blob, { contentType: 'audio/mp3', upsert: false });
+        .upload(filePath, blob, { contentType, upsert: false });
 
       if (
         !error ||
@@ -3677,7 +3699,7 @@ export async function getOrUploadStoryAudio(
     throw new Error('このストーリーは端末標準音声で作成されています。');
   }
 
-  // すでに音声URLが保存済みの場合（ElevenLabsで未取得のタイムスタンプがある場合は補完可能）
+  // すでに音声URLが保存済みの場合
   if (story.audioUrl) {
     return { audioUrl: story.audioUrl, wordTimings: story.wordTimings };
   }
@@ -3699,10 +3721,14 @@ export async function getOrUploadStoryAudio(
   } = await supabase.auth.getUser();
 
   if (user) {
-    const filePath = `${user.id}/stories/${story.id}.mp3`;
+    const isWav = story.ttsProvider === 'gemini-tts';
+    const ext = isWav ? 'wav' : 'mp3';
+    const contentType = isWav ? 'audio/wav' : 'audio/mp3';
+    const filePath = `${user.id}/stories/${story.id}.${ext}`;
+
     const { error } = await supabase.storage
       .from('card-audios')
-      .upload(filePath, blob, { contentType: 'audio/mp3', upsert: false });
+      .upload(filePath, blob, { contentType, upsert: false });
 
     if (
       !error ||
@@ -4671,8 +4697,8 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
   const hasTtsKeyFor = (provider: TTSProvider): boolean => {
     if (provider === 'web-speech') return true;
+    if (provider === 'gemini-tts') return Boolean(settings.geminiApiKey?.trim());
     if (provider === 'elevenlabs') return Boolean(settings.elevenlabsApiKey?.trim());
-    if (provider === 'google-cloud') return Boolean(settings.googleCloudApiKey?.trim());
     return false;
   };
 
@@ -5127,13 +5153,13 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                     className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-bold text-slate-900 outline-none transition"
                   >
                     <option value="web-speech">端末標準音声 (無料)</option>
+                    <option value="gemini-tts">
+                      Gemini TTS
+                      {settings.geminiApiKey?.trim() ? '' : ' [キー未設定]'}
+                    </option>
                     <option value="elevenlabs">
                       ElevenLabs
                       {settings.elevenlabsApiKey?.trim() ? '' : ' [キー未設定]'}
-                    </option>
-                    <option value="google-cloud">
-                      Google Cloud TTS
-                      {settings.googleCloudApiKey?.trim() ? '' : ' [キー未設定]'}
                     </option>
                   </select>
                   <p className="text-[11px] text-slate-400 mt-1.5 px-1">
@@ -5332,6 +5358,394 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 };
 </file>
 
+<file path="src/services/storageService.ts">
+import type {
+  Deck,
+  Flashcard,
+  AppSettings,
+  ReviewHistory,
+  StudyModeType,
+  GeneratedStory,
+  TTSProvider,
+  TalkRound,
+} from '../types';
+
+const DECKS_KEY = 'tangoist_decks';
+const CARDS_KEY = 'tangoist_cards';
+const SETTINGS_KEY = 'tangoist_settings';
+const LOGS_KEY = 'tangoist_review_logs';
+const STUDY_TARGET_KEY = 'tangoist_study_target';
+const STORIES_KEY = 'tangoist_stories';
+const TALK_ROUNDS_KEY = 'tangoist_talk_rounds';
+
+const DEFAULT_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'; // Sarah (標準英語ボイス)
+const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  elevenlabsApiKey: '',
+  elevenlabsVoiceId: DEFAULT_ELEVENLABS_VOICE_ID,
+  llmProvider: 'gemini',
+  geminiApiKey: '',
+  speechRate: 1.0,
+  autoPlayTTS: true,
+  enableFrontTTS: true,
+  enableBackTTS: true,
+  requestRetention: 0.9,
+  maximumInterval: 36500,
+  syncKey: '',
+  newCardsPerDay: 20,
+  notifyEnabled: false,
+  notifyAutoAccumulate: true,
+  notifyMinDueCards: 5,
+  notifyTimes: ['08:00', '20:00'],
+  notifyMaxPerDay: 3,
+};
+
+function sanitizeTTSProvider(raw: any, hasAudioUrl: boolean): TTSProvider {
+  if (raw === 'elevenlabs' || raw === 'gemini-tts' || raw === 'web-speech') {
+    return raw;
+  }
+  // 旧データに ttsProvider が未保存の場合、既に音声URLがあれば有料音声扱い、なければ標準音声に固定して上書きを防止
+  return hasAudioUrl ? 'elevenlabs' : 'web-speech';
+}
+
+export function getStoredDecks(): Deck[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(DECKS_KEY);
+  return raw ? JSON.parse(raw) : [];
+}
+
+export function saveDecks(decks: Deck[]): void {
+  localStorage.setItem(DECKS_KEY, JSON.stringify(decks));
+}
+
+export function getStoredCards(): Flashcard[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(CARDS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed.map((card: any) => ({
+      ...card,
+      ttsProvider: sanitizeTTSProvider(
+        card.ttsProvider,
+        Boolean(card.frontAudioUrl || card.backAudioUrl)
+      ),
+      frontAudioUrl: card.frontAudioUrl,
+      backAudioUrl: card.backAudioUrl,
+      fsrs: {
+        ...card.fsrs,
+        due: new Date(card.fsrs.due),
+        last_review: card.fsrs.last_review ? new Date(card.fsrs.last_review) : undefined,
+      },
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveCards(cards: Flashcard[]): void {
+  localStorage.setItem(CARDS_KEY, JSON.stringify(cards));
+}
+
+export function getStoredSettings(): AppSettings {
+  if (typeof window === 'undefined') return DEFAULT_SETTINGS;
+  const raw = localStorage.getItem(SETTINGS_KEY);
+  if (!raw) return DEFAULT_SETTINGS;
+  try {
+    const parsed = JSON.parse(raw);
+    const savedVoiceId = parsed.elevenlabsVoiceId;
+    return {
+      elevenlabsApiKey: parsed.elevenlabsApiKey || '',
+      elevenlabsVoiceId:
+        !savedVoiceId || savedVoiceId === LEGACY_ELEVENLABS_VOICE_ID
+          ? DEFAULT_ELEVENLABS_VOICE_ID
+          : savedVoiceId,
+      llmProvider: 'gemini',
+      geminiApiKey: parsed.geminiApiKey || '',
+      speechRate: parsed.speechRate ?? 1.0,
+      autoPlayTTS: parsed.autoPlayTTS ?? true,
+      enableFrontTTS: parsed.enableFrontTTS ?? parsed.autoPlayTTS ?? true,
+      enableBackTTS: parsed.enableBackTTS ?? false,
+      requestRetention: parsed.requestRetention ?? 0.9,
+      maximumInterval: parsed.maximumInterval ?? 36500,
+      syncKey: parsed.syncKey || '',
+      newCardsPerDay: parsed.newCardsPerDay !== undefined ? parsed.newCardsPerDay : 20,
+      notifyEnabled: parsed.notifyEnabled ?? false,
+      notifyAutoAccumulate: parsed.notifyAutoAccumulate ?? true,
+      notifyMinDueCards: parsed.notifyMinDueCards ?? 5,
+      notifyTimes: Array.isArray(parsed.notifyTimes)
+        ? parsed.notifyTimes
+        : ['08:00', '20:00'],
+      notifyMaxPerDay: parsed.notifyMaxPerDay ?? 3,
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+export function saveSettings(settings: AppSettings): void {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+}
+
+// クラウドに保存する設定項目のみを抽出（APIキー等の機密情報は除外）
+export function extractCloudSettings(settings: AppSettings): Partial<AppSettings> {
+  return {
+    elevenlabsVoiceId: settings.elevenlabsVoiceId,
+    speechRate: settings.speechRate,
+    autoPlayTTS: settings.autoPlayTTS,
+    enableFrontTTS: settings.enableFrontTTS,
+    enableBackTTS: settings.enableBackTTS,
+    requestRetention: settings.requestRetention,
+    maximumInterval: settings.maximumInterval,
+    newCardsPerDay: settings.newCardsPerDay,
+    notifyEnabled: settings.notifyEnabled,
+    notifyAutoAccumulate: settings.notifyAutoAccumulate,
+    notifyMinDueCards: settings.notifyMinDueCards,
+    notifyTimes: settings.notifyTimes,
+    notifyMaxPerDay: settings.notifyMaxPerDay,
+  };
+}
+
+// クラウドの設定とローカルのAPIキーを安全に統合
+export function mergeCloudSettings(
+  localSettings: AppSettings,
+  cloudSettings: Partial<AppSettings>
+): AppSettings {
+  const merged: AppSettings = {
+    ...localSettings,
+    elevenlabsVoiceId: cloudSettings.elevenlabsVoiceId ?? localSettings.elevenlabsVoiceId,
+    speechRate: cloudSettings.speechRate ?? localSettings.speechRate,
+    autoPlayTTS: cloudSettings.autoPlayTTS ?? localSettings.autoPlayTTS,
+    enableFrontTTS: cloudSettings.enableFrontTTS ?? localSettings.enableFrontTTS,
+    enableBackTTS: cloudSettings.enableBackTTS ?? localSettings.enableBackTTS,
+    requestRetention: cloudSettings.requestRetention ?? localSettings.requestRetention,
+    maximumInterval: cloudSettings.maximumInterval ?? localSettings.maximumInterval,
+    newCardsPerDay: cloudSettings.newCardsPerDay ?? localSettings.newCardsPerDay,
+    notifyEnabled: cloudSettings.notifyEnabled ?? localSettings.notifyEnabled,
+    notifyAutoAccumulate:
+      cloudSettings.notifyAutoAccumulate ?? localSettings.notifyAutoAccumulate,
+    notifyMinDueCards: cloudSettings.notifyMinDueCards ?? localSettings.notifyMinDueCards,
+    notifyTimes: cloudSettings.notifyTimes ?? localSettings.notifyTimes,
+    notifyMaxPerDay: cloudSettings.notifyMaxPerDay ?? localSettings.notifyMaxPerDay,
+    elevenlabsApiKey: localSettings.elevenlabsApiKey,
+    geminiApiKey: localSettings.geminiApiKey,
+    llmProvider: 'gemini',
+    syncKey: localSettings.syncKey,
+  };
+
+  if (
+    !merged.elevenlabsVoiceId ||
+    merged.elevenlabsVoiceId === LEGACY_ELEVENLABS_VOICE_ID
+  ) {
+    merged.elevenlabsVoiceId = DEFAULT_ELEVENLABS_VOICE_ID;
+  }
+
+  return merged;
+}
+
+export function getReviewLogs(): ReviewHistory[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(LOGS_KEY);
+  return raw ? JSON.parse(raw) : [];
+}
+
+export function saveReviewLogs(logs: ReviewHistory[]): void {
+  const trimmed = logs.length > 10000 ? logs.slice(logs.length - 10000) : logs;
+  localStorage.setItem(LOGS_KEY, JSON.stringify(trimmed));
+}
+
+export function logReview(log: Omit<ReviewHistory, 'id' | 'reviewedAt'>): ReviewHistory {
+  const logs = getReviewLogs();
+  const entry: ReviewHistory = {
+    ...log,
+    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    reviewedAt: new Date().toISOString(),
+  };
+  logs.push(entry);
+  saveReviewLogs(logs);
+  return entry;
+}
+
+export function mapDBToDeck(row: any): Deck {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    color: row.color,
+    icon: row.icon,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapDBToCard(row: any): Flashcard {
+  const hasAudio = Boolean(row.front_audio_url || row.back_audio_url);
+  return {
+    id: row.id,
+    deckId: row.deck_id,
+    term: row.term,
+    definition: row.definition,
+    ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
+    frontAudioUrl: row.front_audio_url,
+    backAudioUrl: row.back_audio_url,
+    etymology: row.etymology ?? undefined,
+    createdAt: row.created_at,
+    fsrs: {
+      ...row.fsrs,
+      due: new Date(row.fsrs.due),
+      last_review: row.fsrs.last_review ? new Date(row.fsrs.last_review) : undefined,
+    },
+  };
+}
+
+export function mapDBToReviewLog(row: any): ReviewHistory {
+  return {
+    id: row.id,
+    cardId: row.card_id,
+    deckId: row.deck_id,
+    rating: row.rating,
+    reviewedAt: row.reviewed_at || row.created_at || new Date().toISOString(),
+  };
+}
+
+export function getTodayNewCardsCount(
+  cards: Flashcard[],
+  customLogs?: ReviewHistory[]
+): number {
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const startOfTodayMs = startOfToday.getTime();
+
+  const logs = customLogs ?? getReviewLogs();
+  const firstReviewTimes = new Map<string, number>();
+  logs.forEach((log) => {
+    const time = new Date(log.reviewedAt).getTime();
+    const prev = firstReviewTimes.get(log.cardId);
+    if (prev === undefined || time < prev) {
+      firstReviewTimes.set(log.cardId, time);
+    }
+  });
+
+  let count = 0;
+  firstReviewTimes.forEach((firstTime) => {
+    if (firstTime >= startOfTodayMs) {
+      count++;
+    }
+  });
+
+  cards.forEach((card) => {
+    if (!firstReviewTimes.has(card.id) && card.fsrs.last_review) {
+      const lrTime = new Date(card.fsrs.last_review).getTime();
+      if (lrTime >= startOfTodayMs && card.fsrs.reps === 1) {
+        count++;
+      }
+    }
+  });
+
+  return count;
+}
+
+export interface StoredStudyTarget {
+  studyMode: StudyModeType;
+  selectedDeckId: string | null;
+}
+
+export function getStoredStudyTarget(): StoredStudyTarget {
+  if (typeof window === 'undefined') {
+    return { studyMode: 'fsrs', selectedDeckId: null };
+  }
+  const raw = localStorage.getItem(STUDY_TARGET_KEY);
+  if (!raw) {
+    return { studyMode: 'fsrs', selectedDeckId: null };
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      studyMode:
+        parsed.studyMode === 'loop' || parsed.studyMode === 'normal'
+          ? 'normal'
+          : 'fsrs',
+      selectedDeckId:
+        typeof parsed.selectedDeckId === 'string' ? parsed.selectedDeckId : null,
+    };
+  } catch {
+    return { studyMode: 'fsrs', selectedDeckId: null };
+  }
+}
+
+export function saveStudyTarget(studyMode: StudyModeType, selectedDeckId: string | null): void {
+  localStorage.setItem(STUDY_TARGET_KEY, JSON.stringify({ studyMode, selectedDeckId }));
+}
+
+export function getStoredStories(): GeneratedStory[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(STORIES_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed.map((s: any) => ({
+      ...s,
+      ttsProvider: sanitizeTTSProvider(s.ttsProvider, Boolean(s.audioUrl)),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveStories(stories: GeneratedStory[]): void {
+  localStorage.setItem(STORIES_KEY, JSON.stringify(stories));
+}
+
+export function mapDBToStory(row: any): GeneratedStory {
+  const hasAudio = Boolean(row.audio_url);
+  return {
+    id: row.id,
+    titleEn: row.title_en,
+    titleJa: row.title_ja,
+    sentences: Array.isArray(row.sentences) ? row.sentences : [],
+    usedTerms: Array.isArray(row.used_terms) ? row.used_terms : [],
+    model: row.model,
+    length: row.length,
+    ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
+    audioUrl: row.audio_url ?? undefined,
+    wordTimings: Array.isArray(row.word_timings) ? row.word_timings : undefined,
+    createdAt: row.created_at,
+  };
+}
+
+export function getStoredTalkRounds(): TalkRound[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(TALK_ROUNDS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveTalkRounds(rounds: TalkRound[]): void {
+  try {
+    localStorage.setItem(TALK_ROUNDS_KEY, JSON.stringify(rounds));
+  } catch (e) {
+    console.warn('LocalStorage へのトーク履歴保存上限に達しました:', e);
+  }
+}
+
+export function mapDBToTalkRound(row: any): TalkRound {
+  return {
+    id: row.id,
+    question: row.question,
+    selectedChoiceIdx:
+      typeof row.selected_choice_idx === 'number'
+        ? row.selected_choice_idx
+        : null,
+    createdAt: row.created_at || row.question?.createdAt || new Date().toISOString(),
+  };
+}
+</file>
+
 <file path="src/components/SettingsTab.tsx">
 import React, { useState } from 'react';
 import type { User } from '@supabase/supabase-js';
@@ -5388,7 +5802,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 }) => {
   const [subView, setSubView] = useState<SubViewType>('menu');
   const [showElevenKey, setShowElevenKey] = useState(false);
-  const [showGoogleKey, setShowGoogleKey] = useState(false);
   const [saveToast, setSaveToast] = useState(false);
 
   const [showGeminiKey, setShowGeminiKey] = useState(false);
@@ -5458,8 +5871,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   };
 
   const configuredTtsCount =
-    (settings.elevenlabsApiKey?.trim() ? 1 : 0) +
-    (settings.googleCloudApiKey?.trim() ? 1 : 0);
+    (settings.geminiApiKey?.trim() ? 1 : 0) +
+    (settings.elevenlabsApiKey?.trim() ? 1 : 0);
 
   const renderHeader = (title: string, onArrowClick?: () => void) => {
     if (onArrowClick) {
@@ -5550,7 +5963,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <div className="flex items-center space-x-2 flex-shrink-0">
                   <span className="text-xs font-medium text-slate-500">
                     {configuredTtsCount > 0
-                      ? `APIキー ${configuredTtsCount}件`
+                      ? `有効モデル ${configuredTtsCount}件`
                       : 'キー未設定'}
                   </span>
                   <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
@@ -5705,12 +6118,35 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         <div className="space-y-5">
           <div>
             <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              TTS APIキー
+              TTS モデル連携
             </h3>
             <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-5">
+              {/* Gemini TTS 案内 */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-slate-900">
+                    Gemini TTS (gemini-3.8-flash-lite-tts)
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                    {settings.geminiApiKey?.trim() ? '利用可能' : 'キー未設定'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <p className="text-xs text-slate-500">
+                    「Gemini APIキー」と共通のキーで動作します。
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSubView('llm')}
+                    className="text-xs font-bold text-blue-600 hover:underline flex-shrink-0 ml-2"
+                  >
+                    キーを設定 →
+                  </button>
+                </div>
+              </div>
 
               {/* ElevenLabs */}
-              <div className="space-y-2 pt-2 border-t border-slate-100">
+              <div className="space-y-2 pt-3 border-t border-slate-100">
                 <div className="flex items-center justify-between">
                   <label className="text-sm font-bold text-slate-900">
                     ElevenLabs APIキー
@@ -5750,56 +6186,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       title={showElevenKey ? '隠す' : '表示'}
                     >
                       {showElevenKey ? (
-                        <EyeOff className="w-4 h-4" />
-                      ) : (
-                        <Eye className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Google Cloud TTS */}
-              <div className="space-y-2 pt-3 border-t border-slate-100">
-                <div className="flex items-center justify-between">
-                  <label className="text-sm font-bold text-slate-900">
-                    Google Cloud TTS APIキー
-                  </label>
-                  <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
-                    {settings.googleCloudApiKey?.trim() ? '設定済み' : '未設定'}
-                  </span>
-                </div>
-                <div className="relative flex items-center">
-                  <input
-                    type={showGoogleKey ? 'text' : 'password'}
-                    placeholder="AIza...（Google Cloud APIキー）"
-                    value={settings.googleCloudApiKey || ''}
-                    onChange={(e) =>
-                      handleSettingChange('googleCloudApiKey', e.target.value.trim())
-                    }
-                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
-                  />
-                  <div className="absolute right-3 flex items-center space-x-1.5">
-                    {settings.googleCloudApiKey && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleSettingChange('googleCloudApiKey', '');
-                          showSaved();
-                        }}
-                        className="p-1 text-slate-400 hover:text-rose-500 transition"
-                        title="キーを消去"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setShowGoogleKey(!showGoogleKey)}
-                      className="p-1 text-slate-400 hover:text-slate-700 transition"
-                      title={showGoogleKey ? '隠す' : '表示'}
-                    >
-                      {showGoogleKey ? (
                         <EyeOff className="w-4 h-4" />
                       ) : (
                         <Eye className="w-4 h-4" />
@@ -6132,7 +6518,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         <div className="space-y-5">
           <div>
             <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              ストーリー生成・AI解析エンジン
+              ストーリー生成・トーク・Gemini TTS 共通エンジン
             </h3>
             <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
               <div className="flex items-center justify-between">
@@ -6240,7 +6626,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               )}
 
               <p className="text-xs text-slate-500 leading-relaxed pt-1 border-t border-slate-100">
-                ストーリー生成等に使用します。APIキーはこの端末のブラウザ内にのみ保存され、クラウドには送信されません。
+                ストーリー生成・トーク問題生成・Gemini TTS音声合成に使用します。APIキーはこの端末のブラウザ内にのみ保存され、クラウドには送信されません。
               </p>
             </div>
           </div>
@@ -6339,7 +6725,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-2.5">
           <div>
             <h4 className="text-[15px] font-bold text-slate-900">
-              Tangoist (単語イスト)
+              Tangoist
             </h4>
             <p className="text-xs text-slate-500 mt-0.5">
               Anki FSRS × Quizlet風UI
@@ -6367,398 +6753,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       </div>
     </div>
   );
-}
-</file>
-
-<file path="src/services/storageService.ts">
-import type {
-  Deck,
-  Flashcard,
-  AppSettings,
-  ReviewHistory,
-  StudyModeType,
-  GeneratedStory,
-  TTSProvider,
-  TalkRound,
-} from '../types';
-
-const DECKS_KEY = 'tangoist_decks';
-const CARDS_KEY = 'tangoist_cards';
-const SETTINGS_KEY = 'tangoist_settings';
-const LOGS_KEY = 'tangoist_review_logs';
-const STUDY_TARGET_KEY = 'tangoist_study_target';
-const STORIES_KEY = 'tangoist_stories';
-const TALK_ROUNDS_KEY = 'tangoist_talk_rounds';
-
-const DEFAULT_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'; // Sarah (標準英語ボイス)
-const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
-
-export const DEFAULT_SETTINGS: AppSettings = {
-  elevenlabsApiKey: '',
-  elevenlabsVoiceId: DEFAULT_ELEVENLABS_VOICE_ID,
-  googleCloudApiKey: '',
-  llmProvider: 'gemini',
-  geminiApiKey: '',
-  speechRate: 1.0,
-  autoPlayTTS: true,
-  enableFrontTTS: true,
-  enableBackTTS: true,
-  requestRetention: 0.9,
-  maximumInterval: 36500,
-  syncKey: '',
-  newCardsPerDay: 20,
-  notifyEnabled: false,
-  notifyAutoAccumulate: true,
-  notifyMinDueCards: 5,
-  notifyTimes: ['08:00', '20:00'],
-  notifyMaxPerDay: 3,
 };
-
-function sanitizeTTSProvider(raw: any, hasAudioUrl: boolean): TTSProvider {
-  if (raw === 'elevenlabs' || raw === 'google-cloud' || raw === 'web-speech') {
-    return raw;
-  }
-  // 旧データに ttsProvider が未保存の場合、既に音声URLがあれば有料音声扱い、なければ標準音声に固定して上書きを防止
-  return hasAudioUrl ? 'elevenlabs' : 'web-speech';
-}
-
-export function getStoredDecks(): Deck[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(DECKS_KEY);
-  return raw ? JSON.parse(raw) : [];
-}
-
-export function saveDecks(decks: Deck[]): void {
-  localStorage.setItem(DECKS_KEY, JSON.stringify(decks));
-}
-
-export function getStoredCards(): Flashcard[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(CARDS_KEY);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed.map((card: any) => ({
-      ...card,
-      ttsProvider: sanitizeTTSProvider(
-        card.ttsProvider,
-        Boolean(card.frontAudioUrl || card.backAudioUrl)
-      ),
-      frontAudioUrl: card.frontAudioUrl,
-      backAudioUrl: card.backAudioUrl,
-      fsrs: {
-        ...card.fsrs,
-        due: new Date(card.fsrs.due),
-        last_review: card.fsrs.last_review ? new Date(card.fsrs.last_review) : undefined,
-      },
-    }));
-  } catch {
-    return [];
-  }
-}
-
-export function saveCards(cards: Flashcard[]): void {
-  localStorage.setItem(CARDS_KEY, JSON.stringify(cards));
-}
-
-export function getStoredSettings(): AppSettings {
-  if (typeof window === 'undefined') return DEFAULT_SETTINGS;
-  const raw = localStorage.getItem(SETTINGS_KEY);
-  if (!raw) return DEFAULT_SETTINGS;
-  try {
-    const parsed = JSON.parse(raw);
-    const savedVoiceId = parsed.elevenlabsVoiceId;
-    return {
-      elevenlabsApiKey: parsed.elevenlabsApiKey || '',
-      elevenlabsVoiceId:
-        !savedVoiceId || savedVoiceId === LEGACY_ELEVENLABS_VOICE_ID
-          ? DEFAULT_ELEVENLABS_VOICE_ID
-          : savedVoiceId,
-      googleCloudApiKey: parsed.googleCloudApiKey || '',
-      llmProvider: 'gemini',
-      geminiApiKey: parsed.geminiApiKey || '',
-      speechRate: parsed.speechRate ?? 1.0,
-      autoPlayTTS: parsed.autoPlayTTS ?? true,
-      enableFrontTTS: parsed.enableFrontTTS ?? parsed.autoPlayTTS ?? true,
-      enableBackTTS: parsed.enableBackTTS ?? false,
-      requestRetention: parsed.requestRetention ?? 0.9,
-      maximumInterval: parsed.maximumInterval ?? 36500,
-      syncKey: parsed.syncKey || '',
-      newCardsPerDay: parsed.newCardsPerDay !== undefined ? parsed.newCardsPerDay : 20,
-      notifyEnabled: parsed.notifyEnabled ?? false,
-      notifyAutoAccumulate: parsed.notifyAutoAccumulate ?? true,
-      notifyMinDueCards: parsed.notifyMinDueCards ?? 5,
-      notifyTimes: Array.isArray(parsed.notifyTimes)
-        ? parsed.notifyTimes
-        : ['08:00', '20:00'],
-      notifyMaxPerDay: parsed.notifyMaxPerDay ?? 3,
-    };
-  } catch {
-    return DEFAULT_SETTINGS;
-  }
-}
-
-export function saveSettings(settings: AppSettings): void {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-}
-
-// クラウドに保存する設定項目のみを抽出（APIキー等の機密情報は除外）
-export function extractCloudSettings(settings: AppSettings): Partial<AppSettings> {
-  return {
-    elevenlabsVoiceId: settings.elevenlabsVoiceId,
-    speechRate: settings.speechRate,
-    autoPlayTTS: settings.autoPlayTTS,
-    enableFrontTTS: settings.enableFrontTTS,
-    enableBackTTS: settings.enableBackTTS,
-    requestRetention: settings.requestRetention,
-    maximumInterval: settings.maximumInterval,
-    newCardsPerDay: settings.newCardsPerDay,
-    notifyEnabled: settings.notifyEnabled,
-    notifyAutoAccumulate: settings.notifyAutoAccumulate,
-    notifyMinDueCards: settings.notifyMinDueCards,
-    notifyTimes: settings.notifyTimes,
-    notifyMaxPerDay: settings.notifyMaxPerDay,
-  };
-}
-
-// クラウドの設定とローカルのAPIキーを安全に統合
-export function mergeCloudSettings(
-  localSettings: AppSettings,
-  cloudSettings: Partial<AppSettings>
-): AppSettings {
-  const merged: AppSettings = {
-    ...localSettings,
-    elevenlabsVoiceId: cloudSettings.elevenlabsVoiceId ?? localSettings.elevenlabsVoiceId,
-    speechRate: cloudSettings.speechRate ?? localSettings.speechRate,
-    autoPlayTTS: cloudSettings.autoPlayTTS ?? localSettings.autoPlayTTS,
-    enableFrontTTS: cloudSettings.enableFrontTTS ?? localSettings.enableFrontTTS,
-    enableBackTTS: cloudSettings.enableBackTTS ?? localSettings.enableBackTTS,
-    requestRetention: cloudSettings.requestRetention ?? localSettings.requestRetention,
-    maximumInterval: cloudSettings.maximumInterval ?? localSettings.maximumInterval,
-    newCardsPerDay: cloudSettings.newCardsPerDay ?? localSettings.newCardsPerDay,
-    notifyEnabled: cloudSettings.notifyEnabled ?? localSettings.notifyEnabled,
-    notifyAutoAccumulate:
-      cloudSettings.notifyAutoAccumulate ?? localSettings.notifyAutoAccumulate,
-    notifyMinDueCards: cloudSettings.notifyMinDueCards ?? localSettings.notifyMinDueCards,
-    notifyTimes: cloudSettings.notifyTimes ?? localSettings.notifyTimes,
-    notifyMaxPerDay: cloudSettings.notifyMaxPerDay ?? localSettings.notifyMaxPerDay,
-    elevenlabsApiKey: localSettings.elevenlabsApiKey,
-    googleCloudApiKey: localSettings.googleCloudApiKey,
-    geminiApiKey: localSettings.geminiApiKey,
-    llmProvider: 'gemini',
-    syncKey: localSettings.syncKey,
-  };
-
-  if (
-    !merged.elevenlabsVoiceId ||
-    merged.elevenlabsVoiceId === LEGACY_ELEVENLABS_VOICE_ID
-  ) {
-    merged.elevenlabsVoiceId = DEFAULT_ELEVENLABS_VOICE_ID;
-  }
-
-  return merged;
-}
-
-export function getReviewLogs(): ReviewHistory[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(LOGS_KEY);
-  return raw ? JSON.parse(raw) : [];
-}
-
-export function saveReviewLogs(logs: ReviewHistory[]): void {
-  const trimmed = logs.length > 10000 ? logs.slice(logs.length - 10000) : logs;
-  localStorage.setItem(LOGS_KEY, JSON.stringify(trimmed));
-}
-
-export function logReview(log: Omit<ReviewHistory, 'id' | 'reviewedAt'>): ReviewHistory {
-  const logs = getReviewLogs();
-  const entry: ReviewHistory = {
-    ...log,
-    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    reviewedAt: new Date().toISOString(),
-  };
-  logs.push(entry);
-  saveReviewLogs(logs);
-  return entry;
-}
-
-export function mapDBToDeck(row: any): Deck {
-  return {
-    id: row.id,
-    name: row.name,
-    description: row.description,
-    color: row.color,
-    icon: row.icon,
-    createdAt: row.created_at,
-  };
-}
-
-export function mapDBToCard(row: any): Flashcard {
-  const hasAudio = Boolean(row.front_audio_url || row.back_audio_url);
-  return {
-    id: row.id,
-    deckId: row.deck_id,
-    term: row.term,
-    definition: row.definition,
-    ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
-    frontAudioUrl: row.front_audio_url,
-    backAudioUrl: row.back_audio_url,
-    etymology: row.etymology ?? undefined,
-    createdAt: row.created_at,
-    fsrs: {
-      ...row.fsrs,
-      due: new Date(row.fsrs.due),
-      last_review: row.fsrs.last_review ? new Date(row.fsrs.last_review) : undefined,
-    },
-  };
-}
-
-export function mapDBToReviewLog(row: any): ReviewHistory {
-  return {
-    id: row.id,
-    cardId: row.card_id,
-    deckId: row.deck_id,
-    rating: row.rating,
-    reviewedAt: row.reviewed_at || row.created_at || new Date().toISOString(),
-  };
-}
-
-export function getTodayNewCardsCount(
-  cards: Flashcard[],
-  customLogs?: ReviewHistory[]
-): number {
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
-  const startOfTodayMs = startOfToday.getTime();
-
-  const logs = customLogs ?? getReviewLogs();
-  const firstReviewTimes = new Map<string, number>();
-  logs.forEach((log) => {
-    const time = new Date(log.reviewedAt).getTime();
-    const prev = firstReviewTimes.get(log.cardId);
-    if (prev === undefined || time < prev) {
-      firstReviewTimes.set(log.cardId, time);
-    }
-  });
-
-  let count = 0;
-  firstReviewTimes.forEach((firstTime) => {
-    if (firstTime >= startOfTodayMs) {
-      count++;
-    }
-  });
-
-  cards.forEach((card) => {
-    if (!firstReviewTimes.has(card.id) && card.fsrs.last_review) {
-      const lrTime = new Date(card.fsrs.last_review).getTime();
-      if (lrTime >= startOfTodayMs && card.fsrs.reps === 1) {
-        count++;
-      }
-    }
-  });
-
-  return count;
-}
-
-export interface StoredStudyTarget {
-  studyMode: StudyModeType;
-  selectedDeckId: string | null;
-}
-
-export function getStoredStudyTarget(): StoredStudyTarget {
-  if (typeof window === 'undefined') {
-    return { studyMode: 'fsrs', selectedDeckId: null };
-  }
-  const raw = localStorage.getItem(STUDY_TARGET_KEY);
-  if (!raw) {
-    return { studyMode: 'fsrs', selectedDeckId: null };
-  }
-  try {
-    const parsed = JSON.parse(raw);
-    return {
-      studyMode:
-        parsed.studyMode === 'loop' || parsed.studyMode === 'normal'
-          ? 'normal'
-          : 'fsrs',
-      selectedDeckId:
-        typeof parsed.selectedDeckId === 'string' ? parsed.selectedDeckId : null,
-    };
-  } catch {
-    return { studyMode: 'fsrs', selectedDeckId: null };
-  }
-}
-
-export function saveStudyTarget(studyMode: StudyModeType, selectedDeckId: string | null): void {
-  localStorage.setItem(STUDY_TARGET_KEY, JSON.stringify({ studyMode, selectedDeckId }));
-}
-
-export function getStoredStories(): GeneratedStory[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(STORIES_KEY);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed.map((s: any) => ({
-      ...s,
-      ttsProvider: sanitizeTTSProvider(s.ttsProvider, Boolean(s.audioUrl)),
-    }));
-  } catch {
-    return [];
-  }
-}
-
-export function saveStories(stories: GeneratedStory[]): void {
-  localStorage.setItem(STORIES_KEY, JSON.stringify(stories));
-}
-
-export function mapDBToStory(row: any): GeneratedStory {
-  const hasAudio = Boolean(row.audio_url);
-  return {
-    id: row.id,
-    titleEn: row.title_en,
-    titleJa: row.title_ja,
-    sentences: Array.isArray(row.sentences) ? row.sentences : [],
-    usedTerms: Array.isArray(row.used_terms) ? row.used_terms : [],
-    model: row.model,
-    length: row.length,
-    ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
-    audioUrl: row.audio_url ?? undefined,
-    wordTimings: Array.isArray(row.word_timings) ? row.word_timings : undefined,
-    createdAt: row.created_at,
-  };
-}
-
-export function getStoredTalkRounds(): TalkRound[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(TALK_ROUNDS_KEY);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveTalkRounds(rounds: TalkRound[]): void {
-  try {
-    localStorage.setItem(TALK_ROUNDS_KEY, JSON.stringify(rounds));
-  } catch (e) {
-    console.warn('LocalStorage へのトーク履歴保存上限に達しました:', e);
-  }
-}
-
-export function mapDBToTalkRound(row: any): TalkRound {
-  return {
-    id: row.id,
-    question: row.question,
-    selectedChoiceIdx:
-      typeof row.selected_choice_idx === 'number'
-        ? row.selected_choice_idx
-        : null,
-    createdAt: row.created_at || row.question?.createdAt || new Date().toISOString(),
-  };
-}
 </file>
 
 <file path="src/types/index.ts">
@@ -6766,7 +6761,7 @@ import type { Card as FSRSCard, Grade } from 'ts-fsrs';
 
 export type ReviewRating = Grade;
 
-export type TTSProvider = 'web-speech' | 'elevenlabs' | 'google-cloud';
+export type TTSProvider = 'web-speech' | 'gemini-tts' | 'elevenlabs';
 
 export interface Deck {
   id: string;
@@ -6833,7 +6828,6 @@ export interface ReviewHistory {
 export interface AppSettings {
   elevenlabsApiKey: string;
   elevenlabsVoiceId: string;
-  googleCloudApiKey: string;
   llmProvider?: 'gemini';
   geminiApiKey?: string;
   speechRate: number;
