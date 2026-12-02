@@ -60,7 +60,7 @@ export const TalkTab: React.FC<TalkTabProps> = ({
   onNavigateToSettings,
   onNavigateToAdd,
 }) => {
-  // 左設定ボタンのポップオーバー：出題ステータス ＆ 対象フォルダ選定
+  // 右上設定ボタンのポップオーバー：出題ステータス ＆ 対象フォルダ選定
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
   const [selectedState, setSelectedState] = useState<State>(State.New);
   const [useAllStates, setUseAllStates] = useState<boolean>(false);
@@ -175,7 +175,7 @@ export const TalkTab: React.FC<TalkTabProps> = ({
           onRemoveUnansweredRound(pendingRound.id);
         }
         setErrorMsg(
-          `「${selectedDeckName}（${currentStateLabel}）」に該当する単語がありません。左上の設定ボタンから別のフォルダまたはステータスを選択してください。`
+          `「${selectedDeckName}（${currentStateLabel}）」に該当する単語がありません。右上の設定ボタンから別のフォルダまたはステータスを選択してください。`
         );
         return;
       }
@@ -303,6 +303,9 @@ export const TalkTab: React.FC<TalkTabProps> = ({
         />
       )}
 
+      {/* 上部の薄いモヤ（グラデーションオーバーレイ） */}
+      <div className="pointer-events-none absolute top-0 left-0 right-0 h-28 bg-gradient-to-b from-white via-white/80 to-transparent z-20" />
+
       {/* 上部中央：AIの丸いアイコン（オーバーレイ） */}
       <div className="pointer-events-none absolute top-3.5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center">
         <div className="w-14 h-14 rounded-full bg-gradient-to-br from-blue-600 to-indigo-600 border-2 border-white shadow-lg shadow-slate-900/12 flex items-center justify-center text-white">
@@ -313,199 +316,195 @@ export const TalkTab: React.FC<TalkTabProps> = ({
         </span>
       </div>
 
-      {/* 左上：サイドバーボタン ＆ 設定ボタン（オーバーレイ） */}
-      <div className="absolute top-3.5 left-3.5 sm:left-5 z-40 flex flex-col items-start space-y-2.5">
-        {/* サイドバー開閉ボタン（モバイル用フロート丸ボタン） */}
+      {/* 左上：サイドバー開閉ボタン（モバイル用オーバーレイ） */}
+      <button
+        type="button"
+        onClick={() => {
+          closeAllMenus();
+          onOpenSidebar();
+        }}
+        className="md:hidden absolute top-3.5 left-3.5 sm:left-5 z-40 w-11 h-11 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-md shadow-slate-900/8 flex items-center justify-center text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition active:scale-95"
+        aria-label="サイドバーを開く"
+      >
+        <span className="flex flex-col space-y-1.5 w-4">
+          <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
+          <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
+        </span>
+      </button>
+
+      {/* 右上：設定ボタン（出題ステータス＆対象フォルダ選択・オーバーレイ） */}
+      <div className="absolute top-3.5 right-3.5 sm:right-5 z-40">
         <button
           type="button"
           onClick={() => {
-            closeAllMenus();
-            onOpenSidebar();
+            setIsFilterMenuOpen((prev) => !prev);
           }}
-          className="md:hidden w-11 h-11 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-md shadow-slate-900/8 flex items-center justify-center text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition active:scale-95"
-          aria-label="サイドバーを開く"
+          className={`w-11 h-11 rounded-full backdrop-blur-md border shadow-md shadow-slate-900/8 flex items-center justify-center transition active:scale-95 ${
+            isFilterMenuOpen
+              ? 'bg-blue-600 text-white border-blue-600'
+              : 'bg-white/95 text-slate-700 border-slate-200/80 hover:text-blue-600 hover:bg-blue-50/90'
+          }`}
+          aria-label="出題ステータスと対象フォルダを設定"
+          title="出題ステータス・対象フォルダ"
         >
-          {/* 画像と同様の2本線メニューアイコン */}
-          <span className="flex flex-col space-y-1.5 w-4">
-            <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
-            <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
-          </span>
+          <Settings className="w-5 h-5" />
         </button>
 
-        {/* 設定ボタン（出題ステータス＆対象フォルダ選択） */}
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => {
-              setIsFilterMenuOpen((prev) => !prev);
-            }}
-            className={`w-11 h-11 rounded-full backdrop-blur-md border shadow-md shadow-slate-900/8 flex items-center justify-center transition active:scale-95 ${
-              isFilterMenuOpen
-                ? 'bg-blue-600 text-white border-blue-600'
-                : 'bg-white/95 text-slate-700 border-slate-200/80 hover:text-blue-600 hover:bg-blue-50/90'
-            }`}
-            aria-label="出題ステータスと対象フォルダを設定"
-            title="出題ステータス・対象フォルダ"
-          >
-            <Settings className="w-5 h-5" />
-          </button>
-
-          {/* 設定ポップオーバー（出題ステータス ＆ 対象フォルダ） */}
-          {isFilterMenuOpen && (
-            <div className="absolute left-0 top-full mt-2 w-[290px] sm:w-[320px] bg-white border border-slate-200 rounded-3xl shadow-xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
-              {/* 出題ステータス選択 */}
-              <div className="mb-2.5">
-                <div className="px-2 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                  出題ステータス
-                </div>
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setIsStateSubMenuOpen((prev) => !prev)}
-                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl border text-xs font-extrabold transition ${
-                      isStateSubMenuOpen
-                        ? 'bg-blue-50 border-blue-200 text-blue-700'
-                        : 'bg-white hover:bg-blue-50/60 border-slate-200 text-slate-800'
-                    }`}
-                  >
-                    <div className="flex items-center space-x-2">
-                      <span>ステータス: {currentStateLabel}</span>
-                      <span className="text-[11px] font-mono font-semibold text-slate-400">
-                        ({filteredCards.length}語)
-                      </span>
-                    </div>
-                    <ChevronDown
-                      className={`w-4 h-4 transition-transform duration-200 ${
-                        isStateSubMenuOpen
-                          ? 'rotate-180 text-blue-600'
-                          : 'text-slate-400'
-                      }`}
-                    />
-                  </button>
-
-                  {isStateSubMenuOpen && (
-                    <div className="mt-1.5 bg-white border border-slate-200 rounded-2xl p-1.5 space-y-0.5 shadow-sm">
-                      {STATE_OPTIONS.map((st) => {
-                        const isSelected =
-                          st.value === 'all'
-                            ? useAllStates
-                            : !useAllStates && selectedState === st.value;
-                        const count = getMatchingCountForState(st.value);
-
-                        return (
-                          <button
-                            key={String(st.value)}
-                            type="button"
-                            onClick={() => {
-                              if (st.value === 'all') {
-                                setUseAllStates(true);
-                              } else {
-                                setUseAllStates(false);
-                                setSelectedState(st.value);
-                              }
-                              setIsStateSubMenuOpen(false);
-                            }}
-                            className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition ${
-                              isSelected
-                                ? 'bg-blue-600 text-white font-bold'
-                                : 'text-slate-700 hover:bg-blue-50 hover:text-blue-700 font-medium'
-                            }`}
-                          >
-                            <span>{st.label}</span>
-                            <div className="flex items-center space-x-2">
-                              <span
-                                className={`text-[11px] font-mono ${
-                                  isSelected ? 'text-blue-100' : 'text-slate-400'
-                                }`}
-                              >
-                                {count}語
-                              </span>
-                              {isSelected && <Check className="w-3.5 h-3.5" />}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="my-2 border-t border-slate-100" />
-
-              {/* 対象フォルダ一覧 */}
+        {/* 設定ポップオーバー（右揃えで展開） */}
+        {isFilterMenuOpen && (
+          <div className="absolute right-0 top-full mt-2 w-[290px] sm:w-[320px] bg-white border border-slate-200 rounded-3xl shadow-xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
+            {/* 出題ステータス選択 */}
+            <div className="mb-2.5">
               <div className="px-2 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                対象フォルダ
+                出題ステータス
               </div>
-              <div className="max-h-56 overflow-y-auto space-y-0.5">
+              <div className="relative">
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedDeckId(null);
-                    closeAllMenus();
-                  }}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left transition ${
-                    selectedDeckId === null
-                      ? 'bg-blue-50 text-blue-700'
-                      : 'hover:bg-blue-50/60 text-slate-800'
+                  onClick={() => setIsStateSubMenuOpen((prev) => !prev)}
+                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl border text-xs font-extrabold transition ${
+                    isStateSubMenuOpen
+                      ? 'bg-blue-50 border-blue-200 text-blue-700'
+                      : 'bg-white hover:bg-blue-50/60 border-slate-200 text-slate-800'
                   }`}
                 >
-                  <div className="flex items-center space-x-2.5 min-w-0 pr-2">
-                    <span className="w-4 flex items-center justify-center flex-shrink-0">
-                      {selectedDeckId === null && (
-                        <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
-                      )}
-                    </span>
-                    <Layers className="w-4 h-4 text-blue-500 flex-shrink-0" />
-                    <span className="text-xs font-bold truncate">
-                      すべての単語帳
+                  <div className="flex items-center space-x-2">
+                    <span>ステータス: {currentStateLabel}</span>
+                    <span className="text-[11px] font-mono font-semibold text-slate-400">
+                      ({filteredCards.length}語)
                     </span>
                   </div>
-                  <span className="text-xs font-mono text-slate-400 flex-shrink-0">
-                    {getMatchingCountForDeck(null)}語
-                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 transition-transform duration-200 ${
+                      isStateSubMenuOpen
+                        ? 'rotate-180 text-blue-600'
+                        : 'text-slate-400'
+                    }`}
+                  />
                 </button>
 
-                {decks.map((d) => {
-                  const isSelected = selectedDeckId === d.id;
-                  const count = getMatchingCountForDeck(d.id);
-                  return (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedDeckId(d.id);
-                        closeAllMenus();
-                      }}
-                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left transition ${
-                        isSelected
-                          ? 'bg-blue-50 text-blue-700'
-                          : 'hover:bg-blue-50/60 text-slate-800'
-                      }`}
-                    >
-                      <div className="flex items-center space-x-2.5 min-w-0 pr-2">
-                        <span className="w-4 flex items-center justify-center flex-shrink-0">
-                          {isSelected && (
-                            <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
-                          )}
-                        </span>
-                        <BookOpen className="w-4 h-4 text-slate-400 flex-shrink-0" />
-                        <span className="text-xs font-medium truncate">
-                          {d.name}
-                        </span>
-                      </div>
-                      <span className="text-xs font-mono text-slate-400 flex-shrink-0">
-                        {count}語
-                      </span>
-                    </button>
-                  );
-                })}
+                {isStateSubMenuOpen && (
+                  <div className="mt-1.5 bg-white border border-slate-200 rounded-2xl p-1.5 space-y-0.5 shadow-sm">
+                    {STATE_OPTIONS.map((st) => {
+                      const isSelected =
+                        st.value === 'all'
+                          ? useAllStates
+                          : !useAllStates && selectedState === st.value;
+                      const count = getMatchingCountForState(st.value);
+
+                      return (
+                        <button
+                          key={String(st.value)}
+                          type="button"
+                          onClick={() => {
+                            if (st.value === 'all') {
+                              setUseAllStates(true);
+                            } else {
+                              setUseAllStates(false);
+                              setSelectedState(st.value);
+                            }
+                            setIsStateSubMenuOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition ${
+                            isSelected
+                              ? 'bg-blue-600 text-white font-bold'
+                              : 'text-slate-700 hover:bg-blue-50 hover:text-blue-700 font-medium'
+                          }`}
+                        >
+                          <span>{st.label}</span>
+                          <div className="flex items-center space-x-2">
+                            <span
+                              className={`text-[11px] font-mono ${
+                                isSelected ? 'text-blue-100' : 'text-slate-400'
+                              }`}
+                            >
+                              {count}語
+                            </span>
+                            {isSelected && <Check className="w-3.5 h-3.5" />}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
-          )}
-        </div>
+
+            <div className="my-2 border-t border-slate-100" />
+
+            {/* 対象フォルダ一覧 */}
+            <div className="px-2 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+              対象フォルダ
+            </div>
+            <div className="max-h-56 overflow-y-auto space-y-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedDeckId(null);
+                  closeAllMenus();
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left transition ${
+                  selectedDeckId === null
+                    ? 'bg-blue-50 text-blue-700'
+                    : 'hover:bg-blue-50/60 text-slate-800'
+                }`}
+              >
+                <div className="flex items-center space-x-2.5 min-w-0 pr-2">
+                  <span className="w-4 flex items-center justify-center flex-shrink-0">
+                    {selectedDeckId === null && (
+                      <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
+                    )}
+                  </span>
+                  <Layers className="w-4 h-4 text-blue-500 flex-shrink-0" />
+                  <span className="text-xs font-bold truncate">
+                    すべての単語帳
+                  </span>
+                </div>
+                <span className="text-xs font-mono text-slate-400 flex-shrink-0">
+                  {getMatchingCountForDeck(null)}語
+                </span>
+              </button>
+
+              {decks.map((d) => {
+                const isSelected = selectedDeckId === d.id;
+                const count = getMatchingCountForDeck(d.id);
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedDeckId(d.id);
+                      closeAllMenus();
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left transition ${
+                      isSelected
+                        ? 'bg-blue-50 text-blue-700'
+                        : 'hover:bg-blue-50/60 text-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center space-x-2.5 min-w-0 pr-2">
+                      <span className="w-4 flex items-center justify-center flex-shrink-0">
+                        {isSelected && (
+                          <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
+                        )}
+                      </span>
+                      <BookOpen className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                      <span className="text-xs font-medium truncate">
+                        {d.name}
+                      </span>
+                    </div>
+                    <span className="text-xs font-mono text-slate-400 flex-shrink-0">
+                      {count}語
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* 中央：対話タイムライン（上部オーバーレイUI分の余白 pt-28 を確保しつつ画面最上部まで透過表示） */}
+      {/* 中央：対話タイムライン */}
       <main className="flex-1 overflow-y-auto bg-white px-3 sm:px-6 pt-28 pb-6">
         <div className="max-w-2xl mx-auto space-y-5">
           {cards.length === 0 && rounds.length === 0 ? (
@@ -707,5 +706,4 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     </div>
   );
 };
-
 
