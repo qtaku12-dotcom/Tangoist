@@ -376,7 +376,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-bold text-slate-900">
-                    Gemini TTS (gemini-3.5-flash-lite-tts)
+                    Gemini TTS (gemini-3.8-flash-lite-tts)
                   </span>
                   <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
                     {settings.geminiApiKey?.trim() ? '利用可能' : 'キー未設定'}
