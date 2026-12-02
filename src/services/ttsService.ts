@@ -30,7 +30,7 @@ export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
   });
 }
 
-// 有料TTSから音声Blobを取得する（単発カード再生用）
+// クラウドTTSから音声Blobを取得する（単発カード再生用）
 export async function fetchTTSBlob(
   text: string,
   provider: Exclude<TTSProvider, 'web-speech'>,
@@ -69,21 +69,32 @@ export async function fetchTTSBlob(
     return await res.blob();
   }
 
-  if (provider === 'google-cloud') {
-    if (!settings.googleCloudApiKey?.trim()) {
-      throw new Error('設定画面で Google Cloud APIキーを設定してください');
+  if (provider === 'gemini-tts') {
+    const apiKey = settings.geminiApiKey?.trim();
+    if (!apiKey) {
+      throw new Error('設定画面で Gemini APIキーを設定してください');
     }
     const res = await fetch(
-      `https://texttospeech.googleapis.com/v1/text:synthesize?key=${settings.googleCloudApiKey.trim()}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite-tts:generateContent?key=${apiKey}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          input: { text },
-          voice: { languageCode: 'en-US', name: 'en-US-Journey-F' },
-          audioConfig: {
-            audioEncoding: 'MP3',
-            speakingRate: settings.speechRate || 1.0,
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text }],
+            },
+          ],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: {
+                  voiceName: 'Kore',
+                },
+              },
+            },
           },
         }),
       }
@@ -92,18 +103,26 @@ export async function fetchTTSBlob(
       const errJson = await res.json().catch(() => null);
       const detailMsg =
         errJson?.error?.message || JSON.stringify(errJson) || res.statusText;
-      throw new Error(`Google Cloud TTS エラー (${res.status}): ${detailMsg}`);
+      throw new Error(`Gemini TTS エラー (${res.status}): ${detailMsg}`);
     }
     const data = await res.json();
-    const binary = atob(data.audioContent);
+    const parts = data.candidates?.[0]?.content?.parts || [];
+    const audioPart = parts.find((p: any) => p.inlineData?.data);
+
+    if (!audioPart?.inlineData?.data) {
+      throw new Error('Gemini TTS から音声データが返されませんでした');
+    }
+
+    const mimeType = audioPart.inlineData.mimeType || 'audio/wav';
+    const binary = atob(audioPart.inlineData.data);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) {
       bytes[i] = binary.charCodeAt(i);
     }
-    return new Blob([bytes], { type: 'audio/mp3' });
+    return new Blob([bytes], { type: mimeType });
   }
 
-  throw new Error('有効な発音モデル（ElevenLabs / Google Cloud）を選択してください');
+  throw new Error('有効な発音モデル（Gemini TTS / ElevenLabs）を選択してください');
 }
 
 // ElevenLabs with-timestamps API を使って音声Blobと単語ごとのタイムスタンプを取得
@@ -251,10 +270,14 @@ export async function playCardAudio(
     let finalUrl = blobUrl;
 
     if (user) {
-      const filePath = `${user.id}/${card.id}_${side}.mp3`;
+      const isWav = card.ttsProvider === 'gemini-tts';
+      const ext = isWav ? 'wav' : 'mp3';
+      const contentType = isWav ? 'audio/wav' : 'audio/mp3';
+      const filePath = `${user.id}/${card.id}_${side}.${ext}`;
+
       const { error } = await supabase.storage
         .from('card-audios')
-        .upload(filePath, blob, { contentType: 'audio/mp3', upsert: false });
+        .upload(filePath, blob, { contentType, upsert: false });
 
       if (
         !error ||
@@ -298,7 +321,7 @@ export async function getOrUploadStoryAudio(
     throw new Error('このストーリーは端末標準音声で作成されています。');
   }
 
-  // すでに音声URLが保存済みの場合（ElevenLabsで未取得のタイムスタンプがある場合は補完可能）
+  // すでに音声URLが保存済みの場合
   if (story.audioUrl) {
     return { audioUrl: story.audioUrl, wordTimings: story.wordTimings };
   }
@@ -320,10 +343,14 @@ export async function getOrUploadStoryAudio(
   } = await supabase.auth.getUser();
 
   if (user) {
-    const filePath = `${user.id}/stories/${story.id}.mp3`;
+    const isWav = story.ttsProvider === 'gemini-tts';
+    const ext = isWav ? 'wav' : 'mp3';
+    const contentType = isWav ? 'audio/wav' : 'audio/mp3';
+    const filePath = `${user.id}/stories/${story.id}.${ext}`;
+
     const { error } = await supabase.storage
       .from('card-audios')
-      .upload(filePath, blob, { contentType: 'audio/mp3', upsert: false });
+      .upload(filePath, blob, { contentType, upsert: false });
 
     if (
       !error ||

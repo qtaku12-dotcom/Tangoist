@@ -103,8 +103,8 @@ export const AddModal: React.FC<AddModalProps> = ({
 
   const hasTtsKeyFor = (provider: TTSProvider): boolean => {
     if (provider === 'web-speech') return true;
+    if (provider === 'gemini-tts') return Boolean(settings.geminiApiKey?.trim());
     if (provider === 'elevenlabs') return Boolean(settings.elevenlabsApiKey?.trim());
-    if (provider === 'google-cloud') return Boolean(settings.googleCloudApiKey?.trim());
     return false;
   };
 
@@ -112,10 +112,10 @@ export const AddModal: React.FC<AddModalProps> = ({
     switch (provider) {
       case 'web-speech':
         return '端末標準';
+      case 'gemini-tts':
+        return 'Gemini TTS';
       case 'elevenlabs':
         return 'ElevenLabs';
-      case 'google-cloud':
-        return 'Google Cloud';
     }
   };
 
@@ -123,10 +123,10 @@ export const AddModal: React.FC<AddModalProps> = ({
     switch (provider) {
       case 'web-speech':
         return '端末標準音声 (無料)';
+      case 'gemini-tts':
+        return `Gemini TTS${settings.geminiApiKey?.trim() ? '' : ' [キー未設定]'}`;
       case 'elevenlabs':
         return `ElevenLabs${settings.elevenlabsApiKey?.trim() ? '' : ' [キー未設定]'}`;
-      case 'google-cloud':
-        return `Google Cloud${settings.googleCloudApiKey?.trim() ? '' : ' [キー未設定]'}`;
     }
   };
 
@@ -159,7 +159,7 @@ export const AddModal: React.FC<AddModalProps> = ({
   const handleTestAudio = async (text: string, key: string) => {
     if (!text.trim()) return;
     if (!hasTtsKeyFor(cardTtsProvider)) {
-      alert('選択した有料TTSのAPIキーが設定されていません。設定タブで登録してください。');
+      alert('選択した発音モデルのAPIキーが設定されていません。設定タブで登録してください。');
       return;
     }
     setPlayingKey(key);
@@ -493,7 +493,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                       作成するカードの発音モデル（後から変更不可）
                     </div>
                     {(
-                      ['web-speech', 'elevenlabs', 'google-cloud'] as TTSProvider[]
+                      ['web-speech', 'gemini-tts', 'elevenlabs'] as TTSProvider[]
                     ).map((p) => (
                       <button
                         key={p}
@@ -743,7 +743,6 @@ export const AddModal: React.FC<AddModalProps> = ({
            ストーリー生成パネル
            ========================================== */
         <div className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-sm space-y-5">
-
           <div className="space-y-4">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -782,13 +781,13 @@ export const AddModal: React.FC<AddModalProps> = ({
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
               >
                 <option value="web-speech">標準モデル</option>
+                <option value="gemini-tts">
+                  Gemini TTS
+                  {settings.geminiApiKey?.trim() ? '' : ' [キー未設定]'}
+                </option>
                 <option value="elevenlabs">
                   ElevenLabs
                   {settings.elevenlabsApiKey?.trim() ? '' : ' [キー未設定]'}
-                </option>
-                <option value="google-cloud">
-                  Google Cloud TTS
-                  {settings.googleCloudApiKey?.trim() ? '' : ' [キー未設定]'}
                 </option>
               </select>
             </div>

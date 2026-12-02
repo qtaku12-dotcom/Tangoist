@@ -23,7 +23,6 @@ const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
 export const DEFAULT_SETTINGS: AppSettings = {
   elevenlabsApiKey: '',
   elevenlabsVoiceId: DEFAULT_ELEVENLABS_VOICE_ID,
-  googleCloudApiKey: '',
   llmProvider: 'gemini',
   geminiApiKey: '',
   speechRate: 1.0,
@@ -42,7 +41,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 };
 
 function sanitizeTTSProvider(raw: any, hasAudioUrl: boolean): TTSProvider {
-  if (raw === 'elevenlabs' || raw === 'google-cloud' || raw === 'web-speech') {
+  if (raw === 'elevenlabs' || raw === 'gemini-tts' || raw === 'web-speech') {
     return raw;
   }
   // 旧データに ttsProvider が未保存の場合、既に音声URLがあれば有料音声扱い、なければ標準音声に固定して上書きを防止
@@ -101,7 +100,6 @@ export function getStoredSettings(): AppSettings {
         !savedVoiceId || savedVoiceId === LEGACY_ELEVENLABS_VOICE_ID
           ? DEFAULT_ELEVENLABS_VOICE_ID
           : savedVoiceId,
-      googleCloudApiKey: parsed.googleCloudApiKey || '',
       llmProvider: 'gemini',
       geminiApiKey: parsed.geminiApiKey || '',
       speechRate: parsed.speechRate ?? 1.0,
@@ -170,7 +168,6 @@ export function mergeCloudSettings(
     notifyTimes: cloudSettings.notifyTimes ?? localSettings.notifyTimes,
     notifyMaxPerDay: cloudSettings.notifyMaxPerDay ?? localSettings.notifyMaxPerDay,
     elevenlabsApiKey: localSettings.elevenlabsApiKey,
-    googleCloudApiKey: localSettings.googleCloudApiKey,
     geminiApiKey: localSettings.geminiApiKey,
     llmProvider: 'gemini',
     syncKey: localSettings.syncKey,

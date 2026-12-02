@@ -53,7 +53,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 }) => {
   const [subView, setSubView] = useState<SubViewType>('menu');
   const [showElevenKey, setShowElevenKey] = useState(false);
-  const [showGoogleKey, setShowGoogleKey] = useState(false);
   const [saveToast, setSaveToast] = useState(false);
 
   const [showGeminiKey, setShowGeminiKey] = useState(false);
@@ -123,8 +122,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   };
 
   const configuredTtsCount =
-    (settings.elevenlabsApiKey?.trim() ? 1 : 0) +
-    (settings.googleCloudApiKey?.trim() ? 1 : 0);
+    (settings.geminiApiKey?.trim() ? 1 : 0) +
+    (settings.elevenlabsApiKey?.trim() ? 1 : 0);
 
   const renderHeader = (title: string, onArrowClick?: () => void) => {
     if (onArrowClick) {
@@ -215,7 +214,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <div className="flex items-center space-x-2 flex-shrink-0">
                   <span className="text-xs font-medium text-slate-500">
                     {configuredTtsCount > 0
-                      ? `APIキー ${configuredTtsCount}件`
+                      ? `有効モデル ${configuredTtsCount}件`
                       : 'キー未設定'}
                   </span>
                   <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
@@ -370,12 +369,35 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         <div className="space-y-5">
           <div>
             <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              TTS APIキー
+              TTS モデル連携
             </h3>
             <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-5">
+              {/* Gemini TTS 案内 */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-slate-900">
+                    Gemini TTS (gemini-3.5-flash-lite-tts)
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                    {settings.geminiApiKey?.trim() ? '利用可能' : 'キー未設定'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <p className="text-xs text-slate-500">
+                    「Gemini APIキー」と共通のキーで動作します。
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSubView('llm')}
+                    className="text-xs font-bold text-blue-600 hover:underline flex-shrink-0 ml-2"
+                  >
+                    キーを設定 →
+                  </button>
+                </div>
+              </div>
 
               {/* ElevenLabs */}
-              <div className="space-y-2 pt-2 border-t border-slate-100">
+              <div className="space-y-2 pt-3 border-t border-slate-100">
                 <div className="flex items-center justify-between">
                   <label className="text-sm font-bold text-slate-900">
                     ElevenLabs APIキー
@@ -415,56 +437,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       title={showElevenKey ? '隠す' : '表示'}
                     >
                       {showElevenKey ? (
-                        <EyeOff className="w-4 h-4" />
-                      ) : (
-                        <Eye className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Google Cloud TTS */}
-              <div className="space-y-2 pt-3 border-t border-slate-100">
-                <div className="flex items-center justify-between">
-                  <label className="text-sm font-bold text-slate-900">
-                    Google Cloud TTS APIキー
-                  </label>
-                  <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
-                    {settings.googleCloudApiKey?.trim() ? '設定済み' : '未設定'}
-                  </span>
-                </div>
-                <div className="relative flex items-center">
-                  <input
-                    type={showGoogleKey ? 'text' : 'password'}
-                    placeholder="AIza...（Google Cloud APIキー）"
-                    value={settings.googleCloudApiKey || ''}
-                    onChange={(e) =>
-                      handleSettingChange('googleCloudApiKey', e.target.value.trim())
-                    }
-                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
-                  />
-                  <div className="absolute right-3 flex items-center space-x-1.5">
-                    {settings.googleCloudApiKey && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleSettingChange('googleCloudApiKey', '');
-                          showSaved();
-                        }}
-                        className="p-1 text-slate-400 hover:text-rose-500 transition"
-                        title="キーを消去"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setShowGoogleKey(!showGoogleKey)}
-                      className="p-1 text-slate-400 hover:text-slate-700 transition"
-                      title={showGoogleKey ? '隠す' : '表示'}
-                    >
-                      {showGoogleKey ? (
                         <EyeOff className="w-4 h-4" />
                       ) : (
                         <Eye className="w-4 h-4" />
@@ -797,7 +769,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         <div className="space-y-5">
           <div>
             <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              ストーリー生成・AI解析エンジン
+              ストーリー生成・トーク・Gemini TTS 共通エンジン
             </h3>
             <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
               <div className="flex items-center justify-between">
@@ -905,7 +877,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               )}
 
               <p className="text-xs text-slate-500 leading-relaxed pt-1 border-t border-slate-100">
-                ストーリー生成等に使用します。APIキーはこの端末のブラウザ内にのみ保存され、クラウドには送信されません。
+                ストーリー生成・トーク問題生成・Gemini TTS音声合成に使用します。APIキーはこの端末のブラウザ内にのみ保存され、クラウドには送信されません。
               </p>
             </div>
           </div>
@@ -1004,7 +976,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-2.5">
           <div>
             <h4 className="text-[15px] font-bold text-slate-900">
-              Tangoist (単語イスト)
+              Tangoist
             </h4>
             <p className="text-xs text-slate-500 mt-0.5">
               Anki FSRS × Quizlet風UI
@@ -1032,4 +1004,4 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       </div>
     </div>
   );
-}
+};

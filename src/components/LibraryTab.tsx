@@ -156,8 +156,8 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
   const hasTtsKeyFor = (provider: TTSProvider): boolean => {
     if (provider === 'web-speech') return true;
+    if (provider === 'gemini-tts') return Boolean(settings.geminiApiKey?.trim());
     if (provider === 'elevenlabs') return Boolean(settings.elevenlabsApiKey?.trim());
-    if (provider === 'google-cloud') return Boolean(settings.googleCloudApiKey?.trim());
     return false;
   };
 
@@ -612,13 +612,13 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                     className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-bold text-slate-900 outline-none transition"
                   >
                     <option value="web-speech">端末標準音声 (無料)</option>
+                    <option value="gemini-tts">
+                      Gemini TTS
+                      {settings.geminiApiKey?.trim() ? '' : ' [キー未設定]'}
+                    </option>
                     <option value="elevenlabs">
                       ElevenLabs
                       {settings.elevenlabsApiKey?.trim() ? '' : ' [キー未設定]'}
-                    </option>
-                    <option value="google-cloud">
-                      Google Cloud TTS
-                      {settings.googleCloudApiKey?.trim() ? '' : ' [キー未設定]'}
                     </option>
                   </select>
                   <p className="text-[11px] text-slate-400 mt-1.5 px-1">

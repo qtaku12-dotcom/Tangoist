@@ -2,7 +2,7 @@ import type { Card as FSRSCard, Grade } from 'ts-fsrs';
 
 export type ReviewRating = Grade;
 
-export type TTSProvider = 'web-speech' | 'elevenlabs' | 'google-cloud';
+export type TTSProvider = 'web-speech' | 'gemini-tts' | 'elevenlabs';
 
 export interface Deck {
   id: string;
@@ -69,7 +69,6 @@ export interface ReviewHistory {
 export interface AppSettings {
   elevenlabsApiKey: string;
   elevenlabsVoiceId: string;
-  googleCloudApiKey: string;
   llmProvider?: 'gemini';
   geminiApiKey?: string;
   speechRate: number;
