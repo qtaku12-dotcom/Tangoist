@@ -9,10 +9,12 @@ import {
   ChevronRight,
   SlidersHorizontal,
   Layers,
+  Pencil,
+  X,
 } from 'lucide-react';
-import type { Deck, Flashcard, AppSettings } from '../types';
+import type { Deck, Flashcard, AppSettings, TTSProvider } from '../types';
 import { isCardDue, getStateBadge } from '../services/fsrsService';
-import { playCardAudio } from '../services/ttsService';
+import { playCardAudio, playTTSPreview } from '../services/ttsService';
 
 interface LibraryTabProps {
   decks: Deck[];
@@ -25,6 +27,10 @@ interface LibraryTabProps {
   onDeleteDeck: (deckId: string) => void;
   onDeleteCard: (cardId: string) => void;
   onCardUpdated: (card: Flashcard) => void;
+  onEditCard: (
+    cardId: string,
+    updates: { term: string; definition: string; ttsProvider: TTSProvider }
+  ) => Promise<void> | void;
   onResetCard: (cardId: string) => void;
   onResetDeck: (deckId: string) => void;
 }
@@ -42,6 +48,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   onDeleteDeck,
   onDeleteCard,
   onCardUpdated,
+  onEditCard,
   onResetDeck,
 }) => {
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(
@@ -51,6 +58,15 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   const [activeFilter, setActiveFilter] = useState<FilterType>('all');
   const [sortBy, setSortBy] = useState<SortType>('newest');
   const [playingCardId, setPlayingCardId] = useState<string | null>(null);
+
+  // 単語編集モーダル用ステート
+  const [editingCard, setEditingCard] = useState<Flashcard | null>(null);
+  const [editTerm, setEditTerm] = useState('');
+  const [editDefinition, setEditDefinition] = useState('');
+  const [editTtsProvider, setEditTtsProvider] =
+    useState<TTSProvider>('web-speech');
+  const [previewSide, setPreviewSide] = useState<'front' | 'back' | null>(null);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   useEffect(() => {
     if (initialDeckId !== undefined) {
@@ -70,6 +86,74 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
       await playCardAudio(card, 'front', settings, onCardUpdated);
     } finally {
       setPlayingCardId(null);
+    }
+  };
+
+  const hasTtsKeyFor = (provider: TTSProvider): boolean => {
+    if (provider === 'web-speech') return true;
+    if (provider === 'elevenlabs') return Boolean(settings.elevenlabsApiKey?.trim());
+    if (provider === 'google-cloud') return Boolean(settings.googleCloudApiKey?.trim());
+    return false;
+  };
+
+  const openEditModal = (card: Flashcard) => {
+    setEditingCard(card);
+    setEditTerm(card.term);
+    setEditDefinition(card.definition);
+    setEditTtsProvider(card.ttsProvider || 'web-speech');
+  };
+
+  const closeEditModal = () => {
+    if (isSavingEdit) return;
+    setEditingCard(null);
+    setPreviewSide(null);
+  };
+
+  const handlePreviewEditAudio = async (side: 'front' | 'back') => {
+    const text = side === 'front' ? editTerm.trim() : editDefinition.trim();
+    if (!text) return;
+    if (!hasTtsKeyFor(editTtsProvider)) {
+      alert('選択した発音モデルのAPIキーが設定されていません。設定画面で登録してください。');
+      return;
+    }
+    setPreviewSide(side);
+    try {
+      await playTTSPreview(text, editTtsProvider, settings);
+    } catch (err: any) {
+      alert(err?.message || '試聴に失敗しました');
+    } finally {
+      setPreviewSide(null);
+    }
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCard) return;
+
+    const trimmedTerm = editTerm.trim();
+    const trimmedDefinition = editDefinition.trim();
+
+    if (!trimmedTerm || !trimmedDefinition) {
+      alert('表面と裏面の両方を入力してください。');
+      return;
+    }
+
+    if (!hasTtsKeyFor(editTtsProvider)) {
+      alert('選択した発音モデルのAPIキーが設定されていません。設定画面で登録してください。');
+      return;
+    }
+
+    setIsSavingEdit(true);
+    try {
+      await onEditCard(editingCard.id, {
+        term: trimmedTerm,
+        definition: trimmedDefinition,
+        ttsProvider: editTtsProvider,
+      });
+      setEditingCard(null);
+      setPreviewSide(null);
+    } finally {
+      setIsSavingEdit(false);
     }
   };
 
@@ -274,22 +358,34 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
                   <div className="flex items-center space-x-1 flex-shrink-0">
                     <button
+                      type="button"
                       onClick={() => handlePlayWord(card)}
                       className={`p-2 rounded-xl transition ${
                         playingCardId === card.id
                           ? 'bg-blue-600 text-white'
                           : 'text-slate-400 hover:text-blue-600 hover:bg-blue-50'
                       }`}
+                      title="発音を再生"
                     >
                       <Volume2 className="w-4 h-4" />
                     </button>
                     <button
+                      type="button"
+                      onClick={() => openEditModal(card)}
+                      className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition"
+                      title="単語を編集"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
                         if (confirm(`単語「${card.term}」を削除しますか？`)) {
                           onDeleteCard(card.id);
                         }
                       }}
                       className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition"
+                      title="削除"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -299,6 +395,140 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
             })
           )}
         </div>
+
+        {/* 単語編集モーダル */}
+        {editingCard && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-fade-in"
+            onClick={closeEditModal}
+          >
+            <div
+              className="w-full max-w-md bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <h3 className="text-base font-extrabold text-slate-900">
+                  単語カードを編集
+                </h3>
+                <button
+                  type="button"
+                  onClick={closeEditModal}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition"
+                  aria-label="閉じる"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveEdit} className="space-y-4">
+                {/* 表面 */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5 px-1">
+                    <label className="text-xs font-bold text-slate-700">
+                      表面（用語）
+                    </label>
+                    {editTerm.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => handlePreviewEditAudio('front')}
+                        className={`flex items-center space-x-1 text-[11px] font-bold transition ${
+                          previewSide === 'front'
+                            ? 'text-blue-600 animate-pulse'
+                            : 'text-slate-500 hover:text-blue-600'
+                        }`}
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>試聴</span>
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={editTerm}
+                    onChange={(e) => setEditTerm(e.target.value)}
+                    placeholder="表を入力"
+                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-900 outline-none transition"
+                  />
+                </div>
+
+                {/* 裏面 */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5 px-1">
+                    <label className="text-xs font-bold text-slate-700">
+                      裏面（意味・定義）
+                    </label>
+                    {editDefinition.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => handlePreviewEditAudio('back')}
+                        className={`flex items-center space-x-1 text-[11px] font-bold transition ${
+                          previewSide === 'back'
+                            ? 'text-blue-600 animate-pulse'
+                            : 'text-slate-500 hover:text-blue-600'
+                        }`}
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>試聴</span>
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={editDefinition}
+                    onChange={(e) => setEditDefinition(e.target.value)}
+                    placeholder="裏を入力"
+                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 outline-none transition"
+                  />
+                </div>
+
+                {/* 発音モデル */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5 px-1">
+                    発音モデル
+                  </label>
+                  <select
+                    value={editTtsProvider}
+                    onChange={(e) =>
+                      setEditTtsProvider(e.target.value as TTSProvider)
+                    }
+                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-bold text-slate-900 outline-none transition"
+                  >
+                    <option value="web-speech">端末標準音声 (無料)</option>
+                    <option value="elevenlabs">
+                      ElevenLabs
+                      {settings.elevenlabsApiKey?.trim() ? '' : ' [キー未設定]'}
+                    </option>
+                    <option value="google-cloud">
+                      Google Cloud TTS
+                      {settings.googleCloudApiKey?.trim() ? '' : ' [キー未設定]'}
+                    </option>
+                  </select>
+                  <p className="text-[11px] text-slate-400 mt-1.5 px-1">
+                    ※ 表面・裏面や発音モデルを変更すると、次回再生時に新しい音声が生成されます。
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-end space-x-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={closeEditModal}
+                    disabled={isSavingEdit}
+                    className="px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition"
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingEdit}
+                    className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm shadow-blue-600/20 transition active:scale-95"
+                  >
+                    {isSavingEdit ? '保存中...' : '保存する'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
     );
   }

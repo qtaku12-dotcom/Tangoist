@@ -788,6 +788,73 @@ export function App() {
     }
   };
 
+  const handleEditCard = async (
+    cardId: string,
+    updates: { term: string; definition: string; ttsProvider: TTSProvider }
+  ) => {
+    const target = cards.find((c) => c.id === cardId);
+    if (!target) return;
+
+    const frontChanged = target.term !== updates.term;
+    const backChanged = target.definition !== updates.definition;
+    const providerChanged = target.ttsProvider !== updates.ttsProvider;
+
+    const resetFrontAudio = frontChanged || providerChanged;
+    const resetBackAudio = backChanged || providerChanged;
+
+    const updatedCard: Flashcard = {
+      ...target,
+      term: updates.term,
+      definition: updates.definition,
+      ttsProvider: updates.ttsProvider,
+      frontAudioUrl: resetFrontAudio ? undefined : target.frontAudioUrl,
+      backAudioUrl: resetBackAudio ? undefined : target.backAudioUrl,
+    };
+
+    const nextCards = cards.map((c) => (c.id === cardId ? updatedCard : c));
+    setCards(nextCards);
+    saveCards(nextCards);
+
+    if (user) {
+      const filesToRemove: string[] = [];
+      if (resetFrontAudio && target.frontAudioUrl) {
+        filesToRemove.push(`${user.id}/${cardId}_front.mp3`);
+      }
+      if (resetBackAudio && target.backAudioUrl) {
+        filesToRemove.push(`${user.id}/${cardId}_back.mp3`);
+      }
+      if (filesToRemove.length > 0) {
+        await supabase.storage
+          .from('card-audios')
+          .remove(filesToRemove)
+          .catch(() => {});
+      }
+
+      const dbUpdates: Record<string, any> = {
+        term: updates.term,
+        definition: updates.definition,
+        tts_provider: updates.ttsProvider,
+      };
+      if (resetFrontAudio) dbUpdates.front_audio_url = null;
+      if (resetBackAudio) dbUpdates.back_audio_url = null;
+
+      const { error } = await supabase
+        .from('cards')
+        .update(dbUpdates)
+        .eq('id', cardId)
+        .eq('user_id', user.id);
+
+      if (error) {
+        const { tts_provider: _omit, ...fallbackUpdates } = dbUpdates;
+        await supabase
+          .from('cards')
+          .update(fallbackUpdates)
+          .eq('id', cardId)
+          .eq('user_id', user.id);
+      }
+    }
+  };
+
   const handleDeleteCard = async (cardId: string) => {
     const nextCards = cards.filter((c) => c.id !== cardId);
     setCards(nextCards);
@@ -938,6 +1005,7 @@ export function App() {
                     handleSelectStudyTarget('normal', deckId)
                   }
                   onCardUpdated={handleUpdateSingleCard}
+                  onEditCard={handleEditCard}
                   onAddCardToDeck={() => {
                     setAddInitialSubTab('flashcard');
                     setCurrentTab('add');
