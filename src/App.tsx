@@ -761,9 +761,13 @@ export function App() {
     }
   };
 
-  const handleEditDeck = async (
+    const handleEditDeck = async (
     deckId: string,
-    updates: { name: string; description: string }
+    updates: {
+      name: string;
+      description: string;
+      ttsProvider?: TTSProvider;
+    }
   ) => {
     const nextDecks = decks.map((d) =>
       d.id === deckId
@@ -783,7 +787,75 @@ export function App() {
         .eq('id', deckId)
         .eq('user_id', user.id);
     }
+
+    // デッキ内の全単語の発音モデルを一括変更する場合
+    if (updates.ttsProvider) {
+      const targetProvider = updates.ttsProvider;
+      const targetCards = cards.filter(
+        (c) => c.deckId === deckId && c.ttsProvider !== targetProvider
+      );
+
+      if (targetCards.length > 0) {
+        const nextCards = cards.map((c) => {
+          if (c.deckId !== deckId || c.ttsProvider === targetProvider) {
+            return c;
+          }
+          return {
+            ...c,
+            ttsProvider: targetProvider,
+            frontAudioUrl: undefined,
+            backAudioUrl: undefined,
+          };
+        });
+        setCards(nextCards);
+        saveCards(nextCards);
+
+        if (user) {
+          // 既存の音声ファイル（.mp3 / .wav）をStorageから削除
+          const filesToRemove: string[] = [];
+          targetCards.forEach((c) => {
+            if (c.frontAudioUrl) {
+              filesToRemove.push(`${user.id}/${c.id}_front.mp3`);
+              filesToRemove.push(`${user.id}/${c.id}_front.wav`);
+            }
+            if (c.backAudioUrl) {
+              filesToRemove.push(`${user.id}/${c.id}_back.mp3`);
+              filesToRemove.push(`${user.id}/${c.id}_back.wav`);
+            }
+          });
+          if (filesToRemove.length > 0) {
+            await supabase.storage
+              .from('card-audios')
+              .remove(filesToRemove)
+              .catch(() => {});
+          }
+
+          const targetIds = targetCards.map((c) => c.id);
+          const { error } = await supabase
+            .from('cards')
+            .update({
+              tts_provider: targetProvider,
+              front_audio_url: null,
+              back_audio_url: null,
+            })
+            .in('id', targetIds)
+            .eq('user_id', user.id);
+
+          if (error) {
+            await supabase
+              .from('cards')
+              .update({
+                front_audio_url: null,
+                back_audio_url: null,
+              })
+              .in('id', targetIds)
+              .eq('user_id', user.id);
+          }
+        }
+      }
+    }
   };
+
 
   const handleDeleteDeck = async (deckId: string) => {
     const nextDecks = decks.filter((d) => d.id !== deckId);

@@ -32,7 +32,11 @@ interface LibraryTabProps {
   onAddCardToDeck: (deckId: string) => void;
   onEditDeck: (
     deckId: string,
-    updates: { name: string; description: string }
+    updates: {
+      name: string;
+      description: string;
+      ttsProvider?: TTSProvider;
+    }
   ) => Promise<void> | void;
   onDeleteDeck: (deckId: string) => void;
   onDeleteCard: (cardId: string) => void;
@@ -88,6 +92,9 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   const [isEditingDeck, setIsEditingDeck] = useState(false);
   const [editDeckName, setEditDeckName] = useState('');
   const [editDeckDescription, setEditDeckDescription] = useState('');
+  const [bulkTtsProvider, setBulkTtsProvider] = useState<'keep' | TTSProvider>(
+    'keep'
+  );
   const [isSavingDeck, setIsSavingDeck] = useState(false);
 
   // 単語編集モーダル用ステート
@@ -111,10 +118,18 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     ? cards.filter((c) => c.deckId === selectedDeckId)
     : [];
 
+  const hasTtsKeyFor = (provider: TTSProvider): boolean => {
+    if (provider === 'web-speech') return true;
+    if (provider === 'gemini-tts') return Boolean(settings.geminiApiKey?.trim());
+    if (provider === 'elevenlabs') return Boolean(settings.elevenlabsApiKey?.trim());
+    return false;
+  };
+
   const openDeckEditModal = () => {
     if (!selectedDeck) return;
     setEditDeckName(selectedDeck.name);
     setEditDeckDescription(selectedDeck.description || '');
+    setBulkTtsProvider('keep');
     setIsEditingDeck(true);
   };
 
@@ -133,11 +148,19 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
       return;
     }
 
+    if (bulkTtsProvider !== 'keep' && !hasTtsKeyFor(bulkTtsProvider)) {
+      alert(
+        '選択した発音モデルのAPIキーが設定されていません。設定画面で登録してください。'
+      );
+      return;
+    }
+
     setIsSavingDeck(true);
     try {
       await onEditDeck(selectedDeck.id, {
         name: trimmedName,
         description: editDeckDescription.trim(),
+        ttsProvider: bulkTtsProvider === 'keep' ? undefined : bulkTtsProvider,
       });
       setIsEditingDeck(false);
     } finally {
@@ -152,13 +175,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     } finally {
       setPlayingCardId(null);
     }
-  };
-
-  const hasTtsKeyFor = (provider: TTSProvider): boolean => {
-    if (provider === 'web-speech') return true;
-    if (provider === 'gemini-tts') return Boolean(settings.geminiApiKey?.trim());
-    if (provider === 'elevenlabs') return Boolean(settings.elevenlabsApiKey?.trim());
-    return false;
   };
 
   const openEditModal = (card: Flashcard) => {
@@ -495,6 +511,40 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                   />
                 </div>
 
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5 px-1">
+                    デッキ内の全単語の発音モデル ({deckCards.length}語)
+                  </label>
+                  <select
+                    value={bulkTtsProvider}
+                    onChange={(e) =>
+                      setBulkTtsProvider(
+                        e.target.value as 'keep' | TTSProvider
+                      )
+                    }
+                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-bold text-slate-900 outline-none transition"
+                  >
+                    <option value="keep">変更しない（現在のまま）</option>
+                    <option value="web-speech">
+                      すべて端末標準音声 (無料) に変更
+                    </option>
+                    <option value="gemini-tts">
+                      すべて Gemini TTS に変更
+                      {settings.geminiApiKey?.trim() ? '' : ' [キー未設定]'}
+                    </option>
+                    <option value="elevenlabs">
+                      すべて ElevenLabs に変更
+                      {settings.elevenlabsApiKey?.trim() ? '' : ' [キー未設定]'}
+                    </option>
+                  </select>
+                  {bulkTtsProvider !== 'keep' && (
+                    <p className="text-[11px] text-blue-600 font-medium mt-1.5 px-1">
+                      ※ 保存するとデッキ内の全 {deckCards.length}{' '}
+                      語の発音モデルが一括更新され、次回再生時に新しい音声が生成されます。
+                    </p>
+                  )}
+                </div>
+
                 <div className="flex items-center justify-end space-x-2.5 pt-2">
                   <button
                     type="button"
@@ -815,5 +865,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     </div>
   );
 };
+
 
 
