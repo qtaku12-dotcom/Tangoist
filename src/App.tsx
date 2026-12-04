@@ -357,8 +357,11 @@ export function App() {
     };
   }, [syncWithCloud]);
 
-  // アプリ利用時間・起動回数の自動トラッキング
+    // 学習対象タブ（フラッシュカード・ストーリー・トーク）を開いているときのみ利用時間・回数を計測
   useEffect(() => {
+    const isLearningTab =
+      currentTab === 'study' || currentTab === 'story' || currentTab === 'talk';
+
     const getDateKey = (d = new Date()) =>
       `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
         d.getDate()
@@ -385,14 +388,15 @@ export function App() {
       });
     };
 
-    if (!hasRecordedInitialOpenRef.current) {
-      hasRecordedInitialOpenRef.current = true;
+    // 学習タブに切り替えた・開いたタイミングでオープン回数を +1
+    if (isLearningTab && document.visibilityState === 'visible') {
       recordUsageDelta(1, 0);
     }
 
+    // 学習タブ表示中（visible）のみ滞在時間を5秒ごとに加算
     let lastHiddenAt: number | null = null;
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (isLearningTab && document.visibilityState === 'visible') {
         recordUsageDelta(0, 5);
       }
     }, 5000);
@@ -413,7 +417,11 @@ export function App() {
             .then(() => {});
         }
       } else if (document.visibilityState === 'visible') {
-        if (lastHiddenAt && Date.now() - lastHiddenAt > 30 * 1000) {
+        if (
+          isLearningTab &&
+          lastHiddenAt &&
+          Date.now() - lastHiddenAt > 30 * 1000
+        ) {
           recordUsageDelta(1, 0);
         }
         lastHiddenAt = null;
@@ -425,7 +433,8 @@ export function App() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, []);
+  }, [currentTab]);
+
 
   useEffect(() => {
     const switchToFsrsStudy = () => {
