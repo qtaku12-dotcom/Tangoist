@@ -1,422 +1,503 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { State } from 'ts-fsrs';
 import {
-  ChevronRight,
-  ChevronLeft,
-  ChevronDown,
   Menu,
+  Flame,
+  Award,
+  Clock,
+  TrendingUp,
+  MousePointerClick,
+  CheckCircle2,
 } from 'lucide-react';
-import type { Flashcard, ReviewHistory } from '../types';
+import type { Flashcard, ReviewHistory, DailyUsageStat } from '../types';
 import { getReviewLogs } from '../services/storageService';
 
 interface CalendarTabProps {
   cards: Flashcard[];
   reviewLogs?: ReviewHistory[];
+  usageStats?: Record<string, DailyUsageStat>;
   onOpenSidebar: () => void;
 }
 
 function formatDateKey(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
-    date.getDate()
-  ).padStart(2, '0')}`;
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(
+    2,
+    '0'
+  )}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function formatDurationJa(totalSeconds: number): string {
+  const sec = Math.max(0, Math.floor(totalSeconds));
+  if (sec < 60) return `${sec}秒`;
+  const mins = Math.floor(sec / 60);
+  if (mins < 60) return `${mins}分`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `${hours}時間${remMins}分` : `${hours}時間`;
+}
+
+// 復習枚数に応じた青の5段階濃淡
+function getHeatmapColorClass(count: number): string {
+  if (count <= 0) return 'bg-slate-100 border-slate-200/70';
+  if (count <= 9) return 'bg-blue-200 border-blue-300/60';
+  if (count <= 24) return 'bg-blue-400 border-blue-500/60';
+  if (count <= 49) return 'bg-blue-600 border-blue-700/60';
+  return 'bg-blue-800 border-blue-900/60';
 }
 
 export const CalendarTab: React.FC<CalendarTabProps> = ({
   cards,
   reviewLogs,
+  usageStats = {},
   onOpenSidebar,
 }) => {
-  const today = useMemo(() => new Date(), []);
+  const heatmapScrollRef = useRef<HTMLDivElement | null>(null);
+  const today = useMemo(() => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }, []);
   const todayKey = useMemo(() => formatDateKey(today), [today]);
 
-  const [viewDate, setViewDate] = useState<Date>(
-    new Date(today.getFullYear(), today.getMonth(), 1)
-  );
-  const [isMonthPickerOpen, setIsMonthPickerOpen] = useState(false);
+  const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
 
-  // 横スワイプ用のステート
-  const [dragX, setDragX] = useState(0);
-  const [isDragging, setIsDragging] = useState(false);
-  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
-
-  // 過去に学習（復習）したユニーク単語数を日付ごとに集計
-  const reviewedCountByDate = useMemo(() => {
-    const setsByDate: Record<string, Set<string>> = {};
+  // 日別の復習回数（カードスワイプ回数）を集計
+  const reviewCountByDate = useMemo(() => {
+    const counts: Record<string, number> = {};
     try {
       const logs = reviewLogs ?? getReviewLogs();
       logs.forEach((log) => {
         const key = formatDateKey(new Date(log.reviewedAt));
-        if (!setsByDate[key]) setsByDate[key] = new Set();
-        setsByDate[key].add(log.cardId);
+        counts[key] = (counts[key] || 0) + 1;
       });
     } catch (e) {
       console.error(e);
     }
-
-    const counts: Record<string, number> = {};
-    Object.entries(setsByDate).forEach(([key, set]) => {
-      counts[key] = set.size;
-    });
     return counts;
   }, [reviewLogs]);
 
-  // 今日以降の復習予定単語数を日付ごとに集計
-  const dueCountByDate = useMemo(() => {
-    const counts: Record<string, number> = {};
-    const startOfToday = new Date(
-      today.getFullYear(),
-      today.getMonth(),
-      today.getDate()
-    ).getTime();
+  // 初回表示時、ヒートマップの右端（最新日）へ自動スクロール
+  useEffect(() => {
+    if (heatmapScrollRef.current) {
+      heatmapScrollRef.current.scrollLeft = heatmapScrollRef.current.scrollWidth;
+    }
+  }, []);
 
-    cards.forEach((card) => {
-      if (card.fsrs.state === State.New) return;
-      const dueDate = new Date(card.fsrs.due);
-      const startOfDue = new Date(
-        dueDate.getFullYear(),
-        dueDate.getMonth(),
-        dueDate.getDate()
-      ).getTime();
-      const targetDate = startOfDue <= startOfToday ? today : dueDate;
-      const key = formatDateKey(targetDate);
-      counts[key] = (counts[key] || 0) + 1;
+  // 過去53週間（約1年分）のGitHub風グリッドデータを生成（日曜始まり×週列）
+  const { weeks, monthLabels, yearTotalReviews } = useMemo(() => {
+    const totalWeeks = 53;
+    const endDay = new Date(today);
+    const dayOfWeek = endDay.getDay(); // 0: Sun ~ 6: Sat
+
+    // 今週の日曜日を算出してから 52週前 の日曜日を開始日にする
+    const currentWeekSunday = new Date(endDay);
+    currentWeekSunday.setDate(endDay.getDate() - dayOfWeek);
+
+    const startDate = new Date(currentWeekSunday);
+    startDate.setDate(currentWeekSunday.getDate() - (totalWeeks - 1) * 7);
+
+    const generatedWeeks: {
+      date: Date;
+      key: string;
+      count: number;
+      isFuture: boolean;
+    }[][] = [];
+
+    const labels: { weekIndex: number; label: string }[] = [];
+    let lastMonth = -1;
+    let totalInPeriod = 0;
+
+    const cursor = new Date(startDate);
+    for (let w = 0; w < totalWeeks; w++) {
+      const weekCol: {
+        date: Date;
+        key: string;
+        count: number;
+        isFuture: boolean;
+      }[] = [];
+
+      for (let d = 0; d < 7; d++) {
+        const cellDate = new Date(cursor);
+        const key = formatDateKey(cellDate);
+        const isFuture = cellDate.getTime() > today.getTime();
+        const count = isFuture ? 0 : reviewCountByDate[key] || 0;
+
+        if (!isFuture) {
+          totalInPeriod += count;
+        }
+
+        // 月の切り替わり（週の先頭付近）で月ラベルを記録
+        if (d === 0) {
+          const m = cellDate.getMonth();
+          if (m !== lastMonth) {
+            if (w === 0 || w - (labels[labels.length - 1]?.weekIndex ?? -10) >= 3) {
+              labels.push({ weekIndex: w, label: `${m + 1}月` });
+            }
+            lastMonth = m;
+          }
+        }
+
+        weekCol.push({ date: cellDate, key, count, isFuture });
+        cursor.setDate(cursor.getDate() + 1);
+      }
+      generatedWeeks.push(weekCol);
+    }
+
+    return {
+      weeks: generatedWeeks,
+      monthLabels: labels,
+      yearTotalReviews: totalInPeriod,
+    };
+  }, [today, reviewCountByDate]);
+
+  // 連続学習日数（現在ストリーク ＆ 最高連続日数）の計算
+  const { currentStreak, maxStreak } = useMemo(() => {
+    const activeKeys = Object.keys(reviewCountByDate)
+      .filter((k) => reviewCountByDate[k] > 0)
+      .sort();
+
+    if (activeKeys.length === 0) {
+      return { currentStreak: 0, maxStreak: 0 };
+    }
+
+    // 最高連続日数
+    let best = 1;
+    let temp = 1;
+    for (let i = 1; i < activeKeys.length; i++) {
+      const prev = new Date(activeKeys[i - 1] + 'T00:00:00');
+      const curr = new Date(activeKeys[i] + 'T00:00:00');
+      const diffDays = Math.round(
+        (curr.getTime() - prev.getTime()) / (1000 * 60 * 60 * 24)
+      );
+      if (diffDays === 1) {
+        temp++;
+        if (temp > best) best = temp;
+      } else if (diffDays > 1) {
+        temp = 1;
+      }
+    }
+
+    // 現在の連続日数（今日または昨日学習していれば継続中）
+    let current = 0;
+    const checkCursor = new Date(today);
+    if (!reviewCountByDate[formatDateKey(checkCursor)]) {
+      checkCursor.setDate(checkCursor.getDate() - 1);
+    }
+    while (reviewCountByDate[formatDateKey(checkCursor)] > 0) {
+      current++;
+      checkCursor.setDate(checkCursor.getDate() - 1);
+    }
+
+    return { currentStreak: current, maxStreak: best };
+  }, [reviewCountByDate, today]);
+
+  // 復習に回った（習得フェーズ State.Review に入った）単語数
+  const { reviewStateCount, learningStateCount } = useMemo(() => {
+    let reviewCnt = 0;
+    let learningCnt = 0;
+    cards.forEach((c) => {
+      if (c.fsrs.state === State.Review) {
+        reviewCnt++;
+      } else if (
+        c.fsrs.state === State.Learning ||
+        c.fsrs.state === State.Relearning
+      ) {
+        learningCnt++;
+      }
+    });
+    return { reviewStateCount: reviewCnt, learningStateCount: learningCnt };
+  }, [cards]);
+
+  // アプリ利用時間・起動回数・1日平均の計算
+  const { totalSeconds, avgSecondsPerDay, totalOpens } = useMemo(() => {
+    const entries = Object.entries(usageStats);
+    let secSum = 0;
+    let openSum = 0;
+
+    entries.forEach(([, stat]) => {
+      secSum += stat.seconds || 0;
+      openSum += stat.opens || 0;
     });
 
-    return counts;
-  }, [cards, today]);
+    // 計測開始日（または全利用日数）から今日までの経過日数で1日平均を算出
+    const allRecordedDates = [
+      ...Object.keys(usageStats),
+      ...Object.keys(reviewCountByDate),
+    ].sort();
 
-  const calendarDays = useMemo(() => {
-    const year = viewDate.getFullYear();
-    const month = viewDate.getMonth();
-    const firstDayIndex = new Date(year, month, 1).getDay();
-    const lastDate = new Date(year, month + 1, 0).getDate();
-    const prevMonthLastDate = new Date(year, month, 0).getDate();
-
-    const days: {
-      key: string;
-      dayNumber: number;
-      isCurrentMonth: boolean;
-      isToday: boolean;
-      reviewedCount: number;
-      dueCount: number;
-    }[] = [];
-
-    for (let i = firstDayIndex - 1; i >= 0; i--) {
-      const d = prevMonthLastDate - i;
-      const date = new Date(year, month - 1, d);
-      const key = formatDateKey(date);
-      days.push({
-        key,
-        dayNumber: d,
-        isCurrentMonth: false,
-        isToday: false,
-        reviewedCount: reviewedCountByDate[key] || 0,
-        dueCount: dueCountByDate[key] || 0,
-      });
+    let spanDays = 1;
+    if (allRecordedDates.length > 0) {
+      const firstDate = new Date(allRecordedDates[0] + 'T00:00:00');
+      const diff = Math.floor(
+        (today.getTime() - firstDate.getTime()) / (1000 * 60 * 60 * 24)
+      );
+      spanDays = Math.max(1, diff + 1);
     }
 
-    for (let d = 1; d <= lastDate; d++) {
-      const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      const isToday = key === todayKey;
-      days.push({
-        key,
-        dayNumber: d,
-        isCurrentMonth: true,
-        isToday,
-        reviewedCount: reviewedCountByDate[key] || 0,
-        dueCount: dueCountByDate[key] || 0,
-      });
-    }
+    // usageStats 記録開始後の日数ベース（まだ記録日が浅い場合に極端に薄まらないよう調整）
+    const usageRecordedDays = Math.max(1, entries.filter(([, s]) => s.seconds > 0 || s.opens > 0).length);
+    const divisor = Math.min(spanDays, Math.max(1, usageRecordedDays));
 
-    const remainingDays = 7 - (days.length % 7);
-    if (remainingDays < 7) {
-      for (let d = 1; d <= remainingDays; d++) {
-        const date = new Date(year, month + 1, d);
-        const key = formatDateKey(date);
-        days.push({
-          key,
-          dayNumber: d,
-          isCurrentMonth: false,
-          isToday: false,
-          reviewedCount: reviewedCountByDate[key] || 0,
-          dueCount: dueCountByDate[key] || 0,
-        });
-      }
-    }
+    return {
+      totalSeconds: secSum,
+      avgSecondsPerDay: Math.round(secSum / divisor),
+      totalOpens: openSum,
+    };
+  }, [usageStats, reviewCountByDate, today]);
 
-    return days;
-  }, [viewDate, reviewedCountByDate, dueCountByDate, todayKey]);
-
-  const rowCount = Math.ceil(calendarDays.length / 7);
-
-  const goToPrevMonth = () => {
-    setViewDate((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1));
-  };
-
-  const goToNextMonth = () => {
-    setViewDate((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1));
-  };
-
-  const handlePointerDown = (e: React.PointerEvent) => {
-    if (isMonthPickerOpen) return;
-    if ((e.target as HTMLElement).closest('button')) return;
-    pointerStartRef.current = { x: e.clientX, y: e.clientY };
-    setIsDragging(true);
-  };
-
-  const handlePointerMove = (e: React.PointerEvent) => {
-    if (!isDragging || !pointerStartRef.current) return;
-    const dx = e.clientX - pointerStartRef.current.x;
-    const dy = e.clientY - pointerStartRef.current.y;
-
-    if (Math.abs(dx) > Math.abs(dy)) {
-      setDragX(dx * 0.35);
-    }
-  };
-
-  const handlePointerUp = (e: React.PointerEvent) => {
-    if (!isDragging || !pointerStartRef.current) return;
-    const dx = e.clientX - pointerStartRef.current.x;
-    const dy = e.clientY - pointerStartRef.current.y;
-
-    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
-      if (dx < 0) {
-        goToNextMonth();
-      } else {
-        goToPrevMonth();
-      }
-    }
-
-    setIsDragging(false);
-    setDragX(0);
-    pointerStartRef.current = null;
-  };
+  const selectedDayReviews = reviewCountByDate[selectedDateKey] || 0;
+  const selectedDayUsage = usageStats[selectedDateKey];
 
   return (
-    <div
-      className="flex-1 flex flex-col w-full h-full bg-white select-none overflow-hidden touch-pan-y relative"
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
-    >
-      {/* ドロップダウン展開時の背景オーバーレイ */}
-      {isMonthPickerOpen && (
-        <div
-          className="fixed inset-0 z-30 bg-slate-900/5"
-          onClick={() => setIsMonthPickerOpen(false)}
-        />
-      )}
-
-      {/* トップヘッダーバー（メニューボタン + 年月ドロップダウン + 今月/前後ボタン） */}
-      <header className="relative z-40 flex items-center justify-between px-4 sm:px-6 py-2.5 bg-white flex-shrink-0">
-        <div className="flex items-center space-x-1 min-w-0">
-          <button
-            type="button"
-            onClick={() => {
-              setIsMonthPickerOpen(false);
-              onOpenSidebar();
-            }}
-            className="md:hidden p-2 -ml-2 rounded-xl text-slate-700 hover:text-slate-900 hover:bg-slate-100 transition active:scale-95 flex-shrink-0"
-            aria-label="サイドバーを開く"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
-
-          {/* Googleカレンダー風の年月ドロップダウンボタン */}
-          <button
-            type="button"
-            onClick={() => setIsMonthPickerOpen((prev) => !prev)}
-            className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl text-lg sm:text-xl font-extrabold tracking-tight transition active:scale-[0.98] ${
-              isMonthPickerOpen
-                ? 'bg-slate-100 text-slate-900'
-                : 'text-slate-900 hover:bg-slate-100/80'
-            }`}
-          >
-            <span className="font-mono">
-              {viewDate.getFullYear()}年{viewDate.getMonth() + 1}月
-            </span>
-            <ChevronDown
-              className={`w-4 h-4 text-slate-500 transition-transform duration-200 ${
-                isMonthPickerOpen ? 'rotate-180 text-slate-900' : ''
-              }`}
-            />
-          </button>
-        </div>
-
-        {/* 右側の「今月」＆前月・次月ボタン（PCや微調整用） */}
-        <div className="flex items-center space-x-1">
-          <button
-            type="button"
-            onClick={() => {
-              setViewDate(new Date(today.getFullYear(), today.getMonth(), 1));
-              setIsMonthPickerOpen(false);
-            }}
-            className="px-2.5 py-1 text-xs font-bold text-blue-600 hover:bg-blue-50 rounded-lg transition"
-          >
-            今月
-          </button>
-          <button
-            type="button"
-            onClick={goToPrevMonth}
-            className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
-            aria-label="前月"
-          >
-            <ChevronLeft className="w-5 h-5" />
-          </button>
-          <button
-            type="button"
-            onClick={goToNextMonth}
-            className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition"
-            aria-label="次月"
-          >
-            <ChevronRight className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* 年月クイック選択ドロップダウン */}
-        {isMonthPickerOpen && (
-          <div className="absolute left-4 sm:left-6 top-full mt-1 w-72 bg-white border border-slate-200/90 rounded-3xl shadow-2xl shadow-slate-900/12 p-4 z-50 animate-fade-in">
-            {/* 年の切り替え */}
-            <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
-              <button
-                type="button"
-                onClick={() =>
-                  setViewDate(
-                    new Date(viewDate.getFullYear() - 1, viewDate.getMonth(), 1)
-                  )
-                }
-                className="p-1.5 rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition"
-                aria-label="前年"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <span className="text-sm font-extrabold font-mono text-slate-900">
-                {viewDate.getFullYear()}年
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  setViewDate(
-                    new Date(viewDate.getFullYear() + 1, viewDate.getMonth(), 1)
-                  )
-                }
-                className="p-1.5 rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition"
-                aria-label="翌年"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* 1月〜12月グリッド */}
-            <div className="grid grid-cols-4 gap-1.5">
-              {Array.from({ length: 12 }, (_, m) => {
-                const isSelected = viewDate.getMonth() === m;
-                const isCurrentRealMonth =
-                  today.getFullYear() === viewDate.getFullYear() &&
-                  today.getMonth() === m;
-
-                return (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => {
-                      setViewDate(new Date(viewDate.getFullYear(), m, 1));
-                      setIsMonthPickerOpen(false);
-                    }}
-                    className={`py-2 rounded-xl text-xs font-mono font-bold transition ${
-                      isSelected
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : isCurrentRealMonth
-                        ? 'bg-blue-50 text-blue-700 hover:bg-blue-100'
-                        : 'text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    {m + 1}月
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
+    <div className="flex-1 overflow-y-auto bg-slate-50 select-none pb-24">
+      {/* モバイル用ヘッダー */}
+      <header className="md:hidden sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md px-4 py-2.5 flex items-center space-x-2 border-b border-slate-200/60">
+        <button
+          type="button"
+          onClick={onOpenSidebar}
+          className="p-2 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
+          aria-label="サイドバーを開く"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+        <h1 className="text-base font-extrabold text-slate-900 tracking-tight">
+          アクティビティ
+        </h1>
       </header>
 
-      {/* 曜日ヘッダー */}
-      <div className="grid grid-cols-7 border-b border-slate-200 bg-white text-center text-[11px] font-bold text-slate-400 py-1.5 flex-shrink-0">
-        <span className="text-rose-400">日</span>
-        <span>月</span>
-        <span>火</span>
-        <span>水</span>
-        <span>木</span>
-        <span>金</span>
-        <span className="text-blue-500">土</span>
-      </div>
+      <div className="max-w-3xl mx-auto px-4 pt-3 md:pt-7 space-y-5">
+        {/* PC用タイトル */}
+        <div className="hidden md:flex items-baseline justify-between px-1">
+          <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+            アクティビティ
+          </h2>
+          <span className="text-xs font-bold text-slate-400 font-mono">
+            過去1年間の復習: {yearTotalReviews.toLocaleString()} 回
+          </span>
+        </div>
 
-      {/* カレンダー本体（画面下部まで全面表示） */}
-      <div
-        className="flex-1 grid grid-cols-7 min-h-0"
-        style={{
-          gridTemplateRows: `repeat(${rowCount}, minmax(0, 1fr))`,
-          transform: `translate3d(${dragX}px, 0, 0)`,
-          transition: isDragging ? 'none' : 'transform 0.2s ease-out',
-        }}
-      >
-        {calendarDays.map((day, idx) => {
-          const isLastCol = idx % 7 === 6;
-          const isLastRow = idx >= calendarDays.length - 7;
-          const isPast = day.key < todayKey;
-          const isFuture = day.key > todayKey;
+        {/* 1. GitHub風 草ヒートマップカード */}
+        <section className="bg-white border border-slate-200/80 rounded-3xl p-4 sm:p-6 shadow-2xs space-y-3.5">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900">
+                学習ヒートマップ
+              </h3>
+              <p className="text-[11px] text-slate-400 mt-0.5 md:hidden">
+                過去1年間の復習: {yearTotalReviews.toLocaleString()} 回
+              </p>
+            </div>
 
-          const badgeClass = `text-[10px] sm:text-[11px] font-mono font-extrabold px-1.5 py-0.5 rounded-md whitespace-nowrap leading-none ${
-            day.isCurrentMonth
-              ? 'bg-blue-600 text-white shadow-2xs'
-              : 'bg-blue-200/70 text-blue-700'
-          }`;
+            {/* 濃淡の凡例（Less -> More） */}
+            <div className="flex items-center space-x-1.5 text-[10px] font-bold text-slate-400">
+              <span>少</span>
+              <span className="w-3 h-3 rounded-[3px] bg-slate-100 border border-slate-200/70" />
+              <span className="w-3 h-3 rounded-[3px] bg-blue-200 border border-blue-300/60" />
+              <span className="w-3 h-3 rounded-[3px] bg-blue-400 border border-blue-500/60" />
+              <span className="w-3 h-3 rounded-[3px] bg-blue-600 border border-blue-700/60" />
+              <span className="w-3 h-3 rounded-[3px] bg-blue-800 border border-blue-900/60" />
+              <span>多</span>
+            </div>
+          </div>
 
-          return (
+          {/* ヒートマップ横スクロール領域 */}
+          <div className="flex items-start">
+            {/* 左端の曜日ラベル */}
+            <div className="grid grid-rows-7 gap-[3px] pr-2 pt-5 text-[10px] font-bold text-slate-400 leading-[13px] flex-shrink-0">
+              <span className="h-[13px]" />
+              <span className="h-[13px] flex items-center">月</span>
+              <span className="h-[13px]" />
+              <span className="h-[13px] flex items-center">水</span>
+              <span className="h-[13px]" />
+              <span className="h-[13px] flex items-center">金</span>
+              <span className="h-[13px]" />
+            </div>
+
+            {/* 53週分のグリッド */}
             <div
-              key={day.key}
-              className={`flex flex-col items-center justify-start pt-1.5 px-1 sm:pt-2 sm:px-2 ${
-                !isLastCol ? 'border-r border-slate-100' : ''
-              } ${!isLastRow ? 'border-b border-slate-100' : ''} ${
-                day.isToday
-                  ? 'bg-blue-50/70 ring-2 ring-inset ring-blue-600'
-                  : day.isCurrentMonth
-                  ? 'bg-white'
-                  : 'bg-slate-50/60'
-              }`}
+              ref={heatmapScrollRef}
+              className="flex-1 overflow-x-auto pb-1.5"
             >
-              {/* 日付数字 */}
-              <span
-                className={`h-6 flex items-center justify-center text-xs font-mono font-bold ${
-                  day.isToday
-                    ? 'text-blue-700 font-extrabold'
-                    : day.isCurrentMonth
-                    ? 'text-slate-800'
-                    : 'text-slate-300'
-                }`}
-              >
-                {day.dayNumber}
-              </span>
+              <div className="inline-block min-w-max">
+                {/* 月ラベル行 */}
+                <div className="relative h-5 text-[10px] font-bold text-slate-400">
+                  {monthLabels.map((m) => (
+                    <span
+                      key={`${m.weekIndex}-${m.label}`}
+                      className="absolute top-0 whitespace-nowrap"
+                      style={{ left: `${m.weekIndex * 16}px` }}
+                    >
+                      {m.label}
+                    </span>
+                  ))}
+                </div>
 
-              {/* 日付数字のすぐ下に単語数表示 */}
-              <div className="w-full flex flex-col items-center gap-1 mt-1">
-                {/* 過去日、または今日すでに学習した単語数 */}
-                {(isPast || day.isToday) && day.reviewedCount > 0 && (
-                  <span className={badgeClass}>{day.reviewedCount}個</span>
-                )}
+                {/* 正方形タイル群（週ごとの列 × 7曜日） */}
+                <div className="flex gap-[3px]">
+                  {weeks.map((week, wIdx) => (
+                    <div key={wIdx} className="grid grid-rows-7 gap-[3px]">
+                      {week.map((day) => {
+                        if (day.isFuture) {
+                          return (
+                            <div
+                              key={day.key}
+                              className="w-[13px] h-[13px] rounded-[3px] bg-transparent"
+                            />
+                          );
+                        }
 
-                {/* 今日・未来の復習予定単語数 */}
-                {(isFuture || day.isToday) && day.dueCount > 0 && (
-                  <span className={badgeClass}>{day.dueCount}個</span>
-                )}
+                        const isSelected = selectedDateKey === day.key;
+                        const colorClass = getHeatmapColorClass(day.count);
+
+                        return (
+                          <button
+                            key={day.key}
+                            type="button"
+                            onClick={() => setSelectedDateKey(day.key)}
+                            title={`${day.key}: ${day.count}回 復習`}
+                            aria-label={`${day.key} ${day.count}回復習`}
+                            className={`w-[13px] h-[13px] rounded-[3px] border transition-transform ${colorClass} ${
+                              isSelected
+                                ? 'ring-2 ring-slate-900 ring-offset-1 scale-110 z-10'
+                                : 'hover:scale-110'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
-          );
-        })}
+          </div>
+
+          {/* 選択した日のサマリーバー */}
+          <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-mono font-bold text-slate-600">
+              {selectedDateKey.replace(/-/g, '/')}
+              {selectedDateKey === todayKey ? ' (今日)' : ''}
+            </span>
+            <div className="flex items-center space-x-3 text-slate-600">
+              <span>
+                復習:{' '}
+                <strong className="font-mono text-blue-600">
+                  {selectedDayReviews}
+                </strong>{' '}
+                枚
+              </span>
+              <span className="text-slate-300">•</span>
+              <span>
+                利用:{' '}
+                <strong className="font-mono text-slate-900">
+                  {formatDurationJa(selectedDayUsage?.seconds || 0)}
+                </strong>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* 2. 統計カードグリッド */}
+        <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          {/* 最高連続日数 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                最高連続日数
+              </span>
+              <Award className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                {maxStreak}
+                <span className="text-xs font-bold text-slate-500 ml-1">日</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1 flex items-center space-x-1">
+                <Flame className="w-3 h-3 text-blue-500 inline" />
+                <span>現在 {currentStreak}日 連続</span>
+              </p>
+            </div>
+          </div>
+
+          {/* 習得した単語（復習フェーズ突入数） */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                習得した単語
+              </span>
+              <CheckCircle2 className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                {reviewStateCount}
+                <span className="text-xs font-bold text-slate-500 ml-1">語</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                全 {cards.length}語 中（学習中 {learningStateCount}語）
+              </p>
+            </div>
+          </div>
+
+          {/* 総利用時間 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                総オープン時間
+              </span>
+              <Clock className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
+                {formatDurationJa(totalSeconds)}
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                累計アクティブ時間
+              </p>
+            </div>
+          </div>
+
+          {/* 1日平均時間 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                1日平均時間
+              </span>
+              <TrendingUp className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
+                {formatDurationJa(avgSecondsPerDay)}
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                今日: {formatDurationJa(usageStats[todayKey]?.seconds || 0)}
+              </p>
+            </div>
+          </div>
+
+          {/* アプリを開いた回数 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between col-span-2 sm:col-span-2">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                アプリを開いた回数
+              </span>
+              <MousePointerClick className="w-4 h-4 text-blue-600" />
+            </div>
+            <div className="flex items-baseline justify-between">
+              <div>
+                <span className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                  {totalOpens.toLocaleString()}
+                </span>
+                <span className="text-xs font-bold text-slate-500 ml-1">回</span>
+              </div>
+              <span className="text-xs font-bold text-blue-600 bg-blue-50 px-2.5 py-1 rounded-full font-mono">
+                今日 {usageStats[todayKey]?.opens || 0} 回
+              </span>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
   );
 };
+
 
 

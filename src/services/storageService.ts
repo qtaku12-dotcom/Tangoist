@@ -2,6 +2,7 @@ import type {
   Deck,
   Flashcard,
   AppSettings,
+  DailyUsageStat,
   ReviewHistory,
   StudyModeType,
   GeneratedStory,
@@ -38,6 +39,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   notifyMinDueCards: 5,
   notifyTimes: ['08:00', '20:00'],
   notifyMaxPerDay: 3,
+  usageStats: {},
 };
 
 function sanitizeTTSProvider(raw: any, hasAudioUrl: boolean): TTSProvider {
@@ -117,6 +119,10 @@ export function getStoredSettings(): AppSettings {
         ? parsed.notifyTimes
         : ['08:00', '20:00'],
       notifyMaxPerDay: parsed.notifyMaxPerDay ?? 3,
+      usageStats:
+        parsed.usageStats && typeof parsed.usageStats === 'object'
+          ? parsed.usageStats
+          : {},
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -143,14 +149,31 @@ export function extractCloudSettings(settings: AppSettings): Partial<AppSettings
     notifyMinDueCards: settings.notifyMinDueCards,
     notifyTimes: settings.notifyTimes,
     notifyMaxPerDay: settings.notifyMaxPerDay,
+    usageStats: settings.usageStats ?? {},
   };
 }
 
-// クラウドの設定とローカルのAPIキーを安全に統合
+// クラウドの設定とローカルのAPIキー・利用統計を安全に統合
 export function mergeCloudSettings(
   localSettings: AppSettings,
   cloudSettings: Partial<AppSettings>
 ): AppSettings {
+  const localUsage = localSettings.usageStats || {};
+  const cloudUsage = cloudSettings.usageStats || {};
+  const mergedUsage: Record<string, DailyUsageStat> = { ...cloudUsage };
+
+  Object.entries(localUsage).forEach(([dateKey, stat]) => {
+    const cStat = mergedUsage[dateKey];
+    if (!cStat) {
+      mergedUsage[dateKey] = stat;
+    } else {
+      mergedUsage[dateKey] = {
+        opens: Math.max(cStat.opens || 0, stat.opens || 0),
+        seconds: Math.max(cStat.seconds || 0, stat.seconds || 0),
+      };
+    }
+  });
+
   const merged: AppSettings = {
     ...localSettings,
     elevenlabsVoiceId: cloudSettings.elevenlabsVoiceId ?? localSettings.elevenlabsVoiceId,
@@ -167,6 +190,7 @@ export function mergeCloudSettings(
     notifyMinDueCards: cloudSettings.notifyMinDueCards ?? localSettings.notifyMinDueCards,
     notifyTimes: cloudSettings.notifyTimes ?? localSettings.notifyTimes,
     notifyMaxPerDay: cloudSettings.notifyMaxPerDay ?? localSettings.notifyMaxPerDay,
+    usageStats: mergedUsage,
     elevenlabsApiKey: localSettings.elevenlabsApiKey,
     geminiApiKey: localSettings.geminiApiKey,
     llmProvider: 'gemini',

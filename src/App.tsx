@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { Menu } from 'lucide-react';
 import { supabase } from './services/supabase';
@@ -142,6 +142,10 @@ export function App() {
   const [addInitialSubTab, setAddInitialSubTab] = useState<'flashcard' | 'story'>('flashcard');
   const [activeStoryId, setActiveStoryId] = useState<string | null>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+
+  const userRef = useRef<User | null>(null);
+  userRef.current = user;
+  const hasRecordedInitialOpenRef = useRef(false);
 
   const [studyMode, setStudyMode] = useState<StudyModeType>(
     () => getStoredStudyTarget().studyMode
@@ -352,6 +356,76 @@ export function App() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [syncWithCloud]);
+
+  // アプリ利用時間・起動回数の自動トラッキング
+  useEffect(() => {
+    const getDateKey = (d = new Date()) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+        d.getDate()
+      ).padStart(2, '0')}`;
+
+    const recordUsageDelta = (addOpens: number, addSeconds: number) => {
+      if (addOpens === 0 && addSeconds === 0) return;
+      const key = getDateKey();
+      setSettings((prev) => {
+        const prevStats = prev.usageStats || {};
+        const currentDay = prevStats[key] || { opens: 0, seconds: 0 };
+        const updated: AppSettings = {
+          ...prev,
+          usageStats: {
+            ...prevStats,
+            [key]: {
+              opens: currentDay.opens + addOpens,
+              seconds: currentDay.seconds + addSeconds,
+            },
+          },
+        };
+        saveSettings(updated);
+        return updated;
+      });
+    };
+
+    if (!hasRecordedInitialOpenRef.current) {
+      hasRecordedInitialOpenRef.current = true;
+      recordUsageDelta(1, 0);
+    }
+
+    let lastHiddenAt: number | null = null;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        recordUsageDelta(0, 5);
+      }
+    }, 5000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        lastHiddenAt = Date.now();
+        const activeUser = userRef.current;
+        if (activeUser) {
+          const latest = getStoredSettings();
+          supabase
+            .from('user_settings')
+            .upsert({
+              user_id: activeUser.id,
+              settings: extractCloudSettings(latest),
+              updated_at: new Date().toISOString(),
+            })
+            .then(() => {});
+        }
+      } else if (document.visibilityState === 'visible') {
+        if (lastHiddenAt && Date.now() - lastHiddenAt > 30 * 1000) {
+          recordUsageDelta(1, 0);
+        }
+        lastHiddenAt = null;
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
 
   useEffect(() => {
     const switchToFsrsStudy = () => {
@@ -1046,10 +1120,11 @@ export function App() {
             }}
           />
         ) : currentTab === 'calendar' ? (
-          <div className="h-[100dvh] flex flex-col bg-white overflow-hidden">
+          <div className="h-[100dvh] flex flex-col bg-slate-50 overflow-hidden">
             <CalendarTab
               cards={cards}
               reviewLogs={reviewLogs}
+              usageStats={settings.usageStats}
               onOpenSidebar={() => setIsSidebarOpen(true)}
             />
           </div>

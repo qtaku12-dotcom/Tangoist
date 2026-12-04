@@ -33,6 +33,11 @@ export interface ReviewHistory {
   reviewedAt: string;
 }
 
+export interface DailyUsageStat {
+  opens: number;
+  seconds: number;
+}
+
 export interface AppSettings {
   elevenlabsApiKey: string;
   elevenlabsVoiceId: string;
@@ -51,6 +56,7 @@ export interface AppSettings {
   notifyMinDueCards: number;
   notifyTimes: string[];
   notifyMaxPerDay: number;
+  usageStats?: Record<string, DailyUsageStat>;
 }
 
 export type TabType = 'study' | 'story' | 'talk' | 'library' | 'add' | 'settings' | 'calendar';
