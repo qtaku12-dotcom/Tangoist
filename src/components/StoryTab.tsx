@@ -44,6 +44,8 @@ interface TokenWord {
   charEndInSentence: number;
 }
 
+const LONG_PRESS_DELAY_MS = 400;
+
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   const mins = Math.floor(s / 60);
@@ -98,6 +100,18 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const webSpeechCancelRef = useRef<boolean>(false);
   const rafIdRef = useRef<number | null>(null);
   const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
+
+  // 長押し判定用Ref
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef<boolean>(false);
+  const pressStartPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearLongPressTimer = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  }, []);
 
   const closeMenu = useCallback(() => {
     setIsStoryMenuOpen(false);
@@ -235,9 +249,10 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
   useEffect(() => {
     return () => {
+      clearLongPressTimer();
       stopAllPlayback(true);
     };
-  }, [stopAllPlayback]);
+  }, [clearLongPressTimer, stopAllPlayback]);
 
   useEffect(() => {
     if (activeWordIdx >= 0 && isPlaying) {
@@ -460,19 +475,42 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     setActiveWordIdx(targetIdx);
   };
 
-  // タップで辞書を開く
-  const handleWordClick = (token: TokenWord) => {
-    if (!story) return;
-    const sentenceText = story.sentences[token.sentenceIdx]?.en || '';
-    setDictTarget({ word: token.text, sentence: sentenceText });
-  };
-
-  // ダブルタップでその単語から音声再生
-  const handleWordDoubleClick = async (token: TokenWord) => {
+  // 通常タップ：その単語の開始位置から音声再生
+  const handleWordClick = async (token: TokenWord) => {
     if (!story) return;
     const timing = wordTimeline[token.globalWordIdx];
     const targetSec = timing ? timing.start : 0;
     await loadAndPlayAudio(targetSec, token.sentenceIdx);
+  };
+
+  // 長押し開始：400msホールドしたらAI辞書を開く
+  const handleWordPointerDown = (e: React.PointerEvent, token: TokenWord) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    clearLongPressTimer();
+    longPressTriggeredRef.current = false;
+    pressStartPosRef.current = { x: e.clientX, y: e.clientY };
+
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      longPressTimerRef.current = null;
+      const sentenceText = story?.sentences[token.sentenceIdx]?.en || '';
+      setDictTarget({ word: token.text, sentence: sentenceText });
+    }, LONG_PRESS_DELAY_MS);
+  };
+
+  // 指やカーソルが一定以上動いたら（スクロール等）長押しキャンセル
+  const handleWordPointerMove = (e: React.PointerEvent) => {
+    if (!pressStartPosRef.current || longPressTimerRef.current === null) return;
+    const dx = Math.abs(e.clientX - pressStartPosRef.current.x);
+    const dy = Math.abs(e.clientY - pressStartPosRef.current.y);
+    if (dx > 10 || dy > 10) {
+      clearLongPressTimer();
+    }
+  };
+
+  const handleWordPointerUpOrCancel = () => {
+    clearLongPressTimer();
+    pressStartPosRef.current = null;
   };
 
   const usedSet = useMemo(() => {
@@ -506,19 +544,25 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             ref={(el) => {
               wordRefs.current[token.globalWordIdx] = el;
             }}
+            onPointerDown={(e) => handleWordPointerDown(e, token)}
+            onPointerMove={handleWordPointerMove}
+            onPointerUp={handleWordPointerUpOrCancel}
+            onPointerCancel={handleWordPointerUpOrCancel}
+            onContextMenu={(e) => e.preventDefault()}
             onClick={(e) => {
               e.stopPropagation();
+              // 長押しで辞書が開いた直後は音声再生をスキップ
+              if (longPressTriggeredRef.current) {
+                longPressTriggeredRef.current = false;
+                return;
+              }
               handleWordClick(token);
             }}
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              handleWordDoubleClick(token);
-            }}
-            title="タップでAI辞書 / ダブルタップでここから再生"
-            className={`inline rounded-md px-0.5 -mx-0.5 transition-colors duration-75 cursor-pointer ${
+            title="タップでここから再生 / 長押しでAI辞書"
+            className={`inline rounded-md px-0.5 -mx-0.5 transition-colors duration-75 cursor-pointer select-none ${
               isHighlighted
                 ? 'bg-amber-200 text-slate-950 font-semibold'
-                : 'hover:bg-blue-100/70'
+                : 'hover:bg-slate-200/70'
             } ${
               isVocab
                 ? 'underline decoration-blue-400/80 decoration-2 underline-offset-4 font-bold text-slate-950'
@@ -680,7 +724,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                     key={idx}
                     className="rounded-2xl px-3 py-2 -mx-3 transition-colors"
                   >
-                    <p className="text-base sm:text-lg leading-relaxed font-medium text-slate-800 select-text">
+                    <p className="text-base sm:text-lg leading-relaxed font-medium text-slate-800">
                       {renderSentenceWords(idx)}
                     </p>
                     <p className="text-xs sm:text-sm text-slate-500 mt-1.5 leading-relaxed select-text">
@@ -690,7 +734,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 ))}
               </div>
             ) : (
-              <p className="text-base sm:text-lg leading-[1.9] font-medium text-slate-800 select-text">
+              <p className="text-base sm:text-lg leading-[1.9] font-medium text-slate-800">
                 {story.sentences.map((_, idx) => (
                   <React.Fragment key={idx}>
                     {renderSentenceWords(idx)}
@@ -793,4 +837,5 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     </div>
   );
 };
+
 
