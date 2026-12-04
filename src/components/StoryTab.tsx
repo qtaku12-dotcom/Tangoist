@@ -7,7 +7,6 @@ import {
   Languages,
   Loader2,
   BookOpen,
-  Trash2,
   ChevronDown,
   Check,
   Plus,
@@ -15,17 +14,23 @@ import {
 } from 'lucide-react';
 import type {
   AppSettings,
+  Deck,
+  Flashcard,
   GeneratedStory,
   WordTiming,
 } from '../types';
 import { getOrUploadStoryAudio } from '../services/ttsService';
+import { DictionarySheet } from './DictionarySheet';
 
 interface StoryTabProps {
   stories: GeneratedStory[];
+  decks: Deck[];
+  cards: Flashcard[];
   settings: AppSettings;
   initialStoryId?: string | null;
   onStoryUpdated: (story: GeneratedStory) => void;
   onStoryDeleted: (storyId: string) => void;
+  onAddWordToDeck: (term: string, definition: string, deckId?: string) => void;
   onOpenSidebar: () => void;
   onNavigateToCreateStory: () => void;
 }
@@ -48,10 +53,12 @@ function formatTime(sec: number): string {
 
 export const StoryTab: React.FC<StoryTabProps> = ({
   stories,
+  decks,
+  cards,
   settings,
   initialStoryId,
   onStoryUpdated,
-  onStoryDeleted,
+  onAddWordToDeck,
   onOpenSidebar,
   onNavigateToCreateStory,
 }) => {
@@ -59,6 +66,12 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const [selectedStoryId, setSelectedStoryId] = useState<string | null>(
     () => initialStoryId ?? stories[0]?.id ?? null
   );
+
+  // 辞書ポップアップ用ステート
+  const [dictTarget, setDictTarget] = useState<{
+    word: string;
+    sentence: string;
+  } | null>(null);
 
   useEffect(() => {
     if (initialStoryId) {
@@ -90,7 +103,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     setIsStoryMenuOpen(false);
   }, []);
 
-  // ストーリー全文を単語トークン一覧へ分解
   const { tokensBySentence, allTokens } = useMemo(() => {
     if (!story) return { tokensBySentence: [] as TokenWord[][], allTokens: [] as TokenWord[] };
     const bySentence: TokenWord[][] = [];
@@ -121,7 +133,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     return { tokensBySentence: bySentence, allTokens: flat };
   }, [story]);
 
-  // 単語ごとのタイムライン（ElevenLabsのwith-timestampsがあればそれを優先、なければ句読点重み付き近似）
   const wordTimeline: WordTiming[] = useMemo(() => {
     if (!story || allTokens.length === 0) return [];
 
@@ -228,7 +239,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     };
   }, [stopAllPlayback]);
 
-  // 再生中の単語が画面外に行かないよう緩やかに追従
   useEffect(() => {
     if (activeWordIdx >= 0 && isPlaying) {
       const el = wordRefs.current[activeWordIdx];
@@ -236,7 +246,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     }
   }, [activeWordIdx, isPlaying]);
 
-  // 60fpsでaudio.currentTimeを監視し、単語ハイライトを遅延ゼロで更新
   const startAudioSyncLoop = useCallback(() => {
     stopRafLoop();
     const tick = () => {
@@ -249,7 +258,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     rafIdRef.current = requestAnimationFrame(tick);
   }, [findWordIndexAtTime, stopRafLoop]);
 
-  // 端末標準音声（web-speech）の単語境界イベント（onboundary）同期再生
   const playWebSpeechStoryFromSentence = useCallback(
     (startSentenceIdx: number) => {
       if (!story || typeof window === 'undefined' || !window.speechSynthesis) return;
@@ -452,8 +460,15 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     setActiveWordIdx(targetIdx);
   };
 
-  // 任意の単語をタップしたらその単語の開始秒数から即座に再生
-  const handleWordClick = async (token: TokenWord) => {
+  // タップで辞書を開く
+  const handleWordClick = (token: TokenWord) => {
+    if (!story) return;
+    const sentenceText = story.sentences[token.sentenceIdx]?.en || '';
+    setDictTarget({ word: token.text, sentence: sentenceText });
+  };
+
+  // ダブルタップでその単語から音声再生
+  const handleWordDoubleClick = async (token: TokenWord) => {
     if (!story) return;
     const timing = wordTimeline[token.globalWordIdx];
     const targetSec = timing ? timing.start : 0;
@@ -479,7 +494,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     [usedSet]
   );
 
-  // 1文内の単語群をレンダリング（単語ごとの黄色ハイライト＋学習単語アンダーライン）
   const renderSentenceWords = (sentenceIdx: number) => {
     const tokens = tokensBySentence[sentenceIdx] || [];
     return tokens.map((token, idx) => {
@@ -496,11 +510,15 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               e.stopPropagation();
               handleWordClick(token);
             }}
-            title="タップしてこの単語から再生"
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              handleWordDoubleClick(token);
+            }}
+            title="タップでAI辞書 / ダブルタップでここから再生"
             className={`inline rounded-md px-0.5 -mx-0.5 transition-colors duration-75 cursor-pointer ${
               isHighlighted
                 ? 'bg-amber-200 text-slate-950 font-semibold'
-                : 'hover:bg-slate-200/70'
+                : 'hover:bg-blue-100/70'
             } ${
               isVocab
                 ? 'underline decoration-blue-400/80 decoration-2 underline-offset-4 font-bold text-slate-950'
@@ -655,7 +673,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               </p>
             )}
 
-            {/* 日本語訳OFF時は自然な段落（詰めた表示）、ON時は1文ごとの対訳レイアウト */}
             {showTranslation ? (
               <div className="space-y-4">
                 {story.sentences.map((sentence, idx) => (
@@ -686,16 +703,18 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             {story.usedTerms.length > 0 && (
               <div className="pt-6 border-t border-slate-200/80 space-y-2.5">
                 <div className="text-[11px] font-bold text-slate-400">
-                  使用された単語
+                  使用された単語（タップで辞書表示）
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {story.usedTerms.map((term, idx) => (
-                    <span
+                    <button
                       key={`${term}-${idx}`}
-                      className="text-xs font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200/70"
+                      type="button"
+                      onClick={() => setDictTarget({ word: term, sentence: '' })}
+                      className="text-xs font-bold px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/70 transition"
                     >
                       {term}
-                    </span>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -760,6 +779,17 @@ export const StoryTab: React.FC<StoryTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* Gemini独自AI辞書ボトムシート */}
+      <DictionarySheet
+        targetWord={dictTarget?.word ?? null}
+        contextSentence={dictTarget?.sentence}
+        settings={settings}
+        decks={decks}
+        cards={cards}
+        onClose={() => setDictTarget(null)}
+        onAddWordToDeck={onAddWordToDeck}
+      />
     </div>
   );
 };

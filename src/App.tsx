@@ -145,7 +145,6 @@ export function App() {
 
   const userRef = useRef<User | null>(null);
   userRef.current = user;
-  const hasRecordedInitialOpenRef = useRef(false);
 
   const [studyMode, setStudyMode] = useState<StudyModeType>(
     () => getStoredStudyTarget().studyMode
@@ -285,7 +284,6 @@ export function App() {
         const localRounds = getStoredTalkRounds();
         const dbMap = new Map(dbRounds.map((r) => [r.id, r]));
 
-        // ローカルにのみ存在する未同期の会話があればクラウドへアップロード
         const unsyncedLocal = localRounds.filter((r) => !dbMap.has(r.id));
         if (unsyncedLocal.length > 0 && userId) {
           await supabase.from('talk_rounds').upsert(
@@ -357,7 +355,6 @@ export function App() {
     };
   }, [syncWithCloud]);
 
-    // 学習対象タブ（フラッシュカード・ストーリー・トーク）を開いているときのみ利用時間・回数を計測
   useEffect(() => {
     const isLearningTab =
       currentTab === 'study' || currentTab === 'story' || currentTab === 'talk';
@@ -388,12 +385,10 @@ export function App() {
       });
     };
 
-    // 学習タブに切り替えた・開いたタイミングでオープン回数を +1
     if (isLearningTab && document.visibilityState === 'visible') {
       recordUsageDelta(1, 0);
     }
 
-    // 学習タブ表示中（visible）のみ滞在時間を5秒ごとに加算
     let lastHiddenAt: number | null = null;
     const timer = window.setInterval(() => {
       if (isLearningTab && document.visibilityState === 'visible') {
@@ -434,7 +429,6 @@ export function App() {
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [currentTab]);
-
 
   useEffect(() => {
     const switchToFsrsStudy = () => {
@@ -750,7 +744,8 @@ export function App() {
     deckInfo: { name: string; description: string; existingDeckId?: string },
     rawCards: { term: string; definition: string }[],
     ttsProvider: TTSProvider,
-    autoStudy = false
+    autoStudy = false,
+    stayOnCurrentTab = false
   ) => {
     let targetDeckId = deckInfo.existingDeckId;
 
@@ -822,12 +817,32 @@ export function App() {
       }
     }
 
+    if (stayOnCurrentTab) return;
+
     if (autoStudy) {
       handleSelectStudyTarget('fsrs', null);
     } else {
       handleTabChange('library');
     }
   };
+
+  // AI辞書からワンタップで単語帳へ追加するハンドラ（画面遷移なし）
+  const handleQuickAddFromDictionary = useCallback(
+    (term: string, definition: string, deckId?: string) => {
+      handleCreateSet(
+        {
+          name: 'AI辞書から追加',
+          description: 'ストーリー・トークのAI辞書から登録した単語',
+          existingDeckId: deckId,
+        },
+        [{ term, definition }],
+        'web-speech',
+        false,
+        true
+      );
+    },
+    [decks, cards, user]
+  );
 
   const handleEditDeck = async (
     deckId: string,
@@ -856,7 +871,6 @@ export function App() {
         .eq('user_id', user.id);
     }
 
-    // デッキ内の全単語の発音モデルを一括変更する場合
     if (updates.ttsProvider) {
       const targetProvider = updates.ttsProvider;
       const targetCards = cards.filter(
@@ -879,7 +893,6 @@ export function App() {
         saveCards(nextCards);
 
         if (user) {
-          // 既存の音声ファイル（.mp3 / .wav）をStorageから削除
           const filesToRemove: string[] = [];
           targetCards.forEach((c) => {
             if (c.frontAudioUrl) {
@@ -1102,10 +1115,13 @@ export function App() {
         ) : currentTab === 'story' ? (
           <StoryTab
             stories={stories}
+            decks={decks}
+            cards={cards}
             settings={settings}
             initialStoryId={activeStoryId}
             onStoryUpdated={handleStoryUpdated}
             onStoryDeleted={handleStoryDeleted}
+            onAddWordToDeck={handleQuickAddFromDictionary}
             onOpenSidebar={() => setIsSidebarOpen(true)}
             onNavigateToCreateStory={() => {
               setAddInitialSubTab('story');
@@ -1121,6 +1137,7 @@ export function App() {
             onRoundCreated={handleTalkRoundCreated}
             onRoundAnswered={handleTalkRoundAnswered}
             onRemoveUnansweredRound={handleRemoveUnansweredTalkRound}
+            onAddWordToDeck={handleQuickAddFromDictionary}
             onOpenSidebar={() => setIsSidebarOpen(true)}
             onNavigateToSettings={() => setCurrentTab('settings')}
             onNavigateToAdd={() => {
@@ -1215,3 +1232,4 @@ export function App() {
 }
 
 export default App;
+

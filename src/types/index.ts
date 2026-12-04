@@ -125,4 +125,16 @@ export interface TalkRound {
   createdAt: string;
 }
 
+export interface DictionaryEntry {
+  word: string;
+  displayWord: string;
+  phonetic: string;
+  partOfSpeech: string;
+  meaningJa: string;
+  nuanceJa: string;
+  exampleEn: string;
+  exampleJa: string;
+  synonyms: string[];
+  createdAt: string;
+}
 

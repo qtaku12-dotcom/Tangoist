@@ -1,4 +1,3 @@
-// src/components/TalkTab.tsx
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { State } from 'ts-fsrs';
 import {
@@ -24,6 +23,7 @@ import type {
   TalkRound,
 } from '../types';
 import { generateTalkQuestion } from '../services/talkService';
+import { DictionarySheet } from './DictionarySheet';
 
 interface TalkTabProps {
   cards: Flashcard[];
@@ -33,6 +33,7 @@ interface TalkTabProps {
   onRoundCreated: (newRound: TalkRound, replacedRoundId?: string) => void;
   onRoundAnswered: (roundId: string, choiceIdx: number) => void;
   onRemoveUnansweredRound: (roundId: string) => void;
+  onAddWordToDeck: (term: string, definition: string, deckId?: string) => void;
   onOpenSidebar: () => void;
   onNavigateToSettings: () => void;
   onNavigateToAdd: () => void;
@@ -56,18 +57,23 @@ export const TalkTab: React.FC<TalkTabProps> = ({
   onRoundCreated,
   onRoundAnswered,
   onRemoveUnansweredRound,
+  onAddWordToDeck,
   onOpenSidebar,
   onNavigateToSettings,
   onNavigateToAdd,
 }) => {
-  // 右上設定ボタンのポップオーバー：出題ステータス ＆ 対象フォルダ選定
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
   const [selectedState, setSelectedState] = useState<State>(State.New);
   const [useAllStates, setUseAllStates] = useState<boolean>(false);
   const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
   const [isStateSubMenuOpen, setIsStateSubMenuOpen] = useState(false);
 
-  // 進行管理
+  // 辞書ポップアップ用ステート
+  const [dictTarget, setDictTarget] = useState<{
+    word: string;
+    sentence: string;
+  } | null>(null);
+
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showTranslations, setShowTranslations] = useState<Record<string, boolean>>({});
@@ -88,7 +94,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     setIsStateSubMenuOpen(false);
   }, []);
 
-  // 現在のフォルダ＆ステータス条件に合致する単語一覧
   const filteredCards = useMemo(() => {
     return cards.filter((card) => {
       const matchDeck =
@@ -100,7 +105,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     });
   }, [cards, selectedDeckId, selectedState, useAllStates]);
 
-  // フォルダごとの該当単語数カウント
   const getMatchingCountForDeck = useCallback(
     (deckId: string | null) => {
       return cards.filter((c) => {
@@ -113,7 +117,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     [cards, selectedState, useAllStates]
   );
 
-  // 選択中フォルダ内での各ステータスの単語数カウント
   const getMatchingCountForState = useCallback(
     (stateVal: State | 'all') => {
       return cards.filter((c) => {
@@ -138,7 +141,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     );
   }, [selectedState, useAllStates]);
 
-  // 初回マウント時は即座に最下部へ移動し、以降の会話追加時はスムーズにスクロール
   useEffect(() => {
     if (isInitialScrollRef.current) {
       chatEndRef.current?.scrollIntoView({ behavior: 'instant' as ScrollBehavior });
@@ -148,7 +150,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     }
   }, [rounds.length, isGenerating, errorMsg]);
 
-  // ランダムに単語を1つ選んで新しいトークメッセージを生成（回答済み履歴はすべて保持）
   const loadNextQuestion = useCallback(
     async (customPool?: Flashcard[], replacePending = false) => {
       const pool = customPool ?? filteredCards;
@@ -224,7 +225,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     ]
   );
 
-  // 初回表示時・フォルダ／ステータス変更時の問題生成制御
   const filterKey = `${selectedDeckId ?? 'all'}-${
     useAllStates ? 'all' : selectedState
   }`;
@@ -254,7 +254,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     activeRound?.selectedChoiceIdx === null &&
     !isGenerating;
 
-  // 回答を選択すると同時に履歴を保存し、次のメッセージを生成
   const handleSelectChoice = (choiceIdx: number) => {
     if (!activeRound || activeRound.selectedChoiceIdx !== null) return;
 
@@ -269,33 +268,51 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     }));
   };
 
-  // 文中のターゲット単語をハイライト表示
-  const renderHighlightedMessage = (text: string, targetTerm: string) => {
-    const cleanTerm = targetTerm.trim();
-    if (!cleanTerm) return text;
-    const escaped = cleanTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const stem =
-      cleanTerm.length > 4 ? escaped.slice(0, escaped.length - 1) : escaped;
-    const regex = new RegExp(`(\\b${stem}[a-zA-Z']*\\b)`, 'gi');
-    const parts = text.split(regex);
+  // 文中の各単語をタップ可能にしつつ、ターゲット単語をハイライト表示
+  const renderInteractiveWords = (text: string, targetTerm?: string) => {
+    const cleanTerm = targetTerm?.trim() || '';
+    let highlightRegex: RegExp | null = null;
+    if (cleanTerm) {
+      const escaped = cleanTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const stem =
+        cleanTerm.length > 4 ? escaped.slice(0, escaped.length - 1) : escaped;
+      highlightRegex = new RegExp(`^${stem}[a-zA-Z']*$`, 'i');
+    }
 
-    return parts.map((part, i) =>
-      regex.test(part) ? (
+    const parts = text.split(/(\s+)/);
+    return parts.map((part, i) => {
+      if (/^\s+$/.test(part)) {
+        return <React.Fragment key={i}>{part}</React.Fragment>;
+      }
+      const pureWord = part.replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '');
+      const isHighlighted = Boolean(
+        highlightRegex && pureWord && highlightRegex.test(pureWord)
+      );
+
+      return (
         <span
           key={i}
-          className="font-extrabold text-blue-600 underline decoration-blue-400 decoration-2 underline-offset-4"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (pureWord) {
+              setDictTarget({ word: pureWord, sentence: text });
+            }
+          }}
+          title="タップしてAI辞書を開く"
+          className={`cursor-pointer rounded px-0.5 -mx-0.5 hover:bg-blue-200/60 transition ${
+            isHighlighted
+              ? 'font-extrabold text-blue-600 underline decoration-blue-400 decoration-2 underline-offset-4'
+              : ''
+          }`}
         >
           {part}
         </span>
-      ) : (
-        <React.Fragment key={i}>{part}</React.Fragment>
-      )
-    );
+      );
+    });
   };
 
   return (
     <div className="h-[100dvh] flex flex-col bg-white select-none overflow-hidden relative">
-      {/* ドロップダウン展開時の背景オーバーレイ */}
       {isFilterMenuOpen && (
         <div
           className="fixed inset-0 z-30 bg-slate-900/5"
@@ -303,10 +320,8 @@ export const TalkTab: React.FC<TalkTabProps> = ({
         />
       )}
 
-      {/* 上部の薄いモヤ（グラデーションオーバーレイ） */}
       <div className="pointer-events-none absolute top-0 left-0 right-0 h-28 bg-gradient-to-b from-white via-white/80 to-transparent z-20" />
 
-      {/* 上部中央：AIの丸いアイコン（オーバーレイ） */}
       <div className="pointer-events-none absolute top-3.5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center">
         <div className="w-14 h-14 rounded-full bg-gradient-to-br from-blue-600 to-indigo-600 border-2 border-white shadow-lg shadow-slate-900/12 flex items-center justify-center text-white">
           <Bot className="w-7 h-7 stroke-[2.1]" />
@@ -316,7 +331,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
         </span>
       </div>
 
-      {/* 左上：サイドバー開閉ボタン（モバイル用オーバーレイ） */}
       <button
         type="button"
         onClick={() => {
@@ -332,7 +346,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
         </span>
       </button>
 
-      {/* 右上：設定ボタン（出題ステータス＆対象フォルダ選択・オーバーレイ） */}
       <div className="absolute top-3.5 right-3.5 sm:right-5 z-40">
         <button
           type="button"
@@ -350,10 +363,8 @@ export const TalkTab: React.FC<TalkTabProps> = ({
           <Settings className="w-5 h-5" />
         </button>
 
-        {/* 設定ポップオーバー（右揃えで展開） */}
         {isFilterMenuOpen && (
           <div className="absolute right-0 top-full mt-2 w-[290px] sm:w-[320px] bg-white border border-slate-200 rounded-3xl shadow-xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
-            {/* 出題ステータス選択 */}
             <div className="mb-2.5">
               <div className="px-2 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                 出題ステータス
@@ -432,7 +443,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
 
             <div className="my-2 border-t border-slate-100" />
 
-            {/* 対象フォルダ一覧 */}
             <div className="px-2 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
               対象フォルダ
             </div>
@@ -538,11 +548,11 @@ export const TalkTab: React.FC<TalkTabProps> = ({
 
               return (
                 <div key={round.id} className="space-y-3.5">
-                  {/* 1. 相手の出題メッセージ（左側・薄いグレー背景） */}
+                  {/* 1. 相手の出題メッセージ */}
                   <div className="flex items-end justify-start space-x-1.5">
                     <div className="max-w-[85%] sm:max-w-[78%] bg-slate-100 text-slate-900 rounded-2xl rounded-tl-xs px-4 py-3 border border-slate-200/70">
                       <p className="text-sm sm:text-[15px] leading-relaxed font-medium select-text">
-                        {renderHighlightedMessage(
+                        {renderInteractiveWords(
                           question.partnerEn,
                           question.targetCard.term
                         )}
@@ -554,7 +564,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                       )}
                     </div>
 
-                    {/* 翻訳ボタンは回答後にのみ表示 */}
                     {isAnswered && (
                       <button
                         type="button"
@@ -571,13 +580,13 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                     )}
                   </div>
 
-                  {/* 2. 自分の返答メッセージ（右側・薄い青背景 ＋ 下部に👍/❌絵文字） */}
+                  {/* 2. 自分の返答メッセージ */}
                   {isAnswered && chosen && (
                     <>
                       <div className="flex flex-col items-end">
                         <div className="max-w-[85%] sm:max-w-[78%] bg-blue-100/75 text-slate-900 rounded-2xl rounded-tr-xs px-4 py-3 border border-blue-200/80">
                           <p className="text-sm sm:text-[15px] leading-relaxed font-semibold select-text">
-                            {chosen.en}
+                            {renderInteractiveWords(chosen.en)}
                           </p>
                           {showJa && chosen.ja && (
                             <p className="text-xs text-slate-600 mt-1.5 pt-1.5 border-t border-blue-200/70 leading-relaxed select-text">
@@ -586,13 +595,12 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                           )}
                         </div>
 
-                        {/* 自分のメッセージ直下の絵文字リアクション */}
                         <div className="-mt-2 mr-3 z-10 bg-white border border-slate-200 rounded-full px-2 py-0.5 shadow-2xs text-sm leading-none">
                           {chosen.isCorrect ? '👍' : '❌'}
                         </div>
                       </div>
 
-                      {/* 3. 相手の返信メッセージ内での正誤判定・解説（左側・薄いグレー背景） */}
+                      {/* 3. 解説メッセージ */}
                       <div className="flex justify-start">
                         <div className="max-w-[85%] sm:max-w-[78%] bg-slate-100 text-slate-900 rounded-2xl rounded-tl-xs px-4 py-3 border border-slate-200/70 space-y-2 text-xs sm:text-[13px]">
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -601,9 +609,18 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                                 ? '👍 正解！自然な返答です。'
                                 : '❌ おしい！文脈に合わない返答です。'}
                             </span>
-                            <span className="text-[11px] font-bold bg-white text-blue-700 border border-blue-200/80 px-2.5 py-0.5 rounded-full">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDictTarget({
+                                  word: question.targetCard.term,
+                                  sentence: question.partnerEn,
+                                })
+                              }
+                              className="text-[11px] font-bold bg-white hover:bg-blue-50 text-blue-700 border border-blue-200/80 px-2.5 py-0.5 rounded-full transition"
+                            >
                               {question.targetCard.term}：{question.targetCard.definition}
-                            </span>
+                            </button>
                           </div>
 
                           {!chosen.isCorrect && correctChoice && (
@@ -612,7 +629,7 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                                 最適な返答:{' '}
                               </span>
                               <span className="font-semibold">
-                                {correctChoice.en}
+                                {renderInteractiveWords(correctChoice.en)}
                               </span>
                               {showJa && correctChoice.ja && (
                                 <span className="text-slate-600 block sm:inline sm:ml-1">
@@ -636,7 +653,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
             })
           )}
 
-          {/* ローディング中の相手吹き出し（薄いグレー背景） */}
           {isGenerating && (
             <div className="flex justify-start">
               <div className="bg-slate-100 rounded-2xl rounded-tl-xs px-4 py-3 border border-slate-200/70 flex items-center space-x-2 text-xs font-bold text-slate-600">
@@ -646,7 +662,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
             </div>
           )}
 
-          {/* エラー表示 */}
           {errorMsg && (
             <div className="bg-white border border-rose-200 rounded-2xl p-4 shadow-xs flex items-start justify-between gap-3 text-xs text-rose-700">
               <div className="flex items-start space-x-2">
@@ -679,7 +694,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
         </div>
       </main>
 
-      {/* 下部：回答待ちのときのみ表示する自分のメッセージ欄（4択） */}
       {isWaitingReply && activeRound && (
         <footer className="bg-white border-t border-slate-200/80 px-3 sm:px-6 py-3 flex-shrink-0 z-20">
           <div className="max-w-2xl mx-auto w-full">
@@ -703,6 +717,17 @@ export const TalkTab: React.FC<TalkTabProps> = ({
           </div>
         </footer>
       )}
+
+      {/* Gemini独自AI辞書ボトムシート */}
+      <DictionarySheet
+        targetWord={dictTarget?.word ?? null}
+        contextSentence={dictTarget?.sentence}
+        settings={settings}
+        decks={decks}
+        cards={cards}
+        onClose={() => setDictTarget(null)}
+        onAddWordToDeck={onAddWordToDeck}
+      />
     </div>
   );
 };
