@@ -13,31 +13,6 @@ export interface Deck {
   createdAt: string;
 }
 
-export interface EtymologyRootItem {
-  canonicalKey: string;
-  surfaceForm: string;
-  meaning: string;
-  origin?: string;
-}
-
-export interface EtymologyData {
-  isAnalyzable: boolean;
-  lemma: string;
-  inflections: string[];
-  prefixIds: string[];
-  roots: EtymologyRootItem[];
-  suffixIds: string[];
-  nuanceNote?: string;
-}
-
-export interface MorphemeMaster {
-  id: string;
-  canonicalKey: string;
-  type: 'root';
-  meaning: string;
-  origin?: string;
-}
-
 export interface Flashcard {
   id: string;
   deckId: string;
@@ -46,16 +21,8 @@ export interface Flashcard {
   ttsProvider: TTSProvider;
   frontAudioUrl?: string;
   backAudioUrl?: string;
-  etymology?: EtymologyData;
   fsrs: FSRSCard;
   createdAt: string;
-}
-
-export interface CustomStudySession {
-  title: string;
-  hintBadge: string;
-  cards: Flashcard[];
-  reverseCard?: boolean;
 }
 
 export interface ReviewHistory {

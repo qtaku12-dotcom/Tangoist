@@ -227,7 +227,6 @@ export function mapDBToCard(row: any): Flashcard {
     ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
     frontAudioUrl: row.front_audio_url,
     backAudioUrl: row.back_audio_url,
-    etymology: row.etymology ?? undefined,
     createdAt: row.created_at,
     fsrs: {
       ...row.fsrs,

@@ -11,7 +11,6 @@ import type {
   ReviewRating,
   StudyModeType,
   ReviewHistory,
-  CustomStudySession,
   GeneratedStory,
   TalkRound,
 } from './types';
@@ -149,10 +148,6 @@ export function App() {
   );
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(
     () => getStoredStudyTarget().selectedDeckId
-  );
-
-  const [customSession, setCustomSession] = useState<CustomStudySession | null>(
-    null
   );
 
   const [libraryJumpTarget, setLibraryJumpTarget] = useState<{
@@ -360,7 +355,6 @@ export function App() {
 
   useEffect(() => {
     const switchToFsrsStudy = () => {
-      setCustomSession(null);
       setStudyMode('fsrs');
       setSelectedDeckId(null);
       saveStudyTarget('fsrs', null);
@@ -416,10 +410,6 @@ export function App() {
   }, [dailyDueCards.length]);
 
   const activeStudyCards = useMemo(() => {
-    if (customSession) {
-      return customSession.cards;
-    }
-
     const targetCards = selectedDeckId
       ? cards.filter((c) => c.deckId === selectedDeckId)
       : cards;
@@ -435,7 +425,6 @@ export function App() {
       todayNewCount
     ).dueCards;
   }, [
-    customSession,
     studyMode,
     selectedDeckId,
     cards,
@@ -479,9 +468,6 @@ export function App() {
     if (tab === 'library') {
       setLibraryJumpTarget({ deckId: null, query: '' });
     }
-    if (tab === 'study') {
-      setCustomSession(null);
-    }
     if (tab === 'add') {
       setAddInitialSubTab('flashcard');
     }
@@ -497,7 +483,6 @@ export function App() {
     mode: StudyModeType,
     deckId: string | null
   ) => {
-    setCustomSession(null);
     setStudyMode(mode);
     setSelectedDeckId(deckId);
     saveStudyTarget(mode, deckId);
@@ -761,7 +746,7 @@ export function App() {
     }
   };
 
-    const handleEditDeck = async (
+  const handleEditDeck = async (
     deckId: string,
     updates: {
       name: string;
@@ -855,7 +840,6 @@ export function App() {
       }
     }
   };
-
 
   const handleDeleteDeck = async (deckId: string) => {
     const nextDecks = decks.filter((d) => d.id !== deckId);
@@ -1022,15 +1006,11 @@ export function App() {
             deck={activeDeck}
             studyMode={studyMode}
             selectedDeckId={selectedDeckId}
-            customSession={customSession}
             settings={settings}
             onCardReviewed={handleCardReviewed}
             onCardUpdated={handleUpdateSingleCard}
             onOpenSidebar={() => setIsSidebarOpen(true)}
             onSelectTarget={handleSelectStudyTarget}
-            onExitCustomSession={() => {
-              setCustomSession(null);
-            }}
             onNavigateToAdd={() => {
               setAddInitialSubTab('flashcard');
               setCurrentTab('add');
