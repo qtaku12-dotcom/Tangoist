@@ -1189,6 +1189,7 @@ export function App() {
                     setAddInitialSubTab('flashcard');
                     setCurrentTab('add');
                   }}
+                  onAddWordToDeck={handleQuickAddFromDictionary}
                   onDeleteDeck={handleDeleteDeck}
                   onDeleteCard={handleDeleteCard}
                   onResetCard={handleResetCard}
@@ -1200,6 +1201,7 @@ export function App() {
                   onDeleteStory={handleStoryDeleted}
                 />
               )}
+
 
               {currentTab === 'add' && (
                 <AddModal

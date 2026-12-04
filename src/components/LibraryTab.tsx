@@ -20,6 +20,7 @@ import type {
 } from '../types';
 import { isCardDue, getStateBadge } from '../services/fsrsService';
 import { playCardAudio, playTTSPreview } from '../services/ttsService';
+import { DictionarySheet } from './DictionarySheet';
 
 interface LibraryTabProps {
   decks: Deck[];
@@ -30,6 +31,7 @@ interface LibraryTabProps {
   initialSearchQuery?: string;
   onStartStudy: (deckId: string, isPractice?: boolean) => void;
   onAddCardToDeck: (deckId: string) => void;
+  onAddWordToDeck?: (term: string, definition: string, deckId?: string) => void;
   onEditDeck: (
     deckId: string,
     updates: {
@@ -70,6 +72,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   initialDeckId,
   initialSearchQuery,
   onStartStudy,
+  onAddWordToDeck,
   onEditDeck,
   onDeleteDeck,
   onDeleteCard,
@@ -84,6 +87,12 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   );
   const [highlightQuery, setHighlightQuery] = useState(initialSearchQuery ?? '');
   const [playingCardId, setPlayingCardId] = useState<string | null>(null);
+
+  // 辞書ポップアップ用ステート
+  const [dictTarget, setDictTarget] = useState<{
+    word: string;
+    sentence: string;
+  } | null>(null);
 
   const [showAllDecks, setShowAllDecks] = useState(false);
   const [showAllStories, setShowAllStories] = useState(false);
@@ -268,7 +277,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     : sortedStories.slice(0, 4);
 
   // ==========================================
-  // デッキ詳細（単語一覧・編集画面）
+  // デッキ詳細（単語一覧・編集・AI辞書画面）
   // ==========================================
   if (selectedDeck) {
     const dueCount = deckCards.filter((c) => isCardDue(c)).length;
@@ -402,7 +411,11 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
               return (
                 <div
                   key={card.id}
-                  className="bg-white border border-slate-200/80 rounded-2xl p-3.5 flex items-center justify-between hover:border-blue-200 hover:shadow-xs transition"
+                  onClick={() =>
+                    setDictTarget({ word: card.term, sentence: '' })
+                  }
+                  title="タップしてAI辞書を表示・生成"
+                  className="bg-white border border-slate-200/80 rounded-2xl p-3.5 flex items-center justify-between hover:border-blue-300 hover:shadow-xs cursor-pointer transition active:scale-[0.99]"
                 >
                   <div className="flex-1 min-w-0 pr-3">
                     <div className="flex items-center space-x-2 mb-1">
@@ -420,7 +433,10 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                     </p>
                   </div>
 
-                  <div className="flex items-center space-x-1 flex-shrink-0">
+                  <div
+                    className="flex items-center space-x-1 flex-shrink-0"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <button
                       type="button"
                       onClick={() => handlePlayWord(card)}
@@ -459,6 +475,17 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
             })
           )}
         </div>
+
+        {/* Gemini独自AI辞書ボトムシート（タップした単語を表示 / 未生成なら生成してSupabase保存） */}
+        <DictionarySheet
+          targetWord={dictTarget?.word ?? null}
+          contextSentence={dictTarget?.sentence}
+          settings={settings}
+          decks={decks}
+          cards={cards}
+          onClose={() => setDictTarget(null)}
+          onAddWordToDeck={onAddWordToDeck}
+        />
 
         {/* デッキ編集モーダル */}
         {isEditingDeck && (
@@ -865,6 +892,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     </div>
   );
 };
+
 
 
 
