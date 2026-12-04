@@ -70,7 +70,6 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
     body.style.top = `-${scrollY}px`;
     body.style.width = '100%';
 
-    // 背景要素へのタッチスクロール伝播（iOS Safari対策）を防止
     const preventBgTouchMove = (e: TouchEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target?.closest('[data-dict-sheet-content]')) {
@@ -166,60 +165,68 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/25 backdrop-blur-2xs p-0 sm:p-4 animate-fade-in overscroll-none touch-none"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/30 backdrop-blur-2xs p-0 sm:p-4 animate-fade-in overscroll-none touch-none"
       onClick={onClose}
     >
       <div
         data-dict-sheet-content
-        className="w-full max-w-md bg-white border border-slate-200 rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-3.5 overscroll-contain touch-auto max-h-[80dvh] overflow-y-auto"
+        className="w-full max-w-lg bg-slate-50 border border-slate-200 rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 overscroll-contain touch-auto max-h-[85dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* ヘッダー：見出し語・品詞・音声ボタン */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center space-x-2 min-w-0 flex-wrap gap-y-1">
-            <h3 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight truncate">
-              {entry?.displayWord || targetWord}
-            </h3>
+        <div className="flex items-start justify-between gap-3 px-1">
+          <div className="min-w-0">
+            <div className="flex items-center space-x-2.5 flex-wrap gap-y-1">
+              <h3 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight truncate">
+                {entry?.displayWord || targetWord}
+              </h3>
 
-            {entry?.partOfSpeech && (
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 flex-shrink-0">
-                {entry.partOfSpeech}
-              </span>
-            )}
-
-            <button
-              type="button"
-              onClick={() =>
-                playWebSpeech(
-                  entry?.displayWord || targetWord,
-                  settings.speechRate
-                )
-              }
-              className="p-1.5 rounded-full bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-600 transition flex-shrink-0"
-              aria-label="発音を再生"
-            >
-              <Volume2 className="w-4 h-4" />
-            </button>
+              <button
+                type="button"
+                onClick={() =>
+                  playWebSpeech(
+                    entry?.displayWord || targetWord,
+                    settings.speechRate
+                  )
+                }
+                className="p-2 rounded-full bg-white border border-slate-200/80 hover:bg-blue-50 text-slate-700 hover:text-blue-600 shadow-2xs transition flex-shrink-0"
+                aria-label="発音を再生"
+              >
+                <Volume2 className="w-4 h-4" />
+              </button>
+            </div>
 
             {entry && (
-              <span
-                title={fromCache ? '保存済み辞書' : 'Gemini新規生成'}
-                className="inline-flex items-center space-x-1 text-[10px] font-bold text-slate-400"
-              >
-                {fromCache ? (
-                  <Database className="w-3 h-3 text-emerald-500" />
-                ) : (
-                  <Sparkles className="w-3 h-3 text-blue-500" />
+              <div className="flex items-center space-x-2 mt-1.5">
+                {entry.partOfSpeech && (
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white border border-slate-200/80 text-slate-600">
+                    {entry.partOfSpeech}
+                  </span>
                 )}
-              </span>
+                <span
+                  title={fromCache ? '保存済み辞書' : 'Gemini新規生成'}
+                  className="inline-flex items-center space-x-1 text-[11px] font-bold text-slate-400"
+                >
+                  {fromCache ? (
+                    <>
+                      <Database className="w-3 h-3 text-emerald-500" />
+                      <span>保存済み</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3 h-3 text-blue-500" />
+                      <span>AI生成</span>
+                    </>
+                  )}
+                </span>
+              </div>
             )}
-
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition flex-shrink-0"
+            className="p-2 rounded-full bg-white border border-slate-200/80 text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition flex-shrink-0"
             aria-label="閉じる"
           >
             <X className="w-5 h-5" />
@@ -228,36 +235,62 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
 
         {/* コンテンツ本体 */}
         {isLoading ? (
-          <div className="py-7 flex items-center justify-center space-x-2.5 text-slate-500">
-            <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+          <div className="bg-white border border-slate-200/80 rounded-2xl py-10 flex flex-col items-center justify-center space-y-2.5 text-slate-500">
+            <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
             <span className="text-xs font-bold">辞書を引いています...</span>
           </div>
         ) : error ? (
-          <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3.5 flex items-start space-x-2 text-xs text-rose-700">
+          <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-start space-x-2.5 text-xs text-rose-700">
             <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
         ) : (
           entry && (
             <div className="space-y-3">
-              {/* 意味 ＋ 一言コアイメージ */}
-              <div className="bg-blue-50/75 border border-blue-100 rounded-2xl px-4 py-3 space-y-1">
-                <p className="text-base font-extrabold text-slate-900 leading-snug">
+              {/* カード1：意味 */}
+              <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-1.5">
+                <div className="text-[11px] font-bold text-blue-600 tracking-wide">
+                  意味
+                </div>
+                <p className="text-base sm:text-lg font-extrabold text-slate-900 leading-snug">
                   {entry.meaningJa}
                 </p>
-                {entry.nuanceJa && (
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    {entry.nuanceJa}
-                  </p>
-                )}
               </div>
 
-              {/* 単語帳ステータス＆ワンタップ登録 */}
+              {/* カード2：ニュアンス */}
+              {entry.nuanceJa && (
+                <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-1.5">
+                  <div className="text-[11px] font-bold text-slate-400 tracking-wide">
+                    ニュアンス
+                  </div>
+                  <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                    {entry.nuanceJa}
+                  </p>
+                </div>
+              )}
+
+              {/* カード3：単語帳へ登録 */}
               {onAddWordToDeck && (
-                <div className="pt-1">
+                <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-slate-400 tracking-wide">
+                      単語帳へ登録
+                    </span>
+                    {!existingCardInfo && !justAdded && (
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingCard((prev) => !prev)}
+                        className="inline-flex items-center space-x-1 text-[11px] font-bold text-slate-500 hover:text-blue-600 transition"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>{isEditingCard ? '編集を閉じる' : '表記・訳を編集'}</span>
+                      </button>
+                    )}
+                  </div>
+
                   {existingCardInfo && !justAdded ? (
-                    <div className="flex items-center justify-between bg-slate-100/80 rounded-2xl px-3.5 py-2.5 text-xs">
-                      <div className="flex items-center space-x-2 text-slate-700 font-bold min-w-0">
+                    <div className="flex items-center justify-between bg-slate-100/80 rounded-xl px-3.5 py-3 text-xs">
+                      <div className="flex items-center space-x-2 text-slate-800 font-bold min-w-0">
                         <BookMarked className="w-4 h-4 text-blue-600 flex-shrink-0" />
                         <span className="truncate">
                           「{existingCardInfo.deckName}」に登録済み
@@ -268,22 +301,22 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
                       </span>
                     </div>
                   ) : (
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       {isEditingCard && (
-                        <div className="grid grid-cols-2 gap-2 bg-slate-50 border border-slate-200/80 rounded-2xl p-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           <input
                             type="text"
                             value={draftTerm}
                             onChange={(e) => setDraftTerm(e.target.value)}
-                            placeholder="表面"
-                            className="bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-900 outline-none focus:border-blue-600"
+                            placeholder="表面（英単語）"
+                            className="bg-slate-50 border border-slate-200 focus:bg-white rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none focus:border-blue-600"
                           />
                           <input
                             type="text"
                             value={draftDefinition}
                             onChange={(e) => setDraftDefinition(e.target.value)}
-                            placeholder="裏面"
-                            className="bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-blue-600"
+                            placeholder="裏面（意味）"
+                            className="bg-slate-50 border border-slate-200 focus:bg-white rounded-xl px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
                           />
                         </div>
                       )}
@@ -293,7 +326,7 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
                           <select
                             value={selectedDeckId}
                             onChange={(e) => setSelectedDeckId(e.target.value)}
-                            className="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-800 outline-none"
+                            className="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-800 outline-none focus:border-blue-600"
                           >
                             {decks.map((d) => (
                               <option key={d.id} value={d.id}>
@@ -302,24 +335,9 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
                             ))}
                           </select>
                         ) : (
-                          <span className="flex-1 text-[11px] text-slate-500 px-1 truncate">
-                            「AI辞書から追加」へ保存
+                          <span className="flex-1 text-xs text-slate-500 px-1 truncate">
+                            新規デッキ「AI辞書から追加」に保存
                           </span>
-                        )}
-
-                        {!justAdded && (
-                          <button
-                            type="button"
-                            onClick={() => setIsEditingCard((prev) => !prev)}
-                            title="登録する表記・訳を編集"
-                            className={`p-2.5 rounded-xl border transition flex-shrink-0 ${
-                              isEditingCard
-                                ? 'bg-slate-200 border-slate-300 text-slate-900'
-                                : 'bg-white border-slate-200 text-slate-500 hover:text-slate-800'
-                            }`}
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
                         )}
 
                         <button
@@ -344,7 +362,7 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
                           ) : (
                             <>
                               <Plus className="w-4 h-4" />
-                              <span>追加</span>
+                              <span>追加する</span>
                             </>
                           )}
                         </button>
@@ -360,4 +378,3 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
     </div>
   );
 };
-
