@@ -9,7 +9,6 @@ import {
   Database,
   AlertCircle,
   BookMarked,
-  Pencil,
 } from 'lucide-react';
 import type { AppSettings, Deck, DictionaryEntry, Flashcard } from '../types';
 import {
@@ -42,7 +41,6 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [isEditingCard, setIsEditingCard] = useState(false);
   const [draftTerm, setDraftTerm] = useState('');
   const [draftDefinition, setDraftDefinition] = useState('');
   const [selectedDeckId, setSelectedDeckId] = useState<string>(
@@ -103,7 +101,6 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
       setEntry(null);
       setError(null);
       setJustAdded(false);
-      setIsEditingCard(false);
       return;
     }
 
@@ -111,7 +108,6 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
     setIsLoading(true);
     setError(null);
     setJustAdded(false);
-    setIsEditingCard(false);
 
     lookupWordWithGemini(targetWord, contextSentence, settings)
       .then((res) => {
@@ -160,7 +156,6 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
 
     onAddWordToDeck(term, def, selectedDeckId || undefined);
     setJustAdded(true);
-    setIsEditingCard(false);
   };
 
   return (
@@ -271,21 +266,9 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
 
               {/* カード3：単語帳へ登録 */}
               {onAddWordToDeck && (
-                <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-slate-400 tracking-wide">
-                      単語帳へ登録
-                    </span>
-                    {!existingCardInfo && !justAdded && (
-                      <button
-                        type="button"
-                        onClick={() => setIsEditingCard((prev) => !prev)}
-                        className="inline-flex items-center space-x-1 text-[11px] font-bold text-slate-500 hover:text-blue-600 transition"
-                      >
-                        <Pencil className="w-3 h-3" />
-                        <span>{isEditingCard ? '編集を閉じる' : '表記・訳を編集'}</span>
-                      </button>
-                    )}
+                <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-3">
+                  <div className="text-[11px] font-bold text-slate-400 tracking-wide">
+                    単語帳へ登録
                   </div>
 
                   {existingCardInfo && !justAdded ? (
@@ -302,31 +285,43 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
                     </div>
                   ) : (
                     <div className="space-y-2.5">
-                      {isEditingCard && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {/* 最初から表示される表面・裏面の入力欄 */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="space-y-1">
+                          <label className="block text-[10px] font-bold text-slate-500 px-1">
+                            表面
+                          </label>
                           <input
                             type="text"
                             value={draftTerm}
                             onChange={(e) => setDraftTerm(e.target.value)}
+                            disabled={justAdded}
                             placeholder="表面（英単語）"
-                            className="bg-slate-50 border border-slate-200 focus:bg-white rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none focus:border-blue-600"
+                            className="w-full bg-slate-50 border border-slate-200 focus:bg-white disabled:opacity-70 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none focus:border-blue-600 transition"
                           />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="block text-[10px] font-bold text-slate-500 px-1">
+                            裏面
+                          </label>
                           <input
                             type="text"
                             value={draftDefinition}
                             onChange={(e) => setDraftDefinition(e.target.value)}
+                            disabled={justAdded}
                             placeholder="裏面（意味）"
-                            className="bg-slate-50 border border-slate-200 focus:bg-white rounded-xl px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
+                            className="w-full bg-slate-50 border border-slate-200 focus:bg-white disabled:opacity-70 rounded-xl px-3 py-2 text-xs font-medium text-slate-900 outline-none focus:border-blue-600 transition"
                           />
                         </div>
-                      )}
+                      </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 pt-0.5">
                         {decks.length > 0 ? (
                           <select
                             value={selectedDeckId}
                             onChange={(e) => setSelectedDeckId(e.target.value)}
-                            className="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-800 outline-none focus:border-blue-600"
+                            disabled={justAdded}
+                            className="flex-1 min-w-0 bg-slate-50 border border-slate-200 disabled:opacity-70 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-800 outline-none focus:border-blue-600"
                           >
                             {decks.map((d) => (
                               <option key={d.id} value={d.id}>
@@ -378,3 +373,4 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
     </div>
   );
 };
+
