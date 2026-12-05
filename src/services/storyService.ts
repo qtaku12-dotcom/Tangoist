@@ -7,15 +7,6 @@ import type {
   StoryTTSProviderType,
 } from '../types';
 
-const LENGTH_CONFIG: Record<
-  StoryLengthType,
-  { wordRange: string; wordPickCount: number; label: string }
-> = {
-  short: { wordRange: '70〜100語程度（4〜6文）', wordPickCount: 6, label: '短め' },
-  medium: { wordRange: '140〜180語程度（8〜11文）', wordPickCount: 10, label: '標準' },
-  long: { wordRange: '240〜300語程度（13〜18文）', wordPickCount: 15, label: '長め' },
-};
-
 export async function generateStoryFromCards(
   cards: Flashcard[],
   model: StoryModelType,
@@ -32,11 +23,13 @@ export async function generateStoryFromCards(
     throw new Error('設定画面で Gemini APIキーを設定してください。');
   }
 
-  const config = LENGTH_CONFIG[length];
+  const targetWords = Math.max(30, Math.min(2000, Math.round(Number(length) || 150)));
+  // 語数に応じて自然な密度で組み込める単語数を算出（目安: 約15語につき1単語、最小4〜最大25単語）
+  const wordPickCount = Math.max(4, Math.min(25, Math.round(targetWords / 15)));
 
   // シャッフルして指定個数の単語をピックアップ
   const shuffled = [...cards].sort(() => Math.random() - 0.5);
-  const pickedCards = shuffled.slice(0, Math.min(cards.length, config.wordPickCount));
+  const pickedCards = shuffled.slice(0, Math.min(cards.length, wordPickCount));
   const wordListStr = pickedCards
     .map((c) => `- ${c.term} (${c.definition})`)
     .join('\n');
@@ -45,7 +38,7 @@ export async function generateStoryFromCards(
 与えられた英単語リストを自然な文脈で組み込み、読みやすく知的好奇心をそそる英語のストーリー（またはコラム）を作成してください。
 
 【作成ルール】
-1. 長さの目安: ${config.wordRange}
+1. 長さの目安: 約${targetWords}語前後の英文にすること。
 2. 与えられた単語リストの単語をできるだけ自然な形で文中に含めること（活用形への変化はOK）。
 3. シャドーイングとリーディングに適した、自然で明快な現代英語にすること。
 4. 1文ごとに正確な英文（en）と自然な日本語訳（ja）のペアに分割して出力すること。
@@ -123,9 +116,8 @@ export async function generateStoryFromCards(
       ? parsed.usedTerms.map((t: any) => String(t))
       : pickedCards.map((c) => c.term),
     model,
-    length,
+    length: targetWords,
     ttsProvider,
     createdAt: new Date().toISOString(),
   };
 }
-

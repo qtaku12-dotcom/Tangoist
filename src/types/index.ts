@@ -62,7 +62,7 @@ export interface AppSettings {
 export type TabType = 'study' | 'story' | 'talk' | 'library' | 'add' | 'settings' | 'calendar';
 export type StudyModeType = 'fsrs' | 'normal';
 
-export type StoryLengthType = 'short' | 'medium' | 'long';
+export type StoryLengthType = number;
 export type StoryModelType =
   | 'gemini-3.5-flash-lite'
   | 'gemini-4-hydrogen'

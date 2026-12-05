@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { State } from 'ts-fsrs';
 import {
   Volume2,
   VolumeX,
@@ -36,6 +37,94 @@ export interface CardRow {
 
 type TTSMode = 'front' | 'back' | 'both' | 'none';
 type CreateSubTab = 'flashcard' | 'story';
+type StoryCardStatusFilter = 'all' | 'new' | 'learning' | 'review';
+
+interface StoryGeneratorPrefs {
+  deckId: string;
+  statusFilter: StoryCardStatusFilter;
+  model: StoryModelType;
+  ttsProvider: TTSProvider;
+  length: StoryLengthType;
+}
+
+const STORY_GEN_PREFS_KEY = 'tangoist_story_gen_prefs';
+
+const DEFAULT_STORY_PREFS: StoryGeneratorPrefs = {
+  deckId: 'all',
+  statusFilter: 'all',
+  model: 'gemini-4-hydrogen',
+  ttsProvider: 'web-speech',
+  length: 150,
+};
+
+function loadStoryGenPrefs(): StoryGeneratorPrefs {
+  if (typeof window === 'undefined') return DEFAULT_STORY_PREFS;
+  try {
+    const raw = localStorage.getItem(STORY_GEN_PREFS_KEY);
+    if (!raw) return DEFAULT_STORY_PREFS;
+    const parsed = JSON.parse(raw);
+
+    const validModels: StoryModelType[] = [
+      'gemini-3.5-flash-lite',
+      'gemini-4-hydrogen',
+      'gemini-4-neon',
+      'gemini-4-carbon',
+    ];
+    const validProviders: TTSProvider[] = [
+      'web-speech',
+      'gemini-tts',
+      'elevenlabs',
+    ];
+    const validStatuses: StoryCardStatusFilter[] = [
+      'all',
+      'new',
+      'learning',
+      'review',
+    ];
+
+    // 旧データ('short' | 'medium' | 'long')の移行にも対応
+    let resolvedLength = DEFAULT_STORY_PREFS.length;
+    if (typeof parsed.length === 'number' && parsed.length > 0) {
+      resolvedLength = Math.round(parsed.length);
+    } else if (parsed.length === 'short') {
+      resolvedLength = 80;
+    } else if (parsed.length === 'medium') {
+      resolvedLength = 150;
+    } else if (parsed.length === 'long') {
+      resolvedLength = 250;
+    }
+
+    return {
+      deckId: typeof parsed.deckId === 'string' ? parsed.deckId : 'all',
+      statusFilter: validStatuses.includes(parsed.statusFilter)
+        ? parsed.statusFilter
+        : 'all',
+      model: validModels.includes(parsed.model)
+        ? parsed.model
+        : DEFAULT_STORY_PREFS.model,
+      ttsProvider: validProviders.includes(parsed.ttsProvider)
+        ? parsed.ttsProvider
+        : DEFAULT_STORY_PREFS.ttsProvider,
+      length: resolvedLength,
+    };
+  } catch {
+    return DEFAULT_STORY_PREFS;
+  }
+}
+
+function matchesStatusFilter(
+  card: Flashcard,
+  filter: StoryCardStatusFilter
+): boolean {
+  if (filter === 'all') return true;
+  const state = card.fsrs?.state ?? State.New;
+  if (filter === 'new') return state === State.New;
+  if (filter === 'learning') {
+    return state === State.Learning || state === State.Relearning;
+  }
+  if (filter === 'review') return state === State.Review;
+  return true;
+}
 
 interface AddModalProps {
   decks: Deck[];
@@ -86,21 +175,71 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [showModeMenu, setShowModeMenu] = useState(false);
 
   // ==========================================
-  // ストーリー生成用ステート
+  // ストーリー生成用ステート（LocalStorageから初期復元）
   // ==========================================
-  const [storyDeckId, setStoryDeckId] = useState<string>('all');
-  const [storyModel, setStoryModel] =
-    useState<StoryModelType>('gemini-4-hydrogen');
-  const [storyTtsProvider, setStoryTtsProvider] =
-    useState<TTSProvider>('web-speech');
-  const [storyLength, setStoryLength] = useState<StoryLengthType>('medium');
+  const initialStoryPrefs = useMemo(() => loadStoryGenPrefs(), []);
+  const [storyDeckId, setStoryDeckId] = useState<string>(
+    initialStoryPrefs.deckId
+  );
+  const [storyStatusFilter, setStoryStatusFilter] =
+    useState<StoryCardStatusFilter>(initialStoryPrefs.statusFilter);
+  const [storyModel, setStoryModel] = useState<StoryModelType>(
+    initialStoryPrefs.model
+  );
+  const [storyTtsProvider, setStoryTtsProvider] = useState<TTSProvider>(
+    initialStoryPrefs.ttsProvider
+  );
+  const [storyLengthInput, setStoryLengthInput] = useState<string>(
+    String(initialStoryPrefs.length)
+  );
   const [isGeneratingStory, setIsGeneratingStory] = useState(false);
   const [storyErrorMsg, setStoryErrorMsg] = useState<string | null>(null);
+
+  const parsedStoryLength = useMemo(() => {
+    const n = parseInt(storyLengthInput, 10);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }, [storyLengthInput]);
+
+  // 保存されていたデッキが削除済みの場合は 'all' に戻す
+  useEffect(() => {
+    if (
+      storyDeckId !== 'all' &&
+      decks.length > 0 &&
+      !decks.some((d) => d.id === storyDeckId)
+    ) {
+      setStoryDeckId('all');
+    }
+  }, [decks, storyDeckId]);
+
+  // ストーリー生成の各選択項目が変更されたらLocalStorageへ自動保存
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (parsedStoryLength <= 0) return;
+    try {
+      const prefs: StoryGeneratorPrefs = {
+        deckId: storyDeckId,
+        statusFilter: storyStatusFilter,
+        model: storyModel,
+        ttsProvider: storyTtsProvider,
+        length: parsedStoryLength,
+      };
+      localStorage.setItem(STORY_GEN_PREFS_KEY, JSON.stringify(prefs));
+    } catch {
+      // ストレージ容量超過時は無視
+    }
+  }, [
+    storyDeckId,
+    storyStatusFilter,
+    storyModel,
+    storyTtsProvider,
+    parsedStoryLength,
+  ]);
 
   const hasTtsKeyFor = (provider: TTSProvider): boolean => {
     if (provider === 'web-speech') return true;
     if (provider === 'gemini-tts') return Boolean(settings.geminiApiKey?.trim());
-    if (provider === 'elevenlabs') return Boolean(settings.elevenlabsApiKey?.trim());
+    if (provider === 'elevenlabs')
+      return Boolean(settings.elevenlabsApiKey?.trim());
     return false;
   };
 
@@ -238,11 +377,36 @@ export const AddModal: React.FC<AddModalProps> = ({
     );
   };
 
-  // --- ストーリー生成操作 ---
-  const targetStoryCards = useMemo(() => {
+  // --- ストーリー生成用の単語フィルタリング ---
+  const deckFilteredCards = useMemo(() => {
     if (storyDeckId === 'all') return cards;
     return cards.filter((c) => c.deckId === storyDeckId);
   }, [cards, storyDeckId]);
+
+  const statusCountsInDeck = useMemo(() => {
+    let newCnt = 0;
+    let learningCnt = 0;
+    let reviewCnt = 0;
+    deckFilteredCards.forEach((c) => {
+      const state = c.fsrs?.state ?? State.New;
+      if (state === State.New) newCnt++;
+      else if (state === State.Learning || state === State.Relearning)
+        learningCnt++;
+      else if (state === State.Review) reviewCnt++;
+    });
+    return {
+      all: deckFilteredCards.length,
+      new: newCnt,
+      learning: learningCnt,
+      review: reviewCnt,
+    };
+  }, [deckFilteredCards]);
+
+  const targetStoryCards = useMemo(() => {
+    return deckFilteredCards.filter((c) =>
+      matchesStatusFilter(c, storyStatusFilter)
+    );
+  }, [deckFilteredCards, storyStatusFilter]);
 
   const handleGenerateStory = async () => {
     setStoryErrorMsg(null);
@@ -253,7 +417,19 @@ export const AddModal: React.FC<AddModalProps> = ({
     }
 
     if (!hasTtsKeyFor(storyTtsProvider)) {
-      setStoryErrorMsg('選択した発音モデルのAPIキーを設定画面で登録してください。');
+      setStoryErrorMsg(
+        '選択した発音モデルのAPIキーを設定画面で登録してください。'
+      );
+      return;
+    }
+
+    if (targetStoryCards.length === 0) {
+      setStoryErrorMsg('選択した条件に一致する単語がありません。');
+      return;
+    }
+
+    if (parsedStoryLength < 30 || parsedStoryLength > 2000) {
+      setStoryErrorMsg('長文の長さは 30〜2000 語の間で入力してください。');
       return;
     }
 
@@ -262,7 +438,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       const generated = await generateStoryFromCards(
         targetStoryCards,
         storyModel,
-        storyLength,
+        parsedStoryLength,
         storyTtsProvider,
         settings
       );
@@ -701,52 +877,94 @@ export const AddModal: React.FC<AddModalProps> = ({
               </select>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                使用する単語帳
-              </label>
-              <select
-                value={storyDeckId}
-                onChange={(e) => setStoryDeckId(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
-              >
-                <option value="all">すべての単語帳 ({cards.length}語)</option>
-                {decks.map((d) => {
-                  const count = cards.filter((c) => c.deckId === d.id).length;
-                  return (
-                    <option key={d.id} value={d.id}>
-                      {d.name} ({count}語)
-                    </option>
-                  );
-                })}
-              </select>
+            {/* 使用する単語帳 ＆ 単語ステータス */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  使用する単語帳
+                </label>
+                <select
+                  value={storyDeckId}
+                  onChange={(e) => {
+                    setStoryErrorMsg(null);
+                    setStoryDeckId(e.target.value);
+                  }}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
+                >
+                  <option value="all">すべての単語帳 ({cards.length}語)</option>
+                  {decks.map((d) => {
+                    const count = cards.filter((c) => c.deckId === d.id).length;
+                    return (
+                      <option key={d.id} value={d.id}>
+                        {d.name} ({count}語)
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  単語ステータス
+                </label>
+                <select
+                  value={storyStatusFilter}
+                  onChange={(e) => {
+                    setStoryErrorMsg(null);
+                    setStoryStatusFilter(
+                      e.target.value as StoryCardStatusFilter
+                    );
+                  }}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
+                >
+                  <option value="all">
+                    すべて ({statusCountsInDeck.all}語)
+                  </option>
+                  <option value="new">
+                    新規 ({statusCountsInDeck.new}語)
+                  </option>
+                  <option value="learning">
+                    学習中 ({statusCountsInDeck.learning}語)
+                  </option>
+                  <option value="review">
+                    復習 ({statusCountsInDeck.review}語)
+                  </option>
+                </select>
+              </div>
             </div>
 
+            {/* 長文の長さ（語数入力） */}
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                長文の長さ
+              <label
+                htmlFor="story-word-count"
+                className="block text-xs font-bold text-slate-700 mb-1.5"
+              >
+                長文の長さ（語数目安）
               </label>
-              <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl">
-                {(
-                  [
-                    { key: 'short', label: '短め' },
-                    { key: 'medium', label: '標準' },
-                    { key: 'long', label: '長め' },
-                  ] as { key: StoryLengthType; label: string }[]
-                ).map((opt) => (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    onClick={() => setStoryLength(opt.key)}
-                    className={`py-2 rounded-lg text-xs transition-all ${
-                      storyLength === opt.key
-                        ? 'bg-white text-slate-900 font-extrabold shadow-2xs'
-                        : 'text-slate-600 font-semibold hover:text-slate-900'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+              <div className="relative flex items-center">
+                <input
+                  id="story-word-count"
+                  type="number"
+                  inputMode="numeric"
+                  min={30}
+                  max={2000}
+                  step={10}
+                  placeholder="150"
+                  value={storyLengthInput}
+                  onChange={(e) => {
+                    setStoryErrorMsg(null);
+                    setStoryLengthInput(e.target.value);
+                  }}
+                  onBlur={() => {
+                    if (parsedStoryLength <= 0) {
+                      setStoryLengthInput(String(DEFAULT_STORY_PREFS.length));
+                    }
+                  }}
+                  className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-xl pl-3.5 pr-12 py-3 text-xs sm:text-sm font-mono font-bold text-slate-900 outline-none transition"
+                />
+                <span className="absolute right-4 text-xs font-bold text-slate-400 pointer-events-none">
+                  語
+                </span>
               </div>
             </div>
           </div>
@@ -768,16 +986,26 @@ export const AddModal: React.FC<AddModalProps> = ({
             </div>
           )}
 
-          {cards.length === 0 && (
+          {cards.length === 0 ? (
             <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
               単語がまだ登録されていません。先に「フラッシュカード作成」から単語を追加してください。
             </p>
+          ) : (
+            targetStoryCards.length === 0 && (
+              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
+                選択した単語帳・ステータスに一致する単語がありません。条件を変更してください。
+              </p>
+            )
           )}
 
           <button
             type="button"
             onClick={handleGenerateStory}
-            disabled={isGeneratingStory || targetStoryCards.length === 0}
+            disabled={
+              isGeneratingStory ||
+              targetStoryCards.length === 0 ||
+              parsedStoryLength < 30
+            }
             className="w-full py-3.5 px-6 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-sm flex items-center justify-center space-x-2 shadow-md shadow-slate-900/15 transition active:scale-[0.99]"
           >
             {isGeneratingStory ? (
@@ -797,4 +1025,3 @@ export const AddModal: React.FC<AddModalProps> = ({
     </div>
   );
 };
-
