@@ -1,4 +1,3 @@
-// src/services/talkService.ts
 import type {
   AppSettings,
   Flashcard,
@@ -16,57 +15,63 @@ function shuffleArray<T>(array: T[]): T[] {
   return arr;
 }
 
+export interface PreviousTalkTurn {
+  partnerEn: string;
+  userReplyEn: string;
+  wasCorrect: boolean;
+  prevTargetWord: string;
+  prevTargetDefinition: string;
+}
+
 export async function generateTalkQuestion(
   card: Flashcard,
   model: StoryModelType,
-  settings: AppSettings
+  settings: AppSettings,
+  previousTurn?: PreviousTalkTurn
 ): Promise<TalkQuestion> {
   const apiKey = settings.geminiApiKey?.trim();
   if (!apiKey) {
     throw new Error('設定画面で Gemini APIキーを設定してください。');
   }
 
-  const systemPrompt = `あなたは英語学習アプリのチャットパートナーです。
-指定された英単語（targetWord）を自然な文脈で含んだ、LINEやチャットのような親しみやすい英語メッセージ（1〜2文）を1つ作成してください。
-さらに、そのメッセージに対する「自分の返答（英文）」の4択問題を作成してください。
+  const systemPrompt = `You are a friendly, natural English chat partner on a messaging app.
+Your chat messages ("partnerEn") and reply choices ("choices") MUST be in natural, casual English. NEVER include meta-explanations.
 
-【作成ルール】
-1. partnerEn には必ず指定された英単語（活用形への変化は可）を自然な形で含めること。
-2. LINEのチャットのように自然でリアルな日常・ビジネス・友人間の口語表現にすること。
-3. choices は必ず4つ作成し、そのうち1つだけ（isCorrect: true）を文脈・単語の意味を正しく理解した自然な返答にすること。
-4. 残り3つ（isCorrect: false）は、文法的に自然だが文脈や対象単語の意味を取り違えている紛らわしい誤答にすること。
-5. 必ず以下のJSONスキーマのみで出力すること。
+【Your Task】
+1. If there is a previous message exchange:
+   - If the user's previous reply made sense (wasCorrect: true), react naturally to what they said in 1 short sentence, then smoothly transition into a new message containing the new targetWord.
+   - If the user's previous reply misunderstood the previous target word (wasCorrect: false), gently and naturally point out the misunderstanding in character (like a helpful native friend in a real text chat, e.g., "Haha wait, I think you mixed up '[prevTargetWord]'—it actually means [brief English meaning]! Anyway..."), and smoothly continue the chat with the new targetWord.
+2. In "partnerEn", naturally include the given "targetWord" (inflections/conjugations are fine) in a realistic text-message style (1–2 sentences total).
+3. In "partnerJa", provide a natural Japanese translation of "partnerEn" (for the optional translation toggle button).
+4. Create 4 reply options ("choices") in English for the user:
+   - Exactly 1 choice ("isCorrect": true) must be a completely natural reply that accurately understands "targetWord" in context.
+   - The other 3 choices ("isCorrect": false) must be grammatically natural English replies that subtly misinterpret "targetWord" or miss the nuance in context.
+5. Output strictly in the following JSON schema.
 
-【出力JSONスキーマ】
+【JSON Schema】
 {
-  "partnerEn": "相手から届くターゲット単語を含んだ英文メッセージ",
-  "partnerJa": "partnerEnの自然な日本語訳",
+  "partnerEn": "Your English chat message naturally reacting to the previous turn (if any) and using the new targetWord",
+  "partnerJa": "Natural Japanese translation of partnerEn",
   "choices": [
-    {
-      "en": "返答の英文（1文）",
-      "ja": "その返答の日本語訳",
-      "isCorrect": true
-    },
-    {
-      "en": "ダミー返答1の英文",
-      "ja": "ダミー返答1の日本語訳",
-      "isCorrect": false
-    },
-    {
-      "en": "ダミー返答2の英文",
-      "ja": "ダミー返答2の日本語訳",
-      "isCorrect": false
-    },
-    {
-      "en": "ダミー返答3の英文",
-      "ja": "ダミー返答3の日本語訳",
-      "isCorrect": false
-    }
-  ],
-  "explanationJa": "ターゲット単語の意味と正解の返答が自然である理由の簡潔な解説（1〜2文）"
+    { "en": "Natural English reply 1", "isCorrect": true },
+    { "en": "Misinterpreted English reply 2", "isCorrect": false },
+    { "en": "Misinterpreted English reply 3", "isCorrect": false },
+    { "en": "Misinterpreted English reply 4", "isCorrect": false }
+  ]
 }`;
 
-  const userPrompt = `ターゲット単語: ${card.term}\n意味: ${card.definition}`;
+  const historyContext = previousTurn
+    ? `【Previous Turn】
+You: "${previousTurn.partnerEn}" (Target word: ${previousTurn.prevTargetWord} = ${previousTurn.prevTargetDefinition})
+User replied: "${previousTurn.userReplyEn}"
+User understood correctly: ${previousTurn.wasCorrect ? 'YES' : 'NO (gently clarify in your next message without breaking character)'}
+
+`
+    : '';
+
+  const userPrompt = `${historyContext}【Next Turn】
+New Target Word: ${card.term}
+Reference Meaning: ${card.definition}`;
 
   const thinkingLevel =
     model === 'gemini-3.5-flash-lite'
@@ -93,7 +98,7 @@ export async function generateTalkQuestion(
 
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`Gemini API エラー: ${errText}`);
+    throw new Error(`Gemini API Error: ${errText}`);
   }
 
   const data = await res.json();
@@ -107,13 +112,12 @@ export async function generateTalkQuestion(
   const rawChoices: TalkChoice[] = Array.isArray(parsed.choices)
     ? parsed.choices.slice(0, 4).map((c: any) => ({
         en: String(c?.en || '').trim(),
-        ja: String(c?.ja || '').trim(),
         isCorrect: Boolean(c?.isCorrect),
       }))
     : [];
 
   if (!parsed.partnerEn || rawChoices.length < 4) {
-    throw new Error('トーク問題の生成に失敗しました。もう一度お試しください。');
+    throw new Error('Failed to generate message. Please try again.');
   }
 
   if (!rawChoices.some((c) => c.isCorrect)) {
@@ -133,7 +137,6 @@ export async function generateTalkQuestion(
     partnerEn: String(parsed.partnerEn).trim(),
     partnerJa: String(parsed.partnerJa || '').trim(),
     choices: shuffleArray(rawChoices),
-    explanationJa: String(parsed.explanationJa || '').trim(),
     createdAt: nowIso,
   };
 }

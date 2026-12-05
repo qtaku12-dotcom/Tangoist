@@ -99,7 +99,6 @@ export interface GeneratedStory {
 
 export interface TalkChoice {
   en: string;
-  ja: string;
   isCorrect: boolean;
 }
 
@@ -114,7 +113,6 @@ export interface TalkQuestion {
   partnerEn: string;
   partnerJa: string;
   choices: TalkChoice[];
-  explanationJa: string;
   createdAt: string;
 }
 
@@ -124,6 +122,7 @@ export interface TalkRound {
   selectedChoiceIdx: number | null;
   createdAt: string;
 }
+
 
 export interface DictionaryEntry {
   word: string;
