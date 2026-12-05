@@ -4,14 +4,30 @@ import type {
   GeneratedStory,
   StoryLengthType,
   StoryModelType,
+  StoryStyleType,
+  StoryThemeType,
   StoryTTSProviderType,
 } from '../types';
+
+const THEME_PROMPT_MAP: Record<StoryThemeType, string> = {
+  auto: '自動選定（与えられた単語リストに最も自然に馴染むテーマ・分野を1つ設定して執筆すること）',
+  biology:
+    '生物学・生態学・進化学・動物行動学（Life Science: biology, ecology, evolution, animal behavior）',
+  earth_space:
+    '地質学・天文学・気象学・環境科学（Physical Science: geology, astronomy, meteorology, environmental science）',
+  social_science:
+    '心理学・社会学・人類学・経済学（Social Science: psychology, sociology, anthropology, economics）',
+  humanities:
+    '歴史学・考古学・美術史・建築学（Humanities & Arts: history, archaeology, art history, architecture）',
+};
 
 export async function generateStoryFromCards(
   cards: Flashcard[],
   model: StoryModelType,
   length: StoryLengthType,
   wordCount: number,
+  style: StoryStyleType,
+  theme: StoryThemeType,
   ttsProvider: StoryTTSProviderType,
   settings: AppSettings
 ): Promise<GeneratedStory> {
@@ -30,7 +46,7 @@ export async function generateStoryFromCards(
   );
   const targetPickCount = Math.max(
     1,
-    Math.min(cards.length, Math.round(Number(wordCount) || 5))
+    Math.min(cards.length, Math.round(Number(wordCount) || 4))
   );
 
   // シャッフルして指定個数の単語をピックアップ
@@ -40,16 +56,46 @@ export async function generateStoryFromCards(
     .map((c) => `- ${c.term} (${c.definition})`)
     .join('\n');
 
-  const systemPrompt = `あなたは英語学習者向けの優れた短編小説・エッセイ作家です。
-与えられた英単語リストを自然な形で織り込み、読み手が先を知りたくなるような魅力的で一貫性のある英語のストーリーを作成してください。
+  const themeInstruction = THEME_PROMPT_MAP[theme] || THEME_PROMPT_MAP.auto;
+
+  const systemPrompt =
+    style === 'toefl'
+      ? `あなたはTOEFL iBTのリーディングおよびアカデミック講義の作問を手掛ける英語教育・学術ライティングの専門家です。
+与えられた英単語リストを自然な学術的文脈で織り込み、大学教養レベルの洗練されたアカデミック・パッセージ（解説文・講義録スタイル）を作成してください。
 
 【作成ルール】
-1. 長さの目安: 約${targetWords}語前後の英文にすること。
-2. ストーリー性最優先: 導入・展開・余韻（または小さな発見やオチ）のある自然な物語構成にすること。単語を無理やり詰め込んで不自然な文脈にするくらいなら、リストの8割程度の単語を使うだけでも構わない。
-3. 自然な反復: リスト内の特に重要な1〜2語は、物語の中で異なる文脈・場面で2回自然に登場させるとより良い。
-4. シャドーイングとリーディングに適した、リズムが良く生き生きとした現代英語にすること。
-5. 1文ごとに正確な英文（en）と自然な日本語訳（ja）のペアに分割して出力すること。
-6. 必ず以下のJSONフォーマットのみで出力すること。
+1. ジャンル・文体: TOEFL iBTのパッセージ風の客観的・分析的な学術英文にすること。個人的な物語やフィクションのオチは書かないこと。
+2. テーマ設定: ${themeInstruction}
+3. 長さの目安: 約${targetWords}語前後の英文にすること。
+4. 構文と語彙レベル: 1文あたり20〜30語程度の重厚な構文（関係詞節、分詞構文、無生物主語、抽象名詞化、譲歩・因果・対比の論理マーカー）を自然に含め、ターゲット単語以外の一般語彙もCEFR C1 / AWL（Academic Word List）水準に引き上げること。
+5. 論理展開: トピックセンテンス（主張・現象の提示）→ 科学的・歴史的根拠や具体例 → 対比・補足または結論、というアカデミックな段落構成にすること。
+6. 単語の扱い: 指定テーマの学術文として不自然な単語を無理やりねじ込むくらいなら、テーマに合う単語のみを採用し合わない単語はスキップしてよい。特に重要な1〜2語は異なる文脈で2回自然に登場させるとより良い。
+7. 1文ごとに正確な英文（en）と自然な日本語訳（ja）のペアに分割して出力すること。
+8. 必ず以下のJSONフォーマットのみで出力すること。
+
+【出力JSONスキーマ】
+{
+  "titleEn": "学術記事風の英語タイトル",
+  "titleJa": "日本語タイトル",
+  "usedTerms": ["実際に使用したリスト内の単語（原形）"],
+  "sentences": [
+    {
+      "en": "1文目の英語。",
+      "ja": "1文目の自然な日本語訳。"
+    }
+  ]
+}`
+      : `あなたは英語学習者向けの優れた短編小説・エッセイ作家です。
+与えられた英単語リストを自然な形で織り込み、読み手が先を知りたくなるような魅力的で一貫性のある英語のストーリー（小説・エッセイ）を作成してください。
+
+【作成ルール】
+1. テーマ設定: ${themeInstruction}
+2. 長さの目安: 約${targetWords}語前後の英文にすること。
+3. ストーリー性最優先: 導入・展開・余韻（または小さな発見やオチ）のある自然な物語・エッセイ構成にすること。単語を無理やり詰め込んで不自然な文脈にするくらいなら、リストの8割程度の単語を使うだけでも構わない。
+4. 自然な反復: リスト内の特に重要な1〜2語は、文章の中で異なる文脈・場面で2回自然に登場させるとより良い。
+5. シャドーイングとリーディングに適した、リズムが良く生き生きとした現代英語にすること。
+6. 1文ごとに正確な英文（en）と自然な日本語訳（ja）のペアに分割して出力すること。
+7. 必ず以下のJSONフォーマットのみで出力すること。
 
 【出力JSONスキーマ】
 {
@@ -64,7 +110,7 @@ export async function generateStoryFromCards(
   ]
 }`;
 
-  const userPrompt = `以下の登録単語を活かして、魅力的なストーリーを作成してください:\n${wordListStr}`;
+  const userPrompt = `以下の登録単語を活かして英文を作成してください:\n${wordListStr}`;
 
   const thinkingLevel =
     model === 'gemini-3.5-flash-lite'
