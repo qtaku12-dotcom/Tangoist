@@ -26,6 +26,7 @@ import type {
   StoryModelType,
   StoryThemeType,
   StoryCefrLevelType,
+  StorySyntaxType,
 } from '../types';
 import { playWebSpeech, getOrUploadStoryAudio } from '../services/ttsService';
 import { generateStoryFromCards } from '../services/storyService';
@@ -48,6 +49,7 @@ interface StoryGeneratorPrefs {
   ttsProvider: TTSProvider;
   theme: StoryThemeType;
   cefrLevel: StoryCefrLevelType;
+  syntax: StorySyntaxType;
   length: StoryLengthType;
   wordCount: number;
 }
@@ -61,6 +63,7 @@ const DEFAULT_STORY_PREFS: StoryGeneratorPrefs = {
   ttsProvider: 'web-speech',
   theme: 'auto',
   cefrLevel: 'B2',
+  syntax: 'standard',
   length: 150,
   wordCount: 4,
 };
@@ -106,6 +109,7 @@ function loadStoryGenPrefs(): StoryGeneratorPrefs {
       'C1',
       'C2',
     ];
+    const validSyntax: StorySyntaxType[] = ['simple', 'standard', 'complex'];
 
     let resolvedLength = DEFAULT_STORY_PREFS.length;
     if (typeof parsed.length === 'number' && parsed.length > 0) {
@@ -140,6 +144,9 @@ function loadStoryGenPrefs(): StoryGeneratorPrefs {
       cefrLevel: validCefrLevels.includes(parsed.cefrLevel)
         ? parsed.cefrLevel
         : DEFAULT_STORY_PREFS.cefrLevel,
+      syntax: validSyntax.includes(parsed.syntax)
+        ? parsed.syntax
+        : DEFAULT_STORY_PREFS.syntax,
       length: resolvedLength,
       wordCount: resolvedWordCount,
     };
@@ -226,6 +233,9 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [storyTheme, setStoryTheme] = useState<StoryThemeType>(
     initialStoryPrefs.theme
   );
+  const [storySyntax, setStorySyntax] = useState<StorySyntaxType>(
+    initialStoryPrefs.syntax
+  );
   const [storyDeckId, setStoryDeckId] = useState<string>(
     initialStoryPrefs.deckId
   );
@@ -262,6 +272,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         ttsProvider: storyTtsProvider,
         theme: storyTheme,
         cefrLevel: storyCefrLevel,
+        syntax: storySyntax,
         length: storyLength,
         wordCount: storyWordCount,
       };
@@ -276,6 +287,7 @@ export const AddModal: React.FC<AddModalProps> = ({
     storyTtsProvider,
     storyTheme,
     storyCefrLevel,
+    storySyntax,
     storyLength,
     storyWordCount,
   ]);
@@ -485,6 +497,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         clampedWordCount,
         storyTheme,
         storyCefrLevel,
+        storySyntax,
         storyTtsProvider,
         settings
       );
@@ -965,7 +978,39 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             </div>
 
-            {/* 5. 単語帳 ＆ 6. 単語ステータス */}
+            {/* 5. 文構造（統語指標） */}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                文構造
+              </label>
+              <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
+                {(
+                  [
+                    { key: 'simple', label: 'シンプル' },
+                    { key: 'standard', label: '標準' },
+                    { key: 'complex', label: '複雑' },
+                  ] as { key: StorySyntaxType; label: string }[]
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => {
+                      setStoryErrorMsg(null);
+                      setStorySyntax(opt.key);
+                    }}
+                    className={`py-2 rounded-lg text-xs transition-all ${
+                      storySyntax === opt.key
+                        ? 'bg-white text-slate-900 font-extrabold shadow-2xs'
+                        : 'text-slate-600 font-semibold hover:text-slate-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 6. 単語帳 ＆ 7. 単語ステータス */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -1021,7 +1066,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             </div>
 
-            {/* 7. 長さ（直線インジケータ） */}
+            {/* 8. 長さ（直線インジケータ） */}
             <div className="bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3.5 space-y-2">
               <div className="flex items-center justify-between">
                 <label
@@ -1054,7 +1099,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             </div>
 
-            {/* 8. 単語数（直線インジケータ） */}
+            {/* 9. 単語数（直線インジケータ） */}
             <div className="bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3.5 space-y-2">
               <div className="flex items-center justify-between">
                 <label

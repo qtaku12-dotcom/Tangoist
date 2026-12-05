@@ -5,6 +5,7 @@ import type {
   StoryCefrLevelType,
   StoryLengthType,
   StoryModelType,
+  StorySyntaxType,
   StoryThemeType,
   StoryTTSProviderType,
 } from '../types';
@@ -19,6 +20,15 @@ const THEME_LABEL_MAP: Record<StoryThemeType, string> = {
   humanities: 'History / Archaeology / Art & Architecture (academic passage)',
 };
 
+const SYNTAX_RULE_MAP: Record<StorySyntaxType, string> = {
+  simple:
+    'Simple syntax (10-15 words/sentence, clear SVO, minimal nested clauses or heavy noun phrases)',
+  standard:
+    'Standard syntax (15-22 words/sentence, moderate subordination with relative and adverbial clauses)',
+  complex:
+    'Complex syntax (25-35 words/sentence, embedded subordinate clauses, nominalization, inanimate subjects, and compressed complex noun phrases)',
+};
+
 export async function generateStoryFromCards(
   cards: Flashcard[],
   model: StoryModelType,
@@ -26,6 +36,7 @@ export async function generateStoryFromCards(
   wordCount: number,
   theme: StoryThemeType,
   cefrLevel: StoryCefrLevelType,
+  syntax: StorySyntaxType,
   ttsProvider: StoryTTSProviderType,
   settings: AppSettings
 ): Promise<GeneratedStory> {
@@ -54,14 +65,16 @@ export async function generateStoryFromCards(
     .join('\n');
 
   const themeInstruction = THEME_LABEL_MAP[theme] || THEME_LABEL_MAP.auto;
+  const syntaxInstruction = SYNTAX_RULE_MAP[syntax] || SYNTAX_RULE_MAP.standard;
 
   const systemPrompt = `You are an expert English material writer applying SLA "i+1" (comprehensible input).
 Write a coherent English passage following these rules:
-1. Base difficulty (i): CEFR ${cefrLevel} for general vocabulary and sentence structure.
-2. Target words (+1): Naturally weave in the given vocabulary list with clear context clues so learners can infer meanings. Skip a word if forcing it harms coherence. Repeat 1-2 key words naturally if appropriate.
-3. Theme & Register: ${themeInstruction}.
-4. Target length: ~${targetWords} words.
-5. Output strictly valid JSON matching this schema, splitting sentence by sentence into English (en) and natural Japanese translation (ja):
+1. Base vocabulary level (i): CEFR ${cefrLevel}.
+2. Syntactic complexity: ${syntaxInstruction}.
+3. Target words (+1): Naturally weave in the given vocabulary list with clear context clues so learners can infer meanings. Skip a word if forcing it harms coherence. Repeat 1-2 key words naturally if appropriate.
+4. Theme & Register: ${themeInstruction}.
+5. Target length: ~${targetWords} words.
+6. Output strictly valid JSON matching this schema, splitting sentence by sentence into English (en) and natural Japanese translation (ja):
 {
   "titleEn": "English Title",
   "titleJa": "日本語タイトル",
