@@ -80,12 +80,20 @@ export type StoryModelType =
   | 'gemini-4-neon'
   | 'gemini-4-carbon';
 
-
 export type StoryTTSProviderType = TTSProvider;
+
+export type SyntaxRole = 'S' | 'V' | 'O' | 'C' | 'M';
+
+export interface SyntaxNode {
+  role?: SyntaxRole;
+  text?: string;
+  children?: SyntaxNode[];
+}
 
 export interface StorySentence {
   en: string;
   ja: string;
+  syntaxNodes?: SyntaxNode[];
 }
 
 export interface WordTiming {
@@ -135,7 +143,6 @@ export interface TalkRound {
   createdAt: string;
 }
 
-
 export interface DictionaryEntry {
   word: string;
   displayWord: string;
@@ -144,5 +151,3 @@ export interface DictionaryEntry {
   nuanceJa: string;
   createdAt: string;
 }
-
-

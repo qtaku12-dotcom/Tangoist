@@ -5,9 +5,12 @@ import type {
   StoryCefrLevelType,
   StoryLengthType,
   StoryModelType,
+  StorySentence,
   StorySyntaxType,
   StoryThemeType,
   StoryTTSProviderType,
+  SyntaxNode,
+  SyntaxRole,
 } from '../types';
 
 const THEME_LABEL_MAP: Record<StoryThemeType, string> = {
@@ -28,6 +31,36 @@ const SYNTAX_RULE_MAP: Record<StorySyntaxType, string> = {
   complex:
     'Complex syntax (25-35 words/sentence, embedded subordinate clauses, nominalization, inanimate subjects, and compressed complex noun phrases)',
 };
+
+const VALID_ROLES = new Set<SyntaxRole>(['S', 'V', 'O', 'C', 'M']);
+
+function sanitizeSyntaxNodes(rawNodes: any): SyntaxNode[] {
+  if (!Array.isArray(rawNodes)) return [];
+  const result: SyntaxNode[] = [];
+
+  for (const item of rawNodes) {
+    if (!item || typeof item !== 'object') continue;
+    const role: SyntaxRole | undefined = VALID_ROLES.has(item.role)
+      ? item.role
+      : undefined;
+
+    if (Array.isArray(item.children) && item.children.length > 0) {
+      const cleanedChildren = sanitizeSyntaxNodes(item.children);
+      if (cleanedChildren.length > 0) {
+        result.push({ role, children: cleanedChildren });
+      }
+    } else if (typeof item.text === 'string' && item.text.length > 0) {
+      result.push({ role, text: item.text });
+    }
+  }
+  return result;
+}
+
+function getThinkingLevel(model: StoryModelType): 'minimal' | 'low' | 'medium' {
+  if (model === 'gemini-3.5-flash-lite') return 'minimal';
+  if (model === 'gemini-4-carbon') return 'medium';
+  return 'low';
+}
 
 export async function generateStoryFromCards(
   cards: Flashcard[],
@@ -67,13 +100,13 @@ export async function generateStoryFromCards(
   const themeInstruction = THEME_LABEL_MAP[theme] || THEME_LABEL_MAP.auto;
   const syntaxInstruction = SYNTAX_RULE_MAP[syntax] || SYNTAX_RULE_MAP.standard;
 
-  const systemPrompt = `You are an expert English material writer applying SLA "i+1" (comprehensible input).
-Write a coherent English passage following these rules:
-1. Base vocabulary level (i): CEFR ${cefrLevel}.
+  const systemPrompt = `You are an expert English material writer for academic and standardized test preparation.
+Write a coherent English passage following these strict constraints:
+1. Background vocabulary: Keep 95% or more of the non-target words strictly within CEFR ${cefrLevel} so the reader can read smoothly without stopping.
 2. Syntactic complexity: ${syntaxInstruction}.
-3. Target words (+1): Naturally weave in the given vocabulary list with clear context clues so learners can infer meanings. Skip a word if forcing it harms coherence. Repeat 1-2 key words naturally if appropriate.
+3. Target vocabulary integration: Naturally embed the given target words. Surround each target word with clear semantic context clues (such as contrast, apposition, cause-and-effect, or examples) so the meaning is inferable from the sentence alone. Skip a word if forcing it harms natural flow.
 4. Theme & Register: ${themeInstruction}.
-5. Target length: ~${targetWords} words.
+5. Target length: ${Math.round(targetWords * 0.9)}–${Math.round(targetWords * 1.1)} words.
 6. Output strictly valid JSON matching this schema, splitting sentence by sentence into English (en) and natural Japanese translation (ja):
 {
   "titleEn": "English Title",
@@ -86,13 +119,6 @@ Write a coherent English passage following these rules:
 
   const userPrompt = `Target words:\n${wordListStr}`;
 
-  const thinkingLevel =
-    model === 'gemini-3.5-flash-lite'
-      ? 'minimal'
-      : model === 'gemini-4-carbon'
-      ? 'medium'
-      : 'low';
-
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
     {
@@ -103,7 +129,7 @@ Write a coherent English passage following these rules:
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
         generationConfig: {
           responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel },
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
         },
       }),
     }
@@ -121,7 +147,7 @@ Write a coherent English passage following these rules:
     '{}';
 
   const parsed = JSON.parse(rawJsonText);
-  const sentences = Array.isArray(parsed.sentences)
+  const sentences: StorySentence[] = Array.isArray(parsed.sentences)
     ? parsed.sentences
         .filter((s: any) => s?.en && s?.ja)
         .map((s: any) => ({
@@ -148,3 +174,112 @@ Write a coherent English passage following these rules:
     createdAt: new Date().toISOString(),
   };
 }
+
+/**
+ * 2回目のAPIコール：ストーリーと同じモデルで全文章の多重構造（入れ子）SVOC解析を行う
+ */
+export async function analyzeStorySyntax(
+  sentences: StorySentence[],
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<StorySentence[]> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey || sentences.length === 0) {
+    return sentences;
+  }
+
+  const systemPrompt = `You are an expert English syntax analyzer for Japanese learners.
+Analyze the clause-level syntactic structure (S, V, O, C, M) of each given English sentence, supporting nested (embedded) clauses such as relative clauses, noun clauses, adverbial clauses, and participial phrases.
+
+【Rules】
+1. Preserve the EXACT original text, spacing, and punctuation of every sentence. Concatenating all leaf "text" values in "nodes" must reproduce the exact input sentence.
+2. "role" must be one of "S" (Subject), "V" (Verb), "O" (Object), "C" (Complement), or "M" (Modifier / Conjunction / Prepositional phrase / Adverbial clause).
+3. Support nesting up to 2 levels: if a Subject ("S"), Object ("O"), Complement ("C"), or Modifier ("M") contains an embedded clause, nest its inner "S", "V", "O", "C", "M" inside "children".
+4. Keep plain connectors/punctuation without a syntactic role as leaf nodes \`{ "text": "..." }\` (omit "role").
+5. Output strictly valid JSON matching this schema:
+{
+  "results": [
+    {
+      "sentenceIdx": 0,
+      "nodes": [
+        {
+          "role": "S",
+          "children": [
+            { "text": "The book " },
+            {
+              "role": "M",
+              "children": [
+                { "text": "that " },
+                { "role": "S", "text": "they " },
+                { "role": "V", "text": "found " },
+                { "role": "M", "text": "yesterday" }
+              ]
+            }
+          ]
+        },
+        { "text": " " },
+        { "role": "V", "text": "was" },
+        { "text": " " },
+        { "role": "C", "text": "very interesting." }
+      ]
+    }
+  ]
+}`;
+
+  const numberedSentences = sentences
+    .map((s, idx) => `[${idx}] ${s.en}`)
+    .join('\n');
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: `Sentences:\n${numberedSentences}` }],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`SVOC解析 API エラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJsonText =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
+    '{}';
+
+  const parsed = JSON.parse(rawJsonText);
+  const resultsList: any[] = Array.isArray(parsed.results)
+    ? parsed.results
+    : [];
+
+  const nodesByIdx = new Map<number, SyntaxNode[]>();
+  resultsList.forEach((item, fallbackIdx) => {
+    const idx =
+      typeof item?.sentenceIdx === 'number' ? item.sentenceIdx : fallbackIdx;
+    const cleaned = sanitizeSyntaxNodes(item?.nodes);
+    if (cleaned.length > 0) {
+      nodesByIdx.set(idx, cleaned);
+    }
+  });
+
+  return sentences.map((s, idx) => ({
+    ...s,
+    syntaxNodes: nodesByIdx.get(idx) ?? s.syntaxNodes,
+  }));
+}
+

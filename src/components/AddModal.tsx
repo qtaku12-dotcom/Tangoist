@@ -29,7 +29,10 @@ import type {
   StorySyntaxType,
 } from '../types';
 import { playWebSpeech, getOrUploadStoryAudio } from '../services/ttsService';
-import { generateStoryFromCards } from '../services/storyService';
+import {
+  generateStoryFromCards,
+  analyzeStorySyntax,
+} from '../services/storyService';
 import { FlashcardIcon } from './icons/FlashcardIcon';
 
 export interface CardRow {
@@ -490,6 +493,7 @@ export const AddModal: React.FC<AddModalProps> = ({
 
     setIsGeneratingStory(true);
     try {
+      // 1回目API：ストーリー（英文と日本語訳）を生成
       const generated = await generateStoryFromCards(
         targetStoryCards,
         storyModel,
@@ -502,14 +506,29 @@ export const AddModal: React.FC<AddModalProps> = ({
         settings
       );
 
-      let storyToSave: GeneratedStory = generated;
-      if (storyTtsProvider !== 'web-speech') {
-        const { audioUrl, wordTimings } = await getOrUploadStoryAudio(
-          generated,
-          settings
-        );
-        storyToSave = { ...generated, audioUrl, wordTimings };
-      }
+      // 2回目API（多重SVOC解析）と音声生成を並列実行
+      const [analyzedSentences, audioResult] = await Promise.all([
+        analyzeStorySyntax(generated.sentences, storyModel, settings).catch(
+          (err) => {
+            console.warn('SVOC解析をスキップしました:', err);
+            return generated.sentences;
+          }
+        ),
+        storyTtsProvider !== 'web-speech'
+          ? getOrUploadStoryAudio(generated, settings)
+          : Promise.resolve(null),
+      ]);
+
+      const storyToSave: GeneratedStory = {
+        ...generated,
+        sentences: analyzedSentences,
+        ...(audioResult
+          ? {
+              audioUrl: audioResult.audioUrl,
+              wordTimings: audioResult.wordTimings,
+            }
+          : {}),
+      };
 
       onStoryCreated(storyToSave);
     } catch (err: any) {
@@ -653,7 +672,6 @@ export const AddModal: React.FC<AddModalProps> = ({
           {/* 3. ツールバー */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-1 relative">
             <div className="flex flex-wrap items-center gap-2">
-              {/* インポート */}
               <button
                 type="button"
                 onClick={() => setShowImportModal(!showImportModal)}
@@ -663,7 +681,6 @@ export const AddModal: React.FC<AddModalProps> = ({
                 <span>＋ インポート</span>
               </button>
 
-              {/* 音声対象選択パネル */}
               <div className="relative">
                 <button
                   type="button"
@@ -730,7 +747,6 @@ export const AddModal: React.FC<AddModalProps> = ({
             </button>
           </div>
 
-          {/* インポート展開エリア */}
           {showImportModal && (
             <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3 animate-fade-in">
               <div className="flex items-center justify-between">
@@ -854,7 +870,6 @@ export const AddModal: React.FC<AddModalProps> = ({
             ))}
           </div>
 
-          {/* 5. カード追加ボタン */}
           <button
             type="button"
             onClick={handleAddRow}
@@ -864,7 +879,6 @@ export const AddModal: React.FC<AddModalProps> = ({
             <span>カードを追加する</span>
           </button>
 
-          {/* 6. 最下部アクションボタン */}
           <div className="flex items-center justify-end space-x-3 pt-2">
             <button
               type="button"

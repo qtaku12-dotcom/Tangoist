@@ -614,13 +614,32 @@ export function App() {
     }
   };
 
-  const handleStoryUpdated = useCallback((updated: GeneratedStory) => {
-    setStories((prev) => {
-      const next = prev.map((s) => (s.id === updated.id ? updated : s));
-      saveStories(next);
-      return next;
-    });
-  }, []);
+    const handleStoryUpdated = useCallback(
+    async (updated: GeneratedStory) => {
+      setStories((prev) => {
+        const next = prev.map((s) => (s.id === updated.id ? updated : s));
+        saveStories(next);
+        return next;
+      });
+
+      if (user) {
+        await supabase
+          .from('stories')
+          .update({
+            sentences: updated.sentences,
+            audio_url: updated.audioUrl ?? null,
+            word_timings: updated.wordTimings ?? null,
+          })
+          .eq('id', updated.id)
+          .eq('user_id', user.id)
+          .then(({ error }) => {
+            if (error) console.warn('ストーリー更新同期スキップ:', error.message);
+          });
+      }
+    },
+    [user]
+  );
+
 
   const handleStoryDeleted = async (storyId: string) => {
     setStories((prev) => {

@@ -16,9 +16,12 @@ import type {
   Deck,
   Flashcard,
   GeneratedStory,
+  SyntaxNode,
+  SyntaxRole,
   WordTiming,
 } from '../types';
 import { getOrUploadStoryAudio } from '../services/ttsService';
+import { analyzeStorySyntax } from '../services/storyService';
 import { DictionarySheet } from './DictionarySheet';
 
 interface StoryTabProps {
@@ -44,6 +47,23 @@ interface TokenWord {
 }
 
 const LONG_PRESS_DELAY_MS = 400;
+
+// 4色SVOCマーカー設定（第1階層：淡い背景マーカー / 第2階層以降：濃いアンダーラインで入れ子を表現）
+const OUTER_ROLE_STYLES: Record<SyntaxRole, string> = {
+  S: 'bg-blue-100/85 text-blue-950 rounded px-1 py-0.5',
+  V: 'bg-rose-100/85 text-rose-950 rounded px-1 py-0.5',
+  O: 'bg-emerald-100/85 text-emerald-950 rounded px-1 py-0.5',
+  C: 'bg-purple-100/85 text-purple-950 rounded px-1 py-0.5',
+  M: '',
+};
+
+const NESTED_ROLE_STYLES: Record<SyntaxRole, string> = {
+  S: 'border-b-2 border-blue-500 pb-[1px]',
+  V: 'border-b-2 border-rose-500 pb-[1px]',
+  O: 'border-b-2 border-emerald-500 pb-[1px]',
+  C: 'border-b-2 border-purple-500 pb-[1px]',
+  M: '',
+};
 
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -86,6 +106,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   }, [stories, selectedStoryId]);
 
   const [showTranslation, setShowTranslation] = useState(false);
+  const [showSvoc, setShowSvoc] = useState(false);
+  const [isAnalyzingSvoc, setIsAnalyzingSvoc] = useState(false);
   const [isPreparingAudio, setIsPreparingAudio] = useState(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -117,7 +139,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   }, []);
 
   const { tokensBySentence, allTokens } = useMemo(() => {
-    if (!story) return { tokensBySentence: [] as TokenWord[][], allTokens: [] as TokenWord[] };
+    if (!story)
+      return {
+        tokensBySentence: [] as TokenWord[][],
+        allTokens: [] as TokenWord[],
+      };
     const bySentence: TokenWord[][] = [];
     const flat: TokenWord[] = [];
     let globalIdx = 0;
@@ -149,10 +175,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const wordTimeline: WordTiming[] = useMemo(() => {
     if (!story || allTokens.length === 0) return [];
 
-    if (
-      story.wordTimings &&
-      story.wordTimings.length === allTokens.length
-    ) {
+    if (story.wordTimings && story.wordTimings.length === allTokens.length) {
       return story.wordTimings;
     }
 
@@ -260,6 +283,47 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     }
   }, [activeWordIdx, isPlaying]);
 
+  // SVOCモード切り替え（有効化時は再生停止＋未解析データならオンデマンド解析）
+  const handleToggleSvoc = async () => {
+    if (!story) return;
+
+    if (showSvoc) {
+      setShowSvoc(false);
+      return;
+    }
+
+    // SVOC表示中は音声再生を停止・ロック
+    stopAllPlayback(false);
+    setShowSvoc(true);
+
+    const hasSyntaxData = story.sentences.some(
+      (s) => Array.isArray(s.syntaxNodes) && s.syntaxNodes.length > 0
+    );
+
+    if (!hasSyntaxData && !isAnalyzingSvoc) {
+      if (!settings.geminiApiKey?.trim()) {
+        alert('SVOC解析を利用するには設定画面で Gemini APIキーを登録してください。');
+        setShowSvoc(false);
+        return;
+      }
+
+      setIsAnalyzingSvoc(true);
+      try {
+        const analyzed = await analyzeStorySyntax(
+          story.sentences,
+          story.model,
+          settings
+        );
+        onStoryUpdated({ ...story, sentences: analyzed });
+      } catch (err: any) {
+        alert(err?.message || 'SVOC解析に失敗しました。');
+        setShowSvoc(false);
+      } finally {
+        setIsAnalyzingSvoc(false);
+      }
+    }
+  };
+
   const startAudioSyncLoop = useCallback(() => {
     stopRafLoop();
     const tick = () => {
@@ -274,7 +338,13 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
   const playWebSpeechStoryFromSentence = useCallback(
     (startSentenceIdx: number) => {
-      if (!story || typeof window === 'undefined' || !window.speechSynthesis) return;
+      if (
+        !story ||
+        showSvoc ||
+        typeof window === 'undefined' ||
+        !window.speechSynthesis
+      )
+        return;
       window.speechSynthesis.cancel();
       webSpeechCancelRef.current = false;
       isPlayingRef.current = true;
@@ -335,12 +405,19 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
       speakSentence(Math.max(0, startSentenceIdx));
     },
-    [story, tokensBySentence, wordTimeline, settings.speechRate, stopAllPlayback]
+    [
+      story,
+      showSvoc,
+      tokensBySentence,
+      wordTimeline,
+      settings.speechRate,
+      stopAllPlayback,
+    ]
   );
 
   const loadAndPlayAudio = useCallback(
     async (startSec?: number, explicitSentenceIdx?: number) => {
-      if (!story) return;
+      if (!story || showSvoc) return;
 
       if (story.ttsProvider === 'web-speech') {
         const startSIdx =
@@ -414,6 +491,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     },
     [
       story,
+      showSvoc,
       settings,
       activeWordIdx,
       allTokens,
@@ -426,7 +504,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   );
 
   const handleTogglePlay = async () => {
-    if (!story) return;
+    if (!story || showSvoc) return;
     if (isPlaying) {
       stopAllPlayback(false);
       return;
@@ -435,7 +513,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   };
 
   const handleSeekBy = (deltaSec: number) => {
-    if (!story) return;
+    if (!story || showSvoc) return;
     if (story.ttsProvider === 'web-speech') {
       const currentSentenceIdx =
         activeWordIdx >= 0 && allTokens[activeWordIdx]
@@ -474,16 +552,20 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     setActiveWordIdx(targetIdx);
   };
 
-  // 通常タップ：その単語の開始位置から音声再生
+  // 通常タップ：SVOCオフ時のみその単語から音声再生
   const handleWordClick = async (token: TokenWord) => {
-    if (!story) return;
+    if (!story || showSvoc) return;
     const timing = wordTimeline[token.globalWordIdx];
     const targetSec = timing ? timing.start : 0;
     await loadAndPlayAudio(targetSec, token.sentenceIdx);
   };
 
-  // 長押し開始：400msホールドしたらAI辞書を開く
-  const handleWordPointerDown = (e: React.PointerEvent, token: TokenWord) => {
+  // 長押し開始：400msホールドしたらAI辞書を開く（SVOCモード中も利用可能）
+  const handleWordPointerDown = (
+    e: React.PointerEvent,
+    wordText: string,
+    sentenceText: string
+  ) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     clearLongPressTimer();
     longPressTriggeredRef.current = false;
@@ -492,12 +574,10 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     longPressTimerRef.current = window.setTimeout(() => {
       longPressTriggeredRef.current = true;
       longPressTimerRef.current = null;
-      const sentenceText = story?.sentences[token.sentenceIdx]?.en || '';
-      setDictTarget({ word: token.text, sentence: sentenceText });
+      setDictTarget({ word: wordText, sentence: sentenceText });
     }, LONG_PRESS_DELAY_MS);
   };
 
-  // 指やカーソルが一定以上動いたら（スクロール等）長押しキャンセル
   const handleWordPointerMove = (e: React.PointerEvent) => {
     if (!pressStartPosRef.current || longPressTimerRef.current === null) return;
     const dx = Math.abs(e.clientX - pressStartPosRef.current.x);
@@ -519,7 +599,9 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const isTargetVocabWord = useCallback(
     (wordText: string) => {
       if (usedSet.size === 0) return false;
-      const clean = wordText.replace(/^[^A-Za-z']+|[^A-Za-z']+$/g, '').toLowerCase();
+      const clean = wordText
+        .replace(/^[^A-Za-z']+|[^A-Za-z']+$/g, '')
+        .toLowerCase();
       if (!clean) return false;
       return (
         usedSet.has(clean) ||
@@ -531,8 +613,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     [usedSet]
   );
 
+  // 通常モード時の単語レンダリング
   const renderSentenceWords = (sentenceIdx: number) => {
     const tokens = tokensBySentence[sentenceIdx] || [];
+    const sentenceText = story?.sentences[sentenceIdx]?.en || '';
+
     return tokens.map((token, idx) => {
       const isHighlighted = token.globalWordIdx === activeWordIdx;
       const isVocab = isTargetVocabWord(token.text);
@@ -543,14 +628,15 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             ref={(el) => {
               wordRefs.current[token.globalWordIdx] = el;
             }}
-            onPointerDown={(e) => handleWordPointerDown(e, token)}
+            onPointerDown={(e) =>
+              handleWordPointerDown(e, token.text, sentenceText)
+            }
             onPointerMove={handleWordPointerMove}
             onPointerUp={handleWordPointerUpOrCancel}
             onPointerCancel={handleWordPointerUpOrCancel}
             onContextMenu={(e) => e.preventDefault()}
             onClick={(e) => {
               e.stopPropagation();
-              // 長押しで辞書が開いた直後は音声再生をスキップ
               if (longPressTriggeredRef.current) {
                 longPressTriggeredRef.current = false;
                 return;
@@ -576,6 +662,92 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     });
   };
 
+  // SVOCモード時の多重構造（ネスト）4色マーカーレンダリング（再生は無効・長押し辞書のみ有効）
+  const renderSvocNodes = (
+    nodes: SyntaxNode[],
+    sentenceText: string,
+    coloredDepth = 0,
+    keyPrefix = 'svoc'
+  ): React.ReactNode => {
+    return nodes.map((node, idx) => {
+      const key = `${keyPrefix}-${idx}`;
+      const hasColoredRole = Boolean(node.role && node.role !== 'M');
+
+      const roleClass =
+        node.role && node.role !== 'M'
+          ? coloredDepth === 0
+            ? OUTER_ROLE_STYLES[node.role]
+            : NESTED_ROLE_STYLES[node.role]
+          : '';
+
+      const nextColoredDepth = hasColoredRole ? coloredDepth + 1 : coloredDepth;
+
+      if (node.children && node.children.length > 0) {
+        const inner = renderSvocNodes(
+          node.children,
+          sentenceText,
+          nextColoredDepth,
+          key
+        );
+        return roleClass ? (
+          <span key={key} className={`inline ${roleClass}`}>
+            {inner}
+          </span>
+        ) : (
+          <React.Fragment key={key}>{inner}</React.Fragment>
+        );
+      }
+
+      const rawText = node.text || '';
+      const segments = rawText.split(/(\s+)/);
+      const interactiveLeaf = segments.map((seg, segIdx) => {
+        if (/^\s+$/.test(seg) || seg === '') {
+          return <React.Fragment key={segIdx}>{seg}</React.Fragment>;
+        }
+        const isVocab = isTargetVocabWord(seg);
+        return (
+          <span
+            key={segIdx}
+            onPointerDown={(e) => handleWordPointerDown(e, seg, sentenceText)}
+            onPointerMove={handleWordPointerMove}
+            onPointerUp={handleWordPointerUpOrCancel}
+            onPointerCancel={handleWordPointerUpOrCancel}
+            onContextMenu={(e) => e.preventDefault()}
+            title="長押しでAI辞書（SVOC表示中は音声再生オフ）"
+            className={`inline select-none ${
+              isVocab ? 'font-bold text-slate-950' : ''
+            }`}
+          >
+            {seg}
+          </span>
+        );
+      });
+
+      return roleClass ? (
+        <span key={key} className={`inline ${roleClass}`}>
+          {interactiveLeaf}
+        </span>
+      ) : (
+        <React.Fragment key={key}>{interactiveLeaf}</React.Fragment>
+      );
+    });
+  };
+
+  const renderSentenceContent = (sentenceIdx: number) => {
+    const sentence = story?.sentences[sentenceIdx];
+    if (!sentence) return null;
+
+    if (
+      showSvoc &&
+      Array.isArray(sentence.syntaxNodes) &&
+      sentence.syntaxNodes.length > 0
+    ) {
+      return renderSvocNodes(sentence.syntaxNodes, sentence.en, 0, `s-${sentenceIdx}`);
+    }
+
+    return renderSentenceWords(sentenceIdx);
+  };
+
   const progressPct =
     effectiveDuration > 0
       ? Math.min(100, (currentTime / effectiveDuration) * 100)
@@ -590,7 +762,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         />
       )}
 
-      {/* 上部オーバーレイコントロール（トークタブと統一） */}
+      {/* 上部オーバーレイコントロール */}
       <div className="absolute top-3.5 left-3.5 right-3.5 md:left-8 md:right-8 z-40 pointer-events-none flex items-center justify-between gap-2">
         <div className="pointer-events-auto flex items-center space-x-2 min-w-0 relative">
           <button
@@ -617,7 +789,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 : 'hover:bg-slate-50 text-slate-900'
             }`}
           >
-            <span className="truncate max-w-[160px] sm:max-w-[380px]">
+            <span className="truncate max-w-[140px] sm:max-w-[340px]">
               {story ? story.titleEn : 'ストーリーを選択'}
             </span>
             <ChevronDown
@@ -678,24 +850,52 @@ export const StoryTab: React.FC<StoryTabProps> = ({
           )}
         </div>
 
+        {/* 右上トグル群：SVOC ＆ 日本語訳 */}
         {story && (
-          <button
-            type="button"
-            onClick={() => setShowTranslation((prev) => !prev)}
-            aria-pressed={showTranslation}
-            className={`pointer-events-auto h-10 flex items-center space-x-1.5 px-3.5 rounded-full backdrop-blur-md border shadow-sm text-xs font-bold transition flex-shrink-0 active:scale-95 ${
-              showTranslation
-                ? 'bg-blue-600 text-white border-blue-600'
-                : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50'
-            }`}
-          >
-            <Languages className="w-3.5 h-3.5" />
-            <span>日本語訳</span>
-          </button>
+          <div className="pointer-events-auto flex items-center space-x-1.5 flex-shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleSvoc}
+              disabled={isAnalyzingSvoc}
+              aria-pressed={showSvoc}
+              className={`h-10 flex items-center space-x-1.5 px-3 rounded-full backdrop-blur-md border shadow-sm text-xs font-bold transition active:scale-95 ${
+                showSvoc
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50'
+              }`}
+              title="SVOC4色マーカー切替（表示中は音声再生オフ）"
+            >
+              {isAnalyzingSvoc ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <span className="flex items-center space-x-0.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
+                </span>
+              )}
+              <span>SVOC</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowTranslation((prev) => !prev)}
+              aria-pressed={showTranslation}
+              className={`h-10 flex items-center space-x-1.5 px-3.5 rounded-full backdrop-blur-md border shadow-sm text-xs font-bold transition active:scale-95 ${
+                showTranslation
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50'
+              }`}
+            >
+              <Languages className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">日本語訳</span>
+            </button>
+          </div>
         )}
       </div>
 
-      {/* メインスクロール領域：長文のみ表示 */}
+      {/* メインスクロール領域 */}
       <main className="flex-1 overflow-y-auto bg-white px-5 sm:px-10 pt-18 md:pt-20 pb-36">
         <div className="w-full max-w-4xl mx-auto">
           {!story ? (
@@ -718,6 +918,33 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             </div>
           ) : (
             <article className="space-y-6">
+              {/* SVOCモード時の4色凡例バー */}
+              {showSvoc && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-2xl bg-slate-50 border border-slate-200/80 text-[11px] font-bold">
+                  <div className="flex items-center space-x-3">
+                    <span className="inline-flex items-center space-x-1 text-blue-900">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-blue-200 border border-blue-400" />
+                      <span>S 主語</span>
+                    </span>
+                    <span className="inline-flex items-center space-x-1 text-rose-900">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-rose-200 border border-rose-400" />
+                      <span>V 動詞</span>
+                    </span>
+                    <span className="inline-flex items-center space-x-1 text-emerald-900">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-emerald-200 border border-emerald-400" />
+                      <span>O 目的語</span>
+                    </span>
+                    <span className="inline-flex items-center space-x-1 text-purple-900">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-purple-200 border border-purple-400" />
+                      <span>C 補語</span>
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-slate-400">
+                    下線 = 節内のSVOC（再生停止中）
+                  </span>
+                </div>
+              )}
+
               {showTranslation && (
                 <p className="text-xs sm:text-sm font-bold text-slate-500 pb-3 border-b border-slate-200/70">
                   {story.titleJa}
@@ -731,8 +958,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                       key={idx}
                       className="rounded-2xl px-3 py-2 -mx-3 transition-colors"
                     >
-                      <p className="text-base sm:text-lg leading-relaxed font-medium text-slate-800">
-                        {renderSentenceWords(idx)}
+                      <p className="text-base sm:text-lg leading-[1.95] font-medium text-slate-800">
+                        {renderSentenceContent(idx)}
                       </p>
                       <p className="text-xs sm:text-sm text-slate-500 mt-1.5 leading-relaxed select-text">
                         {sentence.ja}
@@ -741,10 +968,10 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   ))}
                 </div>
               ) : (
-                <p className="text-base sm:text-lg leading-[1.9] font-medium text-slate-800">
+                <p className="text-base sm:text-lg leading-[2.0] font-medium text-slate-800">
                   {story.sentences.map((_, idx) => (
                     <React.Fragment key={idx}>
-                      {renderSentenceWords(idx)}
+                      {renderSentenceContent(idx)}
                       {idx < story.sentences.length - 1 ? ' ' : ''}
                     </React.Fragment>
                   ))}
@@ -755,8 +982,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         </div>
       </main>
 
-      {/* 下部オーバーレイ音声プレイヤー */}
-      {story && (
+      {/* 下部オーバーレイ音声プレイヤー（SVOC表示中は非表示） */}
+      {story && !showSvoc && (
         <div className="fixed bottom-4 left-4 right-4 md:left-80 md:right-8 z-30 pointer-events-none">
           <div className="pointer-events-auto max-w-xl mx-auto bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-3xl shadow-xl shadow-slate-900/10 px-5 py-3.5">
             <div className="mb-2.5">
