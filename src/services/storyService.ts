@@ -11,6 +11,7 @@ export async function generateStoryFromCards(
   cards: Flashcard[],
   model: StoryModelType,
   length: StoryLengthType,
+  wordCount: number,
   ttsProvider: StoryTTSProviderType,
   settings: AppSettings
 ): Promise<GeneratedStory> {
@@ -23,26 +24,32 @@ export async function generateStoryFromCards(
     throw new Error('設定画面で Gemini APIキーを設定してください。');
   }
 
-  const targetWords = Math.max(30, Math.min(2000, Math.round(Number(length) || 150)));
-  // 語数に応じて自然な密度で組み込める単語数を算出（目安: 約15語につき1単語、最小4〜最大25単語）
-  const wordPickCount = Math.max(4, Math.min(25, Math.round(targetWords / 15)));
+  const targetWords = Math.max(
+    30,
+    Math.min(2000, Math.round(Number(length) || 150))
+  );
+  const targetPickCount = Math.max(
+    1,
+    Math.min(cards.length, Math.round(Number(wordCount) || 5))
+  );
 
   // シャッフルして指定個数の単語をピックアップ
   const shuffled = [...cards].sort(() => Math.random() - 0.5);
-  const pickedCards = shuffled.slice(0, Math.min(cards.length, wordPickCount));
+  const pickedCards = shuffled.slice(0, targetPickCount);
   const wordListStr = pickedCards
     .map((c) => `- ${c.term} (${c.definition})`)
     .join('\n');
 
-  const systemPrompt = `あなたは英語学習者向けのプロのストーリー・エッセイ作家です。
-与えられた英単語リストを自然な文脈で組み込み、読みやすく知的好奇心をそそる英語のストーリー（またはコラム）を作成してください。
+  const systemPrompt = `あなたは英語学習者向けの優れた短編小説・エッセイ作家です。
+与えられた英単語リストを自然な形で織り込み、読み手が先を知りたくなるような魅力的で一貫性のある英語のストーリーを作成してください。
 
 【作成ルール】
 1. 長さの目安: 約${targetWords}語前後の英文にすること。
-2. 与えられた単語リストの単語をできるだけ自然な形で文中に含めること（活用形への変化はOK）。
-3. シャドーイングとリーディングに適した、自然で明快な現代英語にすること。
-4. 1文ごとに正確な英文（en）と自然な日本語訳（ja）のペアに分割して出力すること。
-5. 必ず以下のJSONフォーマットのみで出力すること。
+2. ストーリー性最優先: 導入・展開・余韻（または小さな発見やオチ）のある自然な物語構成にすること。単語を無理やり詰め込んで不自然な文脈にするくらいなら、リストの8割程度の単語を使うだけでも構わない。
+3. 自然な反復: リスト内の特に重要な1〜2語は、物語の中で異なる文脈・場面で2回自然に登場させるとより良い。
+4. シャドーイングとリーディングに適した、リズムが良く生き生きとした現代英語にすること。
+5. 1文ごとに正確な英文（en）と自然な日本語訳（ja）のペアに分割して出力すること。
+6. 必ず以下のJSONフォーマットのみで出力すること。
 
 【出力JSONスキーマ】
 {
@@ -57,7 +64,7 @@ export async function generateStoryFromCards(
   ]
 }`;
 
-  const userPrompt = `以下の登録単語を使ってストーリーを作成してください:\n${wordListStr}`;
+  const userPrompt = `以下の登録単語を活かして、魅力的なストーリーを作成してください:\n${wordListStr}`;
 
   const thinkingLevel =
     model === 'gemini-3.5-flash-lite'
