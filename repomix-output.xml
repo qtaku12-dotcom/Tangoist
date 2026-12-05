@@ -892,148 +892,6 @@ export async function syncAppBadge(dueCount: number): Promise<void> {
 }
 </file>
 
-<file path="src/services/talkService.ts">
-// src/services/talkService.ts
-import type {
-  AppSettings,
-  Flashcard,
-  StoryModelType,
-  TalkChoice,
-  TalkQuestion,
-} from '../types';
-
-function shuffleArray<T>(array: T[]): T[] {
-  const arr = [...array];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
-
-export async function generateTalkQuestion(
-  card: Flashcard,
-  model: StoryModelType,
-  settings: AppSettings
-): Promise<TalkQuestion> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを設定してください。');
-  }
-
-  const systemPrompt = `あなたは英語学習アプリのチャットパートナーです。
-指定された英単語（targetWord）を自然な文脈で含んだ、LINEやチャットのような親しみやすい英語メッセージ（1〜2文）を1つ作成してください。
-さらに、そのメッセージに対する「自分の返答（英文）」の4択問題を作成してください。
-
-【作成ルール】
-1. partnerEn には必ず指定された英単語（活用形への変化は可）を自然な形で含めること。
-2. LINEのチャットのように自然でリアルな日常・ビジネス・友人間の口語表現にすること。
-3. choices は必ず4つ作成し、そのうち1つだけ（isCorrect: true）を文脈・単語の意味を正しく理解した自然な返答にすること。
-4. 残り3つ（isCorrect: false）は、文法的に自然だが文脈や対象単語の意味を取り違えている紛らわしい誤答にすること。
-5. 必ず以下のJSONスキーマのみで出力すること。
-
-【出力JSONスキーマ】
-{
-  "partnerEn": "相手から届くターゲット単語を含んだ英文メッセージ",
-  "partnerJa": "partnerEnの自然な日本語訳",
-  "choices": [
-    {
-      "en": "返答の英文（1文）",
-      "ja": "その返答の日本語訳",
-      "isCorrect": true
-    },
-    {
-      "en": "ダミー返答1の英文",
-      "ja": "ダミー返答1の日本語訳",
-      "isCorrect": false
-    },
-    {
-      "en": "ダミー返答2の英文",
-      "ja": "ダミー返答2の日本語訳",
-      "isCorrect": false
-    },
-    {
-      "en": "ダミー返答3の英文",
-      "ja": "ダミー返答3の日本語訳",
-      "isCorrect": false
-    }
-  ],
-  "explanationJa": "ターゲット単語の意味と正解の返答が自然である理由の簡潔な解説（1〜2文）"
-}`;
-
-  const userPrompt = `ターゲット単語: ${card.term}\n意味: ${card.definition}`;
-
-  const thinkingLevel =
-    model === 'gemini-3.5-flash-lite'
-      ? 'minimal'
-      : model === 'gemini-4-carbon'
-      ? 'medium'
-      : 'low';
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJsonText =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
-
-  const parsed = JSON.parse(rawJsonText);
-
-  const rawChoices: TalkChoice[] = Array.isArray(parsed.choices)
-    ? parsed.choices.slice(0, 4).map((c: any) => ({
-        en: String(c?.en || '').trim(),
-        ja: String(c?.ja || '').trim(),
-        isCorrect: Boolean(c?.isCorrect),
-      }))
-    : [];
-
-  if (!parsed.partnerEn || rawChoices.length < 4) {
-    throw new Error('トーク問題の生成に失敗しました。もう一度お試しください。');
-  }
-
-  if (!rawChoices.some((c) => c.isCorrect)) {
-    rawChoices[0].isCorrect = true;
-  }
-
-  const nowIso = new Date().toISOString();
-
-  return {
-    id: `talk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    targetCard: {
-      id: card.id,
-      deckId: card.deckId,
-      term: card.term,
-      definition: card.definition,
-    },
-    partnerEn: String(parsed.partnerEn).trim(),
-    partnerJa: String(parsed.partnerJa || '').trim(),
-    choices: shuffleArray(rawChoices),
-    explanationJa: String(parsed.explanationJa || '').trim(),
-    createdAt: nowIso,
-  };
-}
-</file>
-
 <file path="src/services/storyService.ts">
 import type {
   AppSettings,
@@ -1858,6 +1716,151 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
     </div>
   );
 };
+</file>
+
+<file path="src/services/talkService.ts">
+import type {
+  AppSettings,
+  Flashcard,
+  StoryModelType,
+  TalkChoice,
+  TalkQuestion,
+} from '../types';
+
+function shuffleArray<T>(array: T[]): T[] {
+  const arr = [...array];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+export interface PreviousTalkTurn {
+  partnerEn: string;
+  userReplyEn: string;
+  wasCorrect: boolean;
+  prevTargetWord: string;
+  prevTargetDefinition: string;
+}
+
+export async function generateTalkQuestion(
+  card: Flashcard,
+  model: StoryModelType,
+  settings: AppSettings,
+  previousTurn?: PreviousTalkTurn
+): Promise<TalkQuestion> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを設定してください。');
+  }
+
+  const systemPrompt = `You are a friendly, natural English chat partner on a messaging app.
+Your chat messages ("partnerEn") and reply choices ("choices") MUST be in natural, casual English. NEVER include meta-explanations.
+
+【Your Task】
+1. If there is a previous message exchange:
+   - If the user's previous reply made sense (wasCorrect: true), react naturally to what they said with a bit of personality or a follow-up thought, then smoothly transition into a new topic/anecdote containing the new targetWord.
+   - If the user's previous reply misunderstood the previous target word (wasCorrect: false), gently and naturally point out the misunderstanding in character (like a helpful native friend in a real text chat, e.g., "Haha wait, I think you mixed up '[prevTargetWord]'—it actually means [brief English meaning]! Anyway..."), and smoothly continue the chat with the new targetWord.
+2. In "partnerEn", write a slightly longer, engaging text message (3–4 sentences, around 40–65 words) with concrete context or a mini story so the user can clearly grasp the nuance. Naturally include the given "targetWord" (inflections/conjugations are fine).
+3. In "partnerJa", provide a natural Japanese translation of "partnerEn".
+4. Create 4 reply options ("choices") in English for the user:
+   - Exactly 1 choice ("isCorrect": true) must be a completely natural reply that accurately understands "targetWord" in context.
+   - The other 3 choices ("isCorrect": false) must be grammatically natural English replies that subtly misinterpret "targetWord" or miss the nuance in context.
+5. Output strictly in the following JSON schema.
+
+【JSON Schema】
+{
+  "partnerEn": "Your 3-4 sentence English chat message naturally reacting to the previous turn (if any) and using the new targetWord",
+  "partnerJa": "Natural Japanese translation of partnerEn",
+  "choices": [
+    { "en": "Natural English reply 1", "isCorrect": true },
+    { "en": "Misinterpreted English reply 2", "isCorrect": false },
+    { "en": "Misinterpreted English reply 3", "isCorrect": false },
+    { "en": "Misinterpreted English reply 4", "isCorrect": false }
+  ]
+}`;
+
+  const historyContext = previousTurn
+    ? `【Previous Turn】
+You: "${previousTurn.partnerEn}" (Target word: ${previousTurn.prevTargetWord} = ${previousTurn.prevTargetDefinition})
+User replied: "${previousTurn.userReplyEn}"
+User understood correctly: ${previousTurn.wasCorrect ? 'YES' : 'NO (gently clarify in your next message without breaking character)'}
+
+`
+    : '';
+
+  const userPrompt = `${historyContext}【Next Turn】
+New Target Word: ${card.term}
+Reference Meaning: ${card.definition}`;
+
+  const thinkingLevel =
+    model === 'gemini-3.5-flash-lite'
+      ? 'minimal'
+      : model === 'gemini-4-carbon'
+      ? 'medium'
+      : 'low';
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini API Error: ${errText}`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJsonText =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
+    '{}';
+
+  const parsed = JSON.parse(rawJsonText);
+
+  const rawChoices: TalkChoice[] = Array.isArray(parsed.choices)
+    ? parsed.choices.slice(0, 4).map((c: any) => ({
+        en: String(c?.en || '').trim(),
+        isCorrect: Boolean(c?.isCorrect),
+      }))
+    : [];
+
+  if (!parsed.partnerEn || rawChoices.length < 4) {
+    throw new Error('Failed to generate message. Please try again.');
+  }
+
+  if (!rawChoices.some((c) => c.isCorrect)) {
+    rawChoices[0].isCorrect = true;
+  }
+
+  const nowIso = new Date().toISOString();
+
+  return {
+    id: `talk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    targetCard: {
+      id: card.id,
+      deckId: card.deckId,
+      term: card.term,
+      definition: card.definition,
+    },
+    partnerEn: String(parsed.partnerEn).trim(),
+    partnerJa: String(parsed.partnerJa || '').trim(),
+    choices: shuffleArray(rawChoices),
+    createdAt: nowIso,
+  };
+}
 </file>
 
 <file path="src/components/CalendarTab.tsx">
@@ -3169,19 +3172,14 @@ export const AddModal: React.FC<AddModalProps> = ({
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { State } from 'ts-fsrs';
 import {
-  ChevronDown,
-  Check,
   Send,
   Loader2,
   AlertCircle,
   Settings,
   Plus,
-  Layers,
-  BookOpen,
   Languages,
   MessageCircle,
   RotateCcw,
-  Bot,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -3190,7 +3188,10 @@ import type {
   StoryModelType,
   TalkRound,
 } from '../types';
-import { generateTalkQuestion } from '../services/talkService';
+import {
+  generateTalkQuestion,
+  type PreviousTalkTurn,
+} from '../services/talkService';
 import { DictionarySheet } from './DictionarySheet';
 
 interface TalkTabProps {
@@ -3209,14 +3210,6 @@ interface TalkTabProps {
 
 const FIXED_TALK_MODEL: StoryModelType = 'gemini-3.5-flash-lite';
 
-const STATE_OPTIONS: { value: State | 'all'; label: string }[] = [
-  { value: 'all', label: 'すべて' },
-  { value: State.New, label: '新規' },
-  { value: State.Learning, label: '学習中' },
-  { value: State.Review, label: '復習' },
-  { value: State.Relearning, label: '再学習' },
-];
-
 export const TalkTab: React.FC<TalkTabProps> = ({
   cards,
   decks,
@@ -3224,19 +3217,11 @@ export const TalkTab: React.FC<TalkTabProps> = ({
   settings,
   onRoundCreated,
   onRoundAnswered,
-  onRemoveUnansweredRound,
   onAddWordToDeck,
   onOpenSidebar,
   onNavigateToSettings,
   onNavigateToAdd,
 }) => {
-  const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
-  const [selectedState, setSelectedState] = useState<State>(State.New);
-  const [useAllStates, setUseAllStates] = useState<boolean>(false);
-  const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
-  const [isStateSubMenuOpen, setIsStateSubMenuOpen] = useState(false);
-
-  // 辞書ポップアップ用ステート
   const [dictTarget, setDictTarget] = useState<{
     word: string;
     sentence: string;
@@ -3254,60 +3239,16 @@ export const TalkTab: React.FC<TalkTabProps> = ({
   const roundsRef = useRef<TalkRound[]>(rounds);
   roundsRef.current = rounds;
 
-  const prevFilterKeyRef = useRef<string | null>(null);
+  const hasInitializedRef = useRef<boolean>(false);
   const requestIdRef = useRef<number>(0);
 
-  const closeAllMenus = useCallback(() => {
-    setIsFilterMenuOpen(false);
-    setIsStateSubMenuOpen(false);
-  }, []);
-
-  const filteredCards = useMemo(() => {
-    return cards.filter((card) => {
-      const matchDeck =
-        selectedDeckId === null || card.deckId === selectedDeckId;
-      if (!matchDeck) return false;
-      if (useAllStates) return true;
-      const cardState = card.fsrs?.state ?? State.New;
-      return cardState === selectedState;
-    });
-  }, [cards, selectedDeckId, selectedState, useAllStates]);
-
-  const getMatchingCountForDeck = useCallback(
-    (deckId: string | null) => {
-      return cards.filter((c) => {
-        const matchDeck = deckId === null || c.deckId === deckId;
-        if (!matchDeck) return false;
-        if (useAllStates) return true;
-        return (c.fsrs?.state ?? State.New) === selectedState;
-      }).length;
-    },
-    [cards, selectedState, useAllStates]
-  );
-
-  const getMatchingCountForState = useCallback(
-    (stateVal: State | 'all') => {
-      return cards.filter((c) => {
-        const matchDeck = selectedDeckId === null || c.deckId === selectedDeckId;
-        if (!matchDeck) return false;
-        if (stateVal === 'all') return true;
-        return (c.fsrs?.state ?? State.New) === stateVal;
-      }).length;
-    },
-    [cards, selectedDeckId]
-  );
-
-  const selectedDeckName = useMemo(() => {
-    if (selectedDeckId === null) return 'すべての単語帳';
-    return decks.find((d) => d.id === selectedDeckId)?.name || 'すべての単語帳';
-  }, [decks, selectedDeckId]);
-
-  const currentStateLabel = useMemo(() => {
-    if (useAllStates) return 'すべて';
-    return (
-      STATE_OPTIONS.find((s) => s.value === selectedState)?.label || '新規'
+  // 裏側で「学習済み（New以外）」の単語のみを抽出（未学習しかない場合は全単語にフォールバック）
+  const learnedCardsPool = useMemo(() => {
+    const learned = cards.filter(
+      (c) => (c.fsrs?.state ?? State.New) !== State.New
     );
-  }, [selectedState, useAllStates]);
+    return learned.length > 0 ? learned : cards;
+  }, [cards]);
 
   useEffect(() => {
     if (isInitialScrollRef.current) {
@@ -3319,18 +3260,10 @@ export const TalkTab: React.FC<TalkTabProps> = ({
   }, [rounds.length, isGenerating, errorMsg]);
 
   const loadNextQuestion = useCallback(
-    async (customPool?: Flashcard[], replacePending = false) => {
-      const pool = customPool ?? filteredCards;
+    async (previousTurn?: PreviousTalkTurn) => {
+      const pool = learnedCardsPool;
       const reqId = ++requestIdRef.current;
       setErrorMsg(null);
-
-      const currentRounds = roundsRef.current;
-      const pendingRound =
-        replacePending &&
-        currentRounds.length > 0 &&
-        currentRounds[currentRounds.length - 1].selectedChoiceIdx === null
-          ? currentRounds[currentRounds.length - 1]
-          : undefined;
 
       if (!settings.geminiApiKey?.trim()) {
         setIsGenerating(false);
@@ -3340,12 +3273,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
 
       if (pool.length === 0) {
         setIsGenerating(false);
-        if (pendingRound) {
-          onRemoveUnansweredRound(pendingRound.id);
-        }
-        setErrorMsg(
-          `「${selectedDeckName}（${currentStateLabel}）」に該当する単語がありません。右上の設定ボタンから別のフォルダまたはステータスを選択してください。`
-        );
         return;
       }
 
@@ -3362,7 +3289,8 @@ export const TalkTab: React.FC<TalkTabProps> = ({
         const question = await generateTalkQuestion(
           randomCard,
           FIXED_TALK_MODEL,
-          settings
+          settings,
+          previousTurn
         );
         if (reqId !== requestIdRef.current) return;
 
@@ -3373,48 +3301,43 @@ export const TalkTab: React.FC<TalkTabProps> = ({
           createdAt: question.createdAt,
         };
 
-        onRoundCreated(newRound, pendingRound?.id);
+        onRoundCreated(newRound);
       } catch (err: any) {
         if (reqId !== requestIdRef.current) return;
-        setErrorMsg(err?.message || 'メッセージの生成に失敗しました。');
+        setErrorMsg(err?.message || 'Failed to load message.');
       } finally {
         if (reqId === requestIdRef.current) {
           setIsGenerating(false);
         }
       }
     },
-    [
-      filteredCards,
-      settings,
-      selectedDeckName,
-      currentStateLabel,
-      onRoundCreated,
-      onRemoveUnansweredRound,
-    ]
+    [learnedCardsPool, settings, onRoundCreated]
   );
 
-  const filterKey = `${selectedDeckId ?? 'all'}-${
-    useAllStates ? 'all' : selectedState
-  }`;
-
   useEffect(() => {
-    if (cards.length === 0) return;
+    if (cards.length === 0 || hasInitializedRef.current) return;
+    hasInitializedRef.current = true;
 
-    if (prevFilterKeyRef.current === null) {
-      prevFilterKeyRef.current = filterKey;
-      const lastRound = roundsRef.current[roundsRef.current.length - 1];
-      const hasPending = lastRound && lastRound.selectedChoiceIdx === null;
-      if (!hasPending) {
-        loadNextQuestion(filteredCards, false);
-      }
-      return;
-    }
+    const lastRound = roundsRef.current[roundsRef.current.length - 1];
+    const hasPending = lastRound && lastRound.selectedChoiceIdx === null;
+    if (!hasPending) {
+      const prevTurn: PreviousTalkTurn | undefined =
+        lastRound && lastRound.selectedChoiceIdx !== null
+          ? {
+              partnerEn: lastRound.question.partnerEn,
+              userReplyEn:
+                lastRound.question.choices[lastRound.selectedChoiceIdx]?.en || '',
+              wasCorrect: Boolean(
+                lastRound.question.choices[lastRound.selectedChoiceIdx]?.isCorrect
+              ),
+              prevTargetWord: lastRound.question.targetCard.term,
+              prevTargetDefinition: lastRound.question.targetCard.definition,
+            }
+          : undefined;
 
-    if (prevFilterKeyRef.current !== filterKey) {
-      prevFilterKeyRef.current = filterKey;
-      loadNextQuestion(filteredCards, true);
+      loadNextQuestion(prevTurn);
     }
-  }, [cards.length, filterKey, filteredCards, loadNextQuestion]);
+  }, [cards.length, loadNextQuestion]);
 
   const activeRound = rounds.length > 0 ? rounds[rounds.length - 1] : null;
   const isWaitingReply =
@@ -3425,8 +3348,16 @@ export const TalkTab: React.FC<TalkTabProps> = ({
   const handleSelectChoice = (choiceIdx: number) => {
     if (!activeRound || activeRound.selectedChoiceIdx !== null) return;
 
+    const chosen = activeRound.question.choices[choiceIdx];
     onRoundAnswered(activeRound.id, choiceIdx);
-    loadNextQuestion(undefined, false);
+
+    loadNextQuestion({
+      partnerEn: activeRound.question.partnerEn,
+      userReplyEn: chosen.en,
+      wasCorrect: chosen.isCorrect,
+      prevTargetWord: activeRound.question.targetCard.term,
+      prevTargetDefinition: activeRound.question.targetCard.definition,
+    });
   };
 
   const toggleTranslation = (questionId: string) => {
@@ -3436,7 +3367,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     }));
   };
 
-  // 文中の各単語をタップ可能にしつつ、ターゲット単語をハイライト表示
   const renderInteractiveWords = (text: string, targetTerm?: string) => {
     const cleanTerm = targetTerm?.trim() || '';
     let highlightRegex: RegExp | null = null;
@@ -3466,10 +3396,9 @@ export const TalkTab: React.FC<TalkTabProps> = ({
               setDictTarget({ word: pureWord, sentence: text });
             }
           }}
-          title="タップしてAI辞書を開く"
           className={`cursor-pointer rounded px-0.5 -mx-0.5 hover:bg-blue-200/60 transition ${
             isHighlighted
-              ? 'font-extrabold text-blue-600 underline decoration-blue-400 decoration-2 underline-offset-4'
+              ? 'font-bold text-blue-600 underline decoration-blue-300 decoration-2 underline-offset-4'
               : ''
           }`}
         >
@@ -3481,31 +3410,11 @@ export const TalkTab: React.FC<TalkTabProps> = ({
 
   return (
     <div className="h-[100dvh] flex flex-col bg-white select-none overflow-hidden relative">
-      {isFilterMenuOpen && (
-        <div
-          className="fixed inset-0 z-30 bg-slate-900/5"
-          onClick={closeAllMenus}
-        />
-      )}
-
-      <div className="pointer-events-none absolute top-0 left-0 right-0 h-28 bg-gradient-to-b from-white via-white/80 to-transparent z-20" />
-
-      <div className="pointer-events-none absolute top-3.5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center">
-        <div className="w-14 h-14 rounded-full bg-gradient-to-br from-blue-600 to-indigo-600 border-2 border-white shadow-lg shadow-slate-900/12 flex items-center justify-center text-white">
-          <Bot className="w-7 h-7 stroke-[2.1]" />
-        </div>
-        <span className="-mt-2 px-2.5 py-0.5 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-2xs text-[11px] font-extrabold text-slate-800 tracking-tight">
-          AI Tutor
-        </span>
-      </div>
-
+      {/* モバイル用サイドバーボタンのみ */}
       <button
         type="button"
-        onClick={() => {
-          closeAllMenus();
-          onOpenSidebar();
-        }}
-        className="md:hidden absolute top-3.5 left-3.5 sm:left-5 z-40 w-11 h-11 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-md shadow-slate-900/8 flex items-center justify-center text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition active:scale-95"
+        onClick={onOpenSidebar}
+        className="md:hidden absolute top-3.5 left-3.5 z-40 w-10 h-10 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-sm flex items-center justify-center text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition active:scale-95"
         aria-label="サイドバーを開く"
       >
         <span className="flex flex-col space-y-1.5 w-4">
@@ -3514,185 +3423,17 @@ export const TalkTab: React.FC<TalkTabProps> = ({
         </span>
       </button>
 
-      <div className="absolute top-3.5 right-3.5 sm:right-5 z-40">
-        <button
-          type="button"
-          onClick={() => {
-            setIsFilterMenuOpen((prev) => !prev);
-          }}
-          className={`w-11 h-11 rounded-full backdrop-blur-md border shadow-md shadow-slate-900/8 flex items-center justify-center transition active:scale-95 ${
-            isFilterMenuOpen
-              ? 'bg-blue-600 text-white border-blue-600'
-              : 'bg-white/95 text-slate-700 border-slate-200/80 hover:text-blue-600 hover:bg-blue-50/90'
-          }`}
-          aria-label="出題ステータスと対象フォルダを設定"
-          title="出題ステータス・対象フォルダ"
-        >
-          <Settings className="w-5 h-5" />
-        </button>
-
-        {isFilterMenuOpen && (
-          <div className="absolute right-0 top-full mt-2 w-[290px] sm:w-[320px] bg-white border border-slate-200 rounded-3xl shadow-xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
-            <div className="mb-2.5">
-              <div className="px-2 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                出題ステータス
-              </div>
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setIsStateSubMenuOpen((prev) => !prev)}
-                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl border text-xs font-extrabold transition ${
-                    isStateSubMenuOpen
-                      ? 'bg-blue-50 border-blue-200 text-blue-700'
-                      : 'bg-white hover:bg-blue-50/60 border-slate-200 text-slate-800'
-                  }`}
-                >
-                  <div className="flex items-center space-x-2">
-                    <span>ステータス: {currentStateLabel}</span>
-                    <span className="text-[11px] font-mono font-semibold text-slate-400">
-                      ({filteredCards.length}語)
-                    </span>
-                  </div>
-                  <ChevronDown
-                    className={`w-4 h-4 transition-transform duration-200 ${
-                      isStateSubMenuOpen
-                        ? 'rotate-180 text-blue-600'
-                        : 'text-slate-400'
-                    }`}
-                  />
-                </button>
-
-                {isStateSubMenuOpen && (
-                  <div className="mt-1.5 bg-white border border-slate-200 rounded-2xl p-1.5 space-y-0.5 shadow-sm">
-                    {STATE_OPTIONS.map((st) => {
-                      const isSelected =
-                        st.value === 'all'
-                          ? useAllStates
-                          : !useAllStates && selectedState === st.value;
-                      const count = getMatchingCountForState(st.value);
-
-                      return (
-                        <button
-                          key={String(st.value)}
-                          type="button"
-                          onClick={() => {
-                            if (st.value === 'all') {
-                              setUseAllStates(true);
-                            } else {
-                              setUseAllStates(false);
-                              setSelectedState(st.value);
-                            }
-                            setIsStateSubMenuOpen(false);
-                          }}
-                          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition ${
-                            isSelected
-                              ? 'bg-blue-600 text-white font-bold'
-                              : 'text-slate-700 hover:bg-blue-50 hover:text-blue-700 font-medium'
-                          }`}
-                        >
-                          <span>{st.label}</span>
-                          <div className="flex items-center space-x-2">
-                            <span
-                              className={`text-[11px] font-mono ${
-                                isSelected ? 'text-blue-100' : 'text-slate-400'
-                              }`}
-                            >
-                              {count}語
-                            </span>
-                            {isSelected && <Check className="w-3.5 h-3.5" />}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="my-2 border-t border-slate-100" />
-
-            <div className="px-2 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-              対象フォルダ
-            </div>
-            <div className="max-h-56 overflow-y-auto space-y-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedDeckId(null);
-                  closeAllMenus();
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left transition ${
-                  selectedDeckId === null
-                    ? 'bg-blue-50 text-blue-700'
-                    : 'hover:bg-blue-50/60 text-slate-800'
-                }`}
-              >
-                <div className="flex items-center space-x-2.5 min-w-0 pr-2">
-                  <span className="w-4 flex items-center justify-center flex-shrink-0">
-                    {selectedDeckId === null && (
-                      <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
-                    )}
-                  </span>
-                  <Layers className="w-4 h-4 text-blue-500 flex-shrink-0" />
-                  <span className="text-xs font-bold truncate">
-                    すべての単語帳
-                  </span>
-                </div>
-                <span className="text-xs font-mono text-slate-400 flex-shrink-0">
-                  {getMatchingCountForDeck(null)}語
-                </span>
-              </button>
-
-              {decks.map((d) => {
-                const isSelected = selectedDeckId === d.id;
-                const count = getMatchingCountForDeck(d.id);
-                return (
-                  <button
-                    key={d.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedDeckId(d.id);
-                      closeAllMenus();
-                    }}
-                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left transition ${
-                      isSelected
-                        ? 'bg-blue-50 text-blue-700'
-                        : 'hover:bg-blue-50/60 text-slate-800'
-                    }`}
-                  >
-                    <div className="flex items-center space-x-2.5 min-w-0 pr-2">
-                      <span className="w-4 flex items-center justify-center flex-shrink-0">
-                        {isSelected && (
-                          <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
-                        )}
-                      </span>
-                      <BookOpen className="w-4 h-4 text-slate-400 flex-shrink-0" />
-                      <span className="text-xs font-medium truncate">
-                        {d.name}
-                      </span>
-                    </div>
-                    <span className="text-xs font-mono text-slate-400 flex-shrink-0">
-                      {count}語
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </div>
-
       {/* 中央：対話タイムライン */}
-      <main className="flex-1 overflow-y-auto bg-white px-3 sm:px-6 pt-28 pb-6">
-        <div className="max-w-2xl mx-auto space-y-5">
+      <main className="flex-1 overflow-y-auto bg-white px-3 sm:px-6 pt-16 md:pt-8 pb-6">
+        <div className="max-w-2xl mx-auto space-y-3.5">
           {cards.length === 0 && rounds.length === 0 ? (
-            <div className="min-h-[50vh] flex flex-col items-center justify-center text-center px-4">
+            <div className="min-h-[60vh] flex flex-col items-center justify-center text-center px-4">
               <MessageCircle className="w-12 h-12 text-blue-200 mb-3" />
               <p className="text-base font-bold text-slate-800">
                 まずは単語を追加しましょう
               </p>
               <p className="text-xs text-slate-500 mt-1 mb-5 max-w-xs leading-relaxed">
-                登録した単語を使ってチャット形式の英会話クイズを行えます
+                学習した単語を使って自然な英語チャットを楽しめます
               </p>
               <button
                 type="button"
@@ -3711,12 +3452,11 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                 selectedChoiceIdx !== null
                   ? question.choices[selectedChoiceIdx]
                   : null;
-              const correctChoice = question.choices.find((c) => c.isCorrect);
               const showJa = Boolean(showTranslations[question.id]);
 
               return (
-                <div key={round.id} className="space-y-3.5">
-                  {/* 1. 相手の出題メッセージ */}
+                <div key={round.id} className="space-y-3">
+                  {/* 1. 相手の英語メッセージ ＋ 翻訳ボタン */}
                   <div className="flex items-end justify-start space-x-1.5">
                     <div className="max-w-[85%] sm:max-w-[78%] bg-slate-100 text-slate-900 rounded-2xl rounded-tl-xs px-4 py-3 border border-slate-200/70">
                       <p className="text-sm sm:text-[15px] leading-relaxed font-medium select-text">
@@ -3732,7 +3472,7 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                       )}
                     </div>
 
-                    {isAnswered && (
+                    {question.partnerJa && (
                       <button
                         type="button"
                         onClick={() => toggleTranslation(question.id)}
@@ -3748,84 +3488,31 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                     )}
                   </div>
 
-                  {/* 2. 自分の返答メッセージ */}
+                  {/* 2. 自分の選択した英語メッセージ（相手と同じグレー）＋ 正誤リアクション */}
                   {isAnswered && chosen && (
-                    <>
-                      <div className="flex flex-col items-end">
-                        <div className="max-w-[85%] sm:max-w-[78%] bg-blue-100/75 text-slate-900 rounded-2xl rounded-tr-xs px-4 py-3 border border-blue-200/80">
-                          <p className="text-sm sm:text-[15px] leading-relaxed font-semibold select-text">
-                            {renderInteractiveWords(chosen.en)}
-                          </p>
-                          {showJa && chosen.ja && (
-                            <p className="text-xs text-slate-600 mt-1.5 pt-1.5 border-t border-blue-200/70 leading-relaxed select-text">
-                              {chosen.ja}
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="-mt-2 mr-3 z-10 bg-white border border-slate-200 rounded-full px-2 py-0.5 shadow-2xs text-sm leading-none">
-                          {chosen.isCorrect ? '👍' : '❌'}
-                        </div>
+                    <div className="flex flex-col items-end">
+                      <div className="max-w-[85%] sm:max-w-[78%] bg-slate-100 text-slate-900 rounded-2xl rounded-tr-xs px-4 py-3 border border-slate-200/70">
+                        <p className="text-sm sm:text-[15px] leading-relaxed font-medium select-text">
+                          {renderInteractiveWords(chosen.en)}
+                        </p>
                       </div>
 
-                      {/* 3. 解説メッセージ */}
-                      <div className="flex justify-start">
-                        <div className="max-w-[85%] sm:max-w-[78%] bg-slate-100 text-slate-900 rounded-2xl rounded-tl-xs px-4 py-3 border border-slate-200/70 space-y-2 text-xs sm:text-[13px]">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-extrabold text-slate-900">
-                              {chosen.isCorrect
-                                ? '👍 正解！自然な返答です。'
-                                : '❌ おしい！文脈に合わない返答です。'}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setDictTarget({
-                                  word: question.targetCard.term,
-                                  sentence: question.partnerEn,
-                                })
-                              }
-                              className="text-[11px] font-bold bg-white hover:bg-blue-50 text-blue-700 border border-blue-200/80 px-2.5 py-0.5 rounded-full transition"
-                            >
-                              {question.targetCard.term}：{question.targetCard.definition}
-                            </button>
-                          </div>
-
-                          {!chosen.isCorrect && correctChoice && (
-                            <div className="pt-1.5 border-t border-slate-200/80 text-slate-800 leading-relaxed select-text">
-                              <span className="font-bold text-blue-600">
-                                最適な返答:{' '}
-                              </span>
-                              <span className="font-semibold">
-                                {renderInteractiveWords(correctChoice.en)}
-                              </span>
-                              {showJa && correctChoice.ja && (
-                                <span className="text-slate-600 block sm:inline sm:ml-1">
-                                  （{correctChoice.ja}）
-                                </span>
-                              )}
-                            </div>
-                          )}
-
-                          {question.explanationJa && (
-                            <p className="text-slate-600 leading-relaxed pt-1 border-t border-slate-200/80 select-text">
-                              {question.explanationJa}
-                            </p>
-                          )}
-                        </div>
+                      <div className="-mt-2 mr-3 z-10 bg-white border border-slate-200 rounded-full px-2 py-0.5 shadow-2xs text-sm leading-none">
+                        {chosen.isCorrect ? '👍' : '❌'}
                       </div>
-                    </>
+                    </div>
                   )}
                 </div>
               );
             })
           )}
 
+          {/* 相手が返信を入力中のタイピングインジケーター */}
           {isGenerating && (
             <div className="flex justify-start">
-              <div className="bg-slate-100 rounded-2xl rounded-tl-xs px-4 py-3 border border-slate-200/70 flex items-center space-x-2 text-xs font-bold text-slate-600">
-                <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
-                <span>メッセージを入力中...</span>
+              <div className="bg-slate-100 rounded-2xl rounded-tl-xs px-4 py-3 border border-slate-200/70 flex items-center space-x-2 text-xs font-semibold text-slate-500">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                <span>Typing...</span>
               </div>
             </div>
           )}
@@ -3845,14 +3532,14 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                   <Settings className="w-3.5 h-3.5" />
                   <span>設定へ</span>
                 </button>
-              ) : filteredCards.length > 0 ? (
+              ) : learnedCardsPool.length > 0 ? (
                 <button
                   type="button"
                   onClick={() => loadNextQuestion()}
                   className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold flex items-center space-x-1 flex-shrink-0 transition active:scale-95"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>再試行</span>
+                  <span>Retry</span>
                 </button>
               ) : null}
             </div>
@@ -3862,6 +3549,7 @@ export const TalkTab: React.FC<TalkTabProps> = ({
         </div>
       </main>
 
+      {/* 下部：英語4択リプライ */}
       {isWaitingReply && activeRound && (
         <footer className="bg-white border-t border-slate-200/80 px-3 sm:px-6 py-3 flex-shrink-0 z-20">
           <div className="max-w-2xl mx-auto w-full">
@@ -3871,7 +3559,7 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                   key={idx}
                   type="button"
                   onClick={() => handleSelectChoice(idx)}
-                  className="group flex items-center justify-between text-left bg-white hover:bg-blue-50 border border-blue-200 hover:border-blue-600 rounded-2xl px-3.5 py-2.5 shadow-2xs transition active:scale-[0.99]"
+                  className="group flex items-center justify-between text-left bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-600 rounded-2xl px-3.5 py-2.5 shadow-2xs transition active:scale-[0.99]"
                 >
                   <span className="text-xs sm:text-[13px] font-semibold text-slate-800 group-hover:text-blue-700 leading-snug pr-2">
                     {choice.en}
@@ -3886,7 +3574,7 @@ export const TalkTab: React.FC<TalkTabProps> = ({
         </footer>
       )}
 
-      {/* Gemini独自AI辞書ボトムシート */}
+      {/* 単語タップ時のみ開くAI辞書ボトムシート */}
       <DictionarySheet
         targetWord={dictTarget?.word ?? null}
         contextSentence={dictTarget?.sentence}
@@ -7446,7 +7134,6 @@ export interface GeneratedStory {
 
 export interface TalkChoice {
   en: string;
-  ja: string;
   isCorrect: boolean;
 }
 
@@ -7461,7 +7148,6 @@ export interface TalkQuestion {
   partnerEn: string;
   partnerJa: string;
   choices: TalkChoice[];
-  explanationJa: string;
   createdAt: string;
 }
 
@@ -7472,6 +7158,7 @@ export interface TalkRound {
   createdAt: string;
 }
 
+
 export interface DictionaryEntry {
   word: string;
   displayWord: string;
@@ -7480,520 +7167,6 @@ export interface DictionaryEntry {
   nuanceJa: string;
   createdAt: string;
 }
-</file>
-
-<file path="src/components/Sidebar.tsx">
-import React, { useState, useMemo, useRef, useEffect } from 'react';
-import type { User } from '@supabase/supabase-js';
-import { State } from 'ts-fsrs';
-import {
-  Layers,
-  BookOpen,
-  MessageCircle,
-  Library,
-  Plus,
-  Search,
-  X,
-  User as UserIcon,
-  Activity,
-  ListFilter,
-  Check,
-} from 'lucide-react';
-import type { TabType, Flashcard, Deck } from '../types';
-import { FlashcardIcon } from './icons/FlashcardIcon';
-
-interface SidebarProps {
-  isOpen: boolean;
-  onClose: () => void;
-  currentTab: TabType;
-  onTabChange: (tab: TabType) => void;
-  dueCount: number;
-  totalDecks: number;
-  cards: Flashcard[];
-  decks: Deck[];
-  onSelectHistoryCard?: (card: Flashcard) => void;
-  user?: User | null;
-}
-
-const STATE_FILTER_OPTIONS: { value: State; label: string }[] = [
-  { value: State.New, label: '新規' },
-  { value: State.Learning, label: '学習中' },
-  { value: State.Review, label: '復習' },
-  { value: State.Relearning, label: '再学習' },
-];
-
-function formatRelativeDate(isoString: string): string {
-  const date = new Date(isoString);
-  if (isNaN(date.getTime())) return '';
-
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-  const diffDays = Math.floor((startOfToday - startOfTarget) / (1000 * 60 * 60 * 24));
-
-  if (diffDays <= 0) return '今日';
-  if (diffDays === 1) return '昨日';
-  if (diffDays < 7) return `${diffDays}日前`;
-  if (date.getFullYear() === now.getFullYear()) {
-    return `${date.getMonth() + 1}月${date.getDate()}日`;
-  }
-  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
-}
-
-export const Sidebar: React.FC<SidebarProps> = ({
-  isOpen,
-  onClose,
-  currentTab,
-  onTabChange,
-  dueCount,
-  cards,
-  onSelectHistoryCard,
-  user,
-}) => {
-  const [isSearching, setIsSearching] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [filterState, setFilterState] = useState<State | null>(null);
-  const [isFilterOpen, setIsFilterOpen] = useState(false);
-  const [viewportStyle, setViewportStyle] = useState<{
-    height: number;
-    offsetTop: number;
-  } | null>(null);
-
-  const searchInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (isSearching) {
-      const timer = setTimeout(() => {
-        searchInputRef.current?.focus();
-      }, 50);
-      return () => clearTimeout(timer);
-    }
-  }, [isSearching]);
-
-  useEffect(() => {
-    if (!isOpen || !isSearching) {
-      setViewportStyle(null);
-      return;
-    }
-
-    const updateViewport = () => {
-      const vv = window.visualViewport;
-      if (vv) {
-        setViewportStyle({
-          height: vv.height,
-          offsetTop: vv.offsetTop,
-        });
-      }
-      if (window.scrollY !== 0) {
-        window.scrollTo(0, 0);
-      }
-    };
-
-    updateViewport();
-    window.visualViewport?.addEventListener('resize', updateViewport);
-    window.visualViewport?.addEventListener('scroll', updateViewport);
-    return () => {
-      window.visualViewport?.removeEventListener('resize', updateViewport);
-      window.visualViewport?.removeEventListener('scroll', updateViewport);
-    };
-  }, [isOpen, isSearching]);
-
-  useEffect(() => {
-    if (!isOpen) {
-      setIsFilterOpen(false);
-      setIsSearching(false);
-      setSearchQuery('');
-    }
-  }, [isOpen]);
-
-  const handleSelectTab = (tab: TabType) => {
-    onTabChange(tab);
-    onClose();
-  };
-
-  const handleCloseSearch = () => {
-    setIsSearching(false);
-    setSearchQuery('');
-  };
-
-  const historyCards = useMemo(() => {
-    return [...cards]
-      .sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      )
-      .filter((card) => {
-        if (filterState === null) return true;
-        const currentState = card.fsrs?.state ?? State.New;
-        return currentState === filterState;
-      });
-  }, [cards, filterState]);
-
-  const searchResultCards = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    return [...cards]
-      .sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      )
-      .filter((card) => {
-        if (!query) return true;
-        return (
-          card.term.toLowerCase().includes(query) ||
-          card.definition.toLowerCase().includes(query)
-        );
-      });
-  }, [cards, searchQuery]);
-
-  const selectedStateLabel = useMemo(() => {
-    if (filterState === null) return 'すべて';
-    return (
-      STATE_FILTER_OPTIONS.find((opt) => opt.value === filterState)?.label ??
-      'すべて'
-    );
-  }, [filterState]);
-
-  const avatarUrl = user?.user_metadata?.avatar_url;
-  const initial = user?.email?.charAt(0).toUpperCase();
-
-  const navItems: {
-    id: TabType;
-    label: string;
-    icon: React.ReactNode;
-    badge?: string | number;
-    badgeHighlight?: boolean;
-  }[] = [
-    {
-      id: 'study',
-      label: 'フラッシュカード',
-      icon: <FlashcardIcon size={18} />,
-      badge: dueCount > 0 ? (dueCount > 99 ? '99+' : dueCount) : undefined,
-      badgeHighlight: true,
-    },
-    {
-      id: 'story',
-      label: 'ストーリー',
-      icon: <BookOpen className="w-4 h-4" />,
-    },
-    {
-      id: 'talk',
-      label: 'トーク',
-      icon: <MessageCircle className="w-4 h-4" />,
-    },
-    {
-      id: 'library',
-      label: 'ライブラリ',
-      icon: <Library className="w-4 h-4" />,
-    },
-    {
-      id: 'calendar',
-      label: 'アクティビティ',
-      icon: <Activity className="w-4 h-4" />,
-    },
-  ];
-
-  const searchViewContent = (
-    <div className="relative flex flex-col h-full bg-slate-50 border-r border-slate-200/80 w-screen md:w-80 select-none overflow-hidden">
-      <div className="px-5 pt-4 pb-2 bg-slate-50/90 backdrop-blur-xs flex-shrink-0 z-10">
-        <span className="text-xs font-bold text-slate-500">
-          {searchQuery.trim() ? '検索結果' : '最近'}
-        </span>
-      </div>
-
-      <div className="flex-1 overflow-y-auto overscroll-contain px-2.5 pb-24 space-y-0.5">
-        {searchResultCards.length === 0 ? (
-          <div className="px-4 py-12 text-center text-xs text-slate-400">
-            一致する単語が見つかりません
-          </div>
-        ) : (
-          searchResultCards.map((card) => (
-            <button
-              key={card.id}
-              type="button"
-              onClick={() => {
-                onSelectHistoryCard?.(card);
-                handleCloseSearch();
-                onClose();
-              }}
-              className="w-full flex items-center justify-between px-3 py-3.5 rounded-2xl text-left hover:bg-slate-200/60 active:bg-slate-200/80 transition"
-            >
-              <div className="flex items-center space-x-3.5 min-w-0 pr-3">
-                <Layers className="w-4 h-4 text-slate-400 flex-shrink-0" />
-                <div className="min-w-0 flex items-baseline space-x-2">
-                  <span className="text-[14px] text-slate-800 font-normal truncate">
-                    {card.term}
-                  </span>
-                  <span className="text-xs text-slate-400 truncate">
-                    {card.definition}
-                  </span>
-                </div>
-              </div>
-
-              <span className="text-xs text-slate-400 flex-shrink-0">
-                {formatRelativeDate(card.createdAt)}
-              </span>
-            </button>
-          ))
-        )}
-      </div>
-
-      <div className="absolute bottom-0 left-0 right-0 z-20 px-3 pt-6 pb-3 bg-gradient-to-t from-slate-50 via-slate-50/85 to-transparent pointer-events-none flex items-center space-x-2.5">
-        <div className="pointer-events-auto flex-1 flex items-center bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg shadow-slate-900/5 rounded-full px-4 py-2.5">
-          <Search className="w-5 h-5 text-slate-500 mr-3 flex-shrink-0" />
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="検索"
-            className="w-full bg-transparent text-[16px] md:text-sm text-slate-900 placeholder-slate-400 outline-none select-text"
-          />
-        </div>
-
-        <button
-          type="button"
-          onClick={handleCloseSearch}
-          className="pointer-events-auto w-11 h-11 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg shadow-slate-900/5 hover:bg-slate-100 active:scale-95 flex items-center justify-center text-slate-700 transition flex-shrink-0"
-          aria-label="検索を閉じる"
-        >
-          <X className="w-5 h-5" />
-        </button>
-      </div>
-    </div>
-  );
-
-  const defaultSidebarContent = (
-    <div className="flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-80 select-none">
-      <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
-        <button
-          type="button"
-          onClick={() => handleSelectTab('study')}
-          className="text-left group px-1"
-        >
-          <span className="text-lg font-extrabold tracking-tight text-slate-900">
-            Tangoist
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setIsSearching(true)}
-          className="p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95"
-          aria-label="単語を検索"
-          title="単語を検索"
-        >
-          <Search className="w-5 h-5" />
-        </button>
-      </div>
-
-      <div className="px-3 py-1 space-y-0.5 flex-shrink-0">
-        {navItems.map((item) => {
-          const isActive = currentTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleSelectTab(item.id)}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-all ${
-                isActive
-                  ? 'bg-slate-200/80 text-slate-900 font-bold'
-                  : 'text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 font-medium'
-              }`}
-            >
-              <div className="flex items-center space-x-3">
-                <span className={isActive ? 'text-slate-900' : 'text-slate-400'}>
-                  {item.icon}
-                </span>
-                <span>{item.label}</span>
-              </div>
-
-              {item.badge !== undefined && (
-                <span
-                  className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full ${
-                    item.badgeHighlight
-                      ? 'bg-blue-600 text-white shadow-2xs'
-                      : 'bg-slate-200/80 text-slate-600'
-                  }`}
-                >
-                  {item.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="flex-1 flex flex-col min-h-0 mt-3 pt-3 border-t border-slate-200/70 relative">
-        <div className="flex items-center justify-between px-5 pb-1.5 flex-shrink-0 relative">
-          <span className="text-xs font-bold text-slate-500 truncate pr-2">
-            {selectedStateLabel}
-          </span>
-
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setIsFilterOpen((prev) => !prev)}
-              className={`p-1.5 rounded-lg transition ${
-                filterState !== null
-                  ? 'text-slate-900 bg-slate-200/80'
-                  : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/60'
-              }`}
-              title="ステータスで絞り込み"
-              aria-label="ステータスで絞り込み"
-            >
-              <ListFilter className="w-4 h-4" />
-            </button>
-
-            {isFilterOpen && (
-              <div className="absolute right-0 top-full mt-1 w-44 bg-white border border-slate-200 rounded-2xl shadow-lg p-1 z-30">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFilterState(null);
-                    setIsFilterOpen(false);
-                  }}
-                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
-                    filterState === null
-                      ? 'bg-slate-200/80 text-slate-900 font-bold'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <span>すべて</span>
-                  {filterState === null && <Check className="w-3.5 h-3.5" />}
-                </button>
-                {STATE_FILTER_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => {
-                      setFilterState(opt.value);
-                      setIsFilterOpen(false);
-                    }}
-                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
-                      filterState === opt.value
-                        ? 'bg-slate-200/80 text-slate-900 font-bold'
-                        : 'text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <span>{opt.label}</span>
-                    {filterState === opt.value && (
-                      <Check className="w-3.5 h-3.5 flex-shrink-0" />
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-3 pb-6 space-y-0.5">
-          {historyCards.length === 0 ? (
-            <div className="px-3 py-6 text-center text-xs text-slate-400">
-              {filterState === null
-                ? '追加した単語がここに表示されます'
-                : '該当する単語がありません'}
-            </div>
-          ) : (
-            historyCards.map((card) => (
-              <button
-                key={card.id}
-                type="button"
-                onClick={() => {
-                  onSelectHistoryCard?.(card);
-                  onClose();
-                }}
-                className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-left text-slate-700 hover:bg-slate-200/70 active:bg-slate-200 transition group"
-              >
-                <span className="text-[13px] font-medium text-slate-800 truncate pr-2">
-                  {card.term}
-                </span>
-                <span className="text-[11px] text-slate-400 truncate max-w-[45%] flex-shrink-0 group-hover:text-slate-600">
-                  {card.definition}
-                </span>
-              </button>
-            ))
-          )}
-        </div>
-
-        <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-6 bg-gradient-to-t from-slate-50 to-transparent" />
-      </div>
-
-      {/* 最下部フッター（左下：アカウント/設定アバター、右下：ピル型「+ 新規作成」ボタン） */}
-      <div className="px-4 py-3.5 flex items-center justify-between gap-3 flex-shrink-0 bg-slate-50/95">
-        <button
-          type="button"
-          onClick={() => handleSelectTab('settings')}
-          title="設定・アカウント"
-          aria-label="設定・アカウント"
-          className={`relative rounded-full transition active:scale-95 flex-shrink-0 ${
-            currentTab === 'settings'
-              ? 'ring-2 ring-blue-600 ring-offset-2'
-              : 'hover:opacity-85'
-          }`}
-        >
-          {user ? (
-            avatarUrl ? (
-              <img
-                src={avatarUrl}
-                alt="Avatar"
-                className="w-10 h-10 rounded-full object-cover border border-slate-200"
-              />
-            ) : (
-              <div className="w-10 h-10 rounded-full bg-orange-600 text-white flex items-center justify-center text-sm font-bold shadow-xs">
-                {initial || 'U'}
-              </div>
-            )
-          ) : (
-            <div className="w-10 h-10 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center">
-              <UserIcon className="w-5 h-5" />
-            </div>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => handleSelectTab('add')}
-          className={`flex items-center justify-center space-x-1.5 px-5 py-2.5 rounded-full text-sm font-bold shadow-md transition-all active:scale-95 ${
-            currentTab === 'add'
-              ? 'bg-blue-700 text-white ring-2 ring-blue-600/25 shadow-blue-600/20'
-              : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/20'
-          }`}
-        >
-          <Plus className="w-4 h-4 stroke-[2.5]" />
-          <span>新規作成</span>
-        </button>
-      </div>
-    </div>
-  );
-
-  const activeContent = isSearching ? searchViewContent : defaultSidebarContent;
-
-  return (
-    <>
-      <aside className="hidden md:block h-screen sticky top-0 flex-shrink-0 z-30">
-        {activeContent}
-      </aside>
-
-      {isOpen && (
-        <div
-          className="fixed left-0 right-0 z-50 md:hidden flex overflow-hidden"
-          style={{
-            top: viewportStyle ? `${viewportStyle.offsetTop}px` : '0px',
-            height: viewportStyle ? `${viewportStyle.height}px` : '100dvh',
-          }}
-        >
-          <div
-            className="fixed inset-0 bg-slate-900/30 backdrop-blur-xs transition-opacity"
-            onClick={onClose}
-          />
-          <div className="relative z-10 h-full animate-fade-in">
-            {activeContent}
-          </div>
-        </div>
-      )}
-    </>
-  );
-};
 </file>
 
 <file path="src/components/FlashcardStudy.tsx">
@@ -9004,6 +8177,520 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         )}
       </div>
     </div>
+  );
+};
+</file>
+
+<file path="src/components/Sidebar.tsx">
+import React, { useState, useMemo, useRef, useEffect } from 'react';
+import type { User } from '@supabase/supabase-js';
+import { State } from 'ts-fsrs';
+import {
+  Layers,
+  BookOpen,
+  MessageCircle,
+  Library,
+  Plus,
+  Search,
+  X,
+  User as UserIcon,
+  Activity,
+  ListFilter,
+  Check,
+} from 'lucide-react';
+import type { TabType, Flashcard, Deck } from '../types';
+import { FlashcardIcon } from './icons/FlashcardIcon';
+
+interface SidebarProps {
+  isOpen: boolean;
+  onClose: () => void;
+  currentTab: TabType;
+  onTabChange: (tab: TabType) => void;
+  dueCount: number;
+  totalDecks: number;
+  cards: Flashcard[];
+  decks: Deck[];
+  onSelectHistoryCard?: (card: Flashcard) => void;
+  user?: User | null;
+}
+
+const STATE_FILTER_OPTIONS: { value: State; label: string }[] = [
+  { value: State.New, label: '新規' },
+  { value: State.Learning, label: '学習中' },
+  { value: State.Review, label: '復習' },
+  { value: State.Relearning, label: '再学習' },
+];
+
+function formatRelativeDate(isoString: string): string {
+  const date = new Date(isoString);
+  if (isNaN(date.getTime())) return '';
+
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.floor((startOfToday - startOfTarget) / (1000 * 60 * 60 * 24));
+
+  if (diffDays <= 0) return '今日';
+  if (diffDays === 1) return '昨日';
+  if (diffDays < 7) return `${diffDays}日前`;
+  if (date.getFullYear() === now.getFullYear()) {
+    return `${date.getMonth() + 1}月${date.getDate()}日`;
+  }
+  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+export const Sidebar: React.FC<SidebarProps> = ({
+  isOpen,
+  onClose,
+  currentTab,
+  onTabChange,
+  dueCount,
+  cards,
+  onSelectHistoryCard,
+  user,
+}) => {
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterState, setFilterState] = useState<State | null>(null);
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [viewportStyle, setViewportStyle] = useState<{
+    height: number;
+    offsetTop: number;
+  } | null>(null);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isSearching) {
+      const timer = setTimeout(() => {
+        searchInputRef.current?.focus();
+      }, 50);
+      return () => clearTimeout(timer);
+    }
+  }, [isSearching]);
+
+  useEffect(() => {
+    if (!isOpen || !isSearching) {
+      setViewportStyle(null);
+      return;
+    }
+
+    const updateViewport = () => {
+      const vv = window.visualViewport;
+      if (vv) {
+        setViewportStyle({
+          height: vv.height,
+          offsetTop: vv.offsetTop,
+        });
+      }
+      if (window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+    };
+
+    updateViewport();
+    window.visualViewport?.addEventListener('resize', updateViewport);
+    window.visualViewport?.addEventListener('scroll', updateViewport);
+    return () => {
+      window.visualViewport?.removeEventListener('resize', updateViewport);
+      window.visualViewport?.removeEventListener('scroll', updateViewport);
+    };
+  }, [isOpen, isSearching]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setIsFilterOpen(false);
+      setIsSearching(false);
+      setSearchQuery('');
+    }
+  }, [isOpen]);
+
+  const handleSelectTab = (tab: TabType) => {
+    onTabChange(tab);
+    onClose();
+  };
+
+  const handleCloseSearch = () => {
+    setIsSearching(false);
+    setSearchQuery('');
+  };
+
+  const historyCards = useMemo(() => {
+    return [...cards]
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      )
+      .filter((card) => {
+        if (filterState === null) return true;
+        const currentState = card.fsrs?.state ?? State.New;
+        return currentState === filterState;
+      });
+  }, [cards, filterState]);
+
+  const searchResultCards = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return [...cards]
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      )
+      .filter((card) => {
+        if (!query) return true;
+        return (
+          card.term.toLowerCase().includes(query) ||
+          card.definition.toLowerCase().includes(query)
+        );
+      });
+  }, [cards, searchQuery]);
+
+  const selectedStateLabel = useMemo(() => {
+    if (filterState === null) return 'すべて';
+    return (
+      STATE_FILTER_OPTIONS.find((opt) => opt.value === filterState)?.label ??
+      'すべて'
+    );
+  }, [filterState]);
+
+  const avatarUrl = user?.user_metadata?.avatar_url;
+  const initial = user?.email?.charAt(0).toUpperCase();
+
+  const navItems: {
+    id: TabType;
+    label: string;
+    icon: React.ReactNode;
+    badge?: string | number;
+    badgeHighlight?: boolean;
+  }[] = [
+    {
+      id: 'study',
+      label: 'フラッシュカード',
+      icon: <FlashcardIcon size={18} />,
+      badge: dueCount > 0 ? (dueCount > 99 ? '99+' : dueCount) : undefined,
+      badgeHighlight: true,
+    },
+    {
+      id: 'story',
+      label: 'ストーリー',
+      icon: <BookOpen className="w-4 h-4" />,
+    },
+    {
+      id: 'talk',
+      label: 'トーク',
+      icon: <MessageCircle className="w-4 h-4" />,
+    },
+    {
+      id: 'library',
+      label: 'ライブラリ',
+      icon: <Library className="w-4 h-4" />,
+    },
+    {
+      id: 'calendar',
+      label: 'アクティビティ',
+      icon: <Activity className="w-4 h-4" />,
+    },
+  ];
+
+  const searchViewContent = (
+    <div className="relative flex flex-col h-full bg-slate-50 border-r border-slate-200/80 w-screen md:w-80 select-none overflow-hidden">
+      <div className="px-5 pt-4 pb-2 bg-slate-50/90 backdrop-blur-xs flex-shrink-0 z-10">
+        <span className="text-xs font-bold text-slate-500">
+          {searchQuery.trim() ? '検索結果' : '最近'}
+        </span>
+      </div>
+
+      <div className="flex-1 overflow-y-auto overscroll-contain px-2.5 pb-24 space-y-0.5">
+        {searchResultCards.length === 0 ? (
+          <div className="px-4 py-12 text-center text-xs text-slate-400">
+            一致する単語が見つかりません
+          </div>
+        ) : (
+          searchResultCards.map((card) => (
+            <button
+              key={card.id}
+              type="button"
+              onClick={() => {
+                onSelectHistoryCard?.(card);
+                handleCloseSearch();
+                onClose();
+              }}
+              className="w-full flex items-center justify-between px-3 py-3.5 rounded-2xl text-left hover:bg-slate-200/60 active:bg-slate-200/80 transition"
+            >
+              <div className="flex items-center space-x-3.5 min-w-0 pr-3">
+                <Layers className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                <div className="min-w-0 flex items-baseline space-x-2">
+                  <span className="text-[14px] text-slate-800 font-normal truncate">
+                    {card.term}
+                  </span>
+                  <span className="text-xs text-slate-400 truncate">
+                    {card.definition}
+                  </span>
+                </div>
+              </div>
+
+              <span className="text-xs text-slate-400 flex-shrink-0">
+                {formatRelativeDate(card.createdAt)}
+              </span>
+            </button>
+          ))
+        )}
+      </div>
+
+      <div className="absolute bottom-0 left-0 right-0 z-20 px-3 pt-6 pb-3 bg-gradient-to-t from-slate-50 via-slate-50/85 to-transparent pointer-events-none flex items-center space-x-2.5">
+        <div className="pointer-events-auto flex-1 flex items-center bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg shadow-slate-900/5 rounded-full px-4 py-2.5">
+          <Search className="w-5 h-5 text-slate-500 mr-3 flex-shrink-0" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="検索"
+            className="w-full bg-transparent text-[16px] md:text-sm text-slate-900 placeholder-slate-400 outline-none select-text"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={handleCloseSearch}
+          className="pointer-events-auto w-11 h-11 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg shadow-slate-900/5 hover:bg-slate-100 active:scale-95 flex items-center justify-center text-slate-700 transition flex-shrink-0"
+          aria-label="検索を閉じる"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+    </div>
+  );
+
+  const defaultSidebarContent = (
+    <div className="flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-80 select-none">
+      <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
+        <button
+          type="button"
+          onClick={() => handleSelectTab('study')}
+          className="text-left group px-1"
+        >
+          <span className="text-lg font-extrabold tracking-tight text-slate-900">
+            Tangoist
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setIsSearching(true)}
+          className="p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95"
+          aria-label="単語を検索"
+          title="単語を検索"
+        >
+          <Search className="w-5 h-5" />
+        </button>
+      </div>
+
+      <div className="px-3 py-1 space-y-0.5 flex-shrink-0">
+        {navItems.map((item) => {
+          const isActive = currentTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleSelectTab(item.id)}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-all ${
+                isActive
+                  ? 'bg-slate-200/80 text-slate-900 font-bold'
+                  : 'text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 font-medium'
+              }`}
+            >
+              <div className="flex items-center space-x-3">
+                <span className={isActive ? 'text-slate-900' : 'text-slate-400'}>
+                  {item.icon}
+                </span>
+                <span>{item.label}</span>
+              </div>
+
+              {item.badge !== undefined && (
+                <span
+                  className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full ${
+                    item.badgeHighlight
+                      ? 'bg-blue-600 text-white shadow-2xs'
+                      : 'bg-slate-200/80 text-slate-600'
+                  }`}
+                >
+                  {item.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex-1 flex flex-col min-h-0 mt-3 pt-3 border-t border-slate-200/70 relative">
+        <div className="flex items-center justify-between px-5 pb-1.5 flex-shrink-0 relative">
+          <span className="text-xs font-bold text-slate-500 truncate pr-2">
+            {selectedStateLabel}
+          </span>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setIsFilterOpen((prev) => !prev)}
+              className={`p-1.5 rounded-lg transition ${
+                filterState !== null
+                  ? 'text-slate-900 bg-slate-200/80'
+                  : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/60'
+              }`}
+              title="ステータスで絞り込み"
+              aria-label="ステータスで絞り込み"
+            >
+              <ListFilter className="w-4 h-4" />
+            </button>
+
+            {isFilterOpen && (
+              <div className="absolute right-0 top-full mt-1 w-44 bg-white border border-slate-200 rounded-2xl shadow-lg p-1 z-30">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterState(null);
+                    setIsFilterOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
+                    filterState === null
+                      ? 'bg-slate-200/80 text-slate-900 font-bold'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <span>すべて</span>
+                  {filterState === null && <Check className="w-3.5 h-3.5" />}
+                </button>
+                {STATE_FILTER_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => {
+                      setFilterState(opt.value);
+                      setIsFilterOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
+                      filterState === opt.value
+                        ? 'bg-slate-200/80 text-slate-900 font-bold'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>{opt.label}</span>
+                    {filterState === opt.value && (
+                      <Check className="w-3.5 h-3.5 flex-shrink-0" />
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-3 pb-6 space-y-0.5">
+          {historyCards.length === 0 ? (
+            <div className="px-3 py-6 text-center text-xs text-slate-400">
+              {filterState === null
+                ? '追加した単語がここに表示されます'
+                : '該当する単語がありません'}
+            </div>
+          ) : (
+            historyCards.map((card) => (
+              <button
+                key={card.id}
+                type="button"
+                onClick={() => {
+                  onSelectHistoryCard?.(card);
+                  onClose();
+                }}
+                className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-left text-slate-700 hover:bg-slate-200/70 active:bg-slate-200 transition group"
+              >
+                <span className="text-[13px] font-medium text-slate-800 truncate pr-2">
+                  {card.term}
+                </span>
+                <span className="text-[11px] text-slate-400 truncate max-w-[45%] flex-shrink-0 group-hover:text-slate-600">
+                  {card.definition}
+                </span>
+              </button>
+            ))
+          )}
+        </div>
+
+        <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-6 bg-gradient-to-t from-slate-50 to-transparent" />
+      </div>
+
+      {/* 最下部フッター（左下：アカウント/設定アバター、右下：ピル型「+ 新規作成」ボタン） */}
+      <div className="px-4 py-3.5 flex items-center justify-between gap-3 flex-shrink-0 bg-slate-50/95">
+        <button
+          type="button"
+          onClick={() => handleSelectTab('settings')}
+          title="設定・アカウント"
+          aria-label="設定・アカウント"
+          className={`relative rounded-full transition active:scale-95 flex-shrink-0 ${
+            currentTab === 'settings'
+              ? 'ring-2 ring-blue-600 ring-offset-2'
+              : 'hover:opacity-85'
+          }`}
+        >
+          {user ? (
+            avatarUrl ? (
+              <img
+                src={avatarUrl}
+                alt="Avatar"
+                className="w-10 h-10 rounded-full object-cover border border-slate-200"
+              />
+            ) : (
+              <div className="w-10 h-10 rounded-full bg-orange-600 text-white flex items-center justify-center text-sm font-bold shadow-xs">
+                {initial || 'U'}
+              </div>
+            )
+          ) : (
+            <div className="w-10 h-10 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center">
+              <UserIcon className="w-5 h-5" />
+            </div>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleSelectTab('add')}
+          className={`flex items-center justify-center space-x-1.5 px-5 py-2.5 rounded-full text-sm font-bold shadow-md transition-all active:scale-95 ${
+            currentTab === 'add'
+              ? 'bg-blue-700 text-white ring-2 ring-blue-600/25 shadow-blue-600/20'
+              : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/20'
+          }`}
+        >
+          <Plus className="w-4 h-4 stroke-[2.5]" />
+          <span>新規作成</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  const activeContent = isSearching ? searchViewContent : defaultSidebarContent;
+
+  return (
+    <>
+      <aside className="hidden md:block h-screen sticky top-0 flex-shrink-0 z-30">
+        {activeContent}
+      </aside>
+
+      {isOpen && (
+        <div
+          className="fixed left-0 right-0 z-50 md:hidden flex overflow-hidden"
+          style={{
+            top: viewportStyle ? `${viewportStyle.offsetTop}px` : '0px',
+            height: viewportStyle ? `${viewportStyle.height}px` : '100dvh',
+          }}
+        >
+          <div
+            className="fixed inset-0 bg-slate-900/30 backdrop-blur-xs transition-opacity"
+            onClick={onClose}
+          />
+          <div className="relative z-10 h-full animate-fade-in">
+            {activeContent}
+          </div>
+        </div>
+      )}
+    </>
   );
 };
 </file>

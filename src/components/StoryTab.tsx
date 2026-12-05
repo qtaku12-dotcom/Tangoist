@@ -10,7 +10,6 @@ import {
   ChevronDown,
   Check,
   Plus,
-  Menu,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -583,7 +582,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       : 0;
 
   return (
-    <div className="min-h-[100dvh] flex flex-col bg-slate-50 relative">
+    <div className="h-[100dvh] flex flex-col bg-white select-none overflow-hidden relative">
       {isStoryMenuOpen && (
         <div
           className="fixed inset-0 z-30 bg-slate-900/5"
@@ -591,60 +590,46 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         />
       )}
 
-      <header className="sticky top-0 z-40 bg-slate-50/90 backdrop-blur-md px-4 sm:px-8 pt-3 pb-2.5 border-b border-slate-200/60">
-        <div className="max-w-4xl mx-auto w-full flex items-center justify-between gap-2 relative">
-          <div className="flex items-center space-x-1 min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                closeMenu();
-                onOpenSidebar();
-              }}
-              className="md:hidden p-2.5 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
-              aria-label="サイドバーを開く"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
+      {/* 上部オーバーレイコントロール（トークタブと統一） */}
+      <div className="absolute top-3.5 left-3.5 right-3.5 md:left-8 md:right-8 z-40 pointer-events-none flex items-center justify-between gap-2">
+        <div className="pointer-events-auto flex items-center space-x-2 min-w-0 relative">
+          <button
+            type="button"
+            onClick={() => {
+              closeMenu();
+              onOpenSidebar();
+            }}
+            className="md:hidden w-10 h-10 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-sm flex items-center justify-center text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition active:scale-95 flex-shrink-0"
+            aria-label="サイドバーを開く"
+          >
+            <span className="flex flex-col space-y-1.5 w-4">
+              <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
+              <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
+            </span>
+          </button>
 
-            <button
-              type="button"
-              onClick={() => setIsStoryMenuOpen((prev) => !prev)}
-              className={`flex items-center space-x-2 px-3 py-1.5 rounded-xl text-sm sm:text-base font-extrabold transition-all active:scale-[0.98] min-w-0 ${
-                isStoryMenuOpen
-                  ? 'bg-slate-200/80 text-slate-900'
-                  : 'hover:bg-slate-200/60 text-slate-900'
+          <button
+            type="button"
+            onClick={() => setIsStoryMenuOpen((prev) => !prev)}
+            className={`h-10 flex items-center space-x-2 px-3.5 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-sm text-xs sm:text-sm font-extrabold transition-all active:scale-[0.98] min-w-0 ${
+              isStoryMenuOpen
+                ? 'bg-slate-100 text-slate-900'
+                : 'hover:bg-slate-50 text-slate-900'
+            }`}
+          >
+            <span className="truncate max-w-[160px] sm:max-w-[380px]">
+              {story ? story.titleEn : 'ストーリーを選択'}
+            </span>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
+                isStoryMenuOpen ? 'rotate-180 text-slate-700' : ''
               }`}
-            >
-              <span className="truncate max-w-[200px] sm:max-w-[440px]">
-                {story ? story.titleEn : 'ストーリーを選択'}
-              </span>
-              <ChevronDown
-                className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
-                  isStoryMenuOpen ? 'rotate-180 text-slate-700' : ''
-                }`}
-              />
-            </button>
-          </div>
-
-          {story && (
-            <button
-              type="button"
-              onClick={() => setShowTranslation((prev) => !prev)}
-              aria-pressed={showTranslation}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition flex-shrink-0 active:scale-95 ${
-                showTranslation
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'bg-slate-200/70 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              <Languages className="w-3.5 h-3.5" />
-              <span>日本語訳</span>
-            </button>
-          )}
+            />
+          </button>
 
           {isStoryMenuOpen && (
-            <div className="absolute left-0 sm:left-4 top-full mt-1.5 w-[320px] sm:w-[360px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
-              {stories.length > 0 && (
+            <div className="absolute left-0 top-full mt-2 w-[300px] sm:w-[360px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
+              {stories.length > 0 ? (
                 <>
                   <div className="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                     ストーリー
@@ -684,89 +669,93 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                     })}
                   </div>
                 </>
+              ) : (
+                <div className="px-3 py-4 text-center text-xs text-slate-400">
+                  ストーリーがありません
+                </div>
               )}
             </div>
           )}
         </div>
-      </header>
 
-      <main className="flex-1 w-full max-w-4xl mx-auto px-5 sm:px-10 pt-5 pb-36">
-        {!story ? (
-          <div className="min-h-[60vh] flex flex-col items-center justify-center text-center px-4">
-            <BookOpen className="w-12 h-12 text-slate-300 mb-3" />
-            <p className="text-base font-bold text-slate-700">
-              ストーリーがまだありません
-            </p>
-            <p className="text-xs text-slate-400 mt-1 mb-6 max-w-xs leading-relaxed">
-              「新規作成」タブからモデルと音声を選んで新しいストーリーを生成できます
-            </p>
-            <button
-              type="button"
-              onClick={onNavigateToCreateStory}
-              className="px-5 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center space-x-2 transition active:scale-95"
-            >
-              <Plus className="w-4 h-4" />
-              <span>新規作成でストーリーを作成</span>
-            </button>
-          </div>
-        ) : (
-          <article className="space-y-8">
-            {showTranslation && (
-              <p className="text-xs sm:text-sm font-bold text-slate-500 pb-3 border-b border-slate-200/70">
-                {story.titleJa}
+        {story && (
+          <button
+            type="button"
+            onClick={() => setShowTranslation((prev) => !prev)}
+            aria-pressed={showTranslation}
+            className={`pointer-events-auto h-10 flex items-center space-x-1.5 px-3.5 rounded-full backdrop-blur-md border shadow-sm text-xs font-bold transition flex-shrink-0 active:scale-95 ${
+              showTranslation
+                ? 'bg-blue-600 text-white border-blue-600'
+                : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50'
+            }`}
+          >
+            <Languages className="w-3.5 h-3.5" />
+            <span>日本語訳</span>
+          </button>
+        )}
+      </div>
+
+      {/* メインスクロール領域：長文のみ表示 */}
+      <main className="flex-1 overflow-y-auto bg-white px-5 sm:px-10 pt-18 md:pt-20 pb-36">
+        <div className="w-full max-w-4xl mx-auto">
+          {!story ? (
+            <div className="min-h-[65vh] flex flex-col items-center justify-center text-center px-4">
+              <BookOpen className="w-12 h-12 text-slate-300 mb-3" />
+              <p className="text-base font-bold text-slate-700">
+                ストーリーがまだありません
               </p>
-            )}
-
-            {showTranslation ? (
-              <div className="space-y-4">
-                {story.sentences.map((sentence, idx) => (
-                  <div
-                    key={idx}
-                    className="rounded-2xl px-3 py-2 -mx-3 transition-colors"
-                  >
-                    <p className="text-base sm:text-lg leading-relaxed font-medium text-slate-800">
-                      {renderSentenceWords(idx)}
-                    </p>
-                    <p className="text-xs sm:text-sm text-slate-500 mt-1.5 leading-relaxed select-text">
-                      {sentence.ja}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-base sm:text-lg leading-[1.9] font-medium text-slate-800">
-                {story.sentences.map((_, idx) => (
-                  <React.Fragment key={idx}>
-                    {renderSentenceWords(idx)}
-                    {idx < story.sentences.length - 1 ? ' ' : ''}
-                  </React.Fragment>
-                ))}
+              <p className="text-xs text-slate-400 mt-1 mb-6 max-w-xs leading-relaxed">
+                「新規作成」タブからモデルと音声を選んで新しいストーリーを生成できます
               </p>
-            )}
+              <button
+                type="button"
+                onClick={onNavigateToCreateStory}
+                className="px-5 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center space-x-2 transition active:scale-95"
+              >
+                <Plus className="w-4 h-4" />
+                <span>新規作成でストーリーを作成</span>
+              </button>
+            </div>
+          ) : (
+            <article className="space-y-6">
+              {showTranslation && (
+                <p className="text-xs sm:text-sm font-bold text-slate-500 pb-3 border-b border-slate-200/70">
+                  {story.titleJa}
+                </p>
+              )}
 
-            {story.usedTerms.length > 0 && (
-              <div className="pt-6 border-t border-slate-200/80 space-y-2.5">
-                <div className="text-[11px] font-bold text-slate-400">
-                  使用された単語（タップで辞書表示）
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {story.usedTerms.map((term, idx) => (
-                    <button
-                      key={`${term}-${idx}`}
-                      type="button"
-                      onClick={() => setDictTarget({ word: term, sentence: '' })}
-                      className="text-xs font-bold px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/70 transition"
+              {showTranslation ? (
+                <div className="space-y-4">
+                  {story.sentences.map((sentence, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-2xl px-3 py-2 -mx-3 transition-colors"
                     >
-                      {term}
-                    </button>
+                      <p className="text-base sm:text-lg leading-relaxed font-medium text-slate-800">
+                        {renderSentenceWords(idx)}
+                      </p>
+                      <p className="text-xs sm:text-sm text-slate-500 mt-1.5 leading-relaxed select-text">
+                        {sentence.ja}
+                      </p>
+                    </div>
                   ))}
                 </div>
-              </div>
-            )}
-          </article>
-        )}
+              ) : (
+                <p className="text-base sm:text-lg leading-[1.9] font-medium text-slate-800">
+                  {story.sentences.map((_, idx) => (
+                    <React.Fragment key={idx}>
+                      {renderSentenceWords(idx)}
+                      {idx < story.sentences.length - 1 ? ' ' : ''}
+                    </React.Fragment>
+                  ))}
+                </p>
+              )}
+            </article>
+          )}
+        </div>
       </main>
 
+      {/* 下部オーバーレイ音声プレイヤー */}
       {story && (
         <div className="fixed bottom-4 left-4 right-4 md:left-80 md:right-8 z-30 pointer-events-none">
           <div className="pointer-events-auto max-w-xl mx-auto bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-3xl shadow-xl shadow-slate-900/10 px-5 py-3.5">
@@ -837,5 +826,3 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     </div>
   );
 };
-
-
