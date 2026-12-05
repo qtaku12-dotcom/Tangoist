@@ -253,6 +253,10 @@ export async function playTTSPreview(
   return { success: true };
 }
 
+// メモリキャッシュ（Supabase保存完了前でも即座に同一音声を使い回すため）
+const memoryAudioUrlCache = new Map<string, string>();
+const inFlightAudioRequests = new Map<string, Promise<string>>();
+
 // カード音声再生
 export async function playCardAudio(
   card: Flashcard,
@@ -263,68 +267,98 @@ export async function playCardAudio(
   const text = side === 'front' ? card.term : card.definition;
   if (!text?.trim()) return { success: true };
 
-  if (card.ttsProvider === 'web-speech') {
+    if (card.ttsProvider === 'web-speech') {
     await playWebSpeech(text, settings.speechRate);
     return { success: true };
   }
 
-  const existingUrl = side === 'front' ? card.frontAudioUrl : card.backAudioUrl;
+  const cloudProvider = card.ttsProvider;
+
+  const cacheKey = `${card.id}_${side}_${cloudProvider}_${text.trim()}`;
+
+  // 1. DB保存済みURL または メモリキャッシュがあれば即座にそれを再生（APIは叩かない）
+  const existingUrl =
+    (side === 'front' ? card.frontAudioUrl : card.backAudioUrl) ||
+    memoryAudioUrlCache.get(cacheKey);
+
   if (existingUrl) {
+    memoryAudioUrlCache.set(cacheKey, existingUrl);
     await playSingleAudioElement(existingUrl, settings.speechRate);
     return { success: true };
   }
 
   try {
-    const blob = await fetchTTSBlob(text, card.ttsProvider, settings);
-    const blobUrl = URL.createObjectURL(blob);
-    playSingleAudioElement(blobUrl, settings.speechRate);
+    // 2. すでに同じ音声を生成中なら、二重にAPIを叩かず完了を待つ
+    let fetchPromise = inFlightAudioRequests.get(cacheKey);
+    if (!fetchPromise) {
+      fetchPromise = (async () => {
+        const blob = await fetchTTSBlob(text, cloudProvider, settings);
+        const blobUrl = URL.createObjectURL(blob);
+        // 生成した瞬間にメモリへ保存（2回目以降の連打でも即座にヒットさせる）
+        memoryAudioUrlCache.set(cacheKey, blobUrl);
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    let finalUrl = blobUrl;
-
-    if (user) {
-      const isWav = card.ttsProvider === 'gemini-tts';
-      const ext = isWav ? 'wav' : 'mp3';
-      const contentType = isWav ? 'audio/wav' : 'audio/mp3';
-      const filePath = `${user.id}/${card.id}_${side}.${ext}`;
-
-      const { error } = await supabase.storage
-        .from('card-audios')
-        .upload(filePath, blob, { contentType, upsert: false });
-
-      if (
-        !error ||
-        error.message?.includes('already exists') ||
-        (error as any).statusCode === '409'
-      ) {
+        // バックグラウンドでSupabaseへアップロード
         const {
-          data: { publicUrl },
-        } = supabase.storage.from('card-audios').getPublicUrl(filePath);
-        finalUrl = publicUrl;
-        const dbField = side === 'front' ? 'front_audio_url' : 'back_audio_url';
+          data: { user },
+        } = await supabase.auth.getUser();
 
-        await supabase
-          .from('cards')
-          .update({ [dbField]: publicUrl })
-          .eq('id', card.id)
-          .eq('user_id', user.id);
-      }
-    }
+        if (user) {
+          const isWav = cloudProvider === 'gemini-tts';
+          const ext = isWav ? 'wav' : 'mp3';
+          const contentType = isWav ? 'audio/wav' : 'audio/mp3';
+          const filePath = `${user.id}/${card.id}_${side}.${ext}`;
 
-    if (onCardUpdated) {
-      onCardUpdated({
-        ...card,
-        [side === 'front' ? 'frontAudioUrl' : 'backAudioUrl']: finalUrl,
+          const { error } = await supabase.storage
+            .from('card-audios')
+            .upload(filePath, blob, { contentType, upsert: false });
+
+          if (
+            !error ||
+            error.message?.includes('already exists') ||
+            (error as any).statusCode === '409'
+          ) {
+            const {
+              data: { publicUrl },
+            } = supabase.storage.from('card-audios').getPublicUrl(filePath);
+
+            memoryAudioUrlCache.set(cacheKey, publicUrl);
+            const dbField = side === 'front' ? 'front_audio_url' : 'back_audio_url';
+
+            await supabase
+              .from('cards')
+              .update({ [dbField]: publicUrl })
+              .eq('id', card.id)
+              .eq('user_id', user.id);
+
+            onCardUpdated?.({
+              ...card,
+              [side === 'front' ? 'frontAudioUrl' : 'backAudioUrl']: publicUrl,
+            });
+            return publicUrl;
+          }
+        }
+
+        onCardUpdated?.({
+          ...card,
+          [side === 'front' ? 'frontAudioUrl' : 'backAudioUrl']: blobUrl,
+        });
+        return blobUrl;
+      })().finally(() => {
+        inFlightAudioRequests.delete(cacheKey);
       });
+
+      inFlightAudioRequests.set(cacheKey, fetchPromise);
     }
+
+    const audioUrl = await fetchPromise;
+    await playSingleAudioElement(audioUrl, settings.speechRate);
     return { success: true };
   } catch (e: any) {
     await playWebSpeech(text, settings.speechRate);
     return { success: true, usedFallback: true, errorMessage: e.message };
   }
 }
+
 
 // ストーリー用音声取得・クラウド保存（ElevenLabs時は with-timestamps で単語タイミングも保存）
 export async function getOrUploadStoryAudio(

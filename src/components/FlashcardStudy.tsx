@@ -174,12 +174,17 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     }
   }, [isShuffleEnabled, studyQueue, currentIndex]);
 
-  // 音声再生（カード作成時に固定された ttsProvider で再生）
+    // 音声再生（カード作成時に固定された ttsProvider で再生）
   const handlePlayAudio = useCallback(
     async (cardToPlay: Flashcard, side: 'front' | 'back') => {
       setIsPlayingAudio(true);
       try {
-        await playCardAudio(cardToPlay, side, settings, onCardUpdated);
+        await playCardAudio(cardToPlay, side, settings, (updated) => {
+          onCardUpdated(updated);
+          setStudyQueue((prev) =>
+            prev.map((c) => (c.id === updated.id ? updated : c))
+          );
+        });
       } catch (err) {
         console.error(err);
       } finally {
@@ -188,6 +193,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     },
     [settings, onCardUpdated]
   );
+
 
   // カードが切り替わったら再生済み記録をリセット
   useEffect(() => {
