@@ -13,10 +13,22 @@ export interface TTSPlayResult {
   errorMessage?: string;
 }
 
-const DEFAULT_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'; // Sarah (標準英語ボイス)
-const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
+// 気に入った発音設定の固定値（Sarah / Eleven Flash v2.5）
+const FIXED_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'; // Sarah - Mature, Reassuring, Confident
+const FIXED_ELEVENLABS_MODEL_ID = 'eleven_flash_v2_5';
+const FIXED_ELEVENLABS_VOICE_SETTINGS = {
+  stability: 0.85,
+  similarity_boost: 0.8,
+  style: 0.0,
+  use_speaker_boost: true,
+} as const;
 
+// 音声重複再生防止用
 let activeCardAudio: HTMLAudioElement | null = null;
+
+// メモリキャッシュ（Supabase保存完了前でも即座に同一音声を使い回すため）
+const memoryAudioUrlCache = new Map<string, string>();
+const inFlightAudioRequests = new Map<string, Promise<string>>();
 
 function stopActiveCardAudio(): void {
   if (activeCardAudio) {
@@ -61,14 +73,9 @@ export async function fetchTTSBlob(
     if (!settings.elevenlabsApiKey?.trim()) {
       throw new Error('設定画面で ElevenLabs APIキーを設定してください');
     }
-    const voiceId =
-      !settings.elevenlabsVoiceId ||
-      settings.elevenlabsVoiceId === LEGACY_ELEVENLABS_VOICE_ID
-        ? DEFAULT_ELEVENLABS_VOICE_ID
-        : settings.elevenlabsVoiceId;
 
     const res = await fetch(
-      `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`,
+      `https://api.elevenlabs.io/v1/text-to-speech/${FIXED_ELEVENLABS_VOICE_ID}`,
       {
         method: 'POST',
         headers: {
@@ -76,20 +83,12 @@ export async function fetchTTSBlob(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          text, // 気に入った音声と同じく、余計なピリオドは付けず単語そのままを送る
-          model_id: 'eleven_flash_v2_5',
-          seed: 42, // 声のトーン・テンションを毎回同じ基準に揃える
-          voice_settings: {
-            stability: 0.75,        // Sarahの自然な柔らかさを残しつつ、ブレを抑える値
-            similarity_boost: 0.75, // Sarah本来の声質（デフォルト値と同じ）
-            style: 0.0,             // 大げさな抑揚の変化を防ぐ
-            use_speaker_boost: true,
-          },
+          text: text.trim(),
+          model_id: FIXED_ELEVENLABS_MODEL_ID,
+          voice_settings: FIXED_ELEVENLABS_VOICE_SETTINGS,
         }),
       }
     );
-
-
     if (!res.ok) {
       const errJson = await res.json().catch(() => null);
       const detailMsg =
@@ -113,10 +112,11 @@ export async function fetchTTSBlob(
           contents: [
             {
               role: 'user',
-              parts: [{ text }],
+              parts: [{ text: text.trim() }],
             },
           ],
           generationConfig: {
+            temperature: 0.1,
             responseModalities: ['AUDIO'],
             speechConfig: {
               voiceConfig: {
@@ -163,18 +163,12 @@ async function fetchElevenLabsWithTimestamps(
   if (!settings.elevenlabsApiKey?.trim()) {
     throw new Error('設定画面で ElevenLabs APIキーを設定してください');
   }
-  const voiceId =
-    !settings.elevenlabsVoiceId ||
-    settings.elevenlabsVoiceId === LEGACY_ELEVENLABS_VOICE_ID
-      ? DEFAULT_ELEVENLABS_VOICE_ID
-      : settings.elevenlabsVoiceId;
 
-  // 各文を半角スペース1つで連結して送信（インデックス対応を100%一致させるため）
   const sentenceTexts = story.sentences.map((s) => s.en.trim());
   const fullText = sentenceTexts.join(' ');
 
   const res = await fetch(
-    `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}/with-timestamps`,
+    `https://api.elevenlabs.io/v1/text-to-speech/${FIXED_ELEVENLABS_VOICE_ID}/with-timestamps`,
     {
       method: 'POST',
       headers: {
@@ -183,7 +177,8 @@ async function fetchElevenLabsWithTimestamps(
       },
       body: JSON.stringify({
         text: fullText,
-        model_id: 'eleven_flash_v2_5',
+        model_id: FIXED_ELEVENLABS_MODEL_ID,
+        voice_settings: FIXED_ELEVENLABS_VOICE_SETTINGS,
       }),
     }
   );
@@ -213,7 +208,6 @@ async function fetchElevenLabsWithTimestamps(
   let charCursor = 0;
 
   sentenceTexts.forEach((sentenceStr, sentenceIdx) => {
-    // 空白以外の連続文字列（句読点付きの単語単位）を抽出
     const regex = /\S+/g;
     let match: RegExpExecArray | null;
     while ((match = regex.exec(sentenceStr)) !== null) {
@@ -240,7 +234,6 @@ async function fetchElevenLabsWithTimestamps(
         end,
       });
     }
-    // 次の文との連結スペース分 (+1) を進める
     charCursor += sentenceStr.length + 1;
   });
 
@@ -262,10 +255,6 @@ export async function playTTSPreview(
   return { success: true };
 }
 
-// メモリキャッシュ（Supabase保存完了前でも即座に同一音声を使い回すため）
-const memoryAudioUrlCache = new Map<string, string>();
-const inFlightAudioRequests = new Map<string, Promise<string>>();
-
 // カード音声再生
 export async function playCardAudio(
   card: Flashcard,
@@ -276,13 +265,12 @@ export async function playCardAudio(
   const text = side === 'front' ? card.term : card.definition;
   if (!text?.trim()) return { success: true };
 
-    if (card.ttsProvider === 'web-speech') {
+  if (card.ttsProvider === 'web-speech') {
     await playWebSpeech(text, settings.speechRate);
     return { success: true };
   }
 
   const cloudProvider = card.ttsProvider;
-
   const cacheKey = `${card.id}_${side}_${cloudProvider}_${text.trim()}`;
 
   // 1. DB保存済みURL または メモリキャッシュがあれば即座にそれを再生（APIは叩かない）
@@ -303,10 +291,8 @@ export async function playCardAudio(
       fetchPromise = (async () => {
         const blob = await fetchTTSBlob(text, cloudProvider, settings);
         const blobUrl = URL.createObjectURL(blob);
-        // 生成した瞬間にメモリへ保存（2回目以降の連打でも即座にヒットさせる）
         memoryAudioUrlCache.set(cacheKey, blobUrl);
 
-        // バックグラウンドでSupabaseへアップロード
         const {
           data: { user },
         } = await supabase.auth.getUser();
@@ -368,7 +354,6 @@ export async function playCardAudio(
   }
 }
 
-
 // ストーリー用音声取得・クラウド保存（ElevenLabs時は with-timestamps で単語タイミングも保存）
 export async function getOrUploadStoryAudio(
   story: GeneratedStory,
@@ -379,7 +364,6 @@ export async function getOrUploadStoryAudio(
     throw new Error('このストーリーは端末標準音声で作成されています。');
   }
 
-  // すでに音声URLが保存済みの場合
   if (story.audioUrl) {
     return { audioUrl: story.audioUrl, wordTimings: story.wordTimings };
   }
@@ -430,7 +414,6 @@ export async function getOrUploadStoryAudio(
         .eq('id', story.id)
         .eq('user_id', user.id);
 
-      // word_timingsカラム未作成環境でもaudio_urlだけは保存するフォールバック
       if (dbErr && wordTimings) {
         await supabase
           .from('stories')
