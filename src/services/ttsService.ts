@@ -13,19 +13,9 @@ export interface TTSPlayResult {
   errorMessage?: string;
 }
 
-// 共通のボイス・モデル固定値（Sarah / Eleven Flash v2.5）
+// ストーリー用のボイス・モデル固定値（Sarah / Eleven Flash v2.5）
 const FIXED_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'; // Sarah - Mature, Reassuring, Confident
 const FIXED_ELEVENLABS_MODEL_ID = 'eleven_flash_v2_5';
-
-// 1. フラッシュカード用（単発単語向け：アクセント・抑揚のブレを完全に抑えた辞書トーン）
-const CARD_ELEVENLABS_VOICE_SETTINGS = {
-  stability: 1.0,
-  similarity_boost: 0.85,
-  style: 0.0,
-  use_speaker_boost: true,
-} as const;
-
-// 2. ストーリー用（長文向け：文脈に合わせた自然な抑揚・間を持たせる朗読トーン）
 const STORY_ELEVENLABS_VOICE_SETTINGS = {
   stability: 0.6,
   similarity_boost: 0.8,
@@ -33,18 +23,13 @@ const STORY_ELEVENLABS_VOICE_SETTINGS = {
   use_speaker_boost: true,
 } as const;
 
-// 音声重複再生防止用
-let activeCardAudio: HTMLAudioElement | null = null;
+let activeAudioElement: HTMLAudioElement | null = null;
 
-// メモリキャッシュ（Supabase保存完了前でも即座に同一音声を使い回すため）
-const memoryAudioUrlCache = new Map<string, string>();
-const inFlightAudioRequests = new Map<string, Promise<string>>();
-
-function stopActiveCardAudio(): void {
-  if (activeCardAudio) {
-    activeCardAudio.pause();
-    activeCardAudio.currentTime = 0;
-    activeCardAudio = null;
+function stopAllActiveAudio(): void {
+  if (activeAudioElement) {
+    activeAudioElement.pause();
+    activeAudioElement.currentTime = 0;
+    activeAudioElement = null;
   }
   if (typeof window !== 'undefined' && window.speechSynthesis) {
     window.speechSynthesis.cancel();
@@ -52,28 +37,56 @@ function stopActiveCardAudio(): void {
 }
 
 function playSingleAudioElement(url: string, rate = 1.0): Promise<void> {
-  stopActiveCardAudio();
+  stopAllActiveAudio();
   const audio = new Audio(url);
   audio.playbackRate = rate || 1.0;
-  activeCardAudio = audio;
+  activeAudioElement = audio;
   return audio.play().catch(() => {});
 }
 
-// WebSpeech (無料・オフライン音声)
+// Web Speech API（日本語・英語自動判定 ＋ 高品質ボイス固定）
 export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
   return new Promise((resolve) => {
-    if (typeof window === 'undefined' || !window.speechSynthesis) return resolve();
-    stopActiveCardAudio();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'en-US';
-    utterance.rate = rate;
+    const trimmed = text?.trim();
+    if (!trimmed || typeof window === 'undefined' || !window.speechSynthesis) {
+      return resolve();
+    }
+
+    stopAllActiveAudio();
+
+    const isJapanese = /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]/.test(trimmed);
+    const utterance = new SpeechSynthesisUtterance(trimmed);
+    utterance.lang = isJapanese ? 'ja-JP' : 'en-US';
+    utterance.rate = rate || 1.0;
+
+    // 端末内の高品質ボイスを優先選択して声質・アクセントを安定させる
+    const voices = window.speechSynthesis.getVoices();
+    if (voices.length > 0) {
+      if (isJapanese) {
+        const jaVoice =
+          voices.find((v) => v.name.includes('Kyoko')) ||
+          voices.find((v) => v.name.includes('O-Ren')) ||
+          voices.find((v) => v.name.includes('Google 日本語')) ||
+          voices.find((v) => v.lang.startsWith('ja'));
+        if (jaVoice) utterance.voice = jaVoice;
+      } else {
+        const enVoice =
+          voices.find((v) => v.name.includes('Samantha')) ||
+          voices.find((v) => v.name.includes('Alex')) ||
+          voices.find((v) => v.name.includes('Google US English')) ||
+          voices.find((v) => v.lang === 'en-US') ||
+          voices.find((v) => v.lang.startsWith('en'));
+        if (enVoice) utterance.voice = enVoice;
+      }
+    }
+
     utterance.onend = () => resolve();
     utterance.onerror = () => resolve();
     window.speechSynthesis.speak(utterance);
   });
 }
 
-// クラウドTTSから音声Blobを取得する（単発カード再生用）
+// クラウドTTSから音声Blobを取得する（ストーリー・試聴用）
 export async function fetchTTSBlob(
   text: string,
   provider: Exclude<TTSProvider, 'web-speech'>,
@@ -84,11 +97,6 @@ export async function fetchTTSBlob(
       throw new Error('設定画面で ElevenLabs APIキーを設定してください');
     }
 
-    const trimmedText = text.trim();
-    const isJapanese = /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]/.test(
-      trimmedText
-    );
-
     const res = await fetch(
       `https://api.elevenlabs.io/v1/text-to-speech/${FIXED_ELEVENLABS_VOICE_ID}`,
       {
@@ -98,11 +106,10 @@ export async function fetchTTSBlob(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          text: trimmedText,
+          text: text.trim(),
           model_id: FIXED_ELEVENLABS_MODEL_ID,
-          language_code: isJapanese ? 'ja' : 'en',
-          seed: 1,
-          voice_settings: CARD_ELEVENLABS_VOICE_SETTINGS,
+          language_code: 'en',
+          voice_settings: STORY_ELEVENLABS_VOICE_SETTINGS,
         }),
       }
     );
@@ -273,103 +280,18 @@ export async function playTTSPreview(
   return { success: true };
 }
 
-// カード音声再生
+// カード音声再生（単語カードは常に Web Speech API を使用）
 export async function playCardAudio(
   card: Flashcard,
   side: 'front' | 'back',
   settings: AppSettings,
-  onCardUpdated?: (card: Flashcard) => void
+  _onCardUpdated?: (card: Flashcard) => void
 ): Promise<TTSPlayResult> {
   const text = side === 'front' ? card.term : card.definition;
   if (!text?.trim()) return { success: true };
 
-  if (card.ttsProvider === 'web-speech') {
-    await playWebSpeech(text, settings.speechRate);
-    return { success: true };
-  }
-
-  const cloudProvider = card.ttsProvider;
-  const cacheKey = `${card.id}_${side}_${cloudProvider}_${text.trim()}`;
-
-  // 1. DB保存済みURL または メモリキャッシュがあれば即座にそれを再生（APIは叩かない）
-  const existingUrl =
-    (side === 'front' ? card.frontAudioUrl : card.backAudioUrl) ||
-    memoryAudioUrlCache.get(cacheKey);
-
-  if (existingUrl) {
-    memoryAudioUrlCache.set(cacheKey, existingUrl);
-    await playSingleAudioElement(existingUrl, settings.speechRate);
-    return { success: true };
-  }
-
-  try {
-    // 2. すでに同じ音声を生成中なら、二重にAPIを叩かず完了を待つ
-    let fetchPromise = inFlightAudioRequests.get(cacheKey);
-    if (!fetchPromise) {
-      fetchPromise = (async () => {
-        const blob = await fetchTTSBlob(text, cloudProvider, settings);
-        const blobUrl = URL.createObjectURL(blob);
-        memoryAudioUrlCache.set(cacheKey, blobUrl);
-
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-
-        if (user) {
-          const isWav = cloudProvider === 'gemini-tts';
-          const ext = isWav ? 'wav' : 'mp3';
-          const contentType = isWav ? 'audio/wav' : 'audio/mp3';
-          const filePath = `${user.id}/${card.id}_${side}.${ext}`;
-
-          const { error } = await supabase.storage
-            .from('card-audios')
-            .upload(filePath, blob, { contentType, upsert: false });
-
-          if (
-            !error ||
-            error.message?.includes('already exists') ||
-            (error as any).statusCode === '409'
-          ) {
-            const {
-              data: { publicUrl },
-            } = supabase.storage.from('card-audios').getPublicUrl(filePath);
-
-            memoryAudioUrlCache.set(cacheKey, publicUrl);
-            const dbField = side === 'front' ? 'front_audio_url' : 'back_audio_url';
-
-            await supabase
-              .from('cards')
-              .update({ [dbField]: publicUrl })
-              .eq('id', card.id)
-              .eq('user_id', user.id);
-
-            onCardUpdated?.({
-              ...card,
-              [side === 'front' ? 'frontAudioUrl' : 'backAudioUrl']: publicUrl,
-            });
-            return publicUrl;
-          }
-        }
-
-        onCardUpdated?.({
-          ...card,
-          [side === 'front' ? 'frontAudioUrl' : 'backAudioUrl']: blobUrl,
-        });
-        return blobUrl;
-      })().finally(() => {
-        inFlightAudioRequests.delete(cacheKey);
-      });
-
-      inFlightAudioRequests.set(cacheKey, fetchPromise);
-    }
-
-    const audioUrl = await fetchPromise;
-    await playSingleAudioElement(audioUrl, settings.speechRate);
-    return { success: true };
-  } catch (e: any) {
-    await playWebSpeech(text, settings.speechRate);
-    return { success: true, usedFallback: true, errorMessage: e.message };
-  }
+  await playWebSpeech(text, settings.speechRate);
+  return { success: true };
 }
 
 // ストーリー用音声取得・クラウド保存（ElevenLabs時は with-timestamps で単語タイミングも保存）

@@ -24,7 +24,7 @@ import type {
   StoryLengthType,
   StoryModelType,
 } from '../types';
-import { playTTSPreview, getOrUploadStoryAudio } from '../services/ttsService';
+import { playWebSpeech, getOrUploadStoryAudio } from '../services/ttsService';
 import { generateStoryFromCards } from '../services/storyService';
 import { FlashcardIcon } from './icons/FlashcardIcon';
 
@@ -79,14 +79,10 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [cardRows, setCardRows] = useState<CardRow[]>([
     { id: '1', term: '', definition: '' },
   ]);
-  // このセット作成時のみ適用されるTTS（設定タブには連動しない＆作成後は上書き不可）
-  const [cardTtsProvider, setCardTtsProvider] =
-    useState<TTSProvider>('web-speech');
 
   const [showImportModal, setShowImportModal] = useState(false);
   const [importText, setImportText] = useState('');
   const [playingKey, setPlayingKey] = useState<string | null>(null);
-  const [showTtsMenu, setShowTtsMenu] = useState(false);
   const [showModeMenu, setShowModeMenu] = useState(false);
 
   // ==========================================
@@ -106,28 +102,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     if (provider === 'gemini-tts') return Boolean(settings.geminiApiKey?.trim());
     if (provider === 'elevenlabs') return Boolean(settings.elevenlabsApiKey?.trim());
     return false;
-  };
-
-  const getShortVoiceLabel = (provider: TTSProvider) => {
-    switch (provider) {
-      case 'web-speech':
-        return '端末標準';
-      case 'gemini-tts':
-        return 'Gemini TTS';
-      case 'elevenlabs':
-        return 'ElevenLabs';
-    }
-  };
-
-  const getProviderLabel = (provider: TTSProvider) => {
-    switch (provider) {
-      case 'web-speech':
-        return '端末標準音声 (無料)';
-      case 'gemini-tts':
-        return `Gemini TTS${settings.geminiApiKey?.trim() ? '' : ' [キー未設定]'}`;
-      case 'elevenlabs':
-        return `ElevenLabs${settings.elevenlabsApiKey?.trim() ? '' : ' [キー未設定]'}`;
-    }
   };
 
   // --- フラッシュカード操作 ---
@@ -158,15 +132,9 @@ export const AddModal: React.FC<AddModalProps> = ({
 
   const handleTestAudio = async (text: string, key: string) => {
     if (!text.trim()) return;
-    if (!hasTtsKeyFor(cardTtsProvider)) {
-      alert('選択した発音モデルのAPIキーが設定されていません。設定タブで登録してください。');
-      return;
-    }
     setPlayingKey(key);
     try {
-      await playTTSPreview(text.trim(), cardTtsProvider, settings);
-    } catch (err: any) {
-      alert(err?.message || '試聴に失敗しました');
+      await playWebSpeech(text.trim(), settings.speechRate);
     } finally {
       setPlayingKey(null);
     }
@@ -258,15 +226,6 @@ export const AddModal: React.FC<AddModalProps> = ({
       return;
     }
 
-    if (!hasTtsKeyFor(cardTtsProvider)) {
-      alert(
-        `選択した発音モデル（${getShortVoiceLabel(
-          cardTtsProvider
-        )}）のAPIキーが設定されていません。設定タブでAPIキーを入力するか、端末標準音声を選択してください。`
-      );
-      return;
-    }
-
     onCreateSet(
       {
         name: title.trim(),
@@ -274,7 +233,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         existingDeckId: useExistingDeck ? selectedDeckId : undefined,
       },
       validCards,
-      cardTtsProvider,
+      'web-speech',
       autoStudy
     );
   };
@@ -469,61 +428,11 @@ export const AddModal: React.FC<AddModalProps> = ({
                 <span>＋ インポート</span>
               </button>
 
-              {/* このカードセット専用の発音モデル選択 */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowTtsMenu(!showTtsMenu);
-                    setShowModeMenu(false);
-                  }}
-                  className="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-xs font-bold shadow-xs transition-all active:scale-95"
-                >
-                  <Volume2 className="w-4 h-4 text-slate-600 flex-shrink-0" />
-                  <span className="text-slate-400 font-normal">モデル(固定):</span>
-                  <span className="text-slate-900 font-bold">
-                    {getShortVoiceLabel(cardTtsProvider)}
-                  </span>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 ml-0.5" />
-                </button>
-
-                {showTtsMenu && (
-                  <div className="absolute left-0 top-full mt-2 w-64 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 z-30 animate-fade-in">
-                    <div className="px-2.5 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                      作成するカードの発音モデル（後から変更不可）
-                    </div>
-                    {(
-                      ['web-speech', 'gemini-tts', 'elevenlabs'] as TTSProvider[]
-                    ).map((p) => (
-                      <button
-                        key={p}
-                        type="button"
-                        onClick={() => {
-                          setCardTtsProvider(p);
-                          setShowTtsMenu(false);
-                        }}
-                        className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
-                          cardTtsProvider === p
-                            ? 'bg-slate-900 text-white font-bold'
-                            : 'text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        <span>{getProviderLabel(p)}</span>
-                        {cardTtsProvider === p && <Check className="w-3.5 h-3.5" />}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
               {/* 音声対象選択パネル */}
               <div className="relative">
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowModeMenu(!showModeMenu);
-                    setShowTtsMenu(false);
-                  }}
+                  onClick={() => setShowModeMenu(!showModeMenu)}
                   className={`flex items-center space-x-1.5 px-3 py-2 rounded-xl border text-xs font-bold shadow-xs transition-all active:scale-95 bg-white hover:bg-slate-100 border-slate-200 ${
                     currentMode !== 'none' ? 'text-slate-900' : 'text-slate-400'
                   }`}
@@ -888,3 +797,4 @@ export const AddModal: React.FC<AddModalProps> = ({
     </div>
   );
 };
+
