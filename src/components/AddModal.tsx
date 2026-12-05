@@ -99,6 +99,7 @@ function loadStoryGenPrefs(): StoryGeneratorPrefs {
       'humanities',
     ];
     const validCefrLevels: StoryCefrLevelType[] = [
+      'A1',
       'A2',
       'B1',
       'B2',
@@ -108,7 +109,7 @@ function loadStoryGenPrefs(): StoryGeneratorPrefs {
 
     let resolvedLength = DEFAULT_STORY_PREFS.length;
     if (typeof parsed.length === 'number' && parsed.length > 0) {
-      resolvedLength = Math.round(parsed.length);
+      resolvedLength = Math.max(30, Math.min(1000, Math.round(parsed.length)));
     } else if (parsed.length === 'short') {
       resolvedLength = 80;
     } else if (parsed.length === 'medium') {
@@ -119,7 +120,7 @@ function loadStoryGenPrefs(): StoryGeneratorPrefs {
 
     const resolvedWordCount =
       typeof parsed.wordCount === 'number' && parsed.wordCount > 0
-        ? Math.round(parsed.wordCount)
+        ? Math.max(1, Math.min(30, Math.round(parsed.wordCount)))
         : DEFAULT_STORY_PREFS.wordCount;
 
     return {
@@ -213,41 +214,31 @@ export const AddModal: React.FC<AddModalProps> = ({
   // ストーリー生成用ステート（LocalStorageから初期復元）
   // ==========================================
   const initialStoryPrefs = useMemo(() => loadStoryGenPrefs(), []);
-  const [storyDeckId, setStoryDeckId] = useState<string>(
-    initialStoryPrefs.deckId
-  );
-  const [storyStatusFilter, setStoryStatusFilter] =
-    useState<StoryCardStatusFilter>(initialStoryPrefs.statusFilter);
   const [storyModel, setStoryModel] = useState<StoryModelType>(
     initialStoryPrefs.model
   );
   const [storyTtsProvider, setStoryTtsProvider] = useState<TTSProvider>(
     initialStoryPrefs.ttsProvider
   );
-  const [storyTheme, setStoryTheme] = useState<StoryThemeType>(
-    initialStoryPrefs.theme
-  );
   const [storyCefrLevel, setStoryCefrLevel] = useState<StoryCefrLevelType>(
     initialStoryPrefs.cefrLevel
   );
-  const [storyLengthInput, setStoryLengthInput] = useState<string>(
-    String(initialStoryPrefs.length)
+  const [storyTheme, setStoryTheme] = useState<StoryThemeType>(
+    initialStoryPrefs.theme
   );
-  const [storyWordCountInput, setStoryWordCountInput] = useState<string>(
-    String(initialStoryPrefs.wordCount)
+  const [storyDeckId, setStoryDeckId] = useState<string>(
+    initialStoryPrefs.deckId
+  );
+  const [storyStatusFilter, setStoryStatusFilter] =
+    useState<StoryCardStatusFilter>(initialStoryPrefs.statusFilter);
+  const [storyLength, setStoryLength] = useState<number>(
+    initialStoryPrefs.length
+  );
+  const [storyWordCount, setStoryWordCount] = useState<number>(
+    initialStoryPrefs.wordCount
   );
   const [isGeneratingStory, setIsGeneratingStory] = useState(false);
   const [storyErrorMsg, setStoryErrorMsg] = useState<string | null>(null);
-
-  const parsedStoryLength = useMemo(() => {
-    const n = parseInt(storyLengthInput, 10);
-    return Number.isFinite(n) && n > 0 ? n : 0;
-  }, [storyLengthInput]);
-
-  const parsedStoryWordCount = useMemo(() => {
-    const n = parseInt(storyWordCountInput, 10);
-    return Number.isFinite(n) && n > 0 ? n : 0;
-  }, [storyWordCountInput]);
 
   // 保存されていたデッキが削除済みの場合は 'all' に戻す
   useEffect(() => {
@@ -263,7 +254,6 @@ export const AddModal: React.FC<AddModalProps> = ({
   // ストーリー生成の各選択項目が変更されたらLocalStorageへ自動保存
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (parsedStoryLength <= 0 || parsedStoryWordCount <= 0) return;
     try {
       const prefs: StoryGeneratorPrefs = {
         deckId: storyDeckId,
@@ -272,8 +262,8 @@ export const AddModal: React.FC<AddModalProps> = ({
         ttsProvider: storyTtsProvider,
         theme: storyTheme,
         cefrLevel: storyCefrLevel,
-        length: parsedStoryLength,
-        wordCount: parsedStoryWordCount,
+        length: storyLength,
+        wordCount: storyWordCount,
       };
       localStorage.setItem(STORY_GEN_PREFS_KEY, JSON.stringify(prefs));
     } catch {
@@ -286,8 +276,8 @@ export const AddModal: React.FC<AddModalProps> = ({
     storyTtsProvider,
     storyTheme,
     storyCefrLevel,
-    parsedStoryLength,
-    parsedStoryWordCount,
+    storyLength,
+    storyWordCount,
   ]);
 
   const hasTtsKeyFor = (provider: TTSProvider): boolean => {
@@ -463,6 +453,9 @@ export const AddModal: React.FC<AddModalProps> = ({
     );
   }, [deckFilteredCards, storyStatusFilter]);
 
+  const maxPickableWords = Math.max(1, Math.min(25, targetStoryCards.length));
+  const clampedWordCount = Math.min(storyWordCount, maxPickableWords);
+
   const handleGenerateStory = async () => {
     setStoryErrorMsg(null);
 
@@ -483,28 +476,13 @@ export const AddModal: React.FC<AddModalProps> = ({
       return;
     }
 
-    if (parsedStoryLength < 30 || parsedStoryLength > 2000) {
-      setStoryErrorMsg('長文の長さは 30〜2000 語の間で入力してください。');
-      return;
-    }
-
-    if (parsedStoryWordCount < 1) {
-      setStoryErrorMsg('使用する単語数は 1 語以上で入力してください。');
-      return;
-    }
-
-    const effectiveWordCount = Math.min(
-      targetStoryCards.length,
-      parsedStoryWordCount
-    );
-
     setIsGeneratingStory(true);
     try {
       const generated = await generateStoryFromCards(
         targetStoryCards,
         storyModel,
-        parsedStoryLength,
-        effectiveWordCount,
+        storyLength,
+        clampedWordCount,
         storyTheme,
         storyCefrLevel,
         storyTtsProvider,
@@ -897,11 +875,55 @@ export const AddModal: React.FC<AddModalProps> = ({
            ========================================== */
         <div className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-sm space-y-5">
           <div className="space-y-4">
-            {/* 基準レベル（CEFR / 試験目安） ＆ テーマ */}
+            {/* 1. 生成モデル */}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                生成モデル
+              </label>
+              <select
+                value={storyModel}
+                onChange={(e) => setStoryModel(e.target.value as StoryModelType)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
+              >
+                <option value="gemini-3.5-flash-lite">
+                  Gemini 3.5 Flash-Lite
+                </option>
+                <option value="gemini-4-hydrogen">Gemini 4 Hydrogen</option>
+                <option value="gemini-4-neon">Gemini 4 Neon</option>
+                <option value="gemini-4-carbon">Gemini 4 Carbon</option>
+              </select>
+            </div>
+
+            {/* 2. 発音モデル */}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                発音モデル
+              </label>
+              <select
+                value={storyTtsProvider}
+                onChange={(e) => {
+                  setStoryErrorMsg(null);
+                  setStoryTtsProvider(e.target.value as TTSProvider);
+                }}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
+              >
+                <option value="web-speech">標準モデル</option>
+                <option value="gemini-tts">
+                  Gemini TTS
+                  {settings.geminiApiKey?.trim() ? '' : ' [キー未設定]'}
+                </option>
+                <option value="elevenlabs">
+                  ElevenLabs
+                  {settings.elevenlabsApiKey?.trim() ? '' : ' [キー未設定]'}
+                </option>
+              </select>
+            </div>
+
+            {/* 3. CEFR ＆ 4. テーマ */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  基準レベル（CEFR / 試験目安）
+                  CEFR
                 </label>
                 <select
                   value={storyCefrLevel}
@@ -911,15 +933,12 @@ export const AddModal: React.FC<AddModalProps> = ({
                   }}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
                 >
-                  <option value="A2">A2（英検準2級 / TOEIC 400目安）</option>
-                  <option value="B1">B1（英検2級 / TOEIC 600目安）</option>
-                  <option value="B2">
-                    B2（英検準1級 / TOEIC 800 / TOEFL 70）
-                  </option>
-                  <option value="C1">
-                    C1（英検1級 / TOEIC 900+ / TOEFL 95+）
-                  </option>
-                  <option value="C2">C2（ネイティブ学術・専門誌レベル）</option>
+                  <option value="A1">A1（英検3〜5級目安）</option>
+                  <option value="A2">A2（英検準2級目安）</option>
+                  <option value="B1">B1（英検2級 / TOEFL 42〜71）</option>
+                  <option value="B2">B2（英検準1級 / TOEFL 72〜94）</option>
+                  <option value="C1">C1（英検1級 / TOEFL 95〜113）</option>
+                  <option value="C2">C2（TOEFL 114〜120目安）</option>
                 </select>
               </div>
 
@@ -946,59 +965,11 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                生成モデル
-              </label>
-              <select
-                value={storyModel}
-                onChange={(e) => setStoryModel(e.target.value as StoryModelType)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
-              >
-                <option value="gemini-3.5-flash-lite">
-                  Gemini 3.5 Flash-Lite
-                </option>
-                <option value="gemini-4-hydrogen">
-                  Gemini 4 Hydrogen
-                </option>
-                <option value="gemini-4-neon">
-                  Gemini 4 Neon
-                </option>
-                <option value="gemini-4-carbon">
-                  Gemini 4 Carbon
-                </option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                発音モデル
-              </label>
-              <select
-                value={storyTtsProvider}
-                onChange={(e) => {
-                  setStoryErrorMsg(null);
-                  setStoryTtsProvider(e.target.value as TTSProvider);
-                }}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
-              >
-                <option value="web-speech">標準モデル</option>
-                <option value="gemini-tts">
-                  Gemini TTS
-                  {settings.geminiApiKey?.trim() ? '' : ' [キー未設定]'}
-                </option>
-                <option value="elevenlabs">
-                  ElevenLabs
-                  {settings.elevenlabsApiKey?.trim() ? '' : ' [キー未設定]'}
-                </option>
-              </select>
-            </div>
-
-            {/* 使用する単語帳 ＆ 単語ステータス */}
+            {/* 5. 単語帳 ＆ 6. 単語ステータス */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  使用する単語帳
+                  単語帳
                 </label>
                 <select
                   value={storyDeckId}
@@ -1050,86 +1021,75 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             </div>
 
-            {/* 長文の長さ（語数入力） ＆ 使用する単語数 */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
+            {/* 7. 長さ（直線インジケータ） */}
+            <div className="bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3.5 space-y-2">
+              <div className="flex items-center justify-between">
                 <label
-                  htmlFor="story-word-count"
-                  className="block text-xs font-bold text-slate-700 mb-1.5"
+                  htmlFor="story-length-slider"
+                  className="text-xs font-bold text-slate-700"
                 >
-                  長文の長さ（語数目安）
+                  長さ
                 </label>
-                <div className="relative flex items-center">
-                  <input
-                    id="story-word-count"
-                    type="number"
-                    inputMode="numeric"
-                    min={30}
-                    max={2000}
-                    step={10}
-                    placeholder="150"
-                    value={storyLengthInput}
-                    onChange={(e) => {
-                      setStoryErrorMsg(null);
-                      setStoryLengthInput(e.target.value);
-                    }}
-                    onBlur={() => {
-                      if (parsedStoryLength <= 0) {
-                        setStoryLengthInput(String(DEFAULT_STORY_PREFS.length));
-                      }
-                    }}
-                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-xl pl-3.5 pr-12 py-3 text-xs sm:text-sm font-mono font-bold text-slate-900 outline-none transition"
-                  />
-                  <span className="absolute right-4 text-xs font-bold text-slate-400 pointer-events-none">
-                    語
-                  </span>
-                </div>
+                <span className="text-xs font-mono font-extrabold text-slate-900">
+                  約 {storyLength} 語
+                </span>
               </div>
+              <input
+                id="story-length-slider"
+                type="range"
+                min={50}
+                max={600}
+                step={10}
+                value={storyLength}
+                onChange={(e) => {
+                  setStoryErrorMsg(null);
+                  setStoryLength(Number(e.target.value));
+                }}
+                className="w-full accent-slate-900 cursor-pointer"
+              />
+              <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                <span>50語</span>
+                <span>300語</span>
+                <span>600語</span>
+              </div>
+            </div>
 
-              <div>
+            {/* 8. 単語数（直線インジケータ） */}
+            <div className="bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3.5 space-y-2">
+              <div className="flex items-center justify-between">
                 <label
-                  htmlFor="story-pick-count"
-                  className="flex items-center justify-between text-xs font-bold text-slate-700 mb-1.5"
+                  htmlFor="story-word-count-slider"
+                  className="text-xs font-bold text-slate-700"
                 >
-                  <span>使用する単語数</span>
+                  単語数
+                </label>
+                <span className="text-xs font-mono font-extrabold text-slate-900">
+                  {targetStoryCards.length === 0 ? 0 : clampedWordCount} 語
                   {targetStoryCards.length > 0 && (
-                    <span className="text-[11px] font-normal text-slate-400">
-                      対象 {targetStoryCards.length}語中
+                    <span className="text-[11px] font-normal text-slate-400 ml-1">
+                      / {targetStoryCards.length}語中
                     </span>
                   )}
-                </label>
-                <div className="relative flex items-center">
-                  <input
-                    id="story-pick-count"
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    max={Math.max(1, targetStoryCards.length)}
-                    step={1}
-                    placeholder="4"
-                    value={storyWordCountInput}
-                    onChange={(e) => {
-                      setStoryErrorMsg(null);
-                      setStoryWordCountInput(e.target.value);
-                    }}
-                    onBlur={() => {
-                      if (parsedStoryWordCount <= 0) {
-                        setStoryWordCountInput(
-                          String(DEFAULT_STORY_PREFS.wordCount)
-                        );
-                      } else if (
-                        targetStoryCards.length > 0 &&
-                        parsedStoryWordCount > targetStoryCards.length
-                      ) {
-                        setStoryWordCountInput(String(targetStoryCards.length));
-                      }
-                    }}
-                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-xl pl-3.5 pr-12 py-3 text-xs sm:text-sm font-mono font-bold text-slate-900 outline-none transition"
-                  />
-                  <span className="absolute right-4 text-xs font-bold text-slate-400 pointer-events-none">
-                    語
-                  </span>
-                </div>
+                </span>
+              </div>
+              <input
+                id="story-word-count-slider"
+                type="range"
+                min={1}
+                max={maxPickableWords}
+                step={1}
+                disabled={targetStoryCards.length === 0}
+                value={clampedWordCount}
+                onChange={(e) => {
+                  setStoryErrorMsg(null);
+                  setStoryWordCount(Number(e.target.value));
+                }}
+                className="w-full accent-slate-900 cursor-pointer disabled:opacity-40"
+              />
+              <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                <span>1語</span>
+                <span>{Math.ceil(maxPickableWords / 2)}語</span>
+                <span>{maxPickableWords}語</span>
               </div>
             </div>
           </div>
@@ -1166,12 +1126,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           <button
             type="button"
             onClick={handleGenerateStory}
-            disabled={
-              isGeneratingStory ||
-              targetStoryCards.length === 0 ||
-              parsedStoryLength < 30 ||
-              parsedStoryWordCount < 1
-            }
+            disabled={isGeneratingStory || targetStoryCards.length === 0}
             className="w-full py-3.5 px-6 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-sm flex items-center justify-center space-x-2 shadow-md shadow-slate-900/15 transition active:scale-[0.99]"
           >
             {isGeneratingStory ? (

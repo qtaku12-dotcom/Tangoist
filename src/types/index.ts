@@ -71,7 +71,7 @@ export type StoryThemeType =
   | 'earth_space'
   | 'social_science'
   | 'humanities';
-export type StoryCefrLevelType = 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
+export type StoryCefrLevelType = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
 
 export type StoryModelType =
   | 'gemini-3.5-flash-lite'
