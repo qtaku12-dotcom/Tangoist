@@ -76,18 +76,19 @@ export async function fetchTTSBlob(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          text,
+          text, // 気に入った音声と同じく、余計なピリオドは付けず単語そのままを送る
           model_id: 'eleven_flash_v2_5',
-          language_code: 'en', // 英語として明確に発音させる（日本語読みや訛りを防止）
+          seed: 42, // 声のトーン・テンションを毎回同じ基準に揃える
           voice_settings: {
-            stability: 0.85,        // 0.0〜1.0（高いほど抑揚・声色のブレが減り安定する）
-            similarity_boost: 0.80, // 0.0〜1.0（元のボイスの声質を忠実に維持）
-            style: 0.0,             // 0.0に固定（過剰な感情表現や大げさなイントネーションを防止）
+            stability: 0.75,        // Sarahの自然な柔らかさを残しつつ、ブレを抑える値
+            similarity_boost: 0.75, // Sarah本来の声質（デフォルト値と同じ）
+            style: 0.0,             // 大げさな抑揚の変化を防ぐ
             use_speaker_boost: true,
           },
         }),
       }
     );
+
 
     if (!res.ok) {
       const errJson = await res.json().catch(() => null);
