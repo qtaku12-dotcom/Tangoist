@@ -63,13 +63,15 @@ export type TabType = 'study' | 'story' | 'talk' | 'library' | 'add' | 'settings
 export type StudyModeType = 'fsrs' | 'normal';
 
 export type StoryLengthType = number;
-export type StoryStyleType = 'story' | 'toefl';
 export type StoryThemeType =
   | 'auto'
+  | 'daily'
+  | 'business'
   | 'biology'
   | 'earth_space'
   | 'social_science'
   | 'humanities';
+export type StoryCefrLevelType = 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
 
 export type StoryModelType =
   | 'gemini-3.5-flash-lite'

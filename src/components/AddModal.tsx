@@ -24,8 +24,8 @@ import type {
   GeneratedStory,
   StoryLengthType,
   StoryModelType,
-  StoryStyleType,
   StoryThemeType,
+  StoryCefrLevelType,
 } from '../types';
 import { playWebSpeech, getOrUploadStoryAudio } from '../services/ttsService';
 import { generateStoryFromCards } from '../services/storyService';
@@ -46,8 +46,8 @@ interface StoryGeneratorPrefs {
   statusFilter: StoryCardStatusFilter;
   model: StoryModelType;
   ttsProvider: TTSProvider;
-  style: StoryStyleType;
   theme: StoryThemeType;
+  cefrLevel: StoryCefrLevelType;
   length: StoryLengthType;
   wordCount: number;
 }
@@ -59,8 +59,8 @@ const DEFAULT_STORY_PREFS: StoryGeneratorPrefs = {
   statusFilter: 'all',
   model: 'gemini-4-hydrogen',
   ttsProvider: 'web-speech',
-  style: 'story',
   theme: 'auto',
+  cefrLevel: 'B2',
   length: 150,
   wordCount: 4,
 };
@@ -89,13 +89,21 @@ function loadStoryGenPrefs(): StoryGeneratorPrefs {
       'learning',
       'review',
     ];
-    const validStyles: StoryStyleType[] = ['story', 'toefl'];
     const validThemes: StoryThemeType[] = [
       'auto',
+      'daily',
+      'business',
       'biology',
       'earth_space',
       'social_science',
       'humanities',
+    ];
+    const validCefrLevels: StoryCefrLevelType[] = [
+      'A2',
+      'B1',
+      'B2',
+      'C1',
+      'C2',
     ];
 
     let resolvedLength = DEFAULT_STORY_PREFS.length;
@@ -125,12 +133,12 @@ function loadStoryGenPrefs(): StoryGeneratorPrefs {
       ttsProvider: validProviders.includes(parsed.ttsProvider)
         ? parsed.ttsProvider
         : DEFAULT_STORY_PREFS.ttsProvider,
-      style: validStyles.includes(parsed.style)
-        ? parsed.style
-        : DEFAULT_STORY_PREFS.style,
       theme: validThemes.includes(parsed.theme)
         ? parsed.theme
         : DEFAULT_STORY_PREFS.theme,
+      cefrLevel: validCefrLevels.includes(parsed.cefrLevel)
+        ? parsed.cefrLevel
+        : DEFAULT_STORY_PREFS.cefrLevel,
       length: resolvedLength,
       wordCount: resolvedWordCount,
     };
@@ -216,11 +224,11 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [storyTtsProvider, setStoryTtsProvider] = useState<TTSProvider>(
     initialStoryPrefs.ttsProvider
   );
-  const [storyStyle, setStoryStyle] = useState<StoryStyleType>(
-    initialStoryPrefs.style
-  );
   const [storyTheme, setStoryTheme] = useState<StoryThemeType>(
     initialStoryPrefs.theme
+  );
+  const [storyCefrLevel, setStoryCefrLevel] = useState<StoryCefrLevelType>(
+    initialStoryPrefs.cefrLevel
   );
   const [storyLengthInput, setStoryLengthInput] = useState<string>(
     String(initialStoryPrefs.length)
@@ -262,8 +270,8 @@ export const AddModal: React.FC<AddModalProps> = ({
         statusFilter: storyStatusFilter,
         model: storyModel,
         ttsProvider: storyTtsProvider,
-        style: storyStyle,
         theme: storyTheme,
+        cefrLevel: storyCefrLevel,
         length: parsedStoryLength,
         wordCount: parsedStoryWordCount,
       };
@@ -276,8 +284,8 @@ export const AddModal: React.FC<AddModalProps> = ({
     storyStatusFilter,
     storyModel,
     storyTtsProvider,
-    storyStyle,
     storyTheme,
+    storyCefrLevel,
     parsedStoryLength,
     parsedStoryWordCount,
   ]);
@@ -497,8 +505,8 @@ export const AddModal: React.FC<AddModalProps> = ({
         storyModel,
         parsedStoryLength,
         effectiveWordCount,
-        storyStyle,
         storyTheme,
+        storyCefrLevel,
         storyTtsProvider,
         settings
       );
@@ -889,42 +897,30 @@ export const AddModal: React.FC<AddModalProps> = ({
            ========================================== */
         <div className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-sm space-y-5">
           <div className="space-y-4">
-            {/* 文体スタイル ＆ テーマ */}
+            {/* 基準レベル（CEFR / 試験目安） ＆ テーマ */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  文体スタイル
+                  基準レベル（CEFR / 試験目安）
                 </label>
-                <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStoryErrorMsg(null);
-                      setStoryStyle('story');
-                    }}
-                    className={`py-2 rounded-lg text-xs transition-all ${
-                      storyStyle === 'story'
-                        ? 'bg-white text-slate-900 font-extrabold shadow-2xs'
-                        : 'text-slate-600 font-semibold hover:text-slate-900'
-                    }`}
-                  >
-                    小説・エッセイ
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStoryErrorMsg(null);
-                      setStoryStyle('toefl');
-                    }}
-                    className={`py-2 rounded-lg text-xs transition-all ${
-                      storyStyle === 'toefl'
-                        ? 'bg-white text-slate-900 font-extrabold shadow-2xs'
-                        : 'text-slate-600 font-semibold hover:text-slate-900'
-                    }`}
-                  >
-                    TOEFL
-                  </button>
-                </div>
+                <select
+                  value={storyCefrLevel}
+                  onChange={(e) => {
+                    setStoryErrorMsg(null);
+                    setStoryCefrLevel(e.target.value as StoryCefrLevelType);
+                  }}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
+                >
+                  <option value="A2">A2（英検準2級 / TOEIC 400目安）</option>
+                  <option value="B1">B1（英検2級 / TOEIC 600目安）</option>
+                  <option value="B2">
+                    B2（英検準1級 / TOEIC 800 / TOEFL 70）
+                  </option>
+                  <option value="C1">
+                    C1（英検1級 / TOEIC 900+ / TOEFL 95+）
+                  </option>
+                  <option value="C2">C2（ネイティブ学術・専門誌レベル）</option>
+                </select>
               </div>
 
               <div>
@@ -937,9 +933,11 @@ export const AddModal: React.FC<AddModalProps> = ({
                     setStoryErrorMsg(null);
                     setStoryTheme(e.target.value as StoryThemeType);
                   }}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
                 >
                   <option value="auto">自動（単語に合わせて最適化）</option>
+                  <option value="daily">日常・ストーリー</option>
+                  <option value="business">ビジネス・実務</option>
                   <option value="biology">生物学・生態学</option>
                   <option value="earth_space">地質学・天文学・環境</option>
                   <option value="social_science">心理学・社会学・経済</option>
