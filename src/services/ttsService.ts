@@ -13,13 +13,23 @@ export interface TTSPlayResult {
   errorMessage?: string;
 }
 
-// 気に入った発音設定の固定値（Sarah / Eleven Flash v2.5）
+// 共通のボイス・モデル固定値（Sarah / Eleven Flash v2.5）
 const FIXED_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'; // Sarah - Mature, Reassuring, Confident
 const FIXED_ELEVENLABS_MODEL_ID = 'eleven_flash_v2_5';
-const FIXED_ELEVENLABS_VOICE_SETTINGS = {
+
+// 1. フラッシュカード用（単発単語向け：ブレを最小限に抑えた辞書トーン）
+const CARD_ELEVENLABS_VOICE_SETTINGS = {
   stability: 0.85,
   similarity_boost: 0.8,
   style: 0.0,
+  use_speaker_boost: true,
+} as const;
+
+// 2. ストーリー用（長文向け：文脈に合わせた自然な抑揚・間を持たせる朗読トーン）
+const STORY_ELEVENLABS_VOICE_SETTINGS = {
+  stability: 0.6,
+  similarity_boost: 0.8,
+  style: 0.2,
   use_speaker_boost: true,
 } as const;
 
@@ -85,7 +95,7 @@ export async function fetchTTSBlob(
         body: JSON.stringify({
           text: text.trim(),
           model_id: FIXED_ELEVENLABS_MODEL_ID,
-          voice_settings: FIXED_ELEVENLABS_VOICE_SETTINGS,
+          voice_settings: CARD_ELEVENLABS_VOICE_SETTINGS,
         }),
       }
     );
@@ -155,7 +165,7 @@ export async function fetchTTSBlob(
   throw new Error('有効な発音モデル（Gemini TTS / ElevenLabs）を選択してください');
 }
 
-// ElevenLabs with-timestamps API を使って音声Blobと単語ごとのタイムスタンプを取得
+// ElevenLabs with-timestamps API を使って音声Blobと単語ごとのタイムスタンプを取得（ストーリー用）
 async function fetchElevenLabsWithTimestamps(
   story: GeneratedStory,
   settings: AppSettings
@@ -178,7 +188,7 @@ async function fetchElevenLabsWithTimestamps(
       body: JSON.stringify({
         text: fullText,
         model_id: FIXED_ELEVENLABS_MODEL_ID,
-        voice_settings: FIXED_ELEVENLABS_VOICE_SETTINGS,
+        voice_settings: STORY_ELEVENLABS_VOICE_SETTINGS,
       }),
     }
   );
