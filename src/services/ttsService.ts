@@ -78,9 +78,17 @@ export async function fetchTTSBlob(
         body: JSON.stringify({
           text,
           model_id: 'eleven_flash_v2_5',
+          language_code: 'en', // 英語として明確に発音させる（日本語読みや訛りを防止）
+          voice_settings: {
+            stability: 0.85,        // 0.0〜1.0（高いほど抑揚・声色のブレが減り安定する）
+            similarity_boost: 0.80, // 0.0〜1.0（元のボイスの声質を忠実に維持）
+            style: 0.0,             // 0.0に固定（過剰な感情表現や大げさなイントネーションを防止）
+            use_speaker_boost: true,
+          },
         }),
       }
     );
+
     if (!res.ok) {
       const errJson = await res.json().catch(() => null);
       const detailMsg =
