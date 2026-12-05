@@ -239,7 +239,7 @@ export const TalkTab: React.FC<TalkTabProps> = ({
 
   return (
     <div className="h-[100dvh] flex flex-col bg-white select-none overflow-hidden relative">
-      {/* モバイル用サイドバーボタンのみ（AIアイコン・設定ボタンは廃止） */}
+      {/* モバイル用サイドバーボタンのみ */}
       <button
         type="button"
         onClick={onOpenSidebar}
@@ -254,7 +254,7 @@ export const TalkTab: React.FC<TalkTabProps> = ({
 
       {/* 中央：対話タイムライン */}
       <main className="flex-1 overflow-y-auto bg-white px-3 sm:px-6 pt-16 md:pt-8 pb-6">
-        <div className="max-w-2xl mx-auto space-y-4">
+        <div className="max-w-2xl mx-auto space-y-3.5">
           {cards.length === 0 && rounds.length === 0 ? (
             <div className="min-h-[60vh] flex flex-col items-center justify-center text-center px-4">
               <MessageCircle className="w-12 h-12 text-blue-200 mb-3" />
@@ -317,12 +317,12 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                     )}
                   </div>
 
-                  {/* 2. 自分の選択した英語メッセージ ＋ 正誤リアクションバッジ */}
+                  {/* 2. 自分の選択した英語メッセージ（相手と同じグレー）＋ 正誤リアクション */}
                   {isAnswered && chosen && (
                     <div className="flex flex-col items-end">
-                      <div className="max-w-[85%] sm:max-w-[78%] bg-blue-600 text-white rounded-2xl rounded-tr-xs px-4 py-3 shadow-2xs">
+                      <div className="max-w-[85%] sm:max-w-[78%] bg-slate-100 text-slate-900 rounded-2xl rounded-tr-xs px-4 py-3 border border-slate-200/70">
                         <p className="text-sm sm:text-[15px] leading-relaxed font-medium select-text">
-                          {chosen.en}
+                          {renderInteractiveWords(chosen.en)}
                         </p>
                       </div>
 
