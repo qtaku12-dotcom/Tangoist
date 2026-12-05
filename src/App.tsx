@@ -146,6 +146,8 @@ export function App() {
   const userRef = useRef<User | null>(null);
   userRef.current = user;
 
+  const sessionStartRef = useRef<number | null>(null);
+
   const [studyMode, setStudyMode] = useState<StudyModeType>(
     () => getStoredStudyTarget().studyMode
   );
@@ -355,6 +357,7 @@ export function App() {
     };
   }, [syncWithCloud]);
 
+  // 利用時間・オープン回数のイベント駆動計測（Reactのsettings stateは更新せず再レンダリングを防止）
   useEffect(() => {
     const isLearningTab =
       currentTab === 'study' || currentTab === 'story' || currentTab === 'talk';
@@ -364,69 +367,76 @@ export function App() {
         d.getDate()
       ).padStart(2, '0')}`;
 
-    const recordUsageDelta = (addOpens: number, addSeconds: number) => {
-      if (addOpens === 0 && addSeconds === 0) return;
+    const commitUsage = (addOpens: number, addSeconds: number) => {
+      if (addOpens <= 0 && addSeconds <= 0) return;
       const key = getDateKey();
-      setSettings((prev) => {
-        const prevStats = prev.usageStats || {};
-        const currentDay = prevStats[key] || { opens: 0, seconds: 0 };
-        const updated: AppSettings = {
-          ...prev,
-          usageStats: {
-            ...prevStats,
-            [key]: {
-              opens: currentDay.opens + addOpens,
-              seconds: currentDay.seconds + addSeconds,
-            },
+      const latest = getStoredSettings();
+      const prevStats = latest.usageStats || {};
+      const currentDay = prevStats[key] || { opens: 0, seconds: 0 };
+
+      const updated: AppSettings = {
+        ...latest,
+        usageStats: {
+          ...prevStats,
+          [key]: {
+            opens: currentDay.opens + addOpens,
+            seconds: currentDay.seconds + addSeconds,
           },
-        };
-        saveSettings(updated);
-        return updated;
-      });
+        },
+      };
+      saveSettings(updated);
+    };
+
+    const flushElapsed = () => {
+      if (sessionStartRef.current === null) return;
+      const elapsedSec = Math.floor((Date.now() - sessionStartRef.current) / 1000);
+      sessionStartRef.current = null;
+      if (elapsedSec > 0) {
+        commitUsage(0, elapsedSec);
+      }
     };
 
     if (isLearningTab && document.visibilityState === 'visible') {
-      recordUsageDelta(1, 0);
+      commitUsage(1, 0);
+      sessionStartRef.current = Date.now();
     }
 
     let lastHiddenAt: number | null = null;
-    const timer = window.setInterval(() => {
-      if (isLearningTab && document.visibilityState === 'visible') {
-        recordUsageDelta(0, 5);
-      }
-    }, 5000);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') {
         lastHiddenAt = Date.now();
+        flushElapsed();
+
         const activeUser = userRef.current;
         if (activeUser) {
-          const latest = getStoredSettings();
           supabase
             .from('user_settings')
             .upsert({
               user_id: activeUser.id,
-              settings: extractCloudSettings(latest),
+              settings: extractCloudSettings(getStoredSettings()),
               updated_at: new Date().toISOString(),
             })
             .then(() => {});
         }
-      } else if (document.visibilityState === 'visible') {
-        if (
-          isLearningTab &&
-          lastHiddenAt &&
-          Date.now() - lastHiddenAt > 30 * 1000
-        ) {
-          recordUsageDelta(1, 0);
-        }
+      } else if (document.visibilityState === 'visible' && isLearningTab) {
+        const shouldCountOpen =
+          lastHiddenAt !== null && Date.now() - lastHiddenAt > 30 * 1000;
         lastHiddenAt = null;
+        if (shouldCountOpen) {
+          commitUsage(1, 0);
+        }
+        sessionStartRef.current = Date.now();
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', flushElapsed);
+
     return () => {
-      window.clearInterval(timer);
+      flushElapsed();
       document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', flushElapsed);
     };
   }, [currentTab]);
 
@@ -516,13 +526,19 @@ export function App() {
   }, [selectedDeckId, decks]);
 
   const handleUpdateSettings = async (newSettings: AppSettings) => {
-    setSettings(newSettings);
-    saveSettings(newSettings);
+    // 学習中に記録された最新の usageStats を保持したまま保存
+    const latestUsage = getStoredSettings().usageStats;
+    const mergedSettings: AppSettings = {
+      ...newSettings,
+      usageStats: latestUsage ?? newSettings.usageStats,
+    };
+    setSettings(mergedSettings);
+    saveSettings(mergedSettings);
 
     if (user) {
       const { error } = await supabase.from('user_settings').upsert({
         user_id: user.id,
-        settings: extractCloudSettings(newSettings),
+        settings: extractCloudSettings(mergedSettings),
         updated_at: new Date().toISOString(),
       });
       if (error) {
@@ -1150,7 +1166,7 @@ export function App() {
             <CalendarTab
               cards={cards}
               reviewLogs={reviewLogs}
-              usageStats={settings.usageStats}
+              usageStats={getStoredSettings().usageStats}
               onOpenSidebar={() => setIsSidebarOpen(true)}
             />
           </div>
@@ -1202,7 +1218,6 @@ export function App() {
                 />
               )}
 
-
               {currentTab === 'add' && (
                 <AddModal
                   key={addInitialSubTab}
@@ -1234,4 +1249,3 @@ export function App() {
 }
 
 export default App;
-

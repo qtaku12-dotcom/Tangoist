@@ -99,6 +99,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const [isExiting, setIsExiting] = useState(false);
   const [exitRating, setExitRating] = useState<ReviewRating | null>(null);
 
+  const lastAutoPlayedKeyRef = useRef<string | null>(null);
+
   const closeMenu = useCallback(() => {
     setIsModeMenuOpen(false);
     setIsFolderListOpen(false);
@@ -119,6 +121,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       setCurrentIndex(0);
       setIsFlipped(false);
       setDragOffset({ x: 0, y: 0 });
+      lastAutoPlayedKeyRef.current = null;
     }
   }, [sessionSignature, cards, isShuffleEnabled]);
 
@@ -167,6 +170,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       setStudyQueue([...done, ...reordered]);
       setIsFlipped(false);
       setDragOffset({ x: 0, y: 0 });
+      lastAutoPlayedKeyRef.current = null;
     }
   }, [isShuffleEnabled, studyQueue, currentIndex]);
 
@@ -185,32 +189,46 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     [settings, onCardUpdated]
   );
 
-  // 表面表示時の自動再生
+  // カードが切り替わったら再生済み記録をリセット
   useEffect(() => {
-    if (currentCard && settings.autoPlayTTS && settings.enableFrontTTS) {
-      handlePlayAudio(currentCard, 'front');
-    }
+    lastAutoPlayedKeyRef.current = null;
+  }, [currentCard?.id, currentIndex]);
+
+  // 表面表示時の自動再生（同一カード・同一面につき1回のみ）
+  useEffect(() => {
+    if (!currentCard || !settings.autoPlayTTS || !settings.enableFrontTTS) return;
+    const playKey = `${currentCard.id}-${currentIndex}-front`;
+    if (lastAutoPlayedKeyRef.current === playKey) return;
+
+    lastAutoPlayedKeyRef.current = playKey;
+    handlePlayAudio(currentCard, 'front');
   }, [
-    currentCard?.id,
+    currentCard,
     currentIndex,
     settings.autoPlayTTS,
     settings.enableFrontTTS,
     handlePlayAudio,
   ]);
 
-  // 裏面反転時の自動再生
+  // 裏面反転時の自動再生（同一カード・同一面につき1回のみ）
   useEffect(() => {
     if (
-      isFlipped &&
-      currentCard &&
-      settings.autoPlayTTS &&
-      settings.enableBackTTS
+      !isFlipped ||
+      !currentCard ||
+      !settings.autoPlayTTS ||
+      !settings.enableBackTTS
     ) {
-      handlePlayAudio(currentCard, 'back');
+      return;
     }
+    const playKey = `${currentCard.id}-${currentIndex}-back`;
+    if (lastAutoPlayedKeyRef.current === playKey) return;
+
+    lastAutoPlayedKeyRef.current = playKey;
+    handlePlayAudio(currentCard, 'back');
   }, [
     isFlipped,
-    currentCard?.id,
+    currentCard,
+    currentIndex,
     settings.autoPlayTTS,
     settings.enableBackTTS,
     handlePlayAudio,
@@ -391,7 +409,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     if (distance >= 80) {
       setIsExiting(true);
       const exitDistance =
-        typeof window !== 'undefined' ? Math.max(window.innerWidth, window.innerHeight) * 1.1 : 700;
+        typeof window !== 'undefined'
+          ? Math.max(window.innerWidth, window.innerHeight) * 1.1
+          : 700;
       const ratio = exitDistance / distance;
       setDragOffset({ x: dx * ratio, y: dy * ratio });
 
@@ -408,7 +428,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   };
 
   const isCompleteSwipeReady =
-    isFsrsCompletedCard && (isExiting || Math.hypot(dragOffset.x, dragOffset.y) >= 80);
+    isFsrsCompletedCard &&
+    (isExiting || Math.hypot(dragOffset.x, dragOffset.y) >= 80);
 
   const intervals = currentCard
     ? getNextIntervalPreviews(

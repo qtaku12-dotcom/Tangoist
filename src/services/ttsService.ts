@@ -16,11 +16,32 @@ export interface TTSPlayResult {
 const DEFAULT_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'; // Sarah (標準英語ボイス)
 const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
 
+let activeCardAudio: HTMLAudioElement | null = null;
+
+function stopActiveCardAudio(): void {
+  if (activeCardAudio) {
+    activeCardAudio.pause();
+    activeCardAudio.currentTime = 0;
+    activeCardAudio = null;
+  }
+  if (typeof window !== 'undefined' && window.speechSynthesis) {
+    window.speechSynthesis.cancel();
+  }
+}
+
+function playSingleAudioElement(url: string, rate = 1.0): Promise<void> {
+  stopActiveCardAudio();
+  const audio = new Audio(url);
+  audio.playbackRate = rate || 1.0;
+  activeCardAudio = audio;
+  return audio.play().catch(() => {});
+}
+
 // WebSpeech (無料・オフライン音声)
 export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
   return new Promise((resolve) => {
     if (typeof window === 'undefined' || !window.speechSynthesis) return resolve();
-    window.speechSynthesis.cancel();
+    stopActiveCardAudio();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'en-US';
     utterance.rate = rate;
@@ -228,9 +249,7 @@ export async function playTTSPreview(
     return { success: true };
   }
   const blob = await fetchTTSBlob(text, provider, settings);
-  const audio = new Audio(URL.createObjectURL(blob));
-  audio.playbackRate = settings.speechRate || 1.0;
-  await audio.play();
+  await playSingleAudioElement(URL.createObjectURL(blob), settings.speechRate);
   return { success: true };
 }
 
@@ -251,18 +270,14 @@ export async function playCardAudio(
 
   const existingUrl = side === 'front' ? card.frontAudioUrl : card.backAudioUrl;
   if (existingUrl) {
-    const audio = new Audio(existingUrl);
-    audio.playbackRate = settings.speechRate || 1.0;
-    await audio.play().catch(() => {});
+    await playSingleAudioElement(existingUrl, settings.speechRate);
     return { success: true };
   }
 
   try {
     const blob = await fetchTTSBlob(text, card.ttsProvider, settings);
     const blobUrl = URL.createObjectURL(blob);
-    const audio = new Audio(blobUrl);
-    audio.playbackRate = settings.speechRate || 1.0;
-    audio.play().catch(() => {});
+    playSingleAudioElement(blobUrl, settings.speechRate);
 
     const {
       data: { user },

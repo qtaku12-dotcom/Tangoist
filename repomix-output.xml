@@ -50,6 +50,7 @@ src/
       FlashcardIcon.tsx
     AddModal.tsx
     CalendarTab.tsx
+    DictionarySheet.tsx
     FlashcardStudy.tsx
     LibraryTab.tsx
     SettingsTab.tsx
@@ -57,6 +58,7 @@ src/
     StoryTab.tsx
     TalkTab.tsx
   services/
+    dictionaryService.ts
     fsrsService.ts
     pushService.ts
     storageService.ts
@@ -85,6 +87,180 @@ vite.config.ts
 
 <files>
 This section contains the contents of the repository's files.
+
+<file path="src/services/fsrsService.ts">
+import {
+  fsrs,
+  createEmptyCard,
+  Rating,
+  State,
+  type Card as FSRSCard,
+  type Grade,
+  type RecordLogItem,
+  generatorParameters
+} from 'ts-fsrs';
+import type { Flashcard, ReviewRating } from '../types';
+
+/**
+ * Creates a configured FSRS scheduler instance
+ */
+export function getFSRS(requestRetention = 0.9, maximumInterval = 36500) {
+  const params = generatorParameters({
+    request_retention: requestRetention,
+    maximum_interval: maximumInterval,
+  });
+  return fsrs(params);
+}
+
+/**
+ * Creates an initial empty FSRS card record
+ */
+export function createNewFSRSCard(now = new Date()): FSRSCard {
+  return createEmptyCard(now);
+}
+
+/**
+ * Given a card and a review rating, returns the updated FSRS card and log
+ */
+export function reviewCard(
+  card: FSRSCard,
+  rating: ReviewRating,
+  reviewTime = new Date(),
+  requestRetention = 0.9
+): { card: FSRSCard; log: RecordLogItem['log'] } {
+  const scheduler = getFSRS(requestRetention);
+  const scheduled = scheduler.repeat(card, reviewTime);
+  const result = scheduled[rating];
+  return {
+    card: result.card,
+    log: result.log,
+  };
+}
+
+/**
+ * Pre-calculates the next due dates and intervals for all 4 ratings (Again, Hard, Good, Easy)
+ * to display live badges on buttons (e.g., "1m", "10m", "1d", "4d")
+ */
+export function getNextIntervalPreviews(
+  card: FSRSCard,
+  reviewTime = new Date(),
+  requestRetention = 0.9
+): Record<Grade, { intervalStr: string; due: Date }> {
+  const scheduler = getFSRS(requestRetention);
+  const scheduled = scheduler.repeat(card, reviewTime);
+
+  const getStr = (due: Date): string => {
+    const diffMs = due.getTime() - reviewTime.getTime();
+    const diffMins = Math.round(diffMs / (1000 * 60));
+    if (diffMins < 60) {
+      return `${Math.max(1, diffMins)}分`;
+    }
+    const diffHours = Math.round(diffMins / 60);
+    if (diffHours < 24) {
+      return `${diffHours}時間`;
+    }
+    const diffDays = Math.round(diffHours / 24);
+    if (diffDays < 30) {
+      return `${diffDays}日`;
+    }
+    const diffMonths = Math.round(diffDays / 30);
+    return `${diffMonths}ヶ月`;
+  };
+
+  return {
+    [Rating.Again]: {
+      intervalStr: getStr(new Date(scheduled[Rating.Again].card.due)),
+      due: new Date(scheduled[Rating.Again].card.due),
+    },
+    [Rating.Hard]: {
+      intervalStr: getStr(new Date(scheduled[Rating.Hard].card.due)),
+      due: new Date(scheduled[Rating.Hard].card.due),
+    },
+    [Rating.Good]: {
+      intervalStr: getStr(new Date(scheduled[Rating.Good].card.due)),
+      due: new Date(scheduled[Rating.Good].card.due),
+    },
+    [Rating.Easy]: {
+      intervalStr: getStr(new Date(scheduled[Rating.Easy].card.due)),
+      due: new Date(scheduled[Rating.Easy].card.due),
+    },
+  };
+}
+
+/**
+ * Filter cards that are due for review today or are completely new
+ */
+export function isCardDue(card: Flashcard, now = new Date()): boolean {
+  if (card.fsrs.state === State.New) {
+    return true;
+  }
+  const dueDate = new Date(card.fsrs.due);
+  return dueDate.getTime() <= now.getTime();
+}
+
+/**
+ * Formats a state into Japanese readable text
+ */
+export function getStateBadge(state: State): { label: string; color: string } {
+  switch (state) {
+    case State.New:
+      return { label: '新規', color: 'bg-blue-500/20 text-blue-300 border-blue-500/30' };
+    case State.Learning:
+      return { label: '学習中', color: 'bg-amber-500/20 text-amber-300 border-amber-500/30' };
+    case State.Review:
+      return { label: '復習', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' };
+    case State.Relearning:
+      return { label: '再学習', color: 'bg-rose-500/20 text-rose-300 border-rose-500/30' };
+    default:
+      return { label: '通常', color: 'bg-slate-500/20 text-slate-300 border-slate-500/30' };
+  }
+}
+
+/**
+ * FSRS学習用：期日の復習カード + 上限枠内の新規カードを抽出
+ */
+export function getFSRSDueCards(
+  cards: Flashcard[],
+  newCardsPerDay: number,
+  todayNewCount = 0,
+  now = new Date()
+): {
+  dueCards: Flashcard[];
+  newCards: Flashcard[];
+  learningCards: Flashcard[];
+  reviewCards: Flashcard[];
+} {
+  const learningCards = cards.filter(
+    (c) =>
+      (c.fsrs.state === State.Learning || c.fsrs.state === State.Relearning) &&
+      new Date(c.fsrs.due).getTime() <= now.getTime()
+  );
+
+  const reviewCards = cards.filter(
+    (c) =>
+      c.fsrs.state === State.Review &&
+      new Date(c.fsrs.due).getTime() <= now.getTime()
+  );
+
+  // 未学習の新規カード
+  const allNewCards = cards.filter((c) => c.fsrs.state === State.New);
+
+  // 残り新規カード枠（-1 または 9999以上は無制限）
+  const isUnlimited = newCardsPerDay < 0 || newCardsPerDay >= 9999;
+  const remainingQuota = isUnlimited
+    ? allNewCards.length
+    : Math.max(0, newCardsPerDay - todayNewCount);
+
+  const newCards = allNewCards.slice(0, remainingQuota);
+
+  return {
+    dueCards: [...learningCards, ...reviewCards, ...newCards],
+    newCards,
+    learningCards,
+    reviewCards,
+  };
+}
+</file>
 
 <file path="src/services/supabase.ts">
 import { createClient } from '@supabase/supabase-js';
@@ -324,180 +500,6 @@ export const FlashcardIcon: React.FC<IconProps> = ({ size = 24, className = '', 
 };
 </file>
 
-<file path="src/services/fsrsService.ts">
-import {
-  fsrs,
-  createEmptyCard,
-  Rating,
-  State,
-  type Card as FSRSCard,
-  type Grade,
-  type RecordLogItem,
-  generatorParameters
-} from 'ts-fsrs';
-import type { Flashcard, ReviewRating } from '../types';
-
-/**
- * Creates a configured FSRS scheduler instance
- */
-export function getFSRS(requestRetention = 0.9, maximumInterval = 36500) {
-  const params = generatorParameters({
-    request_retention: requestRetention,
-    maximum_interval: maximumInterval,
-  });
-  return fsrs(params);
-}
-
-/**
- * Creates an initial empty FSRS card record
- */
-export function createNewFSRSCard(now = new Date()): FSRSCard {
-  return createEmptyCard(now);
-}
-
-/**
- * Given a card and a review rating, returns the updated FSRS card and log
- */
-export function reviewCard(
-  card: FSRSCard,
-  rating: ReviewRating,
-  reviewTime = new Date(),
-  requestRetention = 0.9
-): { card: FSRSCard; log: RecordLogItem['log'] } {
-  const scheduler = getFSRS(requestRetention);
-  const scheduled = scheduler.repeat(card, reviewTime);
-  const result = scheduled[rating];
-  return {
-    card: result.card,
-    log: result.log,
-  };
-}
-
-/**
- * Pre-calculates the next due dates and intervals for all 4 ratings (Again, Hard, Good, Easy)
- * to display live badges on buttons (e.g., "1m", "10m", "1d", "4d")
- */
-export function getNextIntervalPreviews(
-  card: FSRSCard,
-  reviewTime = new Date(),
-  requestRetention = 0.9
-): Record<Grade, { intervalStr: string; due: Date }> {
-  const scheduler = getFSRS(requestRetention);
-  const scheduled = scheduler.repeat(card, reviewTime);
-
-  const getStr = (due: Date): string => {
-    const diffMs = due.getTime() - reviewTime.getTime();
-    const diffMins = Math.round(diffMs / (1000 * 60));
-    if (diffMins < 60) {
-      return `${Math.max(1, diffMins)}分`;
-    }
-    const diffHours = Math.round(diffMins / 60);
-    if (diffHours < 24) {
-      return `${diffHours}時間`;
-    }
-    const diffDays = Math.round(diffHours / 24);
-    if (diffDays < 30) {
-      return `${diffDays}日`;
-    }
-    const diffMonths = Math.round(diffDays / 30);
-    return `${diffMonths}ヶ月`;
-  };
-
-  return {
-    [Rating.Again]: {
-      intervalStr: getStr(new Date(scheduled[Rating.Again].card.due)),
-      due: new Date(scheduled[Rating.Again].card.due),
-    },
-    [Rating.Hard]: {
-      intervalStr: getStr(new Date(scheduled[Rating.Hard].card.due)),
-      due: new Date(scheduled[Rating.Hard].card.due),
-    },
-    [Rating.Good]: {
-      intervalStr: getStr(new Date(scheduled[Rating.Good].card.due)),
-      due: new Date(scheduled[Rating.Good].card.due),
-    },
-    [Rating.Easy]: {
-      intervalStr: getStr(new Date(scheduled[Rating.Easy].card.due)),
-      due: new Date(scheduled[Rating.Easy].card.due),
-    },
-  };
-}
-
-/**
- * Filter cards that are due for review today or are completely new
- */
-export function isCardDue(card: Flashcard, now = new Date()): boolean {
-  if (card.fsrs.state === State.New) {
-    return true;
-  }
-  const dueDate = new Date(card.fsrs.due);
-  return dueDate.getTime() <= now.getTime();
-}
-
-/**
- * Formats a state into Japanese readable text
- */
-export function getStateBadge(state: State): { label: string; color: string } {
-  switch (state) {
-    case State.New:
-      return { label: '新規', color: 'bg-blue-500/20 text-blue-300 border-blue-500/30' };
-    case State.Learning:
-      return { label: '学習中', color: 'bg-amber-500/20 text-amber-300 border-amber-500/30' };
-    case State.Review:
-      return { label: '復習', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' };
-    case State.Relearning:
-      return { label: '再学習', color: 'bg-rose-500/20 text-rose-300 border-rose-500/30' };
-    default:
-      return { label: '通常', color: 'bg-slate-500/20 text-slate-300 border-slate-500/30' };
-  }
-}
-
-/**
- * FSRS学習用：期日の復習カード + 上限枠内の新規カードを抽出
- */
-export function getFSRSDueCards(
-  cards: Flashcard[],
-  newCardsPerDay: number,
-  todayNewCount = 0,
-  now = new Date()
-): {
-  dueCards: Flashcard[];
-  newCards: Flashcard[];
-  learningCards: Flashcard[];
-  reviewCards: Flashcard[];
-} {
-  const learningCards = cards.filter(
-    (c) =>
-      (c.fsrs.state === State.Learning || c.fsrs.state === State.Relearning) &&
-      new Date(c.fsrs.due).getTime() <= now.getTime()
-  );
-
-  const reviewCards = cards.filter(
-    (c) =>
-      c.fsrs.state === State.Review &&
-      new Date(c.fsrs.due).getTime() <= now.getTime()
-  );
-
-  // 未学習の新規カード
-  const allNewCards = cards.filter((c) => c.fsrs.state === State.New);
-
-  // 残り新規カード枠（-1 または 9999以上は無制限）
-  const isUnlimited = newCardsPerDay < 0 || newCardsPerDay >= 9999;
-  const remainingQuota = isUnlimited
-    ? allNewCards.length
-    : Math.max(0, newCardsPerDay - todayNewCount);
-
-  const newCards = allNewCards.slice(0, remainingQuota);
-
-  return {
-    dueCards: [...learningCards, ...reviewCards, ...newCards],
-    newCards,
-    learningCards,
-    reviewCards,
-  };
-}
-</file>
-
 <file path="src/main.tsx">
 import React from 'react';
 import ReactDOM from 'react-dom/client';
@@ -589,6 +591,160 @@ MacBook（PC）でもスマートフォン（iOS / Android）でも、ブラウ�
 ```bash
 npm install
 npm run dev
+</file>
+
+<file path="src/services/dictionaryService.ts">
+import { supabase } from './supabase';
+import type { AppSettings, DictionaryEntry } from '../types';
+
+const LOCAL_DICT_KEY = 'tangoist_dictionary_cache';
+
+export function normalizeDictionaryWord(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '')
+    .toLowerCase();
+}
+
+function getLocalDictCache(): Record<string, DictionaryEntry> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(LOCAL_DICT_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalDictEntry(entry: DictionaryEntry): void {
+  try {
+    const cache = getLocalDictCache();
+    cache[entry.word] = entry;
+    localStorage.setItem(LOCAL_DICT_KEY, JSON.stringify(cache));
+  } catch {
+    // 容量超過時は無視
+  }
+}
+
+function mapDBToEntry(row: any): DictionaryEntry {
+  return {
+    word: row.word,
+    displayWord: row.display_word || row.word,
+    partOfSpeech: row.part_of_speech || '',
+    meaningJa: row.meaning_ja || '',
+    nuanceJa: row.nuance_ja || '',
+    createdAt: row.created_at || new Date().toISOString(),
+  };
+}
+
+export async function lookupWordWithGemini(
+  rawWord: string,
+  contextSentence: string,
+  settings: AppSettings
+): Promise<{ entry: DictionaryEntry; fromCache: boolean }> {
+  const normalized = normalizeDictionaryWord(rawWord);
+  if (!normalized) {
+    throw new Error('有効な英単語を選択してください。');
+  }
+
+  // 1. ローカルキャッシュ検索
+  const localCache = getLocalDictCache();
+  if (localCache[normalized]) {
+    return { entry: localCache[normalized], fromCache: true };
+  }
+
+  // 2. Supabase キャッシュ検索
+  const { data: existingRow } = await supabase
+    .from('dictionary_entries')
+    .select('word, display_word, part_of_speech, meaning_ja, nuance_ja, created_at')
+    .eq('word', normalized)
+    .maybeSingle();
+
+  if (existingRow) {
+    const entry = mapDBToEntry(existingRow);
+    saveLocalDictEntry(entry);
+    return { entry, fromCache: true };
+  }
+
+  // 3. 未登録時のみ Gemini API で生成（見出し語・品詞・意味・一言コアイメージの4項目のみ）
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを登録してください。');
+  }
+
+  const systemPrompt = `あなたは英語学習者向けの優れた英和辞典編集者です。
+指定された英単語（または熟語）について、日本の学習者が直感的に理解できる簡潔な辞書データをJSON形式で生成してください。
+文脈（contextSentence）が与えられた場合は、その文脈での意味を最優先に含めつつ、単語の基本的な意味も簡潔にまとめてください。
+
+【出力JSONスキーマ】
+{
+  "displayWord": "見出し語（原形または標準表記）",
+  "partOfSpeech": "品詞（例: 形容詞 / 名詞）",
+  "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
+  "nuanceJa": "コアイメージや使い分けの超簡潔な解説（1文のみ・40文字以内目安）"
+}`;
+
+  const userPrompt = `単語: ${normalized}${
+    contextSentence ? `\n文脈: ${contextSentence}` : ''
+  }`;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: 'minimal' },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini API エラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJson =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
+    '{}';
+  const parsed = JSON.parse(rawJson);
+
+  const entry: DictionaryEntry = {
+    word: normalized,
+    displayWord: String(parsed.displayWord || normalized).trim(),
+    partOfSpeech: String(parsed.partOfSpeech || '').trim(),
+    meaningJa: String(parsed.meaningJa || '意味を取得できませんでした').trim(),
+    nuanceJa: String(parsed.nuanceJa || '').trim(),
+    createdAt: new Date().toISOString(),
+  };
+
+  saveLocalDictEntry(entry);
+
+  await supabase
+    .from('dictionary_entries')
+    .upsert(
+      {
+        word: entry.word,
+        display_word: entry.displayWord,
+        part_of_speech: entry.partOfSpeech,
+        meaning_ja: entry.meaningJa,
+        nuance_ja: entry.nuanceJa,
+      },
+      { onConflict: 'word' }
+    )
+    .then(({ error }) => {
+      if (error) console.warn('Supabase辞書保存スキップ:', error.message);
+    });
+
+  return { entry, fromCache: false };
+}
 </file>
 
 <file path="src/services/pushService.ts">
@@ -1303,6 +1459,384 @@ self.addEventListener('message', (event) => {
     );
   }
 });
+</file>
+
+<file path="src/components/DictionarySheet.tsx">
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  X,
+  Volume2,
+  Loader2,
+  Plus,
+  Check,
+  Sparkles,
+  Database,
+  AlertCircle,
+  BookMarked,
+} from 'lucide-react';
+import type { AppSettings, Deck, DictionaryEntry, Flashcard } from '../types';
+import {
+  lookupWordWithGemini,
+  normalizeDictionaryWord,
+} from '../services/dictionaryService';
+import { playWebSpeech } from '../services/ttsService';
+
+interface DictionarySheetProps {
+  targetWord: string | null;
+  contextSentence?: string;
+  settings: AppSettings;
+  decks: Deck[];
+  cards: Flashcard[];
+  onClose: () => void;
+  onAddWordToDeck?: (term: string, definition: string, deckId?: string) => void;
+}
+
+export const DictionarySheet: React.FC<DictionarySheetProps> = ({
+  targetWord,
+  contextSentence = '',
+  settings,
+  decks,
+  cards,
+  onClose,
+  onAddWordToDeck,
+}) => {
+  const [entry, setEntry] = useState<DictionaryEntry | null>(null);
+  const [fromCache, setFromCache] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [draftTerm, setDraftTerm] = useState('');
+  const [draftDefinition, setDraftDefinition] = useState('');
+  const [selectedDeckId, setSelectedDeckId] = useState<string>(
+    decks[0]?.id || ''
+  );
+  const [justAdded, setJustAdded] = useState(false);
+
+  // 辞書が開いている間、背後のストーリー・トーク画面のスクロールを完全にロックする
+  useEffect(() => {
+    if (!targetWord) return;
+
+    const scrollY = window.scrollY;
+    const html = document.documentElement;
+    const body = document.body;
+
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevBodyPosition = body.style.position;
+    const prevBodyTop = body.style.top;
+    const prevBodyWidth = body.style.width;
+
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    body.style.position = 'fixed';
+    body.style.top = `-${scrollY}px`;
+    body.style.width = '100%';
+
+    const preventBgTouchMove = (e: TouchEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('[data-dict-sheet-content]')) {
+        e.preventDefault();
+      }
+    };
+
+    document.addEventListener('touchmove', preventBgTouchMove, {
+      passive: false,
+    });
+
+    return () => {
+      document.removeEventListener('touchmove', preventBgTouchMove);
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      body.style.position = prevBodyPosition;
+      body.style.top = prevBodyTop;
+      body.style.width = prevBodyWidth;
+      window.scrollTo(0, scrollY);
+    };
+  }, [targetWord]);
+
+  useEffect(() => {
+    if (!selectedDeckId && decks.length > 0) {
+      setSelectedDeckId(decks[0].id);
+    }
+  }, [decks, selectedDeckId]);
+
+  useEffect(() => {
+    if (!targetWord) {
+      setEntry(null);
+      setError(null);
+      setJustAdded(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoading(true);
+    setError(null);
+    setJustAdded(false);
+
+    lookupWordWithGemini(targetWord, contextSentence, settings)
+      .then((res) => {
+        if (cancelled) return;
+        setEntry(res.entry);
+        setFromCache(res.fromCache);
+        setDraftTerm(res.entry.displayWord);
+        setDraftDefinition(res.entry.meaningJa);
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        setError(err?.message || '辞書の取得に失敗しました');
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [targetWord, contextSentence, settings]);
+
+  const existingCardInfo = useMemo(() => {
+    if (!targetWord) return null;
+    const normTarget = normalizeDictionaryWord(entry?.displayWord || targetWord);
+    const normRaw = normalizeDictionaryWord(targetWord);
+
+    const found = cards.find((c) => {
+      const normCard = normalizeDictionaryWord(c.term);
+      return normCard === normTarget || normCard === normRaw;
+    });
+
+    if (!found) return null;
+    const deckName =
+      decks.find((d) => d.id === found.deckId)?.name || '単語帳';
+    return { card: found, deckName };
+  }, [targetWord, entry, cards, decks]);
+
+  if (!targetWord) return null;
+
+  const handleAddCard = () => {
+    if (!onAddWordToDeck || justAdded) return;
+    const term = draftTerm.trim();
+    const def = draftDefinition.trim();
+    if (!term || !def) return;
+
+    onAddWordToDeck(term, def, selectedDeckId || undefined);
+    setJustAdded(true);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/30 backdrop-blur-2xs p-0 sm:p-4 animate-fade-in overscroll-none touch-none"
+      onClick={onClose}
+    >
+      <div
+        data-dict-sheet-content
+        className="w-full max-w-lg bg-slate-50 border border-slate-200 rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 overscroll-contain touch-auto max-h-[85dvh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* ヘッダー：見出し語・品詞・音声ボタン */}
+        <div className="flex items-start justify-between gap-3 px-1">
+          <div className="min-w-0">
+            <div className="flex items-center space-x-2.5 flex-wrap gap-y-1">
+              <h3 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight truncate">
+                {entry?.displayWord || targetWord}
+              </h3>
+
+              <button
+                type="button"
+                onClick={() =>
+                  playWebSpeech(
+                    entry?.displayWord || targetWord,
+                    settings.speechRate
+                  )
+                }
+                className="p-2 rounded-full bg-white border border-slate-200/80 hover:bg-blue-50 text-slate-700 hover:text-blue-600 shadow-2xs transition flex-shrink-0"
+                aria-label="発音を再生"
+              >
+                <Volume2 className="w-4 h-4" />
+              </button>
+            </div>
+
+            {entry && (
+              <div className="flex items-center space-x-2 mt-1.5">
+                {entry.partOfSpeech && (
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white border border-slate-200/80 text-slate-600">
+                    {entry.partOfSpeech}
+                  </span>
+                )}
+                <span
+                  title={fromCache ? '保存済み辞書' : 'Gemini新規生成'}
+                  className="inline-flex items-center space-x-1 text-[11px] font-bold text-slate-400"
+                >
+                  {fromCache ? (
+                    <>
+                      <Database className="w-3 h-3 text-emerald-500" />
+                      <span>保存済み</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3 h-3 text-blue-500" />
+                      <span>AI生成</span>
+                    </>
+                  )}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-full bg-white border border-slate-200/80 text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition flex-shrink-0"
+            aria-label="閉じる"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* コンテンツ本体 */}
+        {isLoading ? (
+          <div className="bg-white border border-slate-200/80 rounded-2xl py-10 flex flex-col items-center justify-center space-y-2.5 text-slate-500">
+            <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+            <span className="text-xs font-bold">辞書を引いています...</span>
+          </div>
+        ) : error ? (
+          <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-start space-x-2.5 text-xs text-rose-700">
+            <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+        ) : (
+          entry && (
+            <div className="space-y-3">
+              {/* カード1：意味 */}
+              <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-1.5">
+                <div className="text-[11px] font-bold text-blue-600 tracking-wide">
+                  意味
+                </div>
+                <p className="text-base sm:text-lg font-extrabold text-slate-900 leading-snug">
+                  {entry.meaningJa}
+                </p>
+              </div>
+
+              {/* カード2：ニュアンス */}
+              {entry.nuanceJa && (
+                <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-1.5">
+                  <div className="text-[11px] font-bold text-slate-400 tracking-wide">
+                    ニュアンス
+                  </div>
+                  <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                    {entry.nuanceJa}
+                  </p>
+                </div>
+              )}
+
+              {/* カード3：単語帳へ登録 */}
+              {onAddWordToDeck && (
+                <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-3">
+                  <div className="text-[11px] font-bold text-slate-400 tracking-wide">
+                    単語帳へ登録
+                  </div>
+
+                  {existingCardInfo && !justAdded ? (
+                    <div className="flex items-center justify-between bg-slate-100/80 rounded-xl px-3.5 py-3 text-xs">
+                      <div className="flex items-center space-x-2 text-slate-800 font-bold min-w-0">
+                        <BookMarked className="w-4 h-4 text-blue-600 flex-shrink-0" />
+                        <span className="truncate">
+                          「{existingCardInfo.deckName}」に登録済み
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-slate-500 truncate max-w-[40%] ml-2">
+                        {existingCardInfo.card.definition}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {/* 最初から表示される表面・裏面の入力欄 */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="space-y-1">
+                          <label className="block text-[10px] font-bold text-slate-500 px-1">
+                            表面
+                          </label>
+                          <input
+                            type="text"
+                            value={draftTerm}
+                            onChange={(e) => setDraftTerm(e.target.value)}
+                            disabled={justAdded}
+                            placeholder="表面（英単語）"
+                            className="w-full bg-slate-50 border border-slate-200 focus:bg-white disabled:opacity-70 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none focus:border-blue-600 transition"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="block text-[10px] font-bold text-slate-500 px-1">
+                            裏面
+                          </label>
+                          <input
+                            type="text"
+                            value={draftDefinition}
+                            onChange={(e) => setDraftDefinition(e.target.value)}
+                            disabled={justAdded}
+                            placeholder="裏面（意味）"
+                            className="w-full bg-slate-50 border border-slate-200 focus:bg-white disabled:opacity-70 rounded-xl px-3 py-2 text-xs font-medium text-slate-900 outline-none focus:border-blue-600 transition"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 pt-0.5">
+                        {decks.length > 0 ? (
+                          <select
+                            value={selectedDeckId}
+                            onChange={(e) => setSelectedDeckId(e.target.value)}
+                            disabled={justAdded}
+                            className="flex-1 min-w-0 bg-slate-50 border border-slate-200 disabled:opacity-70 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-800 outline-none focus:border-blue-600"
+                          >
+                            {decks.map((d) => (
+                              <option key={d.id} value={d.id}>
+                                {d.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="flex-1 text-xs text-slate-500 px-1 truncate">
+                            新規デッキ「AI辞書から追加」に保存
+                          </span>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={handleAddCard}
+                          disabled={
+                            justAdded ||
+                            !draftTerm.trim() ||
+                            !draftDefinition.trim()
+                          }
+                          className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition flex-shrink-0 ${
+                            justAdded
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white shadow-xs active:scale-95'
+                          }`}
+                        >
+                          {justAdded ? (
+                            <>
+                              <Check className="w-4 h-4" />
+                              <span>追加済み</span>
+                            </>
+                          ) : (
+                            <>
+                              <Plus className="w-4 h-4" />
+                              <span>追加する</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )
+        )}
+      </div>
+    </div>
+  );
+};
 </file>
 
 <file path="public/manifest.json">
@@ -2723,7 +3257,6 @@ export const AddModal: React.FC<AddModalProps> = ({
 </file>
 
 <file path="src/components/TalkTab.tsx">
-// src/components/TalkTab.tsx
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { State } from 'ts-fsrs';
 import {
@@ -2749,6 +3282,7 @@ import type {
   TalkRound,
 } from '../types';
 import { generateTalkQuestion } from '../services/talkService';
+import { DictionarySheet } from './DictionarySheet';
 
 interface TalkTabProps {
   cards: Flashcard[];
@@ -2758,6 +3292,7 @@ interface TalkTabProps {
   onRoundCreated: (newRound: TalkRound, replacedRoundId?: string) => void;
   onRoundAnswered: (roundId: string, choiceIdx: number) => void;
   onRemoveUnansweredRound: (roundId: string) => void;
+  onAddWordToDeck: (term: string, definition: string, deckId?: string) => void;
   onOpenSidebar: () => void;
   onNavigateToSettings: () => void;
   onNavigateToAdd: () => void;
@@ -2781,18 +3316,23 @@ export const TalkTab: React.FC<TalkTabProps> = ({
   onRoundCreated,
   onRoundAnswered,
   onRemoveUnansweredRound,
+  onAddWordToDeck,
   onOpenSidebar,
   onNavigateToSettings,
   onNavigateToAdd,
 }) => {
-  // 右上設定ボタンのポップオーバー：出題ステータス ＆ 対象フォルダ選定
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
   const [selectedState, setSelectedState] = useState<State>(State.New);
   const [useAllStates, setUseAllStates] = useState<boolean>(false);
   const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
   const [isStateSubMenuOpen, setIsStateSubMenuOpen] = useState(false);
 
-  // 進行管理
+  // 辞書ポップアップ用ステート
+  const [dictTarget, setDictTarget] = useState<{
+    word: string;
+    sentence: string;
+  } | null>(null);
+
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showTranslations, setShowTranslations] = useState<Record<string, boolean>>({});
@@ -2813,7 +3353,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     setIsStateSubMenuOpen(false);
   }, []);
 
-  // 現在のフォルダ＆ステータス条件に合致する単語一覧
   const filteredCards = useMemo(() => {
     return cards.filter((card) => {
       const matchDeck =
@@ -2825,7 +3364,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     });
   }, [cards, selectedDeckId, selectedState, useAllStates]);
 
-  // フォルダごとの該当単語数カウント
   const getMatchingCountForDeck = useCallback(
     (deckId: string | null) => {
       return cards.filter((c) => {
@@ -2838,7 +3376,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     [cards, selectedState, useAllStates]
   );
 
-  // 選択中フォルダ内での各ステータスの単語数カウント
   const getMatchingCountForState = useCallback(
     (stateVal: State | 'all') => {
       return cards.filter((c) => {
@@ -2863,7 +3400,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     );
   }, [selectedState, useAllStates]);
 
-  // 初回マウント時は即座に最下部へ移動し、以降の会話追加時はスムーズにスクロール
   useEffect(() => {
     if (isInitialScrollRef.current) {
       chatEndRef.current?.scrollIntoView({ behavior: 'instant' as ScrollBehavior });
@@ -2873,7 +3409,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     }
   }, [rounds.length, isGenerating, errorMsg]);
 
-  // ランダムに単語を1つ選んで新しいトークメッセージを生成（回答済み履歴はすべて保持）
   const loadNextQuestion = useCallback(
     async (customPool?: Flashcard[], replacePending = false) => {
       const pool = customPool ?? filteredCards;
@@ -2949,7 +3484,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     ]
   );
 
-  // 初回表示時・フォルダ／ステータス変更時の問題生成制御
   const filterKey = `${selectedDeckId ?? 'all'}-${
     useAllStates ? 'all' : selectedState
   }`;
@@ -2979,7 +3513,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     activeRound?.selectedChoiceIdx === null &&
     !isGenerating;
 
-  // 回答を選択すると同時に履歴を保存し、次のメッセージを生成
   const handleSelectChoice = (choiceIdx: number) => {
     if (!activeRound || activeRound.selectedChoiceIdx !== null) return;
 
@@ -2994,33 +3527,51 @@ export const TalkTab: React.FC<TalkTabProps> = ({
     }));
   };
 
-  // 文中のターゲット単語をハイライト表示
-  const renderHighlightedMessage = (text: string, targetTerm: string) => {
-    const cleanTerm = targetTerm.trim();
-    if (!cleanTerm) return text;
-    const escaped = cleanTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const stem =
-      cleanTerm.length > 4 ? escaped.slice(0, escaped.length - 1) : escaped;
-    const regex = new RegExp(`(\\b${stem}[a-zA-Z']*\\b)`, 'gi');
-    const parts = text.split(regex);
+  // 文中の各単語をタップ可能にしつつ、ターゲット単語をハイライト表示
+  const renderInteractiveWords = (text: string, targetTerm?: string) => {
+    const cleanTerm = targetTerm?.trim() || '';
+    let highlightRegex: RegExp | null = null;
+    if (cleanTerm) {
+      const escaped = cleanTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const stem =
+        cleanTerm.length > 4 ? escaped.slice(0, escaped.length - 1) : escaped;
+      highlightRegex = new RegExp(`^${stem}[a-zA-Z']*$`, 'i');
+    }
 
-    return parts.map((part, i) =>
-      regex.test(part) ? (
+    const parts = text.split(/(\s+)/);
+    return parts.map((part, i) => {
+      if (/^\s+$/.test(part)) {
+        return <React.Fragment key={i}>{part}</React.Fragment>;
+      }
+      const pureWord = part.replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '');
+      const isHighlighted = Boolean(
+        highlightRegex && pureWord && highlightRegex.test(pureWord)
+      );
+
+      return (
         <span
           key={i}
-          className="font-extrabold text-blue-600 underline decoration-blue-400 decoration-2 underline-offset-4"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (pureWord) {
+              setDictTarget({ word: pureWord, sentence: text });
+            }
+          }}
+          title="タップしてAI辞書を開く"
+          className={`cursor-pointer rounded px-0.5 -mx-0.5 hover:bg-blue-200/60 transition ${
+            isHighlighted
+              ? 'font-extrabold text-blue-600 underline decoration-blue-400 decoration-2 underline-offset-4'
+              : ''
+          }`}
         >
           {part}
         </span>
-      ) : (
-        <React.Fragment key={i}>{part}</React.Fragment>
-      )
-    );
+      );
+    });
   };
 
   return (
     <div className="h-[100dvh] flex flex-col bg-white select-none overflow-hidden relative">
-      {/* ドロップダウン展開時の背景オーバーレイ */}
       {isFilterMenuOpen && (
         <div
           className="fixed inset-0 z-30 bg-slate-900/5"
@@ -3028,10 +3579,8 @@ export const TalkTab: React.FC<TalkTabProps> = ({
         />
       )}
 
-      {/* 上部の薄いモヤ（グラデーションオーバーレイ） */}
       <div className="pointer-events-none absolute top-0 left-0 right-0 h-28 bg-gradient-to-b from-white via-white/80 to-transparent z-20" />
 
-      {/* 上部中央：AIの丸いアイコン（オーバーレイ） */}
       <div className="pointer-events-none absolute top-3.5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center">
         <div className="w-14 h-14 rounded-full bg-gradient-to-br from-blue-600 to-indigo-600 border-2 border-white shadow-lg shadow-slate-900/12 flex items-center justify-center text-white">
           <Bot className="w-7 h-7 stroke-[2.1]" />
@@ -3041,7 +3590,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
         </span>
       </div>
 
-      {/* 左上：サイドバー開閉ボタン（モバイル用オーバーレイ） */}
       <button
         type="button"
         onClick={() => {
@@ -3057,7 +3605,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
         </span>
       </button>
 
-      {/* 右上：設定ボタン（出題ステータス＆対象フォルダ選択・オーバーレイ） */}
       <div className="absolute top-3.5 right-3.5 sm:right-5 z-40">
         <button
           type="button"
@@ -3075,10 +3622,8 @@ export const TalkTab: React.FC<TalkTabProps> = ({
           <Settings className="w-5 h-5" />
         </button>
 
-        {/* 設定ポップオーバー（右揃えで展開） */}
         {isFilterMenuOpen && (
           <div className="absolute right-0 top-full mt-2 w-[290px] sm:w-[320px] bg-white border border-slate-200 rounded-3xl shadow-xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
-            {/* 出題ステータス選択 */}
             <div className="mb-2.5">
               <div className="px-2 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                 出題ステータス
@@ -3157,7 +3702,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
 
             <div className="my-2 border-t border-slate-100" />
 
-            {/* 対象フォルダ一覧 */}
             <div className="px-2 pb-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
               対象フォルダ
             </div>
@@ -3263,11 +3807,11 @@ export const TalkTab: React.FC<TalkTabProps> = ({
 
               return (
                 <div key={round.id} className="space-y-3.5">
-                  {/* 1. 相手の出題メッセージ（左側・薄いグレー背景） */}
+                  {/* 1. 相手の出題メッセージ */}
                   <div className="flex items-end justify-start space-x-1.5">
                     <div className="max-w-[85%] sm:max-w-[78%] bg-slate-100 text-slate-900 rounded-2xl rounded-tl-xs px-4 py-3 border border-slate-200/70">
                       <p className="text-sm sm:text-[15px] leading-relaxed font-medium select-text">
-                        {renderHighlightedMessage(
+                        {renderInteractiveWords(
                           question.partnerEn,
                           question.targetCard.term
                         )}
@@ -3279,7 +3823,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                       )}
                     </div>
 
-                    {/* 翻訳ボタンは回答後にのみ表示 */}
                     {isAnswered && (
                       <button
                         type="button"
@@ -3296,13 +3839,13 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                     )}
                   </div>
 
-                  {/* 2. 自分の返答メッセージ（右側・薄い青背景 ＋ 下部に👍/❌絵文字） */}
+                  {/* 2. 自分の返答メッセージ */}
                   {isAnswered && chosen && (
                     <>
                       <div className="flex flex-col items-end">
                         <div className="max-w-[85%] sm:max-w-[78%] bg-blue-100/75 text-slate-900 rounded-2xl rounded-tr-xs px-4 py-3 border border-blue-200/80">
                           <p className="text-sm sm:text-[15px] leading-relaxed font-semibold select-text">
-                            {chosen.en}
+                            {renderInteractiveWords(chosen.en)}
                           </p>
                           {showJa && chosen.ja && (
                             <p className="text-xs text-slate-600 mt-1.5 pt-1.5 border-t border-blue-200/70 leading-relaxed select-text">
@@ -3311,13 +3854,12 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                           )}
                         </div>
 
-                        {/* 自分のメッセージ直下の絵文字リアクション */}
                         <div className="-mt-2 mr-3 z-10 bg-white border border-slate-200 rounded-full px-2 py-0.5 shadow-2xs text-sm leading-none">
                           {chosen.isCorrect ? '👍' : '❌'}
                         </div>
                       </div>
 
-                      {/* 3. 相手の返信メッセージ内での正誤判定・解説（左側・薄いグレー背景） */}
+                      {/* 3. 解説メッセージ */}
                       <div className="flex justify-start">
                         <div className="max-w-[85%] sm:max-w-[78%] bg-slate-100 text-slate-900 rounded-2xl rounded-tl-xs px-4 py-3 border border-slate-200/70 space-y-2 text-xs sm:text-[13px]">
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3326,9 +3868,18 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                                 ? '👍 正解！自然な返答です。'
                                 : '❌ おしい！文脈に合わない返答です。'}
                             </span>
-                            <span className="text-[11px] font-bold bg-white text-blue-700 border border-blue-200/80 px-2.5 py-0.5 rounded-full">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDictTarget({
+                                  word: question.targetCard.term,
+                                  sentence: question.partnerEn,
+                                })
+                              }
+                              className="text-[11px] font-bold bg-white hover:bg-blue-50 text-blue-700 border border-blue-200/80 px-2.5 py-0.5 rounded-full transition"
+                            >
                               {question.targetCard.term}：{question.targetCard.definition}
-                            </span>
+                            </button>
                           </div>
 
                           {!chosen.isCorrect && correctChoice && (
@@ -3337,7 +3888,7 @@ export const TalkTab: React.FC<TalkTabProps> = ({
                                 最適な返答:{' '}
                               </span>
                               <span className="font-semibold">
-                                {correctChoice.en}
+                                {renderInteractiveWords(correctChoice.en)}
                               </span>
                               {showJa && correctChoice.ja && (
                                 <span className="text-slate-600 block sm:inline sm:ml-1">
@@ -3361,7 +3912,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
             })
           )}
 
-          {/* ローディング中の相手吹き出し（薄いグレー背景） */}
           {isGenerating && (
             <div className="flex justify-start">
               <div className="bg-slate-100 rounded-2xl rounded-tl-xs px-4 py-3 border border-slate-200/70 flex items-center space-x-2 text-xs font-bold text-slate-600">
@@ -3371,7 +3921,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
             </div>
           )}
 
-          {/* エラー表示 */}
           {errorMsg && (
             <div className="bg-white border border-rose-200 rounded-2xl p-4 shadow-xs flex items-start justify-between gap-3 text-xs text-rose-700">
               <div className="flex items-start space-x-2">
@@ -3404,7 +3953,6 @@ export const TalkTab: React.FC<TalkTabProps> = ({
         </div>
       </main>
 
-      {/* 下部：回答待ちのときのみ表示する自分のメッセージ欄（4択） */}
       {isWaitingReply && activeRound && (
         <footer className="bg-white border-t border-slate-200/80 px-3 sm:px-6 py-3 flex-shrink-0 z-20">
           <div className="max-w-2xl mx-auto w-full">
@@ -3428,6 +3976,17 @@ export const TalkTab: React.FC<TalkTabProps> = ({
           </div>
         </footer>
       )}
+
+      {/* Gemini独自AI辞書ボトムシート */}
+      <DictionarySheet
+        targetWord={dictTarget?.word ?? null}
+        contextSentence={dictTarget?.sentence}
+        settings={settings}
+        decks={decks}
+        cards={cards}
+        onClose={() => setDictTarget(null)}
+        onAddWordToDeck={onAddWordToDeck}
+      />
     </div>
   );
 };
@@ -3838,7 +4397,6 @@ import {
   Languages,
   Loader2,
   BookOpen,
-  Trash2,
   ChevronDown,
   Check,
   Plus,
@@ -3846,17 +4404,23 @@ import {
 } from 'lucide-react';
 import type {
   AppSettings,
+  Deck,
+  Flashcard,
   GeneratedStory,
   WordTiming,
 } from '../types';
 import { getOrUploadStoryAudio } from '../services/ttsService';
+import { DictionarySheet } from './DictionarySheet';
 
 interface StoryTabProps {
   stories: GeneratedStory[];
+  decks: Deck[];
+  cards: Flashcard[];
   settings: AppSettings;
   initialStoryId?: string | null;
   onStoryUpdated: (story: GeneratedStory) => void;
   onStoryDeleted: (storyId: string) => void;
+  onAddWordToDeck: (term: string, definition: string, deckId?: string) => void;
   onOpenSidebar: () => void;
   onNavigateToCreateStory: () => void;
 }
@@ -3870,6 +4434,8 @@ interface TokenWord {
   charEndInSentence: number;
 }
 
+const LONG_PRESS_DELAY_MS = 400;
+
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   const mins = Math.floor(s / 60);
@@ -3879,10 +4445,12 @@ function formatTime(sec: number): string {
 
 export const StoryTab: React.FC<StoryTabProps> = ({
   stories,
+  decks,
+  cards,
   settings,
   initialStoryId,
   onStoryUpdated,
-  onStoryDeleted,
+  onAddWordToDeck,
   onOpenSidebar,
   onNavigateToCreateStory,
 }) => {
@@ -3890,6 +4458,12 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const [selectedStoryId, setSelectedStoryId] = useState<string | null>(
     () => initialStoryId ?? stories[0]?.id ?? null
   );
+
+  // 辞書ポップアップ用ステート
+  const [dictTarget, setDictTarget] = useState<{
+    word: string;
+    sentence: string;
+  } | null>(null);
 
   useEffect(() => {
     if (initialStoryId) {
@@ -3917,11 +4491,22 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const rafIdRef = useRef<number | null>(null);
   const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
 
+  // 長押し判定用Ref
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef<boolean>(false);
+  const pressStartPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearLongPressTimer = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  }, []);
+
   const closeMenu = useCallback(() => {
     setIsStoryMenuOpen(false);
   }, []);
 
-  // ストーリー全文を単語トークン一覧へ分解
   const { tokensBySentence, allTokens } = useMemo(() => {
     if (!story) return { tokensBySentence: [] as TokenWord[][], allTokens: [] as TokenWord[] };
     const bySentence: TokenWord[][] = [];
@@ -3952,7 +4537,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     return { tokensBySentence: bySentence, allTokens: flat };
   }, [story]);
 
-  // 単語ごとのタイムライン（ElevenLabsのwith-timestampsがあればそれを優先、なければ句読点重み付き近似）
   const wordTimeline: WordTiming[] = useMemo(() => {
     if (!story || allTokens.length === 0) return [];
 
@@ -4055,11 +4639,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
   useEffect(() => {
     return () => {
+      clearLongPressTimer();
       stopAllPlayback(true);
     };
-  }, [stopAllPlayback]);
+  }, [clearLongPressTimer, stopAllPlayback]);
 
-  // 再生中の単語が画面外に行かないよう緩やかに追従
   useEffect(() => {
     if (activeWordIdx >= 0 && isPlaying) {
       const el = wordRefs.current[activeWordIdx];
@@ -4067,7 +4651,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     }
   }, [activeWordIdx, isPlaying]);
 
-  // 60fpsでaudio.currentTimeを監視し、単語ハイライトを遅延ゼロで更新
   const startAudioSyncLoop = useCallback(() => {
     stopRafLoop();
     const tick = () => {
@@ -4080,7 +4663,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     rafIdRef.current = requestAnimationFrame(tick);
   }, [findWordIndexAtTime, stopRafLoop]);
 
-  // 端末標準音声（web-speech）の単語境界イベント（onboundary）同期再生
   const playWebSpeechStoryFromSentence = useCallback(
     (startSentenceIdx: number) => {
       if (!story || typeof window === 'undefined' || !window.speechSynthesis) return;
@@ -4283,12 +4865,42 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     setActiveWordIdx(targetIdx);
   };
 
-  // 任意の単語をタップしたらその単語の開始秒数から即座に再生
+  // 通常タップ：その単語の開始位置から音声再生
   const handleWordClick = async (token: TokenWord) => {
     if (!story) return;
     const timing = wordTimeline[token.globalWordIdx];
     const targetSec = timing ? timing.start : 0;
     await loadAndPlayAudio(targetSec, token.sentenceIdx);
+  };
+
+  // 長押し開始：400msホールドしたらAI辞書を開く
+  const handleWordPointerDown = (e: React.PointerEvent, token: TokenWord) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    clearLongPressTimer();
+    longPressTriggeredRef.current = false;
+    pressStartPosRef.current = { x: e.clientX, y: e.clientY };
+
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      longPressTimerRef.current = null;
+      const sentenceText = story?.sentences[token.sentenceIdx]?.en || '';
+      setDictTarget({ word: token.text, sentence: sentenceText });
+    }, LONG_PRESS_DELAY_MS);
+  };
+
+  // 指やカーソルが一定以上動いたら（スクロール等）長押しキャンセル
+  const handleWordPointerMove = (e: React.PointerEvent) => {
+    if (!pressStartPosRef.current || longPressTimerRef.current === null) return;
+    const dx = Math.abs(e.clientX - pressStartPosRef.current.x);
+    const dy = Math.abs(e.clientY - pressStartPosRef.current.y);
+    if (dx > 10 || dy > 10) {
+      clearLongPressTimer();
+    }
+  };
+
+  const handleWordPointerUpOrCancel = () => {
+    clearLongPressTimer();
+    pressStartPosRef.current = null;
   };
 
   const usedSet = useMemo(() => {
@@ -4310,7 +4922,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     [usedSet]
   );
 
-  // 1文内の単語群をレンダリング（単語ごとの黄色ハイライト＋学習単語アンダーライン）
   const renderSentenceWords = (sentenceIdx: number) => {
     const tokens = tokensBySentence[sentenceIdx] || [];
     return tokens.map((token, idx) => {
@@ -4323,12 +4934,22 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             ref={(el) => {
               wordRefs.current[token.globalWordIdx] = el;
             }}
+            onPointerDown={(e) => handleWordPointerDown(e, token)}
+            onPointerMove={handleWordPointerMove}
+            onPointerUp={handleWordPointerUpOrCancel}
+            onPointerCancel={handleWordPointerUpOrCancel}
+            onContextMenu={(e) => e.preventDefault()}
             onClick={(e) => {
               e.stopPropagation();
+              // 長押しで辞書が開いた直後は音声再生をスキップ
+              if (longPressTriggeredRef.current) {
+                longPressTriggeredRef.current = false;
+                return;
+              }
               handleWordClick(token);
             }}
-            title="タップしてこの単語から再生"
-            className={`inline rounded-md px-0.5 -mx-0.5 transition-colors duration-75 cursor-pointer ${
+            title="タップでここから再生 / 長押しでAI辞書"
+            className={`inline rounded-md px-0.5 -mx-0.5 transition-colors duration-75 cursor-pointer select-none ${
               isHighlighted
                 ? 'bg-amber-200 text-slate-950 font-semibold'
                 : 'hover:bg-slate-200/70'
@@ -4486,7 +5107,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               </p>
             )}
 
-            {/* 日本語訳OFF時は自然な段落（詰めた表示）、ON時は1文ごとの対訳レイアウト */}
             {showTranslation ? (
               <div className="space-y-4">
                 {story.sentences.map((sentence, idx) => (
@@ -4494,7 +5114,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                     key={idx}
                     className="rounded-2xl px-3 py-2 -mx-3 transition-colors"
                   >
-                    <p className="text-base sm:text-lg leading-relaxed font-medium text-slate-800 select-text">
+                    <p className="text-base sm:text-lg leading-relaxed font-medium text-slate-800">
                       {renderSentenceWords(idx)}
                     </p>
                     <p className="text-xs sm:text-sm text-slate-500 mt-1.5 leading-relaxed select-text">
@@ -4504,7 +5124,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 ))}
               </div>
             ) : (
-              <p className="text-base sm:text-lg leading-[1.9] font-medium text-slate-800 select-text">
+              <p className="text-base sm:text-lg leading-[1.9] font-medium text-slate-800">
                 {story.sentences.map((_, idx) => (
                   <React.Fragment key={idx}>
                     {renderSentenceWords(idx)}
@@ -4517,16 +5137,18 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             {story.usedTerms.length > 0 && (
               <div className="pt-6 border-t border-slate-200/80 space-y-2.5">
                 <div className="text-[11px] font-bold text-slate-400">
-                  使用された単語
+                  使用された単語（タップで辞書表示）
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {story.usedTerms.map((term, idx) => (
-                    <span
+                    <button
                       key={`${term}-${idx}`}
-                      className="text-xs font-bold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200/70"
+                      type="button"
+                      onClick={() => setDictTarget({ word: term, sentence: '' })}
+                      className="text-xs font-bold px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/70 transition"
                     >
                       {term}
-                    </span>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -4591,6 +5213,17 @@ export const StoryTab: React.FC<StoryTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* Gemini独自AI辞書ボトムシート */}
+      <DictionarySheet
+        targetWord={dictTarget?.word ?? null}
+        contextSentence={dictTarget?.sentence}
+        settings={settings}
+        decks={decks}
+        cards={cards}
+        onClose={() => setDictTarget(null)}
+        onAddWordToDeck={onAddWordToDeck}
+      />
     </div>
   );
 };
@@ -4619,6 +5252,7 @@ import type {
 } from '../types';
 import { isCardDue, getStateBadge } from '../services/fsrsService';
 import { playCardAudio, playTTSPreview } from '../services/ttsService';
+import { DictionarySheet } from './DictionarySheet';
 
 interface LibraryTabProps {
   decks: Deck[];
@@ -4629,6 +5263,7 @@ interface LibraryTabProps {
   initialSearchQuery?: string;
   onStartStudy: (deckId: string, isPractice?: boolean) => void;
   onAddCardToDeck: (deckId: string) => void;
+  onAddWordToDeck?: (term: string, definition: string, deckId?: string) => void;
   onEditDeck: (
     deckId: string,
     updates: {
@@ -4669,6 +5304,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   initialDeckId,
   initialSearchQuery,
   onStartStudy,
+  onAddWordToDeck,
   onEditDeck,
   onDeleteDeck,
   onDeleteCard,
@@ -4683,6 +5319,12 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   );
   const [highlightQuery, setHighlightQuery] = useState(initialSearchQuery ?? '');
   const [playingCardId, setPlayingCardId] = useState<string | null>(null);
+
+  // 辞書ポップアップ用ステート
+  const [dictTarget, setDictTarget] = useState<{
+    word: string;
+    sentence: string;
+  } | null>(null);
 
   const [showAllDecks, setShowAllDecks] = useState(false);
   const [showAllStories, setShowAllStories] = useState(false);
@@ -4867,7 +5509,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     : sortedStories.slice(0, 4);
 
   // ==========================================
-  // デッキ詳細（単語一覧・編集画面）
+  // デッキ詳細（単語一覧・編集・AI辞書画面）
   // ==========================================
   if (selectedDeck) {
     const dueCount = deckCards.filter((c) => isCardDue(c)).length;
@@ -5001,7 +5643,11 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
               return (
                 <div
                   key={card.id}
-                  className="bg-white border border-slate-200/80 rounded-2xl p-3.5 flex items-center justify-between hover:border-blue-200 hover:shadow-xs transition"
+                  onClick={() =>
+                    setDictTarget({ word: card.term, sentence: '' })
+                  }
+                  title="タップしてAI辞書を表示・生成"
+                  className="bg-white border border-slate-200/80 rounded-2xl p-3.5 flex items-center justify-between hover:border-blue-300 hover:shadow-xs cursor-pointer transition active:scale-[0.99]"
                 >
                   <div className="flex-1 min-w-0 pr-3">
                     <div className="flex items-center space-x-2 mb-1">
@@ -5019,7 +5665,10 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                     </p>
                   </div>
 
-                  <div className="flex items-center space-x-1 flex-shrink-0">
+                  <div
+                    className="flex items-center space-x-1 flex-shrink-0"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     <button
                       type="button"
                       onClick={() => handlePlayWord(card)}
@@ -5058,6 +5707,17 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
             })
           )}
         </div>
+
+        {/* Gemini独自AI辞書ボトムシート（タップした単語を表示 / 未生成なら生成してSupabase保存） */}
+        <DictionarySheet
+          targetWord={dictTarget?.word ?? null}
+          contextSentence={dictTarget?.sentence}
+          settings={settings}
+          decks={decks}
+          cards={cards}
+          onClose={() => setDictTarget(null)}
+          onAddWordToDeck={onAddWordToDeck}
+        />
 
         {/* デッキ編集モーダル */}
         {isEditingDeck && (
@@ -7014,6 +7674,15 @@ export interface TalkRound {
   selectedChoiceIdx: number | null;
   createdAt: string;
 }
+
+export interface DictionaryEntry {
+  word: string;
+  displayWord: string;
+  partOfSpeech: string;
+  meaningJa: string;
+  nuanceJa: string;
+  createdAt: string;
+}
 </file>
 
 <file path="src/components/FlashcardStudy.tsx">
@@ -8663,7 +9332,6 @@ export function App() {
 
   const userRef = useRef<User | null>(null);
   userRef.current = user;
-  const hasRecordedInitialOpenRef = useRef(false);
 
   const [studyMode, setStudyMode] = useState<StudyModeType>(
     () => getStoredStudyTarget().studyMode
@@ -8803,7 +9471,6 @@ export function App() {
         const localRounds = getStoredTalkRounds();
         const dbMap = new Map(dbRounds.map((r) => [r.id, r]));
 
-        // ローカルにのみ存在する未同期の会話があればクラウドへアップロード
         const unsyncedLocal = localRounds.filter((r) => !dbMap.has(r.id));
         if (unsyncedLocal.length > 0 && userId) {
           await supabase.from('talk_rounds').upsert(
@@ -8875,7 +9542,6 @@ export function App() {
     };
   }, [syncWithCloud]);
 
-    // 学習対象タブ（フラッシュカード・ストーリー・トーク）を開いているときのみ利用時間・回数を計測
   useEffect(() => {
     const isLearningTab =
       currentTab === 'study' || currentTab === 'story' || currentTab === 'talk';
@@ -8906,12 +9572,10 @@ export function App() {
       });
     };
 
-    // 学習タブに切り替えた・開いたタイミングでオープン回数を +1
     if (isLearningTab && document.visibilityState === 'visible') {
       recordUsageDelta(1, 0);
     }
 
-    // 学習タブ表示中（visible）のみ滞在時間を5秒ごとに加算
     let lastHiddenAt: number | null = null;
     const timer = window.setInterval(() => {
       if (isLearningTab && document.visibilityState === 'visible') {
@@ -8952,7 +9616,6 @@ export function App() {
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [currentTab]);
-
 
   useEffect(() => {
     const switchToFsrsStudy = () => {
@@ -9268,7 +9931,8 @@ export function App() {
     deckInfo: { name: string; description: string; existingDeckId?: string },
     rawCards: { term: string; definition: string }[],
     ttsProvider: TTSProvider,
-    autoStudy = false
+    autoStudy = false,
+    stayOnCurrentTab = false
   ) => {
     let targetDeckId = deckInfo.existingDeckId;
 
@@ -9340,12 +10004,32 @@ export function App() {
       }
     }
 
+    if (stayOnCurrentTab) return;
+
     if (autoStudy) {
       handleSelectStudyTarget('fsrs', null);
     } else {
       handleTabChange('library');
     }
   };
+
+  // AI辞書からワンタップで単語帳へ追加するハンドラ（画面遷移なし）
+  const handleQuickAddFromDictionary = useCallback(
+    (term: string, definition: string, deckId?: string) => {
+      handleCreateSet(
+        {
+          name: 'AI辞書から追加',
+          description: 'ストーリー・トークのAI辞書から登録した単語',
+          existingDeckId: deckId,
+        },
+        [{ term, definition }],
+        'web-speech',
+        false,
+        true
+      );
+    },
+    [decks, cards, user]
+  );
 
   const handleEditDeck = async (
     deckId: string,
@@ -9374,7 +10058,6 @@ export function App() {
         .eq('user_id', user.id);
     }
 
-    // デッキ内の全単語の発音モデルを一括変更する場合
     if (updates.ttsProvider) {
       const targetProvider = updates.ttsProvider;
       const targetCards = cards.filter(
@@ -9397,7 +10080,6 @@ export function App() {
         saveCards(nextCards);
 
         if (user) {
-          // 既存の音声ファイル（.mp3 / .wav）をStorageから削除
           const filesToRemove: string[] = [];
           targetCards.forEach((c) => {
             if (c.frontAudioUrl) {
@@ -9620,10 +10302,13 @@ export function App() {
         ) : currentTab === 'story' ? (
           <StoryTab
             stories={stories}
+            decks={decks}
+            cards={cards}
             settings={settings}
             initialStoryId={activeStoryId}
             onStoryUpdated={handleStoryUpdated}
             onStoryDeleted={handleStoryDeleted}
+            onAddWordToDeck={handleQuickAddFromDictionary}
             onOpenSidebar={() => setIsSidebarOpen(true)}
             onNavigateToCreateStory={() => {
               setAddInitialSubTab('story');
@@ -9639,6 +10324,7 @@ export function App() {
             onRoundCreated={handleTalkRoundCreated}
             onRoundAnswered={handleTalkRoundAnswered}
             onRemoveUnansweredRound={handleRemoveUnansweredTalkRound}
+            onAddWordToDeck={handleQuickAddFromDictionary}
             onOpenSidebar={() => setIsSidebarOpen(true)}
             onNavigateToSettings={() => setCurrentTab('settings')}
             onNavigateToAdd={() => {
@@ -9690,6 +10376,7 @@ export function App() {
                     setAddInitialSubTab('flashcard');
                     setCurrentTab('add');
                   }}
+                  onAddWordToDeck={handleQuickAddFromDictionary}
                   onDeleteDeck={handleDeleteDeck}
                   onDeleteCard={handleDeleteCard}
                   onResetCard={handleResetCard}
@@ -9701,6 +10388,7 @@ export function App() {
                   onDeleteStory={handleStoryDeleted}
                 />
               )}
+
 
               {currentTab === 'add' && (
                 <AddModal
