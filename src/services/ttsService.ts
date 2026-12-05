@@ -17,10 +17,10 @@ export interface TTSPlayResult {
 const FIXED_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'; // Sarah - Mature, Reassuring, Confident
 const FIXED_ELEVENLABS_MODEL_ID = 'eleven_flash_v2_5';
 
-// 1. フラッシュカード用（単発単語向け：ブレを最小限に抑えた辞書トーン）
+// 1. フラッシュカード用（単発単語向け：アクセント・抑揚のブレを完全に抑えた辞書トーン）
 const CARD_ELEVENLABS_VOICE_SETTINGS = {
-  stability: 0.85,
-  similarity_boost: 0.8,
+  stability: 1.0,
+  similarity_boost: 0.85,
   style: 0.0,
   use_speaker_boost: true,
 } as const;
@@ -84,6 +84,11 @@ export async function fetchTTSBlob(
       throw new Error('設定画面で ElevenLabs APIキーを設定してください');
     }
 
+    const trimmedText = text.trim();
+    const isJapanese = /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]/.test(
+      trimmedText
+    );
+
     const res = await fetch(
       `https://api.elevenlabs.io/v1/text-to-speech/${FIXED_ELEVENLABS_VOICE_ID}`,
       {
@@ -93,8 +98,10 @@ export async function fetchTTSBlob(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          text: text.trim(),
+          text: trimmedText,
           model_id: FIXED_ELEVENLABS_MODEL_ID,
+          language_code: isJapanese ? 'ja' : 'en',
+          seed: 1,
           voice_settings: CARD_ELEVENLABS_VOICE_SETTINGS,
         }),
       }
@@ -188,6 +195,7 @@ async function fetchElevenLabsWithTimestamps(
       body: JSON.stringify({
         text: fullText,
         model_id: FIXED_ELEVENLABS_MODEL_ID,
+        language_code: 'en',
         voice_settings: STORY_ELEVENLABS_VOICE_SETTINGS,
       }),
     }
