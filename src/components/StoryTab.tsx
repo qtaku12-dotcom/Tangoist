@@ -858,7 +858,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               onClick={handleToggleSvoc}
               disabled={isAnalyzingSvoc}
               aria-pressed={showSvoc}
-              className={`h-10 flex items-center space-x-1.5 px-3 rounded-full backdrop-blur-md border shadow-sm text-xs font-bold transition active:scale-95 ${
+              aria-label="SVOC表示切替"
+              className={`h-10 flex items-center justify-center px-3.5 rounded-full backdrop-blur-md border shadow-sm text-xs font-bold transition active:scale-95 ${
                 showSvoc
                   ? 'bg-slate-900 text-white border-slate-900'
                   : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50'
@@ -868,15 +869,15 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               {isAnalyzingSvoc ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <span className="flex items-center space-x-0.5">
+                <span className="flex items-center space-x-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
                   <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                   <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
                 </span>
               )}
-              <span>SVOC</span>
             </button>
+
 
             <button
               type="button"
@@ -888,7 +889,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50'
               }`}
             >
-              <Languages className="w-3.5 h-3.5" />
+              <Languages className="w-3.5 h-3.5"/>
               <span className="hidden sm:inline">日本語訳</span>
             </button>
           </div>
@@ -940,7 +941,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                     </span>
                   </div>
                   <span className="text-[10px] text-slate-400">
-                    下線 = 節内のSVOC（再生停止中）
+                    下線 = 節内のSVOC
                   </span>
                 </div>
               )}
