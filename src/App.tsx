@@ -48,10 +48,11 @@ import { LibraryTab } from './components/LibraryTab';
 import { AddModal } from './components/AddModal';
 import { SettingsTab } from './components/SettingsTab';
 import { CalendarTab } from './components/CalendarTab';
+import { WritingTab } from './components/WritingTab';
 import { clearActiveDueNotifications, syncAppBadge } from './services/pushService';
 
 const TAB_TITLES: Record<
-  Exclude<TabType, 'study' | 'story' | 'talk' | 'calendar'>,
+  Exclude<TabType, 'study' | 'story' | 'writing' | 'calendar'>,
   string
 > = {
   add: '新規作成',
@@ -360,7 +361,7 @@ export function App() {
   // 利用時間・オープン回数のイベント駆動計測（Reactのsettings stateは更新せず再レンダリングを防止）
   useEffect(() => {
     const isLearningTab =
-      currentTab === 'study' || currentTab === 'story' || currentTab === 'talk';
+      currentTab === 'study' || currentTab === 'story' || currentTab === 'writing';
 
     const getDateKey = (d = new Date()) =>
       `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
@@ -1163,15 +1164,11 @@ export function App() {
               setCurrentTab('add');
             }}
           />
-        ) : currentTab === 'talk' ? (
-          <TalkTab
+        ) : currentTab === 'writing' ? (
+          <WritingTab
             cards={cards}
             decks={decks}
-            rounds={talkRounds}
             settings={settings}
-            onRoundCreated={handleTalkRoundCreated}
-            onRoundAnswered={handleTalkRoundAnswered}
-            onRemoveUnansweredRound={handleRemoveUnansweredTalkRound}
             onAddWordToDeck={handleQuickAddFromDictionary}
             onOpenSidebar={() => setIsSidebarOpen(true)}
             onNavigateToSettings={() => setCurrentTab('settings')}

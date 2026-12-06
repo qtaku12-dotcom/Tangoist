@@ -59,7 +59,7 @@ export interface AppSettings {
   usageStats?: Record<string, DailyUsageStat>;
 }
 
-export type TabType = 'study' | 'story' | 'talk' | 'library' | 'add' | 'settings' | 'calendar';
+export type TabType = 'study' | 'story' | 'writing' | 'library' | 'add' | 'settings' | 'calendar';
 export type StudyModeType = 'fsrs' | 'normal';
 
 export type StoryLengthType = number;
@@ -150,4 +150,41 @@ export interface DictionaryEntry {
   meaningJa: string;
   nuanceJa: string;
   createdAt: string;
+}
+
+export type WritingWordLimitType = 'none' | '30-50' | '80-120' | '150-200';
+
+export interface WritingTargetWord {
+  id: string;
+  deckId: string;
+  term: string;
+  definition: string;
+}
+
+export interface WritingPrompt {
+  id: string;
+  topicType: string; // e.g., "Opinion Essay", "Email Reply", "Discussion"
+  promptEn: string;
+  promptJa: string;
+  targetWords: WritingTargetWord[];
+  wordLimit: WritingWordLimitType;
+  createdAt: string;
+}
+
+export interface WritingCorrectionPoint {
+  original: string;
+  corrected: string;
+  category: 'grammar' | 'vocabulary' | 'naturalness' | 'structure';
+  explanationJa: string;
+}
+
+export interface WritingFeedback {
+  score: number; // 0 - 100
+  wordCount: number;
+  isWithinWordLimit: boolean;
+  overallCommentJa: string;
+  correctedFullText: string;
+  corrections: WritingCorrectionPoint[];
+  modelAnswerEn: string;
+  modelAnswerJa: string;
 }
