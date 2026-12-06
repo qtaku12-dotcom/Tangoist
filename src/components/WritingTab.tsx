@@ -14,7 +14,6 @@ import {
   ArrowRight,
   Folder,
   Hash,
-  Check,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -71,7 +70,6 @@ function buildTermRegex(term: string): RegExp | null {
   const clean = term.trim();
   if (!clean) return null;
   const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // 活用形（-s, -ed, -ing, -ly 等）も柔軟にヒットさせる
   const stem =
     clean.length > 4 && !clean.includes(' ')
       ? escaped.slice(0, escaped.length - 1)
@@ -172,7 +170,7 @@ export const WritingTab: React.FC<WritingTabProps> = ({
     return { candidateCards: deckCards, isFallbackToUnlearned: true };
   }, [cards, selectedDeckId]);
 
-  // 書きやすさを重視し、ランダムに1〜2個の必須使用単語をピックアップ
+  // ランダムに1〜2個の必須使用単語をピックアップ
   const pickRandomTargetCards = useCallback((pool: Flashcard[]): Flashcard[] => {
     if (pool.length === 0) return [];
     const maxPick = Math.min(2, pool.length);
@@ -230,16 +228,6 @@ export const WritingTab: React.FC<WritingTabProps> = ({
     hasAutoLoadedRef.current = true;
     handleCreateNewPrompt();
   }, [cards.length, handleCreateNewPrompt]);
-
-  // 必須使用ワードがユーザー入力内に含まれているかリアルタイム判定
-  const targetWordUsageList = useMemo(() => {
-    if (!currentPrompt) return [];
-    return currentPrompt.targetWords.map((tw) => {
-      const regex = buildTermRegex(tw.term);
-      const isUsed = regex ? regex.test(userDraft) : false;
-      return { ...tw, isUsed };
-    });
-  }, [currentPrompt, userDraft]);
 
   // リアルタイム語数カウント
   const currentWordCount = useMemo(() => {
@@ -506,13 +494,10 @@ export const WritingTab: React.FC<WritingTabProps> = ({
               )}
 
               {/* 1. Questionカード */}
-              <section className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-2xs space-y-4">
-                <div className="flex items-center space-x-2 flex-wrap gap-y-1">
-                  <span className="text-[11px] font-extrabold text-blue-700 bg-blue-50 border border-blue-200/80 px-2.5 py-0.5 rounded-full">
+              <section className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-2xs space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-slate-800">
                     Question
-                  </span>
-                  <span className="text-[11px] font-bold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full">
-                    {WORD_LIMIT_LABELS[wordLimit].label}
                   </span>
                   {isFallbackToUnlearned && (
                     <span className="text-[10px] font-medium text-amber-600">
@@ -529,13 +514,45 @@ export const WritingTab: React.FC<WritingTabProps> = ({
                     </span>
                   </div>
                 ) : currentPrompt ? (
-                  <p className="text-base sm:text-lg leading-[1.85] font-semibold text-slate-900">
-                    {renderInteractiveText(currentPrompt.promptEn)}
-                  </p>
+                  <>
+                    <p className="text-base sm:text-lg leading-[1.85] font-semibold text-slate-900">
+                      {renderInteractiveText(currentPrompt.promptEn)}
+                    </p>
+
+                    {currentPrompt.targetWords.length > 0 && (
+                      <p className="text-xs sm:text-sm text-slate-600 pt-2.5 border-t border-slate-100 leading-relaxed">
+                        <span>次の単語を使って回答してください：</span>
+                        {currentPrompt.targetWords.map((tw, idx) => (
+                          <React.Fragment key={tw.id}>
+                            <span
+                              onPointerDown={(e) =>
+                                handleWordPointerDown(
+                                  e,
+                                  tw.term,
+                                  currentPrompt.promptEn
+                                )
+                              }
+                              onPointerMove={handleWordPointerMove}
+                              onPointerUp={handleWordPointerUpOrCancel}
+                              onPointerCancel={handleWordPointerUpOrCancel}
+                              onContextMenu={(e) => e.preventDefault()}
+                              title="長押しでAI辞書"
+                              className="font-bold text-blue-700 underline decoration-blue-500 decoration-2 underline-offset-4 cursor-pointer select-none px-0.5 hover:bg-blue-50 rounded transition"
+                            >
+                              {tw.term}
+                            </span>
+                            {idx < currentPrompt.targetWords.length - 1
+                              ? '、'
+                              : ''}
+                          </React.Fragment>
+                        ))}
+                      </p>
+                    )}
+                  </>
                 ) : null}
               </section>
 
-              {/* 2. Opinion入力エリア（必須使用ワードのリアルタイムチェック付き） */}
+              {/* 2. Opinion入力エリア */}
               {currentPrompt && !isGeneratingPrompt && (
                 <section className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-2xs space-y-3.5">
                   <div className="flex items-center justify-between">
@@ -558,47 +575,12 @@ export const WritingTab: React.FC<WritingTabProps> = ({
                     </div>
                   </div>
 
-                  {/* 回答に使う必須ワード（リアルタイム使用状況チェック） */}
-                  {targetWordUsageList.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {targetWordUsageList.map((tw) => (
-                        <span
-                          key={tw.id}
-                          onPointerDown={(e) =>
-                            handleWordPointerDown(
-                              e,
-                              tw.term,
-                              currentPrompt.promptEn
-                            )
-                          }
-                          onPointerMove={handleWordPointerMove}
-                          onPointerUp={handleWordPointerUpOrCancel}
-                          onPointerCancel={handleWordPointerUpOrCancel}
-                          onContextMenu={(e) => e.preventDefault()}
-                          title="長押しでAI辞書"
-                          className={`inline-flex items-center space-x-1 text-xs font-bold px-2.5 py-1 rounded-lg border cursor-pointer select-none transition ${
-                            tw.isUsed
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                              : 'bg-blue-50 text-blue-700 border-blue-200'
-                          }`}
-                        >
-                          {tw.isUsed ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[2.5]" />
-                          ) : (
-                            <span className="w-1.5 h-1.5 rounded-full bg-blue-500 mr-0.5" />
-                          )}
-                          <span>{tw.term}</span>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
                   <textarea
                     value={userDraft}
                     onChange={(e) => setUserDraft(e.target.value)}
                     disabled={isEvaluating}
                     rows={5}
-                    placeholder="Write your opinion in English using the required words..."
+                    placeholder="Write your opinion in English here..."
                     className="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-600 rounded-2xl p-4 text-sm sm:text-base leading-relaxed text-slate-900 placeholder-slate-400 outline-none transition resize-y select-text"
                   />
 
