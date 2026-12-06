@@ -7,7 +7,6 @@ import type {
   StudyModeType,
   GeneratedStory,
   TTSProvider,
-  TalkRound,
 } from '../types';
 
 const DECKS_KEY = 'tangoist_decks';
@@ -16,9 +15,8 @@ const SETTINGS_KEY = 'tangoist_settings';
 const LOGS_KEY = 'tangoist_review_logs';
 const STUDY_TARGET_KEY = 'tangoist_study_target';
 const STORIES_KEY = 'tangoist_stories';
-const TALK_ROUNDS_KEY = 'tangoist_talk_rounds';
 
-const DEFAULT_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'; // Sarah (標準英語ボイス)
+const DEFAULT_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL';
 const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -46,7 +44,6 @@ function sanitizeTTSProvider(raw: any, hasAudioUrl: boolean): TTSProvider {
   if (raw === 'elevenlabs' || raw === 'gemini-tts' || raw === 'web-speech') {
     return raw;
   }
-  // 旧データに ttsProvider が未保存の場合、既に音声URLがあれば有料音声扱い、なければ標準音声に固定して上書きを防止
   return hasAudioUrl ? 'elevenlabs' : 'web-speech';
 }
 
@@ -372,37 +369,5 @@ export function mapDBToStory(row: any): GeneratedStory {
     audioUrl: row.audio_url ?? undefined,
     wordTimings: Array.isArray(row.word_timings) ? row.word_timings : undefined,
     createdAt: row.created_at,
-  };
-}
-
-export function getStoredTalkRounds(): TalkRound[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(TALK_ROUNDS_KEY);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-export function saveTalkRounds(rounds: TalkRound[]): void {
-  try {
-    localStorage.setItem(TALK_ROUNDS_KEY, JSON.stringify(rounds));
-  } catch (e) {
-    console.warn('LocalStorage へのトーク履歴保存上限に達しました:', e);
-  }
-}
-
-export function mapDBToTalkRound(row: any): TalkRound {
-  return {
-    id: row.id,
-    question: row.question,
-    selectedChoiceIdx:
-      typeof row.selected_choice_idx === 'number'
-        ? row.selected_choice_idx
-        : null,
-    createdAt: row.created_at || row.question?.createdAt || new Date().toISOString(),
   };
 }

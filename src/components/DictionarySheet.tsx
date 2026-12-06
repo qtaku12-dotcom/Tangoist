@@ -48,7 +48,6 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
   );
   const [justAdded, setJustAdded] = useState(false);
 
-  // 辞書が開いている間、背後のストーリー・トーク画面のスクロールを完全にロックする
   useEffect(() => {
     if (!targetWord) return;
 

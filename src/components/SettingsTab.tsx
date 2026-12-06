@@ -769,7 +769,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         <div className="space-y-5">
           <div>
             <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              ストーリー生成・トーク・Gemini TTS 共通エンジン
+              ストーリー生成・ライティング・Gemini TTS 共通エンジン
             </h3>
             <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
               <div className="flex items-center justify-between">
@@ -877,7 +877,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               )}
 
               <p className="text-xs text-slate-500 leading-relaxed pt-1 border-t border-slate-100">
-                ストーリー生成・トーク問題生成・Gemini TTS音声合成に使用します。APIキーはこの端末のブラウザ内にのみ保存され、クラウドには送信されません。
+                ストーリー生成・ライティング添削・Gemini TTS音声合成に使用します。APIキーはこの端末のブラウザ内にのみ保存され、クラウドには送信されません。
               </p>
             </div>
           </div>

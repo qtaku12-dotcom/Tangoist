@@ -117,32 +117,6 @@ export interface GeneratedStory {
   createdAt: string;
 }
 
-export interface TalkChoice {
-  en: string;
-  isCorrect: boolean;
-}
-
-export interface TalkQuestion {
-  id: string;
-  targetCard: {
-    id: string;
-    deckId: string;
-    term: string;
-    definition: string;
-  };
-  partnerEn: string;
-  partnerJa: string;
-  choices: TalkChoice[];
-  createdAt: string;
-}
-
-export interface TalkRound {
-  id: string;
-  question: TalkQuestion;
-  selectedChoiceIdx: number | null;
-  createdAt: string;
-}
-
 export interface DictionaryEntry {
   word: string;
   displayWord: string;
@@ -163,7 +137,7 @@ export interface WritingTargetWord {
 
 export interface WritingPrompt {
   id: string;
-  topicType: string; // e.g., "Opinion Essay", "Email Reply", "Discussion"
+  topicType: string;
   promptEn: string;
   promptJa: string;
   targetWords: WritingTargetWord[];
@@ -179,7 +153,7 @@ export interface WritingCorrectionPoint {
 }
 
 export interface WritingFeedback {
-  score: number; // 0 - 100
+  score: number;
   wordCount: number;
   isWithinWordLimit: boolean;
   overallCommentJa: string;

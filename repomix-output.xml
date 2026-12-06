@@ -57,6 +57,7 @@ src/
     Sidebar.tsx
     StoryTab.tsx
     TalkTab.tsx
+    WritingTab.tsx
   services/
     dictionaryService.ts
     fsrsService.ts
@@ -66,6 +67,7 @@ src/
     supabase.ts
     talkService.ts
     ttsService.ts
+    writingService.ts
   types/
     index.ts
   App.tsx
@@ -498,6 +500,1068 @@ export default defineConfig({
     chunkSizeWarningLimit: 1000,
   },
 });
+</file>
+
+<file path="src/components/WritingTab.tsx">
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import { State } from 'ts-fsrs';
+import {
+  Send,
+  Loader2,
+  AlertCircle,
+  Settings,
+  Plus,
+  Languages,
+  PenLine,
+  RotateCcw,
+  RefreshCw,
+  Volume2,
+  CheckCircle2,
+  Sparkles,
+  ArrowRight,
+  Folder,
+  Hash,
+} from 'lucide-react';
+import type {
+  AppSettings,
+  Deck,
+  Flashcard,
+  StoryModelType,
+  WritingFeedback,
+  WritingPrompt,
+  WritingWordLimitType,
+} from '../types';
+import {
+  evaluateWritingAnswer,
+  generateWritingPrompt,
+  WORD_LIMIT_LABELS,
+} from '../services/writingService';
+import { playWebSpeech } from '../services/ttsService';
+import { DictionarySheet } from './DictionarySheet';
+
+interface WritingTabProps {
+  cards: Flashcard[];
+  decks: Deck[];
+  settings: AppSettings;
+  onAddWordToDeck: (term: string, definition: string, deckId?: string) => void;
+  onOpenSidebar: () => void;
+  onNavigateToSettings: () => void;
+  onNavigateToAdd: () => void;
+}
+
+const WRITING_MODEL: StoryModelType = 'gemini-4-hydrogen';
+
+const CATEGORY_BADGES: Record<
+  string,
+  { label: string; className: string }
+> = {
+  grammar: {
+    label: '文法・語法',
+    className: 'bg-rose-50 text-rose-700 border-rose-200',
+  },
+  vocabulary: {
+    label: '語彙選択',
+    className: 'bg-blue-50 text-blue-700 border-blue-200',
+  },
+  naturalness: {
+    label: '自然な表現',
+    className: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  },
+  structure: {
+    label: '構成・論理',
+    className: 'bg-purple-50 text-purple-700 border-purple-200',
+  },
+};
+
+export const WritingTab: React.FC<WritingTabProps> = ({
+  cards,
+  decks,
+  settings,
+  onAddWordToDeck,
+  onOpenSidebar,
+  onNavigateToSettings,
+  onNavigateToAdd,
+}) => {
+  const [selectedDeckId, setSelectedDeckId] = useState<string>('all');
+  const [wordLimit, setWordLimit] = useState<WritingWordLimitType>('30-50');
+
+  const [currentPrompt, setCurrentPrompt] = useState<WritingPrompt | null>(null);
+  const [showPromptJa, setShowPromptJa] = useState(false);
+
+  const [userDraft, setUserDraft] = useState('');
+  const [feedback, setFeedback] = useState<WritingFeedback | null>(null);
+
+  const [isGeneratingPrompt, setIsGeneratingPrompt] = useState(false);
+  const [isEvaluating, setIsEvaluating] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [dictTarget, setDictTarget] = useState<{
+    word: string;
+    sentence: string;
+  } | null>(null);
+
+  const topScrollRef = useRef<HTMLDivElement | null>(null);
+  const requestIdRef = useRef<number>(0);
+  const hasAutoLoadedRef = useRef<boolean>(false);
+
+  // 選択されたフォルダ内の「学習済み（New以外）」単語を抽出（なければフォルダ内の全単語にフォールバック）
+  const { candidateCards, isFallbackToUnlearned } = useMemo(() => {
+    const deckCards =
+      selectedDeckId === 'all'
+        ? cards
+        : cards.filter((c) => c.deckId === selectedDeckId);
+
+    const learned = deckCards.filter(
+      (c) => (c.fsrs?.state ?? State.New) !== State.New
+    );
+
+    if (learned.length > 0) {
+      return { candidateCards: learned, isFallbackToUnlearned: false };
+    }
+    return { candidateCards: deckCards, isFallbackToUnlearned: true };
+  }, [cards, selectedDeckId]);
+
+  // ランダムに1〜3個の単語をピックアップ
+  const pickRandomTargetCards = useCallback((pool: Flashcard[]): Flashcard[] => {
+    if (pool.length === 0) return [];
+    const maxPick = Math.min(3, pool.length);
+    const count = Math.floor(Math.random() * maxPick) + 1; // 1 〜 maxPick
+    const shuffled = [...pool].sort(() => Math.random() - 0.5);
+    return shuffled.slice(0, count);
+  }, []);
+
+  // 新しい英語問題文を生成
+  const handleCreateNewPrompt = useCallback(
+    async (overrideLimit?: WritingWordLimitType) => {
+      const reqId = ++requestIdRef.current;
+      setErrorMsg(null);
+      setFeedback(null);
+      setUserDraft('');
+      setShowPromptJa(false);
+
+      if (!settings.geminiApiKey?.trim()) {
+        setErrorMsg('設定画面で Gemini APIキーを登録してください。');
+        return;
+      }
+
+      if (candidateCards.length === 0) {
+        setCurrentPrompt(null);
+        return;
+      }
+
+      const picked = pickRandomTargetCards(candidateCards);
+      const activeLimit = overrideLimit ?? wordLimit;
+
+      setIsGeneratingPrompt(true);
+      try {
+        const prompt = await generateWritingPrompt(
+          picked,
+          activeLimit,
+          WRITING_MODEL,
+          settings
+        );
+        if (reqId !== requestIdRef.current) return;
+        setCurrentPrompt(prompt);
+      } catch (err: any) {
+        if (reqId !== requestIdRef.current) return;
+        setErrorMsg(err?.message || '問題文の生成に失敗しました。');
+      } finally {
+        if (reqId === requestIdRef.current) {
+          setIsGeneratingPrompt(false);
+        }
+      }
+    },
+    [candidateCards, pickRandomTargetCards, settings, wordLimit]
+  );
+
+  // 初回表示時に自動で1問目を作成
+  useEffect(() => {
+    if (cards.length === 0 || hasAutoLoadedRef.current) return;
+    hasAutoLoadedRef.current = true;
+    handleCreateNewPrompt();
+  }, [cards.length, handleCreateNewPrompt]);
+
+  // リアルタイム語数カウント
+  const currentWordCount = useMemo(() => {
+    const trimmed = userDraft.trim();
+    if (!trimmed) return 0;
+    return trimmed.split(/\s+/).filter(Boolean).length;
+  }, [userDraft]);
+
+  const wordCountStatus = useMemo(() => {
+    const limitMeta = WORD_LIMIT_LABELS[wordLimit];
+    if (wordLimit === 'none') {
+      return {
+        color: 'text-slate-500',
+        badgeBg: 'bg-slate-100 text-slate-700',
+        hint: '語数制限なし',
+      };
+    }
+    const min = limitMeta.min ?? 0;
+    const max = limitMeta.max ?? 9999;
+
+    if (currentWordCount === 0) {
+      return {
+        color: 'text-slate-500',
+        badgeBg: 'bg-slate-100 text-slate-600',
+        hint: `目標: ${min}〜${max}語`,
+      };
+    }
+    if (currentWordCount < min) {
+      return {
+        color: 'text-amber-600',
+        badgeBg: 'bg-amber-50 text-amber-700 border border-amber-200',
+        hint: `あと ${min - currentWordCount}語 以上`,
+      };
+    }
+    if (currentWordCount > max) {
+      return {
+        color: 'text-rose-600',
+        badgeBg: 'bg-rose-50 text-rose-700 border border-rose-200',
+        hint: `${currentWordCount - max}語 オーバー`,
+      };
+    }
+    return {
+      color: 'text-emerald-600',
+      badgeBg: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
+      hint: '指定語数内 OK',
+    };
+  }, [currentWordCount, wordLimit]);
+
+  // 英文を提出してAI添削を実行
+  const handleSubmitWriting = async () => {
+    if (!currentPrompt || !userDraft.trim() || isEvaluating) return;
+    setErrorMsg(null);
+    setIsEvaluating(true);
+
+    try {
+      const promptWithLatestLimit: WritingPrompt = {
+        ...currentPrompt,
+        wordLimit,
+      };
+      const result = await evaluateWritingAnswer(
+        promptWithLatestLimit,
+        userDraft,
+        WRITING_MODEL,
+        settings
+      );
+      setFeedback(result);
+      setTimeout(() => {
+        topScrollRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }, 100);
+    } catch (err: any) {
+      setErrorMsg(err?.message || '添削中にエラーが発生しました。');
+    } finally {
+      setIsEvaluating(false);
+    }
+  };
+
+  // 問題文・模範解答内のターゲット単語に青いハイライトを適用してレンダリング
+  const renderHighlightedText = (
+    text: string,
+    targetTerms: string[]
+  ) => {
+    const regexList = targetTerms
+      .map((term) => term.trim())
+      .filter(Boolean)
+      .map((term) => {
+        const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const stem =
+          term.length > 4 ? escaped.slice(0, escaped.length - 1) : escaped;
+        return new RegExp(`^${stem}[a-zA-Z'-]*$`, 'i');
+      });
+
+    const tokens = text.split(/(\s+)/);
+    return tokens.map((token, idx) => {
+      if (/^\s+$/.test(token)) {
+        return <React.Fragment key={idx}>{token}</React.Fragment>;
+      }
+      const pureWord = token.replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '');
+      const isTarget =
+        Boolean(pureWord) && regexList.some((re) => re.test(pureWord));
+
+      return (
+        <span
+          key={idx}
+          onClick={() => {
+            if (pureWord) {
+              setDictTarget({ word: pureWord, sentence: text });
+            }
+          }}
+          title="タップしてAI辞書を開く"
+          className={`cursor-pointer transition ${
+            isTarget
+              ? 'bg-blue-100 text-blue-800 font-bold px-1.5 py-0.5 rounded-md border-b-2 border-blue-500 mx-0.5 hover:bg-blue-200'
+              : 'rounded px-0.5 -mx-0.5 hover:bg-slate-200/70'
+          }`}
+        >
+          {token}
+        </span>
+      );
+    });
+  };
+
+  const targetTermsList = useMemo(
+    () => currentPrompt?.targetWords.map((w) => w.term) || [],
+    [currentPrompt]
+  );
+
+  return (
+    <div className="h-[100dvh] flex flex-col bg-slate-50 select-none overflow-hidden">
+      {/* ヘッダー：フォルダ選択・語数指定・問題更新 */}
+      <header className="bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-3 sm:px-6 py-2.5 flex-shrink-0 z-30">
+        <div className="max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center space-x-2 min-w-0">
+            <button
+              type="button"
+              onClick={onOpenSidebar}
+              className="md:hidden p-2 -ml-1 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition active:scale-95 flex-shrink-0"
+              aria-label="サイドバーを開く"
+            >
+              <span className="flex flex-col space-y-1.5 w-4">
+                <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
+                <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
+              </span>
+            </button>
+
+            <h1 className="hidden md:flex items-center space-x-2 text-base font-black text-slate-900 tracking-tight pr-2">
+              <PenLine className="w-4 h-4 text-blue-600" />
+              <span>ライティング</span>
+            </h1>
+
+            {/* フォルダ選択ピル */}
+            <div className="relative flex items-center">
+              <Folder className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
+              <select
+                aria-label="出題フォルダ"
+                value={selectedDeckId}
+                onChange={(e) => {
+                  setSelectedDeckId(e.target.value);
+                  setTimeout(() => handleCreateNewPrompt(), 0);
+                }}
+                className="bg-slate-100 hover:bg-slate-200/70 border border-slate-200/80 rounded-xl pl-7 pr-2.5 py-1.5 text-xs font-bold text-slate-800 outline-none max-w-[140px] sm:max-w-[180px] truncate transition cursor-pointer"
+              >
+                <option value="all">すべてのフォルダ</option>
+                {decks.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* 語数指定ピル */}
+            <div className="relative flex items-center">
+              <Hash className="w-3.5 h-3.5 text-blue-600 absolute left-2.5 pointer-events-none" />
+              <select
+                aria-label="語数指定"
+                value={wordLimit}
+                onChange={(e) => {
+                  const nextLimit = e.target.value as WritingWordLimitType;
+                  setWordLimit(nextLimit);
+                  if (currentPrompt) {
+                    setCurrentPrompt({ ...currentPrompt, wordLimit: nextLimit });
+                  }
+                }}
+                className="bg-blue-50 hover:bg-blue-100/80 border border-blue-200 rounded-xl pl-7 pr-2.5 py-1.5 text-xs font-bold text-blue-800 outline-none transition cursor-pointer"
+              >
+                {(Object.keys(WORD_LIMIT_LABELS) as WritingWordLimitType[]).map(
+                  (key) => (
+                    <option key={key} value={key}>
+                      {WORD_LIMIT_LABELS[key].label}
+                    </option>
+                  )
+                )}
+              </select>
+            </div>
+          </div>
+
+          {/* 次の問題ボタン */}
+          {cards.length > 0 && (
+            <button
+              type="button"
+              onClick={() => handleCreateNewPrompt()}
+              disabled={isGeneratingPrompt || isEvaluating}
+              className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold shadow-2xs transition active:scale-95 flex-shrink-0"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  isGeneratingPrompt ? 'animate-spin' : ''
+                }`}
+              />
+              <span>別の問題</span>
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* メインコンテンツ領域 */}
+      <main className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 sm:py-6 pb-24">
+        <div ref={topScrollRef} className="max-w-3xl mx-auto space-y-5">
+          {cards.length === 0 ? (
+            <div className="min-h-[60vh] flex flex-col items-center justify-center text-center bg-white border border-slate-200/80 rounded-3xl p-8">
+              <PenLine className="w-12 h-12 text-blue-200 mb-3" />
+              <p className="text-base font-bold text-slate-800">
+                まずは単語を追加しましょう
+              </p>
+              <p className="text-xs text-slate-500 mt-1 mb-5 max-w-xs leading-relaxed">
+                学習した単語を含む英語ライティング問題を作成し、AIが丁寧に添削します
+              </p>
+              <button
+                type="button"
+                onClick={onNavigateToAdd}
+                className="px-5 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center space-x-2 shadow-md shadow-blue-600/20 transition active:scale-95"
+              >
+                <Plus className="w-4 h-4" />
+                <span>新規作成で単語を追加</span>
+              </button>
+            </div>
+          ) : (
+            <>
+              {/* エラー表示 */}
+              {errorMsg && (
+                <div className="bg-white border border-rose-200 rounded-2xl p-4 shadow-xs flex items-start justify-between gap-3 text-xs text-rose-700">
+                  <div className="flex items-start space-x-2">
+                    <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                    <span className="leading-relaxed">{errorMsg}</span>
+                  </div>
+                  {!settings.geminiApiKey?.trim() ? (
+                    <button
+                      type="button"
+                      onClick={onNavigateToSettings}
+                      className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold flex items-center space-x-1 flex-shrink-0"
+                    >
+                      <Settings className="w-3.5 h-3.5" />
+                      <span>設定へ</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleCreateNewPrompt()}
+                      className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold flex items-center space-x-1 flex-shrink-0"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>再試行</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* 1. 問題文カード（すべて英語 ＋ 学習済み単語1〜3語の青ハイライト） */}
+              <section className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-2xs space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center space-x-2 flex-wrap gap-y-1">
+                    <span className="text-[11px] font-extrabold text-blue-700 bg-blue-50 border border-blue-200/80 px-2.5 py-0.5 rounded-full">
+                      {currentPrompt?.topicType || 'Writing Prompt'}
+                    </span>
+                    <span className="text-[11px] font-bold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                      {WORD_LIMIT_LABELS[wordLimit].label}
+                    </span>
+                    {isFallbackToUnlearned && (
+                      <span className="text-[10px] font-medium text-amber-600">
+                        ※学習済み単語がないため未学習単語から出題中
+                      </span>
+                    )}
+                  </div>
+
+                  {currentPrompt && (
+                    <div className="flex items-center space-x-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          playWebSpeech(
+                            currentPrompt.promptEn,
+                            settings.speechRate
+                          )
+                        }
+                        className="p-2 rounded-full border border-slate-200 text-slate-600 hover:text-blue-600 hover:bg-blue-50 transition"
+                        title="問題文を読み上げる"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                      </button>
+                      {currentPrompt.promptJa && (
+                        <button
+                          type="button"
+                          onClick={() => setShowPromptJa((prev) => !prev)}
+                          className={`p-2 rounded-full border transition ${
+                            showPromptJa
+                              ? 'bg-blue-600 text-white border-blue-600'
+                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                          }`}
+                          title="問題文の和訳を表示"
+                        >
+                          <Languages className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {isGeneratingPrompt ? (
+                  <div className="py-8 flex flex-col items-center justify-center space-y-2 text-slate-500">
+                    <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+                    <span className="text-xs font-bold">
+                      問題文を作成しています...
+                    </span>
+                  </div>
+                ) : currentPrompt ? (
+                  <>
+                    {/* 英語問題文（ターゲット単語を青ハイライト） */}
+                    <p className="text-base sm:text-lg leading-[1.85] font-semibold text-slate-900 select-text">
+                      {renderHighlightedText(
+                        currentPrompt.promptEn,
+                        targetTermsList
+                      )}
+                    </p>
+
+                    {showPromptJa && currentPrompt.promptJa && (
+                      <p className="text-xs sm:text-sm text-slate-600 pt-3 border-t border-slate-100 leading-relaxed select-text">
+                        {currentPrompt.promptJa}
+                      </p>
+                    )}
+
+                    {/* 出題に含まれた単語チップ一覧 */}
+                    <div className="pt-2 flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-slate-400 mr-1">
+                        含まれる単語:
+                      </span>
+                      {currentPrompt.targetWords.map((tw) => (
+                        <button
+                          key={tw.id}
+                          type="button"
+                          onClick={() =>
+                            setDictTarget({
+                              word: tw.term,
+                              sentence: currentPrompt.promptEn,
+                            })
+                          }
+                          className="inline-flex items-center space-x-1 text-xs font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/80 px-2.5 py-1 rounded-lg transition"
+                        >
+                          <span>{tw.term}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                ) : null}
+              </section>
+
+              {/* 2. 英文ライティング入力エリア */}
+              {currentPrompt && !isGeneratingPrompt && (
+                <section className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-2xs space-y-3.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-slate-800">
+                      あなたの回答（英語）
+                    </span>
+
+                    {/* リアルタイム語数カウンター */}
+                    <div className="flex items-center space-x-2">
+                      <span
+                        className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${wordCountStatus.badgeBg}`}
+                      >
+                        {wordCountStatus.hint}
+                      </span>
+                      <span
+                        className={`text-xs font-mono font-extrabold ${wordCountStatus.color}`}
+                      >
+                        {currentWordCount} words
+                      </span>
+                    </div>
+                  </div>
+
+                  <textarea
+                    value={userDraft}
+                    onChange={(e) => setUserDraft(e.target.value)}
+                    disabled={isEvaluating}
+                    rows={5}
+                    placeholder="Write your response in English here..."
+                    className="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-600 rounded-2xl p-4 text-sm sm:text-base leading-relaxed text-slate-900 placeholder-slate-400 outline-none transition resize-y select-text"
+                  />
+
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-[11px] text-slate-400">
+                      ※ 問題文中の青い単語をタップすると意味を確認できます
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={handleSubmitWriting}
+                      disabled={!userDraft.trim() || isEvaluating}
+                      className="px-5 py-3 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs sm:text-sm font-bold flex items-center space-x-2 shadow-md shadow-blue-600/20 transition active:scale-95"
+                    >
+                      {isEvaluating ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>AIが添削中...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Send className="w-4 h-4" />
+                          <span>{feedback ? '再添削する' : '添削してもらう'}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </section>
+              )}
+
+              {/* 3. AI添削結果セクション（添削に注力した詳細レポート） */}
+              {feedback && (
+                <section className="space-y-4 animate-fade-in">
+                  {/* 3-1. スコア＆総評カード */}
+                  <div className="bg-white border border-blue-200/80 rounded-3xl p-5 sm:p-6 shadow-sm space-y-4">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+                      <div className="flex items-center space-x-2.5">
+                        <div className="w-10 h-10 rounded-2xl bg-blue-600 text-white flex items-center justify-center">
+                          <Sparkles className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <h2 className="text-sm sm:text-base font-black text-slate-900">
+                            AIライティング添削レポート
+                          </h2>
+                          <div className="flex items-center space-x-2 text-xs text-slate-500 mt-0.5">
+                            <span className="font-mono font-bold">
+                              語数: {feedback.wordCount} words
+                            </span>
+                            {wordLimit !== 'none' && (
+                              <span
+                                className={`font-bold ${
+                                  feedback.isWithinWordLimit
+                                    ? 'text-emerald-600'
+                                    : 'text-amber-600'
+                                }`}
+                              >
+                                ({feedback.isWithinWordLimit ? '語数クリア' : '語数範囲外'})
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="text-right">
+                        <div className="text-[10px] font-bold text-slate-400 uppercase">
+                          Score
+                        </div>
+                        <div className="text-3xl font-black font-mono text-blue-600 leading-none">
+                          {feedback.score}
+                          <span className="text-xs text-slate-400 font-bold ml-0.5">
+                            /100
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="text-xs sm:text-sm text-slate-700 leading-relaxed select-text">
+                      {feedback.overallCommentJa}
+                    </p>
+                  </div>
+
+                  {/* 3-2. 添削後の自然な英文（フルテキスト） */}
+                  <div className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-2xs space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center space-x-1.5 text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>添削後の英文（自然な表現に修正）</span>
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          playWebSpeech(
+                            feedback.correctedFullText,
+                            settings.speechRate
+                          )
+                        }
+                        className="p-2 rounded-full border border-slate-200 text-slate-600 hover:text-blue-600 hover:bg-blue-50 transition"
+                        title="添削後の英文を読み上げる"
+                      >
+                        <Volume2 className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <p className="text-sm sm:text-base leading-[1.85] font-medium text-slate-900 bg-slate-50/80 border border-slate-100 rounded-2xl p-4 select-text">
+                      {renderHighlightedText(
+                        feedback.correctedFullText,
+                        targetTermsList
+                      )}
+                    </p>
+                  </div>
+
+                  {/* 3-3. 個別の添削ポイント（Before → After ＋ 解説） */}
+                  {feedback.corrections.length > 0 && (
+                    <div className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-2xs space-y-3.5">
+                      <h3 className="text-xs sm:text-sm font-extrabold text-slate-900">
+                        改善ポイント詳細（{feedback.corrections.length}件）
+                      </h3>
+
+                      <div className="space-y-3">
+                        {feedback.corrections.map((item, idx) => {
+                          const cat =
+                            CATEGORY_BADGES[item.category] ||
+                            CATEGORY_BADGES.naturalness;
+                          return (
+                            <div
+                              key={idx}
+                              className="bg-slate-50/80 border border-slate-200/70 rounded-2xl p-4 space-y-2"
+                            >
+                              <div className="flex items-center justify-between">
+                                <span
+                                  className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${cat.className}`}
+                                >
+                                  {cat.label}
+                                </span>
+                              </div>
+
+                              <div className="space-y-1 text-xs sm:text-sm select-text">
+                                <div className="text-rose-600/90 line-through decoration-rose-300">
+                                  {item.original}
+                                </div>
+                                <div className="flex items-start space-x-1.5 text-emerald-700 font-bold">
+                                  <ArrowRight className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                                  <span>{item.corrected}</span>
+                                </div>
+                              </div>
+
+                              <p className="text-xs text-slate-600 pt-1.5 border-t border-slate-200/60 leading-relaxed select-text">
+                                {item.explanationJa}
+                              </p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3-4. ネイティブ模範解答 */}
+                  {feedback.modelAnswerEn && (
+                    <div className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-2xs space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-extrabold text-blue-700 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full">
+                          模範解答（Model Answer）
+                        </span>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            playWebSpeech(
+                              feedback.modelAnswerEn,
+                              settings.speechRate
+                            )
+                          }
+                          className="p-2 rounded-full border border-slate-200 text-slate-600 hover:text-blue-600 hover:bg-blue-50 transition"
+                          title="模範解答を読み上げる"
+                        >
+                          <Volume2 className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <p className="text-sm sm:text-base leading-[1.85] font-medium text-slate-900 select-text">
+                        {renderHighlightedText(
+                          feedback.modelAnswerEn,
+                          targetTermsList
+                        )}
+                      </p>
+
+                      {feedback.modelAnswerJa && (
+                        <p className="text-xs text-slate-500 pt-2.5 border-t border-slate-100 leading-relaxed select-text">
+                          {feedback.modelAnswerJa}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 次の問題へ進むアクション */}
+                  <div className="flex justify-end pt-1">
+                    <button
+                      type="button"
+                      onClick={() => handleCreateNewPrompt()}
+                      className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold flex items-center justify-center space-x-2 shadow-md transition active:scale-95"
+                    >
+                      <RefreshCw className="w-4 h-4" />
+                      <span>次の問題に挑戦する</span>
+                    </button>
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+        </div>
+      </main>
+
+      {/* 単語タップ時のAI辞書ボトムシート */}
+      <DictionarySheet
+        targetWord={dictTarget?.word ?? null}
+        contextSentence={dictTarget?.sentence}
+        settings={settings}
+        decks={decks}
+        cards={cards}
+        onClose={() => setDictTarget(null)}
+        onAddWordToDeck={onAddWordToDeck}
+      />
+    </div>
+  );
+};
+</file>
+
+<file path="src/services/writingService.ts">
+import type {
+  AppSettings,
+  Flashcard,
+  StoryModelType,
+  WritingFeedback,
+  WritingPrompt,
+  WritingTargetWord,
+  WritingWordLimitType,
+} from '../types';
+
+export const WORD_LIMIT_LABELS: Record<
+  WritingWordLimitType,
+  { label: string; min?: number; max?: number; promptInstruction: string }
+> = {
+  none: {
+    label: '語数指定なし',
+    promptInstruction: 'No strict word count limit (aim for 2-4 clear sentences).',
+  },
+  '30-50': {
+    label: '30〜50語',
+    min: 30,
+    max: 50,
+    promptInstruction: 'Target word count: 30 to 50 words.',
+  },
+  '80-120': {
+    label: '80〜120語',
+    min: 80,
+    max: 120,
+    promptInstruction: 'Target word count: 80 to 120 words.',
+  },
+  '150-200': {
+    label: '150〜200語',
+    min: 150,
+    max: 200,
+    promptInstruction: 'Target word count: 150 to 200 words.',
+  },
+};
+
+function getThinkingLevel(model: StoryModelType): 'minimal' | 'low' | 'medium' {
+  if (model === 'gemini-3.5-flash-lite') return 'minimal';
+  if (model === 'gemini-4-carbon') return 'medium';
+  return 'low';
+}
+
+/**
+ * 学習済み単語から1〜3個を自然に含む英語のライティング問題文を生成
+ */
+export async function generateWritingPrompt(
+  selectedCards: Flashcard[],
+  wordLimit: WritingWordLimitType,
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<WritingPrompt> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを設定してください。');
+  }
+
+  const targetWords: WritingTargetWord[] = selectedCards.map((c) => ({
+    id: c.id,
+    deckId: c.deckId,
+    term: c.term,
+    definition: c.definition,
+  }));
+
+  const wordListText = targetWords
+    .map((w) => `- "${w.term}" (meaning: ${w.definition})`)
+    .join('\n');
+
+  const limitInfo = WORD_LIMIT_LABELS[wordLimit];
+
+  const systemPrompt = `You are an expert English writing instructor and exam creator (IELTS / TOEFL / Eiken).
+Create a realistic, thought-provoking English writing prompt (question/task) that naturally incorporates ALL of the given target words inside the prompt text itself.
+
+【Strict Rules】
+1. "promptEn" MUST be written 100% in natural English (2-3 sentences). NEVER include Japanese in "promptEn".
+2. You MUST naturally embed EVERY single target word listed below into "promptEn" (inflections/conjugations are allowed, e.g., plural or past tense, so they fit grammatically).
+3. Make the prompt clear and engaging (e.g., an opinion question, a workplace/daily scenario requiring a response, or a short discussion topic) so the student can write a structured English response.
+4. Provide a natural Japanese translation of the prompt in "promptJa" for reference.
+5. Output strictly valid JSON matching this schema:
+{
+  "topicType": "Opinion / Scenario / Discussion (short English label)",
+  "promptEn": "Full English writing prompt containing all target words...",
+  "promptJa": "問題文の自然な日本語訳"
+}`;
+
+  const userPrompt = `Target words to include in the English prompt:\n${wordListText}\n\nLength guideline for the student's response: ${limitInfo.promptInstruction}`;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini API エラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJson =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text || '{}';
+  const parsed = JSON.parse(rawJson);
+
+  if (!parsed.promptEn) {
+    throw new Error('問題文の生成に失敗しました。もう一度お試しください。');
+  }
+
+  return {
+    id: `writing-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    topicType: String(parsed.topicType || 'Writing Task').trim(),
+    promptEn: String(parsed.promptEn).trim(),
+    promptJa: String(parsed.promptJa || '').trim(),
+    targetWords,
+    wordLimit,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * ユーザーが書いた英文を添削し、スコア・修正箇所・模範解答を返す
+ */
+export async function evaluateWritingAnswer(
+  prompt: WritingPrompt,
+  userText: string,
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<WritingFeedback> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを設定してください。');
+  }
+
+  const actualWordCount = userText
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
+
+  const limitInfo = WORD_LIMIT_LABELS[prompt.wordLimit];
+  const isWithinWordLimit =
+    prompt.wordLimit === 'none'
+      ? true
+      : actualWordCount >= (limitInfo.min ?? 0) &&
+        actualWordCount <= (limitInfo.max ?? 9999);
+
+  const targetWordsList = prompt.targetWords
+    .map((w) => `${w.term} (${w.definition})`)
+    .join(', ');
+
+  const systemPrompt = `You are a meticulous, encouraging native English writing tutor for Japanese learners.
+Evaluate and proofread the student's English response to the given English prompt.
+
+【Evaluation Criteria】
+1. Task achievement & relevance to the English prompt.
+2. Grammar, tense, articles, prepositions, and sentence structure.
+3. Naturalness of phrasing, collocations, and word choice.
+4. Word count requirement: ${limitInfo.promptInstruction} (Student wrote ${actualWordCount} words).
+
+【Output Requirements】
+- "score": Integer from 0 to 100 reflecting overall quality, accuracy, and task fulfillment.
+- "overallCommentJa": Concise, constructive feedback in Japanese (2-3 sentences) praising strengths and summarizing key improvements.
+- "correctedFullText": The student's full response rewritten cleanly with all grammatical errors and unnatural phrasing fixed while preserving their original ideas.
+- "corrections": An array of specific sentence/phrase improvements (up to 6 most impactful points). Each item must have:
+  - "original": Exact snippet from the student's text
+  - "corrected": Improved English expression
+  - "category": One of "grammar", "vocabulary", "naturalness", "structure"
+  - "explanationJa": Clear explanation in Japanese of why the change makes it more accurate or natural
+- "modelAnswerEn": A high-scoring native-level model answer to the prompt${
+    prompt.wordLimit !== 'none' ? ` strictly within ${limitInfo.min}-${limitInfo.max} words` : ''
+  }, naturally using at least one of the prompt's target words (${targetWordsList}) where appropriate.
+- "modelAnswerJa": Natural Japanese translation of "modelAnswerEn".
+
+Output strictly valid JSON matching this schema:
+{
+  "score": 85,
+  "overallCommentJa": "...",
+  "correctedFullText": "...",
+  "corrections": [
+    {
+      "original": "...",
+      "corrected": "...",
+      "category": "grammar",
+      "explanationJa": "..."
+    }
+  ],
+  "modelAnswerEn": "...",
+  "modelAnswerJa": "..."
+}`;
+
+  const userPrompt = `【Prompt (English)】
+${prompt.promptEn}
+
+【Target Vocabulary in Prompt】
+${targetWordsList}
+
+【Word Count Requirement】
+${limitInfo.label} (Student's word count: ${actualWordCount} words)
+
+【Student's Response】
+${userText.trim()}`;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: 'low' },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`添削APIエラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJson =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text || '{}';
+  const parsed = JSON.parse(rawJson);
+
+  return {
+    score: Math.max(0, Math.min(100, Math.round(Number(parsed.score) || 75))),
+    wordCount: actualWordCount,
+    isWithinWordLimit,
+    overallCommentJa: String(parsed.overallCommentJa || '').trim(),
+    correctedFullText: String(parsed.correctedFullText || userText).trim(),
+    corrections: Array.isArray(parsed.corrections)
+      ? parsed.corrections.map((c: any) => ({
+          original: String(c.original || '').trim(),
+          corrected: String(c.corrected || '').trim(),
+          category: ['grammar', 'vocabulary', 'naturalness', 'structure'].includes(c.category)
+            ? c.category
+            : 'naturalness',
+          explanationJa: String(c.explanationJa || '').trim(),
+        }))
+      : [],
+    modelAnswerEn: String(parsed.modelAnswerEn || '').trim(),
+    modelAnswerJa: String(parsed.modelAnswerJa || '').trim(),
+  };
+}
 </file>
 
 <file path="src/main.tsx">
@@ -1207,6 +2271,509 @@ self.addEventListener('message', (event) => {
 });
 </file>
 
+<file path="src/components/CalendarTab.tsx">
+import React, { useMemo, useState, useEffect, useRef } from 'react';
+import { State } from 'ts-fsrs';
+import {
+  Menu,
+  Flame,
+  Award,
+  Clock,
+  TrendingUp,
+  MousePointerClick,
+  CheckCircle2,
+} from 'lucide-react';
+import type { Flashcard, ReviewHistory, DailyUsageStat } from '../types';
+import { getReviewLogs } from '../services/storageService';
+
+interface CalendarTabProps {
+  cards: Flashcard[];
+  reviewLogs?: ReviewHistory[];
+  usageStats?: Record<string, DailyUsageStat>;
+  onOpenSidebar: () => void;
+}
+
+function formatDateKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(
+    2,
+    '0'
+  )}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function formatDurationJa(totalSeconds: number): string {
+  const sec = Math.max(0, Math.floor(totalSeconds));
+  if (sec < 60) return `${sec}秒`;
+  const mins = Math.floor(sec / 60);
+  if (mins < 60) return `${mins}分`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `${hours}時間${remMins}分` : `${hours}時間`;
+}
+
+// 復習枚数に応じた青の5段階濃淡
+function getHeatmapColorClass(count: number): string {
+  if (count <= 0) return 'bg-slate-100 border-slate-200/70';
+  if (count <= 9) return 'bg-blue-200 border-blue-300/60';
+  if (count <= 24) return 'bg-blue-400 border-blue-500/60';
+  if (count <= 49) return 'bg-blue-600 border-blue-700/60';
+  return 'bg-blue-800 border-blue-900/60';
+}
+
+export const CalendarTab: React.FC<CalendarTabProps> = ({
+  cards,
+  reviewLogs,
+  usageStats = {},
+  onOpenSidebar,
+}) => {
+  const heatmapScrollRef = useRef<HTMLDivElement | null>(null);
+  const today = useMemo(() => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }, []);
+  const todayKey = useMemo(() => formatDateKey(today), [today]);
+
+  const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
+
+  // 日別の復習回数（カードスワイプ回数）を集計
+  const reviewCountByDate = useMemo(() => {
+    const counts: Record<string, number> = {};
+    try {
+      const logs = reviewLogs ?? getReviewLogs();
+      logs.forEach((log) => {
+        const key = formatDateKey(new Date(log.reviewedAt));
+        counts[key] = (counts[key] || 0) + 1;
+      });
+    } catch (e) {
+      console.error(e);
+    }
+    return counts;
+  }, [reviewLogs]);
+
+  // 初回表示時、ヒートマップの右端（最新日）へ自動スクロール
+  useEffect(() => {
+    if (heatmapScrollRef.current) {
+      heatmapScrollRef.current.scrollLeft = heatmapScrollRef.current.scrollWidth;
+    }
+  }, []);
+
+  // 過去53週間（約1年分）のGitHub風グリッドデータを生成（日曜始まり×週列）
+  const { weeks, monthLabels, yearTotalReviews } = useMemo(() => {
+    const totalWeeks = 53;
+    const endDay = new Date(today);
+    const dayOfWeek = endDay.getDay(); // 0: Sun ~ 6: Sat
+
+    // 今週の日曜日を算出してから 52週前 の日曜日を開始日にする
+    const currentWeekSunday = new Date(endDay);
+    currentWeekSunday.setDate(endDay.getDate() - dayOfWeek);
+
+    const startDate = new Date(currentWeekSunday);
+    startDate.setDate(currentWeekSunday.getDate() - (totalWeeks - 1) * 7);
+
+    const generatedWeeks: {
+      date: Date;
+      key: string;
+      count: number;
+      isFuture: boolean;
+    }[][] = [];
+
+    const labels: { weekIndex: number; label: string }[] = [];
+    let lastMonth = -1;
+    let totalInPeriod = 0;
+
+    const cursor = new Date(startDate);
+    for (let w = 0; w < totalWeeks; w++) {
+      const weekCol: {
+        date: Date;
+        key: string;
+        count: number;
+        isFuture: boolean;
+      }[] = [];
+
+      for (let d = 0; d < 7; d++) {
+        const cellDate = new Date(cursor);
+        const key = formatDateKey(cellDate);
+        const isFuture = cellDate.getTime() > today.getTime();
+        const count = isFuture ? 0 : reviewCountByDate[key] || 0;
+
+        if (!isFuture) {
+          totalInPeriod += count;
+        }
+
+        // 月の切り替わり（週の先頭付近）で月ラベルを記録
+        if (d === 0) {
+          const m = cellDate.getMonth();
+          if (m !== lastMonth) {
+            if (w === 0 || w - (labels[labels.length - 1]?.weekIndex ?? -10) >= 3) {
+              labels.push({ weekIndex: w, label: `${m + 1}月` });
+            }
+            lastMonth = m;
+          }
+        }
+
+        weekCol.push({ date: cellDate, key, count, isFuture });
+        cursor.setDate(cursor.getDate() + 1);
+      }
+      generatedWeeks.push(weekCol);
+    }
+
+    return {
+      weeks: generatedWeeks,
+      monthLabels: labels,
+      yearTotalReviews: totalInPeriod,
+    };
+  }, [today, reviewCountByDate]);
+
+  // 連続学習日数（現在ストリーク ＆ 最高連続日数）の計算
+  const { currentStreak, maxStreak } = useMemo(() => {
+    const activeKeys = Object.keys(reviewCountByDate)
+      .filter((k) => reviewCountByDate[k] > 0)
+      .sort();
+
+    if (activeKeys.length === 0) {
+      return { currentStreak: 0, maxStreak: 0 };
+    }
+
+    // 最高連続日数
+    let best = 1;
+    let temp = 1;
+    for (let i = 1; i < activeKeys.length; i++) {
+      const prev = new Date(activeKeys[i - 1] + 'T00:00:00');
+      const curr = new Date(activeKeys[i] + 'T00:00:00');
+      const diffDays = Math.round(
+        (curr.getTime() - prev.getTime()) / (1000 * 60 * 60 * 24)
+      );
+      if (diffDays === 1) {
+        temp++;
+        if (temp > best) best = temp;
+      } else if (diffDays > 1) {
+        temp = 1;
+      }
+    }
+
+    // 現在の連続日数（今日または昨日学習していれば継続中）
+    let current = 0;
+    const checkCursor = new Date(today);
+    if (!reviewCountByDate[formatDateKey(checkCursor)]) {
+      checkCursor.setDate(checkCursor.getDate() - 1);
+    }
+    while (reviewCountByDate[formatDateKey(checkCursor)] > 0) {
+      current++;
+      checkCursor.setDate(checkCursor.getDate() - 1);
+    }
+
+    return { currentStreak: current, maxStreak: best };
+  }, [reviewCountByDate, today]);
+
+  // 復習に回った（習得フェーズ State.Review に入った）単語数
+  const { reviewStateCount, learningStateCount } = useMemo(() => {
+    let reviewCnt = 0;
+    let learningCnt = 0;
+    cards.forEach((c) => {
+      if (c.fsrs.state === State.Review) {
+        reviewCnt++;
+      } else if (
+        c.fsrs.state === State.Learning ||
+        c.fsrs.state === State.Relearning
+      ) {
+        learningCnt++;
+      }
+    });
+    return { reviewStateCount: reviewCnt, learningStateCount: learningCnt };
+  }, [cards]);
+
+  // アプリ利用時間・起動回数・1日平均の計算
+  const { totalSeconds, avgSecondsPerDay, totalOpens } = useMemo(() => {
+    const entries = Object.entries(usageStats);
+    let secSum = 0;
+    let openSum = 0;
+
+    entries.forEach(([, stat]) => {
+      secSum += stat.seconds || 0;
+      openSum += stat.opens || 0;
+    });
+
+    // 計測開始日（または全利用日数）から今日までの経過日数で1日平均を算出
+    const allRecordedDates = [
+      ...Object.keys(usageStats),
+      ...Object.keys(reviewCountByDate),
+    ].sort();
+
+    let spanDays = 1;
+    if (allRecordedDates.length > 0) {
+      const firstDate = new Date(allRecordedDates[0] + 'T00:00:00');
+      const diff = Math.floor(
+        (today.getTime() - firstDate.getTime()) / (1000 * 60 * 60 * 24)
+      );
+      spanDays = Math.max(1, diff + 1);
+    }
+
+    // usageStats 記録開始後の日数ベース（まだ記録日が浅い場合に極端に薄まらないよう調整）
+    const usageRecordedDays = Math.max(1, entries.filter(([, s]) => s.seconds > 0 || s.opens > 0).length);
+    const divisor = Math.min(spanDays, Math.max(1, usageRecordedDays));
+
+    return {
+      totalSeconds: secSum,
+      avgSecondsPerDay: Math.round(secSum / divisor),
+      totalOpens: openSum,
+    };
+  }, [usageStats, reviewCountByDate, today]);
+
+  const selectedDayReviews = reviewCountByDate[selectedDateKey] || 0;
+  const selectedDayUsage = usageStats[selectedDateKey];
+
+  return (
+    <div className="flex-1 overflow-y-auto bg-slate-50 select-none pb-24">
+      {/* モバイル用ヘッダー */}
+      <header className="md:hidden sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md px-4 py-2.5 flex items-center space-x-2 border-b border-slate-200/60">
+        <button
+          type="button"
+          onClick={onOpenSidebar}
+          className="p-2 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
+          aria-label="サイドバーを開く"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+        <h1 className="text-base font-extrabold text-slate-900 tracking-tight">
+          アクティビティ
+        </h1>
+      </header>
+
+      <div className="max-w-3xl mx-auto px-4 pt-3 md:pt-7 space-y-5">
+        {/* PC用タイトル */}
+        <div className="hidden md:flex items-baseline justify-between px-1">
+          <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+            アクティビティ
+          </h2>
+          <span className="text-xs font-bold text-slate-400 font-mono">
+            過去1年間の復習: {yearTotalReviews.toLocaleString()} 回
+          </span>
+        </div>
+
+        {/* 1. GitHub風 草ヒートマップカード */}
+        <section className="bg-white border border-slate-200/80 rounded-3xl p-4 sm:p-6 shadow-2xs space-y-3.5">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900">
+                学習ヒートマップ
+              </h3>
+              <p className="text-[11px] text-slate-400 mt-0.5 md:hidden">
+                過去1年間の復習: {yearTotalReviews.toLocaleString()} 回
+              </p>
+            </div>
+
+            {/* 濃淡の凡例（Less -> More） */}
+            <div className="flex items-center space-x-1.5 text-[10px] font-bold text-slate-400">
+              <span>少</span>
+              <span className="w-3 h-3 rounded-[3px] bg-slate-100 border border-slate-200/70" />
+              <span className="w-3 h-3 rounded-[3px] bg-blue-200 border border-blue-300/60" />
+              <span className="w-3 h-3 rounded-[3px] bg-blue-400 border border-blue-500/60" />
+              <span className="w-3 h-3 rounded-[3px] bg-blue-600 border border-blue-700/60" />
+              <span className="w-3 h-3 rounded-[3px] bg-blue-800 border border-blue-900/60" />
+              <span>多</span>
+            </div>
+          </div>
+
+          {/* ヒートマップ横スクロール領域 */}
+          <div className="flex items-start">
+            {/* 左端の曜日ラベル */}
+            <div className="grid grid-rows-7 gap-[3px] pr-2 pt-5 text-[10px] font-bold text-slate-400 leading-[13px] flex-shrink-0">
+              <span className="h-[13px]" />
+              <span className="h-[13px] flex items-center">月</span>
+              <span className="h-[13px]" />
+              <span className="h-[13px] flex items-center">水</span>
+              <span className="h-[13px]" />
+              <span className="h-[13px] flex items-center">金</span>
+              <span className="h-[13px]" />
+            </div>
+
+            {/* 53週分のグリッド */}
+            <div
+              ref={heatmapScrollRef}
+              className="flex-1 overflow-x-auto pb-1.5"
+            >
+              <div className="inline-block min-w-max">
+                {/* 月ラベル行 */}
+                <div className="relative h-5 text-[10px] font-bold text-slate-400">
+                  {monthLabels.map((m) => (
+                    <span
+                      key={`${m.weekIndex}-${m.label}`}
+                      className="absolute top-0 whitespace-nowrap"
+                      style={{ left: `${m.weekIndex * 16}px` }}
+                    >
+                      {m.label}
+                    </span>
+                  ))}
+                </div>
+
+                {/* 正方形タイル群（週ごとの列 × 7曜日） */}
+                <div className="flex gap-[3px]">
+                  {weeks.map((week, wIdx) => (
+                    <div key={wIdx} className="grid grid-rows-7 gap-[3px]">
+                      {week.map((day) => {
+                        if (day.isFuture) {
+                          return (
+                            <div
+                              key={day.key}
+                              className="w-[13px] h-[13px] rounded-[3px] bg-transparent"
+                            />
+                          );
+                        }
+
+                        const isSelected = selectedDateKey === day.key;
+                        const colorClass = getHeatmapColorClass(day.count);
+
+                        return (
+                          <button
+                            key={day.key}
+                            type="button"
+                            onClick={() => setSelectedDateKey(day.key)}
+                            title={`${day.key}: ${day.count}回 復習`}
+                            aria-label={`${day.key} ${day.count}回復習`}
+                            className={`w-[13px] h-[13px] rounded-[3px] border transition-transform ${colorClass} ${
+                              isSelected
+                                ? 'ring-2 ring-slate-900 ring-offset-1 scale-110 z-10'
+                                : 'hover:scale-110'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 選択した日のサマリーバー */}
+          <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-mono font-bold text-slate-600">
+              {selectedDateKey.replace(/-/g, '/')}
+              {selectedDateKey === todayKey ? ' (今日)' : ''}
+            </span>
+            <div className="flex items-center space-x-3 text-slate-600">
+              <span>
+                復習:{' '}
+                <strong className="font-mono text-blue-600">
+                  {selectedDayReviews}
+                </strong>{' '}
+                枚
+              </span>
+              <span className="text-slate-300">•</span>
+              <span>
+                利用:{' '}
+                <strong className="font-mono text-slate-900">
+                  {formatDurationJa(selectedDayUsage?.seconds || 0)}
+                </strong>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* 2. 統計カードグリッド */}
+        <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          {/* 最高連続日数 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                最高連続日数
+              </span>
+              <Award className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                {maxStreak}
+                <span className="text-xs font-bold text-slate-500 ml-1">日</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1 flex items-center space-x-1">
+                <Flame className="w-3 h-3 text-blue-500 inline" />
+                <span>現在 {currentStreak}日 連続</span>
+              </p>
+            </div>
+          </div>
+
+          {/* 習得した単語（復習フェーズ突入数） */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                習得した単語
+              </span>
+              <CheckCircle2 className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                {reviewStateCount}
+                <span className="text-xs font-bold text-slate-500 ml-1">語</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                全 {cards.length}語 中（学習中 {learningStateCount}語）
+              </p>
+            </div>
+          </div>
+
+          {/* 総利用時間 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                総オープン時間
+              </span>
+              <Clock className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
+                {formatDurationJa(totalSeconds)}
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                累計アクティブ時間
+              </p>
+            </div>
+          </div>
+
+          {/* 1日平均時間 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                1日平均時間
+              </span>
+              <TrendingUp className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
+                {formatDurationJa(avgSecondsPerDay)}
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                今日: {formatDurationJa(usageStats[todayKey]?.seconds || 0)}
+              </p>
+            </div>
+          </div>
+
+          {/* アプリを開いた回数 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between col-span-2 sm:col-span-2">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                アプリを開いた回数
+              </span>
+              <MousePointerClick className="w-4 h-4 text-blue-600" />
+            </div>
+            <div className="flex items-baseline justify-between">
+              <div>
+                <span className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                  {totalOpens.toLocaleString()}
+                </span>
+                <span className="text-xs font-bold text-slate-500 ml-1">回</span>
+              </div>
+              <span className="text-xs font-bold text-blue-600 bg-blue-50 px-2.5 py-1 rounded-full font-mono">
+                今日 {usageStats[todayKey]?.opens || 0} 回
+              </span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};
+</file>
+
 <file path="src/components/DictionarySheet.tsx">
 import React, { useState, useEffect, useMemo } from 'react';
 import {
@@ -1728,509 +3295,6 @@ Reference Meaning: ${card.definition}`;
     createdAt: nowIso,
   };
 }
-</file>
-
-<file path="src/components/CalendarTab.tsx">
-import React, { useMemo, useState, useEffect, useRef } from 'react';
-import { State } from 'ts-fsrs';
-import {
-  Menu,
-  Flame,
-  Award,
-  Clock,
-  TrendingUp,
-  MousePointerClick,
-  CheckCircle2,
-} from 'lucide-react';
-import type { Flashcard, ReviewHistory, DailyUsageStat } from '../types';
-import { getReviewLogs } from '../services/storageService';
-
-interface CalendarTabProps {
-  cards: Flashcard[];
-  reviewLogs?: ReviewHistory[];
-  usageStats?: Record<string, DailyUsageStat>;
-  onOpenSidebar: () => void;
-}
-
-function formatDateKey(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(
-    2,
-    '0'
-  )}-${String(date.getDate()).padStart(2, '0')}`;
-}
-
-function formatDurationJa(totalSeconds: number): string {
-  const sec = Math.max(0, Math.floor(totalSeconds));
-  if (sec < 60) return `${sec}秒`;
-  const mins = Math.floor(sec / 60);
-  if (mins < 60) return `${mins}分`;
-  const hours = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  return remMins > 0 ? `${hours}時間${remMins}分` : `${hours}時間`;
-}
-
-// 復習枚数に応じた青の5段階濃淡
-function getHeatmapColorClass(count: number): string {
-  if (count <= 0) return 'bg-slate-100 border-slate-200/70';
-  if (count <= 9) return 'bg-blue-200 border-blue-300/60';
-  if (count <= 24) return 'bg-blue-400 border-blue-500/60';
-  if (count <= 49) return 'bg-blue-600 border-blue-700/60';
-  return 'bg-blue-800 border-blue-900/60';
-}
-
-export const CalendarTab: React.FC<CalendarTabProps> = ({
-  cards,
-  reviewLogs,
-  usageStats = {},
-  onOpenSidebar,
-}) => {
-  const heatmapScrollRef = useRef<HTMLDivElement | null>(null);
-  const today = useMemo(() => {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    return d;
-  }, []);
-  const todayKey = useMemo(() => formatDateKey(today), [today]);
-
-  const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
-
-  // 日別の復習回数（カードスワイプ回数）を集計
-  const reviewCountByDate = useMemo(() => {
-    const counts: Record<string, number> = {};
-    try {
-      const logs = reviewLogs ?? getReviewLogs();
-      logs.forEach((log) => {
-        const key = formatDateKey(new Date(log.reviewedAt));
-        counts[key] = (counts[key] || 0) + 1;
-      });
-    } catch (e) {
-      console.error(e);
-    }
-    return counts;
-  }, [reviewLogs]);
-
-  // 初回表示時、ヒートマップの右端（最新日）へ自動スクロール
-  useEffect(() => {
-    if (heatmapScrollRef.current) {
-      heatmapScrollRef.current.scrollLeft = heatmapScrollRef.current.scrollWidth;
-    }
-  }, []);
-
-  // 過去53週間（約1年分）のGitHub風グリッドデータを生成（日曜始まり×週列）
-  const { weeks, monthLabels, yearTotalReviews } = useMemo(() => {
-    const totalWeeks = 53;
-    const endDay = new Date(today);
-    const dayOfWeek = endDay.getDay(); // 0: Sun ~ 6: Sat
-
-    // 今週の日曜日を算出してから 52週前 の日曜日を開始日にする
-    const currentWeekSunday = new Date(endDay);
-    currentWeekSunday.setDate(endDay.getDate() - dayOfWeek);
-
-    const startDate = new Date(currentWeekSunday);
-    startDate.setDate(currentWeekSunday.getDate() - (totalWeeks - 1) * 7);
-
-    const generatedWeeks: {
-      date: Date;
-      key: string;
-      count: number;
-      isFuture: boolean;
-    }[][] = [];
-
-    const labels: { weekIndex: number; label: string }[] = [];
-    let lastMonth = -1;
-    let totalInPeriod = 0;
-
-    const cursor = new Date(startDate);
-    for (let w = 0; w < totalWeeks; w++) {
-      const weekCol: {
-        date: Date;
-        key: string;
-        count: number;
-        isFuture: boolean;
-      }[] = [];
-
-      for (let d = 0; d < 7; d++) {
-        const cellDate = new Date(cursor);
-        const key = formatDateKey(cellDate);
-        const isFuture = cellDate.getTime() > today.getTime();
-        const count = isFuture ? 0 : reviewCountByDate[key] || 0;
-
-        if (!isFuture) {
-          totalInPeriod += count;
-        }
-
-        // 月の切り替わり（週の先頭付近）で月ラベルを記録
-        if (d === 0) {
-          const m = cellDate.getMonth();
-          if (m !== lastMonth) {
-            if (w === 0 || w - (labels[labels.length - 1]?.weekIndex ?? -10) >= 3) {
-              labels.push({ weekIndex: w, label: `${m + 1}月` });
-            }
-            lastMonth = m;
-          }
-        }
-
-        weekCol.push({ date: cellDate, key, count, isFuture });
-        cursor.setDate(cursor.getDate() + 1);
-      }
-      generatedWeeks.push(weekCol);
-    }
-
-    return {
-      weeks: generatedWeeks,
-      monthLabels: labels,
-      yearTotalReviews: totalInPeriod,
-    };
-  }, [today, reviewCountByDate]);
-
-  // 連続学習日数（現在ストリーク ＆ 最高連続日数）の計算
-  const { currentStreak, maxStreak } = useMemo(() => {
-    const activeKeys = Object.keys(reviewCountByDate)
-      .filter((k) => reviewCountByDate[k] > 0)
-      .sort();
-
-    if (activeKeys.length === 0) {
-      return { currentStreak: 0, maxStreak: 0 };
-    }
-
-    // 最高連続日数
-    let best = 1;
-    let temp = 1;
-    for (let i = 1; i < activeKeys.length; i++) {
-      const prev = new Date(activeKeys[i - 1] + 'T00:00:00');
-      const curr = new Date(activeKeys[i] + 'T00:00:00');
-      const diffDays = Math.round(
-        (curr.getTime() - prev.getTime()) / (1000 * 60 * 60 * 24)
-      );
-      if (diffDays === 1) {
-        temp++;
-        if (temp > best) best = temp;
-      } else if (diffDays > 1) {
-        temp = 1;
-      }
-    }
-
-    // 現在の連続日数（今日または昨日学習していれば継続中）
-    let current = 0;
-    const checkCursor = new Date(today);
-    if (!reviewCountByDate[formatDateKey(checkCursor)]) {
-      checkCursor.setDate(checkCursor.getDate() - 1);
-    }
-    while (reviewCountByDate[formatDateKey(checkCursor)] > 0) {
-      current++;
-      checkCursor.setDate(checkCursor.getDate() - 1);
-    }
-
-    return { currentStreak: current, maxStreak: best };
-  }, [reviewCountByDate, today]);
-
-  // 復習に回った（習得フェーズ State.Review に入った）単語数
-  const { reviewStateCount, learningStateCount } = useMemo(() => {
-    let reviewCnt = 0;
-    let learningCnt = 0;
-    cards.forEach((c) => {
-      if (c.fsrs.state === State.Review) {
-        reviewCnt++;
-      } else if (
-        c.fsrs.state === State.Learning ||
-        c.fsrs.state === State.Relearning
-      ) {
-        learningCnt++;
-      }
-    });
-    return { reviewStateCount: reviewCnt, learningStateCount: learningCnt };
-  }, [cards]);
-
-  // アプリ利用時間・起動回数・1日平均の計算
-  const { totalSeconds, avgSecondsPerDay, totalOpens } = useMemo(() => {
-    const entries = Object.entries(usageStats);
-    let secSum = 0;
-    let openSum = 0;
-
-    entries.forEach(([, stat]) => {
-      secSum += stat.seconds || 0;
-      openSum += stat.opens || 0;
-    });
-
-    // 計測開始日（または全利用日数）から今日までの経過日数で1日平均を算出
-    const allRecordedDates = [
-      ...Object.keys(usageStats),
-      ...Object.keys(reviewCountByDate),
-    ].sort();
-
-    let spanDays = 1;
-    if (allRecordedDates.length > 0) {
-      const firstDate = new Date(allRecordedDates[0] + 'T00:00:00');
-      const diff = Math.floor(
-        (today.getTime() - firstDate.getTime()) / (1000 * 60 * 60 * 24)
-      );
-      spanDays = Math.max(1, diff + 1);
-    }
-
-    // usageStats 記録開始後の日数ベース（まだ記録日が浅い場合に極端に薄まらないよう調整）
-    const usageRecordedDays = Math.max(1, entries.filter(([, s]) => s.seconds > 0 || s.opens > 0).length);
-    const divisor = Math.min(spanDays, Math.max(1, usageRecordedDays));
-
-    return {
-      totalSeconds: secSum,
-      avgSecondsPerDay: Math.round(secSum / divisor),
-      totalOpens: openSum,
-    };
-  }, [usageStats, reviewCountByDate, today]);
-
-  const selectedDayReviews = reviewCountByDate[selectedDateKey] || 0;
-  const selectedDayUsage = usageStats[selectedDateKey];
-
-  return (
-    <div className="flex-1 overflow-y-auto bg-slate-50 select-none pb-24">
-      {/* モバイル用ヘッダー */}
-      <header className="md:hidden sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md px-4 py-2.5 flex items-center space-x-2 border-b border-slate-200/60">
-        <button
-          type="button"
-          onClick={onOpenSidebar}
-          className="p-2 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
-          aria-label="サイドバーを開く"
-        >
-          <Menu className="w-5 h-5" />
-        </button>
-        <h1 className="text-base font-extrabold text-slate-900 tracking-tight">
-          アクティビティ
-        </h1>
-      </header>
-
-      <div className="max-w-3xl mx-auto px-4 pt-3 md:pt-7 space-y-5">
-        {/* PC用タイトル */}
-        <div className="hidden md:flex items-baseline justify-between px-1">
-          <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-            アクティビティ
-          </h2>
-          <span className="text-xs font-bold text-slate-400 font-mono">
-            過去1年間の復習: {yearTotalReviews.toLocaleString()} 回
-          </span>
-        </div>
-
-        {/* 1. GitHub風 草ヒートマップカード */}
-        <section className="bg-white border border-slate-200/80 rounded-3xl p-4 sm:p-6 shadow-2xs space-y-3.5">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-extrabold text-slate-900">
-                学習ヒートマップ
-              </h3>
-              <p className="text-[11px] text-slate-400 mt-0.5 md:hidden">
-                過去1年間の復習: {yearTotalReviews.toLocaleString()} 回
-              </p>
-            </div>
-
-            {/* 濃淡の凡例（Less -> More） */}
-            <div className="flex items-center space-x-1.5 text-[10px] font-bold text-slate-400">
-              <span>少</span>
-              <span className="w-3 h-3 rounded-[3px] bg-slate-100 border border-slate-200/70" />
-              <span className="w-3 h-3 rounded-[3px] bg-blue-200 border border-blue-300/60" />
-              <span className="w-3 h-3 rounded-[3px] bg-blue-400 border border-blue-500/60" />
-              <span className="w-3 h-3 rounded-[3px] bg-blue-600 border border-blue-700/60" />
-              <span className="w-3 h-3 rounded-[3px] bg-blue-800 border border-blue-900/60" />
-              <span>多</span>
-            </div>
-          </div>
-
-          {/* ヒートマップ横スクロール領域 */}
-          <div className="flex items-start">
-            {/* 左端の曜日ラベル */}
-            <div className="grid grid-rows-7 gap-[3px] pr-2 pt-5 text-[10px] font-bold text-slate-400 leading-[13px] flex-shrink-0">
-              <span className="h-[13px]" />
-              <span className="h-[13px] flex items-center">月</span>
-              <span className="h-[13px]" />
-              <span className="h-[13px] flex items-center">水</span>
-              <span className="h-[13px]" />
-              <span className="h-[13px] flex items-center">金</span>
-              <span className="h-[13px]" />
-            </div>
-
-            {/* 53週分のグリッド */}
-            <div
-              ref={heatmapScrollRef}
-              className="flex-1 overflow-x-auto pb-1.5"
-            >
-              <div className="inline-block min-w-max">
-                {/* 月ラベル行 */}
-                <div className="relative h-5 text-[10px] font-bold text-slate-400">
-                  {monthLabels.map((m) => (
-                    <span
-                      key={`${m.weekIndex}-${m.label}`}
-                      className="absolute top-0 whitespace-nowrap"
-                      style={{ left: `${m.weekIndex * 16}px` }}
-                    >
-                      {m.label}
-                    </span>
-                  ))}
-                </div>
-
-                {/* 正方形タイル群（週ごとの列 × 7曜日） */}
-                <div className="flex gap-[3px]">
-                  {weeks.map((week, wIdx) => (
-                    <div key={wIdx} className="grid grid-rows-7 gap-[3px]">
-                      {week.map((day) => {
-                        if (day.isFuture) {
-                          return (
-                            <div
-                              key={day.key}
-                              className="w-[13px] h-[13px] rounded-[3px] bg-transparent"
-                            />
-                          );
-                        }
-
-                        const isSelected = selectedDateKey === day.key;
-                        const colorClass = getHeatmapColorClass(day.count);
-
-                        return (
-                          <button
-                            key={day.key}
-                            type="button"
-                            onClick={() => setSelectedDateKey(day.key)}
-                            title={`${day.key}: ${day.count}回 復習`}
-                            aria-label={`${day.key} ${day.count}回復習`}
-                            className={`w-[13px] h-[13px] rounded-[3px] border transition-transform ${colorClass} ${
-                              isSelected
-                                ? 'ring-2 ring-slate-900 ring-offset-1 scale-110 z-10'
-                                : 'hover:scale-110'
-                            }`}
-                          />
-                        );
-                      })}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* 選択した日のサマリーバー */}
-          <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-mono font-bold text-slate-600">
-              {selectedDateKey.replace(/-/g, '/')}
-              {selectedDateKey === todayKey ? ' (今日)' : ''}
-            </span>
-            <div className="flex items-center space-x-3 text-slate-600">
-              <span>
-                復習:{' '}
-                <strong className="font-mono text-blue-600">
-                  {selectedDayReviews}
-                </strong>{' '}
-                枚
-              </span>
-              <span className="text-slate-300">•</span>
-              <span>
-                利用:{' '}
-                <strong className="font-mono text-slate-900">
-                  {formatDurationJa(selectedDayUsage?.seconds || 0)}
-                </strong>
-              </span>
-            </div>
-          </div>
-        </section>
-
-        {/* 2. 統計カードグリッド */}
-        <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {/* 最高連続日数 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                最高連続日数
-              </span>
-              <Award className="w-4 h-4 text-blue-600" />
-            </div>
-            <div>
-              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
-                {maxStreak}
-                <span className="text-xs font-bold text-slate-500 ml-1">日</span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1 flex items-center space-x-1">
-                <Flame className="w-3 h-3 text-blue-500 inline" />
-                <span>現在 {currentStreak}日 連続</span>
-              </p>
-            </div>
-          </div>
-
-          {/* 習得した単語（復習フェーズ突入数） */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                習得した単語
-              </span>
-              <CheckCircle2 className="w-4 h-4 text-blue-600" />
-            </div>
-            <div>
-              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
-                {reviewStateCount}
-                <span className="text-xs font-bold text-slate-500 ml-1">語</span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                全 {cards.length}語 中（学習中 {learningStateCount}語）
-              </p>
-            </div>
-          </div>
-
-          {/* 総利用時間 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                総オープン時間
-              </span>
-              <Clock className="w-4 h-4 text-blue-600" />
-            </div>
-            <div>
-              <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
-                {formatDurationJa(totalSeconds)}
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                累計アクティブ時間
-              </p>
-            </div>
-          </div>
-
-          {/* 1日平均時間 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                1日平均時間
-              </span>
-              <TrendingUp className="w-4 h-4 text-blue-600" />
-            </div>
-            <div>
-              <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
-                {formatDurationJa(avgSecondsPerDay)}
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                今日: {formatDurationJa(usageStats[todayKey]?.seconds || 0)}
-              </p>
-            </div>
-          </div>
-
-          {/* アプリを開いた回数 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between col-span-2 sm:col-span-2">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                アプリを開いた回数
-              </span>
-              <MousePointerClick className="w-4 h-4 text-blue-600" />
-            </div>
-            <div className="flex items-baseline justify-between">
-              <div>
-                <span className="text-2xl font-black font-mono text-slate-900 tracking-tight">
-                  {totalOpens.toLocaleString()}
-                </span>
-                <span className="text-xs font-bold text-slate-500 ml-1">回</span>
-              </div>
-              <span className="text-xs font-bold text-blue-600 bg-blue-50 px-2.5 py-1 rounded-full font-mono">
-                今日 {usageStats[todayKey]?.opens || 0} 回
-              </span>
-            </div>
-          </div>
-        </section>
-      </div>
-    </div>
-  );
-};
 </file>
 
 <file path="src/components/LibraryTab.tsx">
@@ -4755,1018 +5819,6 @@ Analyze the clause-level syntactic structure (S, V, O, C, M) of each given Engli
 }
 </file>
 
-<file path="src/components/FlashcardStudy.tsx">
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Rating } from 'ts-fsrs';
-import {
-  Volume2,
-  Shuffle,
-  Menu,
-  Layers,
-  Plus,
-  ChevronDown,
-  Check,
-  BookOpen,
-  RotateCcw,
-} from 'lucide-react';
-import type {
-  Flashcard,
-  AppSettings,
-  Deck,
-  ReviewRating,
-  StudyModeType,
-} from '../types';
-import {
-  reviewCard,
-  getNextIntervalPreviews,
-  getFSRSDueCards,
-} from '../services/fsrsService';
-import { getTodayNewCardsCount } from '../services/storageService';
-import { playCardAudio } from '../services/ttsService';
-
-export type { StudyModeType };
-
-interface FlashcardStudyProps {
-  cards: Flashcard[];
-  allCards: Flashcard[];
-  decks: Deck[];
-  deck?: Deck;
-  studyMode: StudyModeType;
-  selectedDeckId: string | null;
-  settings: AppSettings;
-  onCardReviewed: (card: Flashcard, rating: ReviewRating) => void;
-  onCardUpdated: (card: Flashcard) => void;
-  onOpenSidebar: () => void;
-  onSelectTarget: (mode: StudyModeType, deckId: string | null) => void;
-  onNavigateToAdd: () => void;
-}
-
-const SHUFFLE_PREF_KEY = 'tangoist_shuffle_enabled';
-
-function shuffleCards(list: Flashcard[]): Flashcard[] {
-  const arr = [...list];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
-
-function sortByAddedOrder(list: Flashcard[]): Flashcard[] {
-  return [...list].sort(
-    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
-  );
-}
-
-export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
-  cards,
-  allCards,
-  decks,
-  deck,
-  studyMode,
-  selectedDeckId,
-  settings,
-  onCardReviewed,
-  onCardUpdated,
-  onOpenSidebar,
-  onSelectTarget,
-  onNavigateToAdd,
-}) => {
-  const isNormalMode = studyMode === 'normal';
-
-  const [isShuffleEnabled, setIsShuffleEnabled] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return localStorage.getItem(SHUFFLE_PREF_KEY) === 'true';
-  });
-
-  const [studyQueue, setStudyQueue] = useState<Flashcard[]>(() =>
-    isShuffleEnabled ? shuffleCards(cards) : sortByAddedOrder(cards)
-  );
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [isFlipped, setIsFlipped] = useState(false);
-  const [isPlayingAudio, setIsPlayingAudio] = useState(false);
-  const [restartKey, setRestartKey] = useState(0);
-
-  const [isModeMenuOpen, setIsModeMenuOpen] = useState(false);
-  const [isFolderListOpen, setIsFolderListOpen] = useState(false);
-
-  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
-  const [isDragging, setIsDragging] = useState(false);
-  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
-
-  const [isExiting, setIsExiting] = useState(false);
-  const [exitRating, setExitRating] = useState<ReviewRating | null>(null);
-
-  const lastAutoPlayedKeyRef = useRef<string | null>(null);
-
-  const closeMenu = useCallback(() => {
-    setIsModeMenuOpen(false);
-    setIsFolderListOpen(false);
-  }, []);
-
-  const sessionSignature = `${studyMode}-${selectedDeckId || 'all'}-${
-    cards.length === 0 ? 'empty' : 'active'
-  }-${restartKey}`;
-  const prevSignatureRef = useRef(sessionSignature);
-
-  useEffect(() => {
-    if (prevSignatureRef.current !== sessionSignature) {
-      prevSignatureRef.current = sessionSignature;
-      const nextQueue = isShuffleEnabled
-        ? shuffleCards(cards)
-        : sortByAddedOrder(cards);
-      setStudyQueue(nextQueue);
-      setCurrentIndex(0);
-      setIsFlipped(false);
-      setDragOffset({ x: 0, y: 0 });
-      lastAutoPlayedKeyRef.current = null;
-    }
-  }, [sessionSignature, cards, isShuffleEnabled]);
-
-  const handleRestart = useCallback(() => {
-    setRestartKey((prev) => prev + 1);
-  }, []);
-
-  const todayNewCount = useMemo(() => getTodayNewCardsCount(allCards), [allCards]);
-
-  const allFsrsDueCount = useMemo(() => {
-    return getFSRSDueCards(allCards, settings.newCardsPerDay, todayNewCount)
-      .dueCards.length;
-  }, [allCards, settings.newCardsPerDay, todayNewCount]);
-
-  const deckCountsMap = useMemo(() => {
-    const map: Record<string, { total: number; fsrsDue: number }> = {};
-    for (const d of decks) {
-      const dCards = allCards.filter((c) => c.deckId === d.id);
-      const fsrsDue = getFSRSDueCards(
-        dCards,
-        settings.newCardsPerDay,
-        todayNewCount
-      ).dueCards.length;
-      map[d.id] = { total: dCards.length, fsrsDue };
-    }
-    return map;
-  }, [decks, allCards, settings.newCardsPerDay, todayNewCount]);
-
-  const currentCard = studyQueue[currentIndex];
-  const isCompleted = currentIndex >= studyQueue.length || !currentCard;
-  const isFsrsCompletedCard =
-    isCompleted && !isNormalMode && allCards.length > 0;
-
-  const handleToggleShuffle = useCallback(() => {
-    const nextEnabled = !isShuffleEnabled;
-    setIsShuffleEnabled(nextEnabled);
-    localStorage.setItem(SHUFFLE_PREF_KEY, String(nextEnabled));
-
-    if (studyQueue.length > 0 && currentIndex < studyQueue.length) {
-      const done = studyQueue.slice(0, currentIndex);
-      const remaining = studyQueue.slice(currentIndex);
-      const reordered = nextEnabled
-        ? shuffleCards(remaining)
-        : sortByAddedOrder(remaining);
-
-      setStudyQueue([...done, ...reordered]);
-      setIsFlipped(false);
-      setDragOffset({ x: 0, y: 0 });
-      lastAutoPlayedKeyRef.current = null;
-    }
-  }, [isShuffleEnabled, studyQueue, currentIndex]);
-
-    // 音声再生（カード作成時に固定された ttsProvider で再生）
-  const handlePlayAudio = useCallback(
-    async (cardToPlay: Flashcard, side: 'front' | 'back') => {
-      setIsPlayingAudio(true);
-      try {
-        await playCardAudio(cardToPlay, side, settings, (updated) => {
-          onCardUpdated(updated);
-          setStudyQueue((prev) =>
-            prev.map((c) => (c.id === updated.id ? updated : c))
-          );
-        });
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setIsPlayingAudio(false);
-      }
-    },
-    [settings, onCardUpdated]
-  );
-
-
-  // カードが切り替わったら再生済み記録をリセット
-  useEffect(() => {
-    lastAutoPlayedKeyRef.current = null;
-  }, [currentCard?.id, currentIndex]);
-
-  // 表面表示時の自動再生（同一カード・同一面につき1回のみ）
-  useEffect(() => {
-    if (!currentCard || !settings.autoPlayTTS || !settings.enableFrontTTS) return;
-    const playKey = `${currentCard.id}-${currentIndex}-front`;
-    if (lastAutoPlayedKeyRef.current === playKey) return;
-
-    lastAutoPlayedKeyRef.current = playKey;
-    handlePlayAudio(currentCard, 'front');
-  }, [
-    currentCard,
-    currentIndex,
-    settings.autoPlayTTS,
-    settings.enableFrontTTS,
-    handlePlayAudio,
-  ]);
-
-  // 裏面反転時の自動再生（同一カード・同一面につき1回のみ）
-  useEffect(() => {
-    if (
-      !isFlipped ||
-      !currentCard ||
-      !settings.autoPlayTTS ||
-      !settings.enableBackTTS
-    ) {
-      return;
-    }
-    const playKey = `${currentCard.id}-${currentIndex}-back`;
-    if (lastAutoPlayedKeyRef.current === playKey) return;
-
-    lastAutoPlayedKeyRef.current = playKey;
-    handlePlayAudio(currentCard, 'back');
-  }, [
-    isFlipped,
-    currentCard,
-    currentIndex,
-    settings.autoPlayTTS,
-    settings.enableBackTTS,
-    handlePlayAudio,
-  ]);
-
-  const handleRate = useCallback(
-    (rating: ReviewRating) => {
-      if (!currentCard) return;
-
-      if (isNormalMode) {
-        setIsFlipped(false);
-        setDragOffset({ x: 0, y: 0 });
-        setCurrentIndex(currentIndex + 1);
-        return;
-      }
-
-      const { card: updatedFSRSCard } = reviewCard(
-        currentCard.fsrs,
-        rating,
-        new Date(),
-        settings.requestRetention
-      );
-
-      const updatedCard: Flashcard = {
-        ...currentCard,
-        fsrs: updatedFSRSCard,
-      };
-
-      onCardReviewed(updatedCard, rating);
-
-      setIsFlipped(false);
-      setDragOffset({ x: 0, y: 0 });
-
-      if (rating === Rating.Again) {
-        setStudyQueue((prev) => [...prev, updatedCard]);
-      }
-
-      setCurrentIndex(currentIndex + 1);
-    },
-    [
-      currentCard,
-      currentIndex,
-      onCardReviewed,
-      settings.requestRetention,
-      isNormalMode,
-    ]
-  );
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (isExiting || isModeMenuOpen) return;
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
-      )
-        return;
-
-      if (!currentCard) return;
-
-      if (e.code === 'Space') {
-        e.preventDefault();
-        setIsFlipped((prev) => !prev);
-      } else if (e.key === 'r' || e.key === 'R') {
-        e.preventDefault();
-        handlePlayAudio(currentCard, isFlipped ? 'back' : 'front');
-      } else if (e.key === '1') {
-        handleRate(Rating.Again);
-      } else if (e.key === '2' && !isNormalMode) {
-        handleRate(Rating.Hard);
-      } else if (e.key === '3') {
-        handleRate(Rating.Good);
-      } else if (e.key === '4' && !isNormalMode) {
-        handleRate(Rating.Easy);
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [
-    currentCard,
-    isExiting,
-    isModeMenuOpen,
-    isFlipped,
-    isNormalMode,
-    handlePlayAudio,
-    handleRate,
-  ]);
-
-  const getSwipeRating = (dx: number): ReviewRating | null => {
-    if (isNormalMode) {
-      if (dx <= -80) return Rating.Again;
-      if (dx >= 80) return Rating.Good;
-      return null;
-    }
-    if (dx <= -130) return Rating.Again;
-    if (dx < -40) return Rating.Hard;
-    if (dx >= 130) return Rating.Easy;
-    if (dx > 40) return Rating.Good;
-    return null;
-  };
-
-  const activeSwipeRating = isExiting
-    ? exitRating
-    : isDragging
-    ? getSwipeRating(dragOffset.x)
-    : null;
-
-  const handlePointerDown = (e: React.PointerEvent) => {
-    if (isExiting || isModeMenuOpen) return;
-    dragStartRef.current = { x: e.clientX, y: e.clientY };
-    setIsDragging(true);
-    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-  };
-
-  const handlePointerMove = (e: React.PointerEvent) => {
-    if (!isDragging || !dragStartRef.current || isExiting) return;
-    const dx = e.clientX - dragStartRef.current.x;
-    const dy = e.clientY - dragStartRef.current.y;
-    setDragOffset({ x: dx, y: dy * 0.35 });
-  };
-
-  const handlePointerUp = () => {
-    if (!isDragging || isExiting) return;
-    setIsDragging(false);
-
-    const dx = dragOffset.x;
-    const dy = dragOffset.y;
-    const rating = getSwipeRating(dx);
-
-    if (rating !== null) {
-      setIsExiting(true);
-      setExitRating(rating);
-
-      const exitDistance =
-        typeof window !== 'undefined' ? window.innerWidth * 1.2 : 600;
-      const targetX = dx > 0 ? exitDistance : -exitDistance;
-      const targetY = dy * 1.8;
-      setDragOffset({ x: targetX, y: targetY });
-
-      setTimeout(() => {
-        handleRate(rating);
-        setIsExiting(false);
-        setExitRating(null);
-        setDragOffset({ x: 0, y: 0 });
-      }, 220);
-    } else if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
-      setIsFlipped((prev) => !prev);
-      setDragOffset({ x: 0, y: 0 });
-    } else {
-      setDragOffset({ x: 0, y: 0 });
-    }
-
-    dragStartRef.current = null;
-  };
-
-  const handleCompletePointerDown = (e: React.PointerEvent) => {
-    if (isExiting || isModeMenuOpen) return;
-    dragStartRef.current = { x: e.clientX, y: e.clientY };
-    setIsDragging(true);
-    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-  };
-
-  const handleCompletePointerMove = (e: React.PointerEvent) => {
-    if (!isDragging || !dragStartRef.current || isExiting) return;
-    const dx = e.clientX - dragStartRef.current.x;
-    const dy = e.clientY - dragStartRef.current.y;
-    setDragOffset({ x: dx, y: dy });
-  };
-
-  const handleCompletePointerUp = () => {
-    if (!isDragging || isExiting) return;
-    setIsDragging(false);
-
-    const dx = dragOffset.x;
-    const dy = dragOffset.y;
-    const distance = Math.hypot(dx, dy);
-
-    if (distance >= 80) {
-      setIsExiting(true);
-      const exitDistance =
-        typeof window !== 'undefined'
-          ? Math.max(window.innerWidth, window.innerHeight) * 1.1
-          : 700;
-      const ratio = exitDistance / distance;
-      setDragOffset({ x: dx * ratio, y: dy * ratio });
-
-      setTimeout(() => {
-        setIsExiting(false);
-        setDragOffset({ x: 0, y: 0 });
-        onSelectTarget('normal', selectedDeckId);
-      }, 220);
-    } else {
-      setDragOffset({ x: 0, y: 0 });
-    }
-
-    dragStartRef.current = null;
-  };
-
-  const isCompleteSwipeReady =
-    isFsrsCompletedCard &&
-    (isExiting || Math.hypot(dragOffset.x, dragOffset.y) >= 80);
-
-  const intervals = currentCard
-    ? getNextIntervalPreviews(
-        currentCard.fsrs,
-        new Date(),
-        settings.requestRetention
-      )
-    : null;
-
-  const getRatingCardConfig = (rating: ReviewRating | null) => {
-    if (isNormalMode) {
-      switch (rating) {
-        case Rating.Again:
-          return {
-            bg: 'bg-rose-50 border-rose-200',
-            text: 'text-rose-600',
-            subText: 'text-rose-400',
-            badge: 'bg-white text-rose-700 border-rose-200',
-            label: '分からない',
-            interval: '',
-          };
-        case Rating.Good:
-          return {
-            bg: 'bg-blue-50 border-blue-200',
-            text: 'text-blue-700',
-            subText: 'text-blue-500',
-            badge: 'bg-white text-blue-800 border-blue-200',
-            label: '分かる',
-            interval: '',
-          };
-        default:
-          return null;
-      }
-    }
-    switch (rating) {
-      case Rating.Again:
-        return {
-          bg: 'bg-rose-50 border-rose-200',
-          text: 'text-rose-600',
-          subText: 'text-rose-400',
-          badge: 'bg-white text-rose-700 border-rose-200',
-          label: 'もう一度',
-          subLabel: 'Again',
-          interval: intervals ? intervals[Rating.Again].intervalStr : '1分',
-        };
-      case Rating.Hard:
-        return {
-          bg: 'bg-amber-50 border-amber-200',
-          text: 'text-amber-700',
-          subText: 'text-amber-500',
-          badge: 'bg-white text-amber-800 border-amber-200',
-          label: '難しい',
-          subLabel: 'Hard',
-          interval: intervals ? intervals[Rating.Hard].intervalStr : '10分',
-        };
-      case Rating.Good:
-        return {
-          bg: 'bg-blue-50 border-blue-200',
-          text: 'text-blue-700',
-          subText: 'text-blue-500',
-          badge: 'bg-white text-blue-800 border-blue-200',
-          label: '正解',
-          subLabel: 'Good',
-          interval: intervals ? intervals[Rating.Good].intervalStr : '1日',
-        };
-      case Rating.Easy:
-        return {
-          bg: 'bg-emerald-50 border-emerald-200',
-          text: 'text-emerald-700',
-          subText: 'text-emerald-500',
-          badge: 'bg-white text-emerald-800 border-emerald-200',
-          label: '簡単',
-          subLabel: 'Easy',
-          interval: intervals ? intervals[Rating.Easy].intervalStr : '4日',
-        };
-      default:
-        return null;
-    }
-  };
-
-  const ratingConfig = getRatingCardConfig(activeSwipeRating);
-  const progressPercent =
-    studyQueue.length > 0
-      ? Math.min(100, (currentIndex / studyQueue.length) * 100)
-      : 100;
-
-  const cardContainerStyle = ratingConfig
-    ? `${ratingConfig.bg} shadow-md`
-    : 'bg-white border-slate-200 text-slate-900 shadow-sm';
-
-  return (
-    <div className="h-[100dvh] flex flex-col justify-between bg-slate-50 select-none overflow-hidden relative">
-      {isModeMenuOpen && (
-        <div
-          className="fixed inset-0 z-30 bg-slate-900/5"
-          onClick={closeMenu}
-        />
-      )}
-
-      <div className="px-4 pt-3 pb-1 max-w-2xl mx-auto w-full flex-shrink-0 z-40">
-        <div className="flex items-center justify-between gap-2 relative">
-          <div className="flex items-center space-x-1 min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                closeMenu();
-                onOpenSidebar();
-              }}
-              className="md:hidden p-2.5 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
-              aria-label="サイドバーを開く"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (isModeMenuOpen) {
-                  closeMenu();
-                } else {
-                  setIsModeMenuOpen(true);
-                }
-              }}
-              className={`flex items-center space-x-2 px-3 py-1.5 rounded-xl text-sm font-extrabold transition-all active:scale-[0.98] min-w-0 ${
-                isModeMenuOpen
-                  ? 'bg-slate-200/80 text-slate-900'
-                  : 'hover:bg-slate-200/60 text-slate-800'
-              }`}
-            >
-              <span className="truncate max-w-[130px] sm:max-w-[220px]">
-                {deck ? deck.name : 'すべての単語帳'}
-              </span>
-              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 bg-slate-200/80 text-slate-700">
-                {studyMode === 'fsrs' ? 'FSRS' : '通常'}
-              </span>
-              <ChevronDown
-                className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
-                  isModeMenuOpen ? 'rotate-180 text-slate-700' : ''
-                }`}
-              />
-            </button>
-          </div>
-
-          <div className="flex items-center space-x-2 flex-shrink-0">
-            {!isCompleted && studyQueue.length > 1 && (
-              <button
-                type="button"
-                onClick={handleToggleShuffle}
-                aria-pressed={isShuffleEnabled}
-                title={
-                  isShuffleEnabled
-                    ? 'シャッフルON（タップで追加順に戻す）'
-                    : '追加順（タップでシャッフル）'
-                }
-                aria-label={isShuffleEnabled ? 'シャッフルON' : 'シャッフルOFF'}
-                className={`relative p-2 -mr-1.5 rounded-xl transition active:scale-90 ${
-                  isShuffleEnabled
-                    ? 'text-slate-900 bg-slate-200/70'
-                    : 'text-slate-400 hover:text-slate-800 hover:bg-slate-200/60'
-                }`}
-              >
-                {isShuffleEnabled && (
-                  <span className="absolute top-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-slate-900" />
-                )}
-                <Shuffle className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-
-          {isModeMenuOpen && (
-            <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[290px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
-              <div className="space-y-1">
-                <button
-                  type="button"
-                  onClick={() => onSelectTarget('fsrs', selectedDeckId)}
-                  className="w-full flex items-start space-x-3 px-3.5 py-3 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
-                >
-                  <span className="w-5 flex items-center justify-center pt-0.5 flex-shrink-0">
-                    {studyMode === 'fsrs' && (
-                      <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
-                    )}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[15px] font-bold text-slate-900 leading-snug">
-                      FSRSモード
-                    </div>
-                    <div className="text-[10px] text-slate-500 mt-0.5 leading-tight whitespace-nowrap">
-                      忘却曲線に合わせて復習期日の単語を出題
-                    </div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onSelectTarget('normal', selectedDeckId)}
-                  className="w-full flex items-start space-x-3 px-3.5 py-3 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
-                >
-                  <span className="w-5 flex items-center justify-center pt-0.5 flex-shrink-0">
-                    {studyMode === 'normal' && (
-                      <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
-                    )}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[15px] font-bold text-slate-900 leading-snug">
-                      通常モード
-                    </div>
-                    <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
-                      FSRSに反映せず自由に学習
-                    </div>
-                  </div>
-                </button>
-              </div>
-
-              <div className="my-2 border-t border-slate-100" />
-
-              <button
-                type="button"
-                onClick={() => setIsFolderListOpen((prev) => !prev)}
-                className="w-full flex items-center justify-between px-4 py-3 rounded-2xl text-sm font-bold text-slate-800 hover:bg-slate-100/70 active:bg-slate-100 transition"
-              >
-                <div className="flex items-center space-x-2 min-w-0 pr-2">
-                  <span className="flex-shrink-0">対象フォルダ</span>
-                  <span className="text-xs font-normal text-slate-400 truncate">
-                    ({deck ? deck.name : 'すべて'})
-                  </span>
-                </div>
-                <ChevronDown
-                  className={`w-4 h-4 text-slate-500 flex-shrink-0 transition-transform duration-200 ${
-                    isFolderListOpen ? 'rotate-180 text-slate-800' : ''
-                  }`}
-                />
-              </button>
-
-              {isFolderListOpen && (
-                <div className="mt-1 pt-1.5 border-t border-slate-100 max-h-56 overflow-y-auto space-y-0.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelectTarget(studyMode, null);
-                      closeMenu();
-                    }}
-                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
-                  >
-                    <div className="flex items-center space-x-3 min-w-0 pr-2">
-                      <span className="w-5 flex items-center justify-center flex-shrink-0">
-                        {selectedDeckId === null && (
-                          <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
-                        )}
-                      </span>
-                      <Layers className="w-4 h-4 text-slate-400 flex-shrink-0" />
-                      <span className="text-[13px] font-medium text-slate-800 truncate">
-                        すべての単語帳
-                      </span>
-                    </div>
-
-                    <span className="text-xs font-mono text-slate-400 flex-shrink-0">
-                      {studyMode === 'fsrs'
-                        ? `${allFsrsDueCount}語`
-                        : `${allCards.length}枚`}
-                    </span>
-                  </button>
-
-                  {decks.map((d) => {
-                    const counts = deckCountsMap[d.id] || {
-                      total: 0,
-                      fsrsDue: 0,
-                    };
-                    const isSelected = selectedDeckId === d.id;
-                    const displayCount =
-                      studyMode === 'fsrs' ? counts.fsrsDue : counts.total;
-
-                    return (
-                      <button
-                        key={d.id}
-                        type="button"
-                        onClick={() => {
-                          onSelectTarget(studyMode, d.id);
-                          closeMenu();
-                        }}
-                        className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
-                      >
-                        <div className="flex items-center space-x-3 min-w-0 pr-2">
-                          <span className="w-5 flex items-center justify-center flex-shrink-0">
-                            {isSelected && (
-                              <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
-                            )}
-                          </span>
-                          <BookOpen className="w-4 h-4 text-slate-400 flex-shrink-0" />
-                          <span className="text-[13px] font-medium text-slate-800 truncate">
-                            {d.name}
-                          </span>
-                        </div>
-
-                        <span className="text-xs font-mono text-slate-400 flex-shrink-0">
-                          {studyMode === 'fsrs'
-                            ? `${displayCount}語`
-                            : `${displayCount}枚`}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {studyQueue.length > 0 && (
-          <div className="mt-8 max-w-xl mx-auto w-full">
-            <div className="flex justify-end items-center mb-1.5 px-0.5">
-              <span className="text-xs font-bold text-slate-500 font-mono">
-                {Math.min(currentIndex, studyQueue.length)} / {studyQueue.length}枚
-              </span>
-            </div>
-            <div className="w-full bg-slate-200/80 h-3.5 sm:h-3 rounded-full overflow-hidden">
-              <div
-                className="bg-blue-600 h-full rounded-full transition-all duration-300"
-                style={{ width: `${progressPercent}%` }}
-              />
-            </div>
-          </div>
-        )}
-      </div>
-
-      <div className="flex-1 flex items-center justify-center px-4 pb-6 pt-2 max-w-xl mx-auto w-full relative touch-none overflow-hidden">
-        {isFsrsCompletedCard ? (
-          <div className="w-full h-full max-h-[640px] relative">
-            <div
-              className="w-full h-full cursor-grab active:cursor-grabbing relative z-10"
-              onPointerDown={handleCompletePointerDown}
-              onPointerMove={handleCompletePointerMove}
-              onPointerUp={handleCompletePointerUp}
-              onPointerCancel={handleCompletePointerUp}
-              style={{
-                transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) rotate(${
-                  dragOffset.x * 0.06
-                }deg)`,
-                opacity: isExiting ? 0 : 1,
-                transition: isDragging
-                  ? 'none'
-                  : isExiting
-                  ? 'transform 0.22s cubic-bezier(0.2, 0.8, 0.4, 1), opacity 0.2s ease-out'
-                  : 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1)',
-              }}
-            >
-              <div
-                className={`w-full h-full border rounded-3xl p-8 flex flex-col justify-center items-center text-center transition-colors duration-150 ${
-                  isCompleteSwipeReady
-                    ? 'bg-blue-50 border-blue-200 shadow-md'
-                    : 'bg-white border-slate-200 shadow-sm'
-                }`}
-              >
-                {isCompleteSwipeReady ? (
-                  <div className="flex flex-col items-center justify-center select-none">
-                    <div className="text-3xl sm:text-4xl font-black tracking-tight text-blue-700 mb-2">
-                      通常モードへ
-                    </div>
-                    <div className="text-xs font-bold text-blue-500">
-                      離すと切り替わります
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-col items-center justify-center select-none">
-                    <h2 className="text-2xl sm:text-3xl font-black text-slate-900 mb-3 tracking-tight">
-                      今日のFSRS復習は完了
-                    </h2>
-                    <p className="text-xs sm:text-sm text-slate-500 max-w-xs leading-relaxed mb-10">
-                      {deck
-                        ? `「${deck.name}」の復習期日のカードがすべて終わりました。`
-                        : '復習期日のカードがすべて終わりました。'}
-                    </p>
-                    <div className="inline-flex items-center space-x-2 text-xs font-bold text-slate-400 bg-slate-100/80 px-4 py-2 rounded-full">
-                      <span>スワイプして通常モードへ</span>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        ) : isCompleted ? (
-          <div className="w-full bg-white border border-slate-200/90 rounded-3xl p-8 text-center shadow-sm flex flex-col items-center justify-center animate-fade-in">
-            <h2 className="text-2xl font-black text-slate-900 mb-2 tracking-tight">
-              {allCards.length === 0
-                ? 'まずは単語を追加しましょう'
-                : `全 ${cards.length} 枚の学習が完了しました！`}
-            </h2>
-
-            <p className="text-slate-500 max-w-xs mb-8 text-xs leading-relaxed">
-              {allCards.length === 0
-                ? '「新規作成」タブから単語を作成すると、ここにフラッシュカードが表示されます。'
-                : `${
-                    deck ? `「${deck.name}」の` : ''
-                  }通常モードでの学習が完了しました。`}
-            </p>
-
-            <div className="w-full max-w-xs space-y-2.5">
-              {allCards.length === 0 ? (
-                <button
-                  type="button"
-                  onClick={onNavigateToAdd}
-                  className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
-                >
-                  <Plus className="w-4 h-4 stroke-[2.5]" />
-                  <span>単語セットを作成する</span>
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleRestart}
-                    className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
-                  >
-                    <RotateCcw className="w-4 h-4 stroke-[2.5]" />
-                    <span>もう一度最初から学習する</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSelectTarget('fsrs', selectedDeckId)}
-                    className="w-full py-3 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 transition active:scale-95"
-                  >
-                    FSRSモードに戻る
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="w-full h-full max-h-[640px] relative">
-            <div
-              key={`${currentCard.id}-${currentIndex}`}
-              className="w-full h-full perspective-1000 cursor-pointer relative z-10"
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerUp}
-              onPointerCancel={handlePointerUp}
-              style={{
-                transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) rotate(${
-                  dragOffset.x * 0.07
-                }deg)`,
-                opacity: isExiting ? 0 : 1,
-                transition: isDragging
-                  ? 'none'
-                  : isExiting
-                  ? 'transform 0.22s cubic-bezier(0.2, 0.8, 0.4, 1), opacity 0.2s ease-out'
-                  : 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1)',
-              }}
-            >
-              <div
-                className={`w-full h-full relative transform-style-3d transition-transform duration-500 ${
-                  isFlipped ? 'rotate-y-180' : ''
-                }`}
-              >
-                {/* 表面 */}
-                <div
-                  className={`absolute inset-0 backface-hidden border rounded-3xl p-6 sm:p-8 flex flex-col justify-center items-center transition-colors duration-150 ${cardContainerStyle}`}
-                >
-                  {ratingConfig ? (
-                    <div className="flex flex-col items-center justify-center text-center my-auto w-full select-none">
-                      <div
-                        className={`text-3xl sm:text-5xl font-black tracking-tight mb-1 ${ratingConfig.text}`}
-                      >
-                        {ratingConfig.label}
-                      </div>
-                      <div
-                        className={`text-sm font-semibold tracking-widest uppercase mb-4 font-mono ${ratingConfig.subText}`}
-                      >
-                        {ratingConfig.subLabel}
-                      </div>
-                      {!isNormalMode && (
-                        <div
-                          className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}
-                        >
-                          次回: {ratingConfig.interval}
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="flex flex-col items-center justify-center text-center my-auto w-full">
-                      <h3
-                        className={`text-3xl sm:text-5xl font-extrabold tracking-tight break-words text-slate-900 ${
-                          settings.enableFrontTTS ? 'mb-8' : ''
-                        }`}
-                      >
-                        {currentCard.term}
-                      </h3>
-                      {settings.enableFrontTTS && (
-                        <button
-                          type="button"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onPointerUp={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handlePlayAudio(currentCard, 'front');
-                          }}
-                          aria-label="表面の発音を再生"
-                          className={`p-3.5 rounded-full border border-slate-200 text-slate-700 transition-colors duration-150 ${
-                            isPlayingAudio
-                              ? 'bg-slate-200'
-                              : 'bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200'
-                          }`}
-                        >
-                          <Volume2 className="w-5 h-5" />
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* 裏面 */}
-                <div
-                  className={`absolute inset-0 backface-hidden rotate-y-180 border rounded-3xl p-6 sm:p-8 flex flex-col justify-center items-center transition-colors duration-150 ${cardContainerStyle}`}
-                >
-                  {ratingConfig ? (
-                    <div className="flex flex-col items-center justify-center text-center my-auto w-full select-none">
-                      <div
-                        className={`text-3xl sm:text-5xl font-black tracking-tight mb-1 ${ratingConfig.text}`}
-                      >
-                        {ratingConfig.label}
-                      </div>
-                      <div
-                        className={`text-sm font-semibold tracking-widest uppercase mb-4 font-mono ${ratingConfig.subText}`}
-                      >
-                        {ratingConfig.subLabel}
-                      </div>
-                      {!isNormalMode && (
-                        <div
-                          className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}
-                        >
-                          次回: {ratingConfig.interval}
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="flex flex-col items-center justify-center text-center my-auto w-full">
-                      <h4
-                        className={`text-2xl sm:text-4xl font-bold tracking-tight leading-snug break-words text-slate-900 ${
-                          settings.enableBackTTS ? 'mb-6' : ''
-                        }`}
-                      >
-                        {currentCard.definition}
-                      </h4>
-                      {settings.enableBackTTS && (
-                        <button
-                          type="button"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onPointerUp={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handlePlayAudio(currentCard, 'back');
-                          }}
-                          aria-label="裏面の発音を再生"
-                          className={`p-3.5 rounded-full border border-slate-200 text-slate-700 transition-colors duration-150 ${
-                            isPlayingAudio
-                              ? 'bg-slate-200'
-                              : 'bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200'
-                          }`}
-                        >
-                          <Volume2 className="w-5 h-5" />
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-};
-</file>
-
 <file path="src/components/AddModal.tsx">
 import React, { useState, useMemo, useEffect } from 'react';
 import { State } from 'ts-fsrs';
@@ -6972,6 +7024,1018 @@ export const AddModal: React.FC<AddModalProps> = ({
           </button>
         </div>
       )}
+    </div>
+  );
+};
+</file>
+
+<file path="src/components/FlashcardStudy.tsx">
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { Rating } from 'ts-fsrs';
+import {
+  Volume2,
+  Shuffle,
+  Menu,
+  Layers,
+  Plus,
+  ChevronDown,
+  Check,
+  BookOpen,
+  RotateCcw,
+} from 'lucide-react';
+import type {
+  Flashcard,
+  AppSettings,
+  Deck,
+  ReviewRating,
+  StudyModeType,
+} from '../types';
+import {
+  reviewCard,
+  getNextIntervalPreviews,
+  getFSRSDueCards,
+} from '../services/fsrsService';
+import { getTodayNewCardsCount } from '../services/storageService';
+import { playCardAudio } from '../services/ttsService';
+
+export type { StudyModeType };
+
+interface FlashcardStudyProps {
+  cards: Flashcard[];
+  allCards: Flashcard[];
+  decks: Deck[];
+  deck?: Deck;
+  studyMode: StudyModeType;
+  selectedDeckId: string | null;
+  settings: AppSettings;
+  onCardReviewed: (card: Flashcard, rating: ReviewRating) => void;
+  onCardUpdated: (card: Flashcard) => void;
+  onOpenSidebar: () => void;
+  onSelectTarget: (mode: StudyModeType, deckId: string | null) => void;
+  onNavigateToAdd: () => void;
+}
+
+const SHUFFLE_PREF_KEY = 'tangoist_shuffle_enabled';
+
+function shuffleCards(list: Flashcard[]): Flashcard[] {
+  const arr = [...list];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function sortByAddedOrder(list: Flashcard[]): Flashcard[] {
+  return [...list].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  );
+}
+
+export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
+  cards,
+  allCards,
+  decks,
+  deck,
+  studyMode,
+  selectedDeckId,
+  settings,
+  onCardReviewed,
+  onCardUpdated,
+  onOpenSidebar,
+  onSelectTarget,
+  onNavigateToAdd,
+}) => {
+  const isNormalMode = studyMode === 'normal';
+
+  const [isShuffleEnabled, setIsShuffleEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return localStorage.getItem(SHUFFLE_PREF_KEY) === 'true';
+  });
+
+  const [studyQueue, setStudyQueue] = useState<Flashcard[]>(() =>
+    isShuffleEnabled ? shuffleCards(cards) : sortByAddedOrder(cards)
+  );
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [isFlipped, setIsFlipped] = useState(false);
+  const [isPlayingAudio, setIsPlayingAudio] = useState(false);
+  const [restartKey, setRestartKey] = useState(0);
+
+  const [isModeMenuOpen, setIsModeMenuOpen] = useState(false);
+  const [isFolderListOpen, setIsFolderListOpen] = useState(false);
+
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const [isExiting, setIsExiting] = useState(false);
+  const [exitRating, setExitRating] = useState<ReviewRating | null>(null);
+
+  const lastAutoPlayedKeyRef = useRef<string | null>(null);
+
+  const closeMenu = useCallback(() => {
+    setIsModeMenuOpen(false);
+    setIsFolderListOpen(false);
+  }, []);
+
+  const sessionSignature = `${studyMode}-${selectedDeckId || 'all'}-${
+    cards.length === 0 ? 'empty' : 'active'
+  }-${restartKey}`;
+  const prevSignatureRef = useRef(sessionSignature);
+
+  useEffect(() => {
+    if (prevSignatureRef.current !== sessionSignature) {
+      prevSignatureRef.current = sessionSignature;
+      const nextQueue = isShuffleEnabled
+        ? shuffleCards(cards)
+        : sortByAddedOrder(cards);
+      setStudyQueue(nextQueue);
+      setCurrentIndex(0);
+      setIsFlipped(false);
+      setDragOffset({ x: 0, y: 0 });
+      lastAutoPlayedKeyRef.current = null;
+    }
+  }, [sessionSignature, cards, isShuffleEnabled]);
+
+  const handleRestart = useCallback(() => {
+    setRestartKey((prev) => prev + 1);
+  }, []);
+
+  const todayNewCount = useMemo(() => getTodayNewCardsCount(allCards), [allCards]);
+
+  const allFsrsDueCount = useMemo(() => {
+    return getFSRSDueCards(allCards, settings.newCardsPerDay, todayNewCount)
+      .dueCards.length;
+  }, [allCards, settings.newCardsPerDay, todayNewCount]);
+
+  const deckCountsMap = useMemo(() => {
+    const map: Record<string, { total: number; fsrsDue: number }> = {};
+    for (const d of decks) {
+      const dCards = allCards.filter((c) => c.deckId === d.id);
+      const fsrsDue = getFSRSDueCards(
+        dCards,
+        settings.newCardsPerDay,
+        todayNewCount
+      ).dueCards.length;
+      map[d.id] = { total: dCards.length, fsrsDue };
+    }
+    return map;
+  }, [decks, allCards, settings.newCardsPerDay, todayNewCount]);
+
+  const currentCard = studyQueue[currentIndex];
+  const isCompleted = currentIndex >= studyQueue.length || !currentCard;
+  const isFsrsCompletedCard =
+    isCompleted && !isNormalMode && allCards.length > 0;
+
+  const handleToggleShuffle = useCallback(() => {
+    const nextEnabled = !isShuffleEnabled;
+    setIsShuffleEnabled(nextEnabled);
+    localStorage.setItem(SHUFFLE_PREF_KEY, String(nextEnabled));
+
+    if (studyQueue.length > 0 && currentIndex < studyQueue.length) {
+      const done = studyQueue.slice(0, currentIndex);
+      const remaining = studyQueue.slice(currentIndex);
+      const reordered = nextEnabled
+        ? shuffleCards(remaining)
+        : sortByAddedOrder(remaining);
+
+      setStudyQueue([...done, ...reordered]);
+      setIsFlipped(false);
+      setDragOffset({ x: 0, y: 0 });
+      lastAutoPlayedKeyRef.current = null;
+    }
+  }, [isShuffleEnabled, studyQueue, currentIndex]);
+
+    // 音声再生（カード作成時に固定された ttsProvider で再生）
+  const handlePlayAudio = useCallback(
+    async (cardToPlay: Flashcard, side: 'front' | 'back') => {
+      setIsPlayingAudio(true);
+      try {
+        await playCardAudio(cardToPlay, side, settings, (updated) => {
+          onCardUpdated(updated);
+          setStudyQueue((prev) =>
+            prev.map((c) => (c.id === updated.id ? updated : c))
+          );
+        });
+      } catch (err) {
+        console.error(err);
+      } finally {
+        setIsPlayingAudio(false);
+      }
+    },
+    [settings, onCardUpdated]
+  );
+
+
+  // カードが切り替わったら再生済み記録をリセット
+  useEffect(() => {
+    lastAutoPlayedKeyRef.current = null;
+  }, [currentCard?.id, currentIndex]);
+
+  // 表面表示時の自動再生（同一カード・同一面につき1回のみ）
+  useEffect(() => {
+    if (!currentCard || !settings.autoPlayTTS || !settings.enableFrontTTS) return;
+    const playKey = `${currentCard.id}-${currentIndex}-front`;
+    if (lastAutoPlayedKeyRef.current === playKey) return;
+
+    lastAutoPlayedKeyRef.current = playKey;
+    handlePlayAudio(currentCard, 'front');
+  }, [
+    currentCard,
+    currentIndex,
+    settings.autoPlayTTS,
+    settings.enableFrontTTS,
+    handlePlayAudio,
+  ]);
+
+  // 裏面反転時の自動再生（同一カード・同一面につき1回のみ）
+  useEffect(() => {
+    if (
+      !isFlipped ||
+      !currentCard ||
+      !settings.autoPlayTTS ||
+      !settings.enableBackTTS
+    ) {
+      return;
+    }
+    const playKey = `${currentCard.id}-${currentIndex}-back`;
+    if (lastAutoPlayedKeyRef.current === playKey) return;
+
+    lastAutoPlayedKeyRef.current = playKey;
+    handlePlayAudio(currentCard, 'back');
+  }, [
+    isFlipped,
+    currentCard,
+    currentIndex,
+    settings.autoPlayTTS,
+    settings.enableBackTTS,
+    handlePlayAudio,
+  ]);
+
+  const handleRate = useCallback(
+    (rating: ReviewRating) => {
+      if (!currentCard) return;
+
+      if (isNormalMode) {
+        setIsFlipped(false);
+        setDragOffset({ x: 0, y: 0 });
+        setCurrentIndex(currentIndex + 1);
+        return;
+      }
+
+      const { card: updatedFSRSCard } = reviewCard(
+        currentCard.fsrs,
+        rating,
+        new Date(),
+        settings.requestRetention
+      );
+
+      const updatedCard: Flashcard = {
+        ...currentCard,
+        fsrs: updatedFSRSCard,
+      };
+
+      onCardReviewed(updatedCard, rating);
+
+      setIsFlipped(false);
+      setDragOffset({ x: 0, y: 0 });
+
+      if (rating === Rating.Again) {
+        setStudyQueue((prev) => [...prev, updatedCard]);
+      }
+
+      setCurrentIndex(currentIndex + 1);
+    },
+    [
+      currentCard,
+      currentIndex,
+      onCardReviewed,
+      settings.requestRetention,
+      isNormalMode,
+    ]
+  );
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (isExiting || isModeMenuOpen) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      )
+        return;
+
+      if (!currentCard) return;
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setIsFlipped((prev) => !prev);
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        handlePlayAudio(currentCard, isFlipped ? 'back' : 'front');
+      } else if (e.key === '1') {
+        handleRate(Rating.Again);
+      } else if (e.key === '2' && !isNormalMode) {
+        handleRate(Rating.Hard);
+      } else if (e.key === '3') {
+        handleRate(Rating.Good);
+      } else if (e.key === '4' && !isNormalMode) {
+        handleRate(Rating.Easy);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    currentCard,
+    isExiting,
+    isModeMenuOpen,
+    isFlipped,
+    isNormalMode,
+    handlePlayAudio,
+    handleRate,
+  ]);
+
+  const getSwipeRating = (dx: number): ReviewRating | null => {
+    if (isNormalMode) {
+      if (dx <= -80) return Rating.Again;
+      if (dx >= 80) return Rating.Good;
+      return null;
+    }
+    if (dx <= -130) return Rating.Again;
+    if (dx < -40) return Rating.Hard;
+    if (dx >= 130) return Rating.Easy;
+    if (dx > 40) return Rating.Good;
+    return null;
+  };
+
+  const activeSwipeRating = isExiting
+    ? exitRating
+    : isDragging
+    ? getSwipeRating(dragOffset.x)
+    : null;
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    if (isExiting || isModeMenuOpen) return;
+    dragStartRef.current = { x: e.clientX, y: e.clientY };
+    setIsDragging(true);
+    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (!isDragging || !dragStartRef.current || isExiting) return;
+    const dx = e.clientX - dragStartRef.current.x;
+    const dy = e.clientY - dragStartRef.current.y;
+    setDragOffset({ x: dx, y: dy * 0.35 });
+  };
+
+  const handlePointerUp = () => {
+    if (!isDragging || isExiting) return;
+    setIsDragging(false);
+
+    const dx = dragOffset.x;
+    const dy = dragOffset.y;
+    const rating = getSwipeRating(dx);
+
+    if (rating !== null) {
+      setIsExiting(true);
+      setExitRating(rating);
+
+      const exitDistance =
+        typeof window !== 'undefined' ? window.innerWidth * 1.2 : 600;
+      const targetX = dx > 0 ? exitDistance : -exitDistance;
+      const targetY = dy * 1.8;
+      setDragOffset({ x: targetX, y: targetY });
+
+      setTimeout(() => {
+        handleRate(rating);
+        setIsExiting(false);
+        setExitRating(null);
+        setDragOffset({ x: 0, y: 0 });
+      }, 220);
+    } else if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+      setIsFlipped((prev) => !prev);
+      setDragOffset({ x: 0, y: 0 });
+    } else {
+      setDragOffset({ x: 0, y: 0 });
+    }
+
+    dragStartRef.current = null;
+  };
+
+  const handleCompletePointerDown = (e: React.PointerEvent) => {
+    if (isExiting || isModeMenuOpen) return;
+    dragStartRef.current = { x: e.clientX, y: e.clientY };
+    setIsDragging(true);
+    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+  };
+
+  const handleCompletePointerMove = (e: React.PointerEvent) => {
+    if (!isDragging || !dragStartRef.current || isExiting) return;
+    const dx = e.clientX - dragStartRef.current.x;
+    const dy = e.clientY - dragStartRef.current.y;
+    setDragOffset({ x: dx, y: dy });
+  };
+
+  const handleCompletePointerUp = () => {
+    if (!isDragging || isExiting) return;
+    setIsDragging(false);
+
+    const dx = dragOffset.x;
+    const dy = dragOffset.y;
+    const distance = Math.hypot(dx, dy);
+
+    if (distance >= 80) {
+      setIsExiting(true);
+      const exitDistance =
+        typeof window !== 'undefined'
+          ? Math.max(window.innerWidth, window.innerHeight) * 1.1
+          : 700;
+      const ratio = exitDistance / distance;
+      setDragOffset({ x: dx * ratio, y: dy * ratio });
+
+      setTimeout(() => {
+        setIsExiting(false);
+        setDragOffset({ x: 0, y: 0 });
+        onSelectTarget('normal', selectedDeckId);
+      }, 220);
+    } else {
+      setDragOffset({ x: 0, y: 0 });
+    }
+
+    dragStartRef.current = null;
+  };
+
+  const isCompleteSwipeReady =
+    isFsrsCompletedCard &&
+    (isExiting || Math.hypot(dragOffset.x, dragOffset.y) >= 80);
+
+  const intervals = currentCard
+    ? getNextIntervalPreviews(
+        currentCard.fsrs,
+        new Date(),
+        settings.requestRetention
+      )
+    : null;
+
+  const getRatingCardConfig = (rating: ReviewRating | null) => {
+    if (isNormalMode) {
+      switch (rating) {
+        case Rating.Again:
+          return {
+            bg: 'bg-rose-50 border-rose-200',
+            text: 'text-rose-600',
+            subText: 'text-rose-400',
+            badge: 'bg-white text-rose-700 border-rose-200',
+            label: '分からない',
+            interval: '',
+          };
+        case Rating.Good:
+          return {
+            bg: 'bg-blue-50 border-blue-200',
+            text: 'text-blue-700',
+            subText: 'text-blue-500',
+            badge: 'bg-white text-blue-800 border-blue-200',
+            label: '分かる',
+            interval: '',
+          };
+        default:
+          return null;
+      }
+    }
+    switch (rating) {
+      case Rating.Again:
+        return {
+          bg: 'bg-rose-50 border-rose-200',
+          text: 'text-rose-600',
+          subText: 'text-rose-400',
+          badge: 'bg-white text-rose-700 border-rose-200',
+          label: 'もう一度',
+          subLabel: 'Again',
+          interval: intervals ? intervals[Rating.Again].intervalStr : '1分',
+        };
+      case Rating.Hard:
+        return {
+          bg: 'bg-amber-50 border-amber-200',
+          text: 'text-amber-700',
+          subText: 'text-amber-500',
+          badge: 'bg-white text-amber-800 border-amber-200',
+          label: '難しい',
+          subLabel: 'Hard',
+          interval: intervals ? intervals[Rating.Hard].intervalStr : '10分',
+        };
+      case Rating.Good:
+        return {
+          bg: 'bg-blue-50 border-blue-200',
+          text: 'text-blue-700',
+          subText: 'text-blue-500',
+          badge: 'bg-white text-blue-800 border-blue-200',
+          label: '正解',
+          subLabel: 'Good',
+          interval: intervals ? intervals[Rating.Good].intervalStr : '1日',
+        };
+      case Rating.Easy:
+        return {
+          bg: 'bg-emerald-50 border-emerald-200',
+          text: 'text-emerald-700',
+          subText: 'text-emerald-500',
+          badge: 'bg-white text-emerald-800 border-emerald-200',
+          label: '簡単',
+          subLabel: 'Easy',
+          interval: intervals ? intervals[Rating.Easy].intervalStr : '4日',
+        };
+      default:
+        return null;
+    }
+  };
+
+  const ratingConfig = getRatingCardConfig(activeSwipeRating);
+  const progressPercent =
+    studyQueue.length > 0
+      ? Math.min(100, (currentIndex / studyQueue.length) * 100)
+      : 100;
+
+  const cardContainerStyle = ratingConfig
+    ? `${ratingConfig.bg} shadow-md`
+    : 'bg-white border-slate-200 text-slate-900 shadow-sm';
+
+  return (
+    <div className="h-[100dvh] flex flex-col justify-between bg-slate-50 select-none overflow-hidden relative">
+      {isModeMenuOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-slate-900/5"
+          onClick={closeMenu}
+        />
+      )}
+
+      <div className="px-4 pt-3 pb-1 max-w-2xl mx-auto w-full flex-shrink-0 z-40">
+        <div className="flex items-center justify-between gap-2 relative">
+          <div className="flex items-center space-x-1 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                closeMenu();
+                onOpenSidebar();
+              }}
+              className="md:hidden p-2.5 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
+              aria-label="サイドバーを開く"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (isModeMenuOpen) {
+                  closeMenu();
+                } else {
+                  setIsModeMenuOpen(true);
+                }
+              }}
+              className={`flex items-center space-x-2 px-3 py-1.5 rounded-xl text-sm font-extrabold transition-all active:scale-[0.98] min-w-0 ${
+                isModeMenuOpen
+                  ? 'bg-slate-200/80 text-slate-900'
+                  : 'hover:bg-slate-200/60 text-slate-800'
+              }`}
+            >
+              <span className="truncate max-w-[130px] sm:max-w-[220px]">
+                {deck ? deck.name : 'すべての単語帳'}
+              </span>
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 bg-slate-200/80 text-slate-700">
+                {studyMode === 'fsrs' ? 'FSRS' : '通常'}
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
+                  isModeMenuOpen ? 'rotate-180 text-slate-700' : ''
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center space-x-2 flex-shrink-0">
+            {!isCompleted && studyQueue.length > 1 && (
+              <button
+                type="button"
+                onClick={handleToggleShuffle}
+                aria-pressed={isShuffleEnabled}
+                title={
+                  isShuffleEnabled
+                    ? 'シャッフルON（タップで追加順に戻す）'
+                    : '追加順（タップでシャッフル）'
+                }
+                aria-label={isShuffleEnabled ? 'シャッフルON' : 'シャッフルOFF'}
+                className={`relative p-2 -mr-1.5 rounded-xl transition active:scale-90 ${
+                  isShuffleEnabled
+                    ? 'text-slate-900 bg-slate-200/70'
+                    : 'text-slate-400 hover:text-slate-800 hover:bg-slate-200/60'
+                }`}
+              >
+                {isShuffleEnabled && (
+                  <span className="absolute top-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-slate-900" />
+                )}
+                <Shuffle className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          {isModeMenuOpen && (
+            <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[290px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => onSelectTarget('fsrs', selectedDeckId)}
+                  className="w-full flex items-start space-x-3 px-3.5 py-3 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
+                >
+                  <span className="w-5 flex items-center justify-center pt-0.5 flex-shrink-0">
+                    {studyMode === 'fsrs' && (
+                      <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[15px] font-bold text-slate-900 leading-snug">
+                      FSRSモード
+                    </div>
+                    <div className="text-[10px] text-slate-500 mt-0.5 leading-tight whitespace-nowrap">
+                      忘却曲線に合わせて復習期日の単語を出題
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onSelectTarget('normal', selectedDeckId)}
+                  className="w-full flex items-start space-x-3 px-3.5 py-3 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
+                >
+                  <span className="w-5 flex items-center justify-center pt-0.5 flex-shrink-0">
+                    {studyMode === 'normal' && (
+                      <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[15px] font-bold text-slate-900 leading-snug">
+                      通常モード
+                    </div>
+                    <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                      FSRSに反映せず自由に学習
+                    </div>
+                  </div>
+                </button>
+              </div>
+
+              <div className="my-2 border-t border-slate-100" />
+
+              <button
+                type="button"
+                onClick={() => setIsFolderListOpen((prev) => !prev)}
+                className="w-full flex items-center justify-between px-4 py-3 rounded-2xl text-sm font-bold text-slate-800 hover:bg-slate-100/70 active:bg-slate-100 transition"
+              >
+                <div className="flex items-center space-x-2 min-w-0 pr-2">
+                  <span className="flex-shrink-0">対象フォルダ</span>
+                  <span className="text-xs font-normal text-slate-400 truncate">
+                    ({deck ? deck.name : 'すべて'})
+                  </span>
+                </div>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-500 flex-shrink-0 transition-transform duration-200 ${
+                    isFolderListOpen ? 'rotate-180 text-slate-800' : ''
+                  }`}
+                />
+              </button>
+
+              {isFolderListOpen && (
+                <div className="mt-1 pt-1.5 border-t border-slate-100 max-h-56 overflow-y-auto space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectTarget(studyMode, null);
+                      closeMenu();
+                    }}
+                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
+                  >
+                    <div className="flex items-center space-x-3 min-w-0 pr-2">
+                      <span className="w-5 flex items-center justify-center flex-shrink-0">
+                        {selectedDeckId === null && (
+                          <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                        )}
+                      </span>
+                      <Layers className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                      <span className="text-[13px] font-medium text-slate-800 truncate">
+                        すべての単語帳
+                      </span>
+                    </div>
+
+                    <span className="text-xs font-mono text-slate-400 flex-shrink-0">
+                      {studyMode === 'fsrs'
+                        ? `${allFsrsDueCount}語`
+                        : `${allCards.length}枚`}
+                    </span>
+                  </button>
+
+                  {decks.map((d) => {
+                    const counts = deckCountsMap[d.id] || {
+                      total: 0,
+                      fsrsDue: 0,
+                    };
+                    const isSelected = selectedDeckId === d.id;
+                    const displayCount =
+                      studyMode === 'fsrs' ? counts.fsrsDue : counts.total;
+
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectTarget(studyMode, d.id);
+                          closeMenu();
+                        }}
+                        className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
+                      >
+                        <div className="flex items-center space-x-3 min-w-0 pr-2">
+                          <span className="w-5 flex items-center justify-center flex-shrink-0">
+                            {isSelected && (
+                              <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                            )}
+                          </span>
+                          <BookOpen className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                          <span className="text-[13px] font-medium text-slate-800 truncate">
+                            {d.name}
+                          </span>
+                        </div>
+
+                        <span className="text-xs font-mono text-slate-400 flex-shrink-0">
+                          {studyMode === 'fsrs'
+                            ? `${displayCount}語`
+                            : `${displayCount}枚`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {studyQueue.length > 0 && (
+          <div className="mt-8 max-w-xl mx-auto w-full">
+            <div className="flex justify-end items-center mb-1.5 px-0.5">
+              <span className="text-xs font-bold text-slate-500 font-mono">
+                {Math.min(currentIndex, studyQueue.length)} / {studyQueue.length}枚
+              </span>
+            </div>
+            <div className="w-full bg-slate-200/80 h-3.5 sm:h-3 rounded-full overflow-hidden">
+              <div
+                className="bg-blue-600 h-full rounded-full transition-all duration-300"
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="flex-1 flex items-center justify-center px-4 pb-6 pt-2 max-w-xl mx-auto w-full relative touch-none overflow-hidden">
+        {isFsrsCompletedCard ? (
+          <div className="w-full h-full max-h-[640px] relative">
+            <div
+              className="w-full h-full cursor-grab active:cursor-grabbing relative z-10"
+              onPointerDown={handleCompletePointerDown}
+              onPointerMove={handleCompletePointerMove}
+              onPointerUp={handleCompletePointerUp}
+              onPointerCancel={handleCompletePointerUp}
+              style={{
+                transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) rotate(${
+                  dragOffset.x * 0.06
+                }deg)`,
+                opacity: isExiting ? 0 : 1,
+                transition: isDragging
+                  ? 'none'
+                  : isExiting
+                  ? 'transform 0.22s cubic-bezier(0.2, 0.8, 0.4, 1), opacity 0.2s ease-out'
+                  : 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1)',
+              }}
+            >
+              <div
+                className={`w-full h-full border rounded-3xl p-8 flex flex-col justify-center items-center text-center transition-colors duration-150 ${
+                  isCompleteSwipeReady
+                    ? 'bg-blue-50 border-blue-200 shadow-md'
+                    : 'bg-white border-slate-200 shadow-sm'
+                }`}
+              >
+                {isCompleteSwipeReady ? (
+                  <div className="flex flex-col items-center justify-center select-none">
+                    <div className="text-3xl sm:text-4xl font-black tracking-tight text-blue-700 mb-2">
+                      通常モードへ
+                    </div>
+                    <div className="text-xs font-bold text-blue-500">
+                      離すと切り替わります
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center justify-center select-none">
+                    <h2 className="text-2xl sm:text-3xl font-black text-slate-900 mb-3 tracking-tight">
+                      今日のFSRS復習は完了
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-500 max-w-xs leading-relaxed mb-10">
+                      {deck
+                        ? `「${deck.name}」の復習期日のカードがすべて終わりました。`
+                        : '復習期日のカードがすべて終わりました。'}
+                    </p>
+                    <div className="inline-flex items-center space-x-2 text-xs font-bold text-slate-400 bg-slate-100/80 px-4 py-2 rounded-full">
+                      <span>スワイプして通常モードへ</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : isCompleted ? (
+          <div className="w-full bg-white border border-slate-200/90 rounded-3xl p-8 text-center shadow-sm flex flex-col items-center justify-center animate-fade-in">
+            <h2 className="text-2xl font-black text-slate-900 mb-2 tracking-tight">
+              {allCards.length === 0
+                ? 'まずは単語を追加しましょう'
+                : `全 ${cards.length} 枚の学習が完了しました！`}
+            </h2>
+
+            <p className="text-slate-500 max-w-xs mb-8 text-xs leading-relaxed">
+              {allCards.length === 0
+                ? '「新規作成」タブから単語を作成すると、ここにフラッシュカードが表示されます。'
+                : `${
+                    deck ? `「${deck.name}」の` : ''
+                  }通常モードでの学習が完了しました。`}
+            </p>
+
+            <div className="w-full max-w-xs space-y-2.5">
+              {allCards.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={onNavigateToAdd}
+                  className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
+                >
+                  <Plus className="w-4 h-4 stroke-[2.5]" />
+                  <span>単語セットを作成する</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleRestart}
+                    className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
+                  >
+                    <RotateCcw className="w-4 h-4 stroke-[2.5]" />
+                    <span>もう一度最初から学習する</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTarget('fsrs', selectedDeckId)}
+                    className="w-full py-3 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 transition active:scale-95"
+                  >
+                    FSRSモードに戻る
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="w-full h-full max-h-[640px] relative">
+            <div
+              key={`${currentCard.id}-${currentIndex}`}
+              className="w-full h-full perspective-1000 cursor-pointer relative z-10"
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              style={{
+                transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0) rotate(${
+                  dragOffset.x * 0.07
+                }deg)`,
+                opacity: isExiting ? 0 : 1,
+                transition: isDragging
+                  ? 'none'
+                  : isExiting
+                  ? 'transform 0.22s cubic-bezier(0.2, 0.8, 0.4, 1), opacity 0.2s ease-out'
+                  : 'transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1)',
+              }}
+            >
+              <div
+                className={`w-full h-full relative transform-style-3d transition-transform duration-500 ${
+                  isFlipped ? 'rotate-y-180' : ''
+                }`}
+              >
+                {/* 表面 */}
+                <div
+                  className={`absolute inset-0 backface-hidden border rounded-3xl p-6 sm:p-8 flex flex-col justify-center items-center transition-colors duration-150 ${cardContainerStyle}`}
+                >
+                  {ratingConfig ? (
+                    <div className="flex flex-col items-center justify-center text-center my-auto w-full select-none">
+                      <div
+                        className={`text-3xl sm:text-5xl font-black tracking-tight mb-1 ${ratingConfig.text}`}
+                      >
+                        {ratingConfig.label}
+                      </div>
+                      <div
+                        className={`text-sm font-semibold tracking-widest uppercase mb-4 font-mono ${ratingConfig.subText}`}
+                      >
+                        {ratingConfig.subLabel}
+                      </div>
+                      {!isNormalMode && (
+                        <div
+                          className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}
+                        >
+                          次回: {ratingConfig.interval}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center justify-center text-center my-auto w-full">
+                      <h3
+                        className={`text-3xl sm:text-5xl font-extrabold tracking-tight break-words text-slate-900 ${
+                          settings.enableFrontTTS ? 'mb-8' : ''
+                        }`}
+                      >
+                        {currentCard.term}
+                      </h3>
+                      {settings.enableFrontTTS && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onPointerUp={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handlePlayAudio(currentCard, 'front');
+                          }}
+                          aria-label="表面の発音を再生"
+                          className={`p-3.5 rounded-full border border-slate-200 text-slate-700 transition-colors duration-150 ${
+                            isPlayingAudio
+                              ? 'bg-slate-200'
+                              : 'bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200'
+                          }`}
+                        >
+                          <Volume2 className="w-5 h-5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* 裏面 */}
+                <div
+                  className={`absolute inset-0 backface-hidden rotate-y-180 border rounded-3xl p-6 sm:p-8 flex flex-col justify-center items-center transition-colors duration-150 ${cardContainerStyle}`}
+                >
+                  {ratingConfig ? (
+                    <div className="flex flex-col items-center justify-center text-center my-auto w-full select-none">
+                      <div
+                        className={`text-3xl sm:text-5xl font-black tracking-tight mb-1 ${ratingConfig.text}`}
+                      >
+                        {ratingConfig.label}
+                      </div>
+                      <div
+                        className={`text-sm font-semibold tracking-widest uppercase mb-4 font-mono ${ratingConfig.subText}`}
+                      >
+                        {ratingConfig.subLabel}
+                      </div>
+                      {!isNormalMode && (
+                        <div
+                          className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}
+                        >
+                          次回: {ratingConfig.interval}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center justify-center text-center my-auto w-full">
+                      <h4
+                        className={`text-2xl sm:text-4xl font-bold tracking-tight leading-snug break-words text-slate-900 ${
+                          settings.enableBackTTS ? 'mb-6' : ''
+                        }`}
+                      >
+                        {currentCard.definition}
+                      </h4>
+                      {settings.enableBackTTS && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onPointerUp={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handlePlayAudio(currentCard, 'back');
+                          }}
+                          aria-label="裏面の発音を再生"
+                          className={`p-3.5 rounded-full border border-slate-200 text-slate-700 transition-colors duration-150 ${
+                            isPlayingAudio
+                              ? 'bg-slate-200'
+                              : 'bg-slate-100 hover:bg-slate-200/70 active:bg-slate-200'
+                          }`}
+                        >
+                          <Volume2 className="w-5 h-5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 };
@@ -8828,7 +9892,7 @@ import { State } from 'ts-fsrs';
 import {
   Layers,
   BookOpen,
-  MessageCircle,
+  PenLine,
   Library,
   Plus,
   Search,
@@ -9015,9 +10079,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: <BookOpen className="w-4 h-4" />,
     },
     {
-      id: 'talk',
-      label: 'トーク',
-      icon: <MessageCircle className="w-4 h-4" />,
+      id: 'writing',
+      label: 'ライティング',
+      icon: <PenLine className="w-4 h-4" />,
     },
     {
       id: 'library',
@@ -9397,7 +10461,7 @@ export interface AppSettings {
   usageStats?: Record<string, DailyUsageStat>;
 }
 
-export type TabType = 'study' | 'story' | 'talk' | 'library' | 'add' | 'settings' | 'calendar';
+export type TabType = 'study' | 'story' | 'writing' | 'library' | 'add' | 'settings' | 'calendar';
 export type StudyModeType = 'fsrs' | 'normal';
 
 export type StoryLengthType = number;
@@ -9489,6 +10553,43 @@ export interface DictionaryEntry {
   nuanceJa: string;
   createdAt: string;
 }
+
+export type WritingWordLimitType = 'none' | '30-50' | '80-120' | '150-200';
+
+export interface WritingTargetWord {
+  id: string;
+  deckId: string;
+  term: string;
+  definition: string;
+}
+
+export interface WritingPrompt {
+  id: string;
+  topicType: string; // e.g., "Opinion Essay", "Email Reply", "Discussion"
+  promptEn: string;
+  promptJa: string;
+  targetWords: WritingTargetWord[];
+  wordLimit: WritingWordLimitType;
+  createdAt: string;
+}
+
+export interface WritingCorrectionPoint {
+  original: string;
+  corrected: string;
+  category: 'grammar' | 'vocabulary' | 'naturalness' | 'structure';
+  explanationJa: string;
+}
+
+export interface WritingFeedback {
+  score: number; // 0 - 100
+  wordCount: number;
+  isWithinWordLimit: boolean;
+  overallCommentJa: string;
+  correctedFullText: string;
+  corrections: WritingCorrectionPoint[];
+  modelAnswerEn: string;
+  modelAnswerJa: string;
+}
 </file>
 
 <file path="src/App.tsx">
@@ -9542,10 +10643,11 @@ import { LibraryTab } from './components/LibraryTab';
 import { AddModal } from './components/AddModal';
 import { SettingsTab } from './components/SettingsTab';
 import { CalendarTab } from './components/CalendarTab';
+import { WritingTab } from './components/WritingTab';
 import { clearActiveDueNotifications, syncAppBadge } from './services/pushService';
 
 const TAB_TITLES: Record<
-  Exclude<TabType, 'study' | 'story' | 'talk' | 'calendar'>,
+  Exclude<TabType, 'study' | 'story' | 'writing' | 'calendar'>,
   string
 > = {
   add: '新規作成',
@@ -9854,7 +10956,7 @@ export function App() {
   // 利用時間・オープン回数のイベント駆動計測（Reactのsettings stateは更新せず再レンダリングを防止）
   useEffect(() => {
     const isLearningTab =
-      currentTab === 'study' || currentTab === 'story' || currentTab === 'talk';
+      currentTab === 'study' || currentTab === 'story' || currentTab === 'writing';
 
     const getDateKey = (d = new Date()) =>
       `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
@@ -10657,15 +11759,11 @@ export function App() {
               setCurrentTab('add');
             }}
           />
-        ) : currentTab === 'talk' ? (
-          <TalkTab
+        ) : currentTab === 'writing' ? (
+          <WritingTab
             cards={cards}
             decks={decks}
-            rounds={talkRounds}
             settings={settings}
-            onRoundCreated={handleTalkRoundCreated}
-            onRoundAnswered={handleTalkRoundAnswered}
-            onRemoveUnansweredRound={handleRemoveUnansweredTalkRound}
             onAddWordToDeck={handleQuickAddFromDictionary}
             onOpenSidebar={() => setIsSidebarOpen(true)}
             onNavigateToSettings={() => setCurrentTab('settings')}
