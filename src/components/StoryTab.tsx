@@ -889,7 +889,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               }`}
             >
               <Languages className="w-3.5 h-3.5"/>
-              <span className="hidden sm:inline">日本語訳</span>
             </button>
           </div>
         )}
