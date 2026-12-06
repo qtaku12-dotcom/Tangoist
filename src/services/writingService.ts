@@ -70,21 +70,21 @@ export async function generateWritingPrompt(
   const limitInfo = WORD_LIMIT_LABELS[wordLimit];
 
   const systemPrompt = `You are an expert English writing instructor and exam creator (IELTS / TOEFL / Eiken).
-Create a realistic, thought-provoking English writing prompt (question/task) that naturally incorporates ALL of the given target words inside the prompt text itself.
+Create a realistic, thought-provoking English writing question that naturally incorporates ALL of the given target words inside the question text itself.
 
 【Strict Rules】
 1. "promptEn" MUST be written 100% in natural English (2-3 sentences). NEVER include Japanese in "promptEn".
 2. You MUST naturally embed EVERY single target word listed below into "promptEn" (inflections/conjugations are allowed, e.g., plural or past tense, so they fit grammatically).
-3. Make the prompt clear and engaging (e.g., an opinion question, a workplace/daily scenario requiring a response, or a short discussion topic) so the student can write a structured English response.
-4. Provide a natural Japanese translation of the prompt in "promptJa" for reference.
+3. Make the question clear and engaging (an opinion question asking whether the student agrees/disagrees or how they view an issue) so the student can write a structured English opinion.
+4. Provide a natural Japanese translation of the question in "promptJa" for reference.
 5. Output strictly valid JSON matching this schema:
 {
-  "topicType": "Opinion / Scenario / Discussion (short English label)",
-  "promptEn": "Full English writing prompt containing all target words...",
+  "topicType": "Question",
+  "promptEn": "Full English writing question containing all target words...",
   "promptJa": "問題文の自然な日本語訳"
 }`;
 
-  const userPrompt = `Target words to include in the English prompt:\n${wordListText}\n\nLength guideline for the student's response: ${limitInfo.promptInstruction}`;
+  const userPrompt = `Target words to include in the English question:\n${wordListText}\n\nLength guideline for the student's opinion: ${limitInfo.promptInstruction}`;
 
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
@@ -119,7 +119,7 @@ Create a realistic, thought-provoking English writing prompt (question/task) tha
 
   return {
     id: `writing-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    topicType: String(parsed.topicType || 'Writing Task').trim(),
+    topicType: 'Question',
     promptEn: String(parsed.promptEn).trim(),
     promptJa: String(parsed.promptJa || '').trim(),
     targetWords,
@@ -159,10 +159,10 @@ export async function evaluateWritingAnswer(
     .join(', ');
 
   const systemPrompt = `You are a meticulous, encouraging native English writing tutor for Japanese learners.
-Evaluate and proofread the student's English response to the given English prompt.
+Evaluate and proofread the student's English opinion in response to the given English question.
 
 【Evaluation Criteria】
-1. Task achievement & relevance to the English prompt.
+1. Task achievement & relevance to the English question.
 2. Grammar, tense, articles, prepositions, and sentence structure.
 3. Naturalness of phrasing, collocations, and word choice.
 4. Word count requirement: ${limitInfo.promptInstruction} (Student wrote ${actualWordCount} words).
@@ -176,9 +176,9 @@ Evaluate and proofread the student's English response to the given English promp
   - "corrected": Improved English expression
   - "category": One of "grammar", "vocabulary", "naturalness", "structure"
   - "explanationJa": Clear explanation in Japanese of why the change makes it more accurate or natural
-- "modelAnswerEn": A high-scoring native-level model answer to the prompt${
+- "modelAnswerEn": A high-scoring native-level model answer to the question${
     prompt.wordLimit !== 'none' ? ` strictly within ${limitInfo.min}-${limitInfo.max} words` : ''
-  }, naturally using at least one of the prompt's target words (${targetWordsList}) where appropriate.
+  }, naturally using at least one of the question's target words (${targetWordsList}) where appropriate.
 - "modelAnswerJa": Natural Japanese translation of "modelAnswerEn".
 
 Output strictly valid JSON matching this schema:
@@ -198,16 +198,16 @@ Output strictly valid JSON matching this schema:
   "modelAnswerJa": "..."
 }`;
 
-  const userPrompt = `【Prompt (English)】
+  const userPrompt = `【Question (English)】
 ${prompt.promptEn}
 
-【Target Vocabulary in Prompt】
+【Target Vocabulary in Question】
 ${targetWordsList}
 
 【Word Count Requirement】
 ${limitInfo.label} (Student's word count: ${actualWordCount} words)
 
-【Student's Response】
+【Student's Opinion】
 ${userText.trim()}`;
 
   const res = await fetch(

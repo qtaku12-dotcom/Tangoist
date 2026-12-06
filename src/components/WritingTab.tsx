@@ -6,11 +6,9 @@ import {
   AlertCircle,
   Settings,
   Plus,
-  Languages,
   PenLine,
   RotateCcw,
   RefreshCw,
-  Volume2,
   CheckCircle2,
   Sparkles,
   ArrowRight,
@@ -31,7 +29,6 @@ import {
   generateWritingPrompt,
   WORD_LIMIT_LABELS,
 } from '../services/writingService';
-import { playWebSpeech } from '../services/ttsService';
 import { DictionarySheet } from './DictionarySheet';
 
 interface WritingTabProps {
@@ -45,6 +42,7 @@ interface WritingTabProps {
 }
 
 const WRITING_MODEL: StoryModelType = 'gemini-4-hydrogen';
+const LONG_PRESS_DELAY_MS = 400;
 
 const CATEGORY_BADGES: Record<
   string,
@@ -81,7 +79,6 @@ export const WritingTab: React.FC<WritingTabProps> = ({
   const [wordLimit, setWordLimit] = useState<WritingWordLimitType>('30-50');
 
   const [currentPrompt, setCurrentPrompt] = useState<WritingPrompt | null>(null);
-  const [showPromptJa, setShowPromptJa] = useState(false);
 
   const [userDraft, setUserDraft] = useState('');
   const [feedback, setFeedback] = useState<WritingFeedback | null>(null);
@@ -98,6 +95,52 @@ export const WritingTab: React.FC<WritingTabProps> = ({
   const topScrollRef = useRef<HTMLDivElement | null>(null);
   const requestIdRef = useRef<number>(0);
   const hasAutoLoadedRef = useRef<boolean>(false);
+
+  // 長押し辞書判定用Ref
+  const longPressTimerRef = useRef<number | null>(null);
+  const pressStartPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearLongPressTimer = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearLongPressTimer();
+    };
+  }, [clearLongPressTimer]);
+
+  const handleWordPointerDown = (
+    e: React.PointerEvent,
+    wordText: string,
+    sentenceText: string
+  ) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    clearLongPressTimer();
+    pressStartPosRef.current = { x: e.clientX, y: e.clientY };
+
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      setDictTarget({ word: wordText, sentence: sentenceText });
+    }, LONG_PRESS_DELAY_MS);
+  };
+
+  const handleWordPointerMove = (e: React.PointerEvent) => {
+    if (!pressStartPosRef.current || longPressTimerRef.current === null) return;
+    const dx = Math.abs(e.clientX - pressStartPosRef.current.x);
+    const dy = Math.abs(e.clientY - pressStartPosRef.current.y);
+    if (dx > 10 || dy > 10) {
+      clearLongPressTimer();
+    }
+  };
+
+  const handleWordPointerUpOrCancel = () => {
+    clearLongPressTimer();
+    pressStartPosRef.current = null;
+  };
 
   // 選択されたフォルダ内の「学習済み（New以外）」単語を抽出（なければフォルダ内の全単語にフォールバック）
   const { candidateCards, isFallbackToUnlearned } = useMemo(() => {
@@ -120,7 +163,7 @@ export const WritingTab: React.FC<WritingTabProps> = ({
   const pickRandomTargetCards = useCallback((pool: Flashcard[]): Flashcard[] => {
     if (pool.length === 0) return [];
     const maxPick = Math.min(3, pool.length);
-    const count = Math.floor(Math.random() * maxPick) + 1; // 1 〜 maxPick
+    const count = Math.floor(Math.random() * maxPick) + 1;
     const shuffled = [...pool].sort(() => Math.random() - 0.5);
     return shuffled.slice(0, count);
   }, []);
@@ -132,7 +175,6 @@ export const WritingTab: React.FC<WritingTabProps> = ({
       setErrorMsg(null);
       setFeedback(null);
       setUserDraft('');
-      setShowPromptJa(false);
 
       if (!settings.geminiApiKey?.trim()) {
         setErrorMsg('設定画面で Gemini APIキーを登録してください。');
@@ -251,7 +293,7 @@ export const WritingTab: React.FC<WritingTabProps> = ({
     }
   };
 
-  // 問題文・模範解答内のターゲット単語に青いハイライトを適用してレンダリング
+  // ターゲット単語の青ハイライト ＋ 長押しAI辞書対応レンダリング
   const renderHighlightedText = (
     text: string,
     targetTerms: string[]
@@ -278,13 +320,17 @@ export const WritingTab: React.FC<WritingTabProps> = ({
       return (
         <span
           key={idx}
-          onClick={() => {
+          onPointerDown={(e) => {
             if (pureWord) {
-              setDictTarget({ word: pureWord, sentence: text });
+              handleWordPointerDown(e, pureWord, text);
             }
           }}
-          title="タップしてAI辞書を開く"
-          className={`cursor-pointer transition ${
+          onPointerMove={handleWordPointerMove}
+          onPointerUp={handleWordPointerUpOrCancel}
+          onPointerCancel={handleWordPointerUpOrCancel}
+          onContextMenu={(e) => e.preventDefault()}
+          title="長押しでAI辞書"
+          className={`inline cursor-pointer select-none transition ${
             isTarget
               ? 'bg-blue-100 text-blue-800 font-bold px-1.5 py-0.5 rounded-md border-b-2 border-blue-500 mx-0.5 hover:bg-blue-200'
               : 'rounded px-0.5 -mx-0.5 hover:bg-slate-200/70'
@@ -442,53 +488,19 @@ export const WritingTab: React.FC<WritingTabProps> = ({
                 </div>
               )}
 
-              {/* 1. 問題文カード（すべて英語 ＋ 学習済み単語1〜3語の青ハイライト） */}
+              {/* 1. Questionカード（すべて英語 ＋ 学習済み単語1〜3語の青ハイライト） */}
               <section className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-2xs space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center space-x-2 flex-wrap gap-y-1">
-                    <span className="text-[11px] font-extrabold text-blue-700 bg-blue-50 border border-blue-200/80 px-2.5 py-0.5 rounded-full">
-                      {currentPrompt?.topicType || 'Writing Prompt'}
+                <div className="flex items-center space-x-2 flex-wrap gap-y-1">
+                  <span className="text-[11px] font-extrabold text-blue-700 bg-blue-50 border border-blue-200/80 px-2.5 py-0.5 rounded-full">
+                    Question
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                    {WORD_LIMIT_LABELS[wordLimit].label}
+                  </span>
+                  {isFallbackToUnlearned && (
+                    <span className="text-[10px] font-medium text-amber-600">
+                      ※学習済み単語がないため未学習単語から出題中
                     </span>
-                    <span className="text-[11px] font-bold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full">
-                      {WORD_LIMIT_LABELS[wordLimit].label}
-                    </span>
-                    {isFallbackToUnlearned && (
-                      <span className="text-[10px] font-medium text-amber-600">
-                        ※学習済み単語がないため未学習単語から出題中
-                      </span>
-                    )}
-                  </div>
-
-                  {currentPrompt && (
-                    <div className="flex items-center space-x-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          playWebSpeech(
-                            currentPrompt.promptEn,
-                            settings.speechRate
-                          )
-                        }
-                        className="p-2 rounded-full border border-slate-200 text-slate-600 hover:text-blue-600 hover:bg-blue-50 transition"
-                        title="問題文を読み上げる"
-                      >
-                        <Volume2 className="w-3.5 h-3.5" />
-                      </button>
-                      {currentPrompt.promptJa && (
-                        <button
-                          type="button"
-                          onClick={() => setShowPromptJa((prev) => !prev)}
-                          className={`p-2 rounded-full border transition ${
-                            showPromptJa
-                              ? 'bg-blue-600 text-white border-blue-600'
-                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                          }`}
-                          title="問題文の和訳を表示"
-                        >
-                          <Languages className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
                   )}
                 </div>
 
@@ -500,52 +512,21 @@ export const WritingTab: React.FC<WritingTabProps> = ({
                     </span>
                   </div>
                 ) : currentPrompt ? (
-                  <>
-                    {/* 英語問題文（ターゲット単語を青ハイライト） */}
-                    <p className="text-base sm:text-lg leading-[1.85] font-semibold text-slate-900 select-text">
-                      {renderHighlightedText(
-                        currentPrompt.promptEn,
-                        targetTermsList
-                      )}
-                    </p>
-
-                    {showPromptJa && currentPrompt.promptJa && (
-                      <p className="text-xs sm:text-sm text-slate-600 pt-3 border-t border-slate-100 leading-relaxed select-text">
-                        {currentPrompt.promptJa}
-                      </p>
+                  <p className="text-base sm:text-lg leading-[1.85] font-semibold text-slate-900">
+                    {renderHighlightedText(
+                      currentPrompt.promptEn,
+                      targetTermsList
                     )}
-
-                    {/* 出題に含まれた単語チップ一覧 */}
-                    <div className="pt-2 flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-bold text-slate-400 mr-1">
-                        含まれる単語:
-                      </span>
-                      {currentPrompt.targetWords.map((tw) => (
-                        <button
-                          key={tw.id}
-                          type="button"
-                          onClick={() =>
-                            setDictTarget({
-                              word: tw.term,
-                              sentence: currentPrompt.promptEn,
-                            })
-                          }
-                          className="inline-flex items-center space-x-1 text-xs font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/80 px-2.5 py-1 rounded-lg transition"
-                        >
-                          <span>{tw.term}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </>
+                  </p>
                 ) : null}
               </section>
 
-              {/* 2. 英文ライティング入力エリア */}
+              {/* 2. Opinion入力エリア */}
               {currentPrompt && !isGeneratingPrompt && (
                 <section className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-2xs space-y-3.5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-extrabold text-slate-800">
-                      あなたの回答（英語）
+                      Opinion
                     </span>
 
                     {/* リアルタイム語数カウンター */}
@@ -568,15 +549,11 @@ export const WritingTab: React.FC<WritingTabProps> = ({
                     onChange={(e) => setUserDraft(e.target.value)}
                     disabled={isEvaluating}
                     rows={5}
-                    placeholder="Write your response in English here..."
+                    placeholder="Write your opinion in English here..."
                     className="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-600 rounded-2xl p-4 text-sm sm:text-base leading-relaxed text-slate-900 placeholder-slate-400 outline-none transition resize-y select-text"
                   />
 
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-[11px] text-slate-400">
-                      ※ 問題文中の青い単語をタップすると意味を確認できます
-                    </span>
-
+                  <div className="flex justify-end pt-1">
                     <button
                       type="button"
                       onClick={handleSubmitWriting}
@@ -599,7 +576,7 @@ export const WritingTab: React.FC<WritingTabProps> = ({
                 </section>
               )}
 
-              {/* 3. AI添削結果セクション（添削に注力した詳細レポート） */}
+              {/* 3. AI添削結果セクション */}
               {feedback && (
                 <section className="space-y-4 animate-fade-in">
                   {/* 3-1. スコア＆総評カード */}
@@ -652,28 +629,14 @@ export const WritingTab: React.FC<WritingTabProps> = ({
 
                   {/* 3-2. 添削後の自然な英文（フルテキスト） */}
                   <div className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-2xs space-y-3">
-                    <div className="flex items-center justify-between">
+                    <div>
                       <span className="inline-flex items-center space-x-1.5 text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         <span>添削後の英文（自然な表現に修正）</span>
                       </span>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          playWebSpeech(
-                            feedback.correctedFullText,
-                            settings.speechRate
-                          )
-                        }
-                        className="p-2 rounded-full border border-slate-200 text-slate-600 hover:text-blue-600 hover:bg-blue-50 transition"
-                        title="添削後の英文を読み上げる"
-                      >
-                        <Volume2 className="w-4 h-4" />
-                      </button>
                     </div>
 
-                    <p className="text-sm sm:text-base leading-[1.85] font-medium text-slate-900 bg-slate-50/80 border border-slate-100 rounded-2xl p-4 select-text">
+                    <p className="text-sm sm:text-base leading-[1.85] font-medium text-slate-900 bg-slate-50/80 border border-slate-100 rounded-2xl p-4">
                       {renderHighlightedText(
                         feedback.correctedFullText,
                         targetTermsList
@@ -729,27 +692,13 @@ export const WritingTab: React.FC<WritingTabProps> = ({
                   {/* 3-4. ネイティブ模範解答 */}
                   {feedback.modelAnswerEn && (
                     <div className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-2xs space-y-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-extrabold text-blue-700 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full">
+                      <div>
+                        <span className="inline-block text-xs font-extrabold text-blue-700 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full">
                           模範解答（Model Answer）
                         </span>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            playWebSpeech(
-                              feedback.modelAnswerEn,
-                              settings.speechRate
-                            )
-                          }
-                          className="p-2 rounded-full border border-slate-200 text-slate-600 hover:text-blue-600 hover:bg-blue-50 transition"
-                          title="模範解答を読み上げる"
-                        >
-                          <Volume2 className="w-4 h-4" />
-                        </button>
                       </div>
 
-                      <p className="text-sm sm:text-base leading-[1.85] font-medium text-slate-900 select-text">
+                      <p className="text-sm sm:text-base leading-[1.85] font-medium text-slate-900">
                         {renderHighlightedText(
                           feedback.modelAnswerEn,
                           targetTermsList
@@ -782,7 +731,7 @@ export const WritingTab: React.FC<WritingTabProps> = ({
         </div>
       </main>
 
-      {/* 単語タップ時のAI辞書ボトムシート */}
+      {/* 単語長押し時のAI辞書ボトムシート */}
       <DictionarySheet
         targetWord={dictTarget?.word ?? null}
         contextSentence={dictTarget?.sentence}
