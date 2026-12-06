@@ -43,11 +43,10 @@ import { LibraryTab } from './components/LibraryTab';
 import { AddModal } from './components/AddModal';
 import { SettingsTab } from './components/SettingsTab';
 import { CalendarTab } from './components/CalendarTab';
-import { WritingTab } from './components/WritingTab';
 import { clearActiveDueNotifications, syncAppBadge } from './services/pushService';
 
 const TAB_TITLES: Record<
-  Exclude<TabType, 'study' | 'story' | 'writing' | 'calendar'>,
+  Exclude<TabType, 'study' | 'story' | 'calendar'>,
   string
 > = {
   add: '新規作成',
@@ -946,19 +945,7 @@ export default function App() {
               setAddInitialSubTab('story');
               setCurrentTab('add');
             }}
-          />
-        ) : currentTab === 'writing' ? (
-          <WritingTab
-            cards={cards}
-            decks={decks}
-            settings={settings}
-            onAddWordToDeck={handleAddWordToDeck}
-            onOpenSidebar={() => setIsSidebarOpen(true)}
             onNavigateToSettings={() => setCurrentTab('settings')}
-            onNavigateToAdd={() => {
-              setAddInitialSubTab('flashcard');
-              setCurrentTab('add');
-            }}
           />
         ) : currentTab === 'calendar' ? (
           <CalendarTab

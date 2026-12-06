@@ -25,6 +25,7 @@ interface DictionarySheetProps {
   cards: Flashcard[];
   onClose: () => void;
   onAddWordToDeck?: (term: string, definition: string, deckId?: string) => void;
+  zIndexClass?: string;
 }
 
 export const DictionarySheet: React.FC<DictionarySheetProps> = ({
@@ -35,6 +36,7 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
   cards,
   onClose,
   onAddWordToDeck,
+  zIndexClass = 'z-50',
 }) => {
   const [entry, setEntry] = useState<DictionaryEntry | null>(null);
   const [fromCache, setFromCache] = useState(false);
@@ -112,7 +114,7 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
       .then((res) => {
         if (cancelled) return;
         setEntry(res.entry);
-        setFromCache(res.fromCache);
+        setFromCache(res.entry ? res.fromCache : false);
         setDraftTerm(res.entry.displayWord);
         setDraftDefinition(res.entry.meaningJa);
       })
@@ -159,7 +161,7 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/30 backdrop-blur-2xs p-0 sm:p-4 animate-fade-in overscroll-none touch-none"
+      className={`fixed inset-0 ${zIndexClass} flex items-end sm:items-center justify-center bg-slate-900/30 backdrop-blur-2xs p-0 sm:p-4 animate-fade-in overscroll-none touch-none`}
       onClick={onClose}
     >
       <div
@@ -167,7 +169,6 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
         className="w-full max-w-lg bg-slate-50 border border-slate-200 rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 overscroll-contain touch-auto max-h-[85dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* ヘッダー：見出し語・品詞・音声ボタン */}
         <div className="flex items-start justify-between gap-3 px-1">
           <div className="min-w-0">
             <div className="flex items-center space-x-2.5 flex-wrap gap-y-1">
@@ -227,7 +228,6 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
           </button>
         </div>
 
-        {/* コンテンツ本体 */}
         {isLoading ? (
           <div className="bg-white border border-slate-200/80 rounded-2xl py-10 flex flex-col items-center justify-center space-y-2.5 text-slate-500">
             <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
@@ -241,7 +241,6 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
         ) : (
           entry && (
             <div className="space-y-3">
-              {/* カード1：意味 */}
               <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-1.5">
                 <div className="text-[11px] font-bold text-blue-600 tracking-wide">
                   意味
@@ -251,7 +250,6 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
                 </p>
               </div>
 
-              {/* カード2：ニュアンス */}
               {entry.nuanceJa && (
                 <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-1.5">
                   <div className="text-[11px] font-bold text-slate-400 tracking-wide">
@@ -263,7 +261,6 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
                 </div>
               )}
 
-              {/* カード3：単語帳へ登録 */}
               {onAddWordToDeck && (
                 <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-3">
                   <div className="text-[11px] font-bold text-slate-400 tracking-wide">
@@ -284,7 +281,6 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
                     </div>
                   ) : (
                     <div className="space-y-2.5">
-                      {/* 最初から表示される表面・裏面の入力欄 */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <div className="space-y-1">
                           <label className="block text-[10px] font-bold text-slate-500 px-1">
@@ -372,4 +368,3 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
     </div>
   );
 };
-

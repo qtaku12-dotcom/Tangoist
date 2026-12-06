@@ -10,6 +10,10 @@ import {
   ChevronDown,
   Check,
   Plus,
+  SlidersHorizontal,
+  Headphones,
+  PenLine,
+  X,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -23,6 +27,7 @@ import type {
 import { getOrUploadStoryAudio } from '../services/ttsService';
 import { analyzeStorySyntax } from '../services/storyService';
 import { DictionarySheet } from './DictionarySheet';
+import { WritingSheet } from './WritingSheet';
 
 interface StoryTabProps {
   stories: GeneratedStory[];
@@ -35,6 +40,7 @@ interface StoryTabProps {
   onAddWordToDeck: (term: string, definition: string, deckId?: string) => void;
   onOpenSidebar: () => void;
   onNavigateToCreateStory: () => void;
+  onNavigateToSettings: () => void;
 }
 
 interface TokenWord {
@@ -48,7 +54,6 @@ interface TokenWord {
 
 const LONG_PRESS_DELAY_MS = 400;
 
-// 4色SVOCマーカー設定（第1階層：淡い背景マーカー / 第2階層以降：濃いアンダーラインで入れ子を表現）
 const OUTER_ROLE_STYLES: Record<SyntaxRole, string> = {
   S: 'bg-blue-100/85 text-blue-950 rounded px-1 py-0.5',
   V: 'bg-rose-100/85 text-rose-950 rounded px-1 py-0.5',
@@ -82,13 +87,16 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   onAddWordToDeck,
   onOpenSidebar,
   onNavigateToCreateStory,
+  onNavigateToSettings,
 }) => {
   const [isStoryMenuOpen, setIsStoryMenuOpen] = useState(false);
+  const [isToolMenuOpen, setIsToolMenuOpen] = useState(false);
+  const [isWritingSheetOpen, setIsWritingSheetOpen] = useState(false);
+
   const [selectedStoryId, setSelectedStoryId] = useState<string | null>(
     () => initialStoryId ?? stories[0]?.id ?? null
   );
 
-  // 辞書ポップアップ用ステート
   const [dictTarget, setDictTarget] = useState<{
     word: string;
     sentence: string;
@@ -105,8 +113,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     return stories.find((s) => s.id === selectedStoryId) || stories[0];
   }, [stories, selectedStoryId]);
 
+  // 初期状態はすべて false（＝読書のみモード）
   const [showTranslation, setShowTranslation] = useState(false);
   const [showSvoc, setShowSvoc] = useState(false);
+  const [showAudioPlayer, setShowAudioPlayer] = useState(false);
+
   const [isAnalyzingSvoc, setIsAnalyzingSvoc] = useState(false);
   const [isPreparingAudio, setIsPreparingAudio] = useState(false);
 
@@ -122,7 +133,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const rafIdRef = useRef<number | null>(null);
   const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
 
-  // 長押し判定用Ref
   const longPressTimerRef = useRef<number | null>(null);
   const longPressTriggeredRef = useRef<boolean>(false);
   const pressStartPosRef = useRef<{ x: number; y: number } | null>(null);
@@ -134,8 +144,9 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     }
   }, []);
 
-  const closeMenu = useCallback(() => {
+  const closeAllMenus = useCallback(() => {
     setIsStoryMenuOpen(false);
+    setIsToolMenuOpen(false);
   }, []);
 
   const { tokensBySentence, allTokens } = useMemo(() => {
@@ -283,7 +294,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     }
   }, [activeWordIdx, isPlaying]);
 
-  // SVOCモード切り替え（有効化時は再生停止＋未解析データならオンデマンド解析）
+  // SVOCモード切り替え（有効時はオーディオプレーヤーを閉じる）
   const handleToggleSvoc = async () => {
     if (!story) return;
 
@@ -292,8 +303,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       return;
     }
 
-    // SVOC表示中は音声再生を停止・ロック
     stopAllPlayback(false);
+    setShowAudioPlayer(false);
     setShowSvoc(true);
 
     const hasSyntaxData = story.sentences.some(
@@ -321,6 +332,17 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       } finally {
         setIsAnalyzingSvoc(false);
       }
+    }
+  };
+
+  // オーディオプレーヤー表示切り替え（有効時はSVOCをオフにする）
+  const handleToggleAudioPlayer = () => {
+    if (showAudioPlayer) {
+      stopAllPlayback(false);
+      setShowAudioPlayer(false);
+    } else {
+      setShowSvoc(false);
+      setShowAudioPlayer(true);
     }
   };
 
@@ -552,15 +574,14 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     setActiveWordIdx(targetIdx);
   };
 
-  // 通常タップ：SVOCオフ時のみその単語から音声再生
+  // オーディオプレーヤーを表示しているときのみ、単語タップでその位置から再生（読書のみモード時は誤タップ再生しない）
   const handleWordClick = async (token: TokenWord) => {
-    if (!story || showSvoc) return;
+    if (!story || !showAudioPlayer || showSvoc) return;
     const timing = wordTimeline[token.globalWordIdx];
     const targetSec = timing ? timing.start : 0;
     await loadAndPlayAudio(targetSec, token.sentenceIdx);
   };
 
-  // 長押し開始：400msホールドしたらAI辞書を開く（SVOCモード中も利用可能）
   const handleWordPointerDown = (
     e: React.PointerEvent,
     wordText: string,
@@ -613,13 +634,13 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     [usedSet]
   );
 
-  // 通常モード時の単語レンダリング
   const renderSentenceWords = (sentenceIdx: number) => {
     const tokens = tokensBySentence[sentenceIdx] || [];
     const sentenceText = story?.sentences[sentenceIdx]?.en || '';
 
     return tokens.map((token, idx) => {
-      const isHighlighted = token.globalWordIdx === activeWordIdx;
+      const isHighlighted =
+        showAudioPlayer && token.globalWordIdx === activeWordIdx;
       const isVocab = isTargetVocabWord(token.text);
 
       return (
@@ -643,8 +664,14 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               }
               handleWordClick(token);
             }}
-            title="タップでここから再生 / 長押しでAI辞書"
-            className={`inline rounded-md px-0.5 -mx-0.5 transition-colors duration-75 cursor-pointer select-none ${
+            title={
+              showAudioPlayer
+                ? 'タップでここから再生 / 長押しでAI辞書'
+                : '長押しでAI辞書'
+            }
+            className={`inline rounded-md px-0.5 -mx-0.5 transition-colors duration-75 select-none ${
+              showAudioPlayer ? 'cursor-pointer' : 'cursor-default'
+            } ${
               isHighlighted
                 ? 'bg-amber-200 text-slate-950 font-semibold'
                 : 'hover:bg-slate-200/70'
@@ -662,7 +689,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     });
   };
 
-  // SVOCモード時の多重構造（ネスト）4色マーカーレンダリング（再生は無効・長押し辞書のみ有効）
   const renderSvocNodes = (
     nodes: SyntaxNode[],
     sentenceText: string,
@@ -713,7 +739,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             onPointerUp={handleWordPointerUpOrCancel}
             onPointerCancel={handleWordPointerUpOrCancel}
             onContextMenu={(e) => e.preventDefault()}
-            title="長押しでAI辞書（SVOC表示中は音声再生オフ）"
+            title="長押しでAI辞書"
             className={`inline select-none ${
               isVocab ? 'font-bold text-slate-950' : ''
             }`}
@@ -742,7 +768,12 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       Array.isArray(sentence.syntaxNodes) &&
       sentence.syntaxNodes.length > 0
     ) {
-      return renderSvocNodes(sentence.syntaxNodes, sentence.en, 0, `s-${sentenceIdx}`);
+      return renderSvocNodes(
+        sentence.syntaxNodes,
+        sentence.en,
+        0,
+        `s-${sentenceIdx}`
+      );
     }
 
     return renderSentenceWords(sentenceIdx);
@@ -753,22 +784,25 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       ? Math.min(100, (currentTime / effectiveDuration) * 100)
       : 0;
 
+  const hasActiveTool = showTranslation || showSvoc || showAudioPlayer;
+
   return (
     <div className="h-[100dvh] flex flex-col bg-white select-none overflow-hidden relative">
-      {isStoryMenuOpen && (
+      {(isStoryMenuOpen || isToolMenuOpen) && (
         <div
           className="fixed inset-0 z-30 bg-slate-900/5"
-          onClick={closeMenu}
+          onClick={closeAllMenus}
         />
       )}
 
-      {/* 上部オーバーレイコントロール */}
+      {/* 上部オーバーレイコントロール（左：フォルダ選択 / 右：ツールメニューボタン1つ） */}
       <div className="absolute top-3.5 left-3.5 right-3.5 md:left-8 md:right-8 z-40 pointer-events-none flex items-center justify-between gap-2">
+        {/* 左側：サイドバー開閉 ＆ ストーリー選択ドロップダウン */}
         <div className="pointer-events-auto flex items-center space-x-2 min-w-0 relative">
           <button
             type="button"
             onClick={() => {
-              closeMenu();
+              closeAllMenus();
               onOpenSidebar();
             }}
             className="md:hidden w-10 h-10 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-sm flex items-center justify-center text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition active:scale-95 flex-shrink-0"
@@ -782,14 +816,17 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
           <button
             type="button"
-            onClick={() => setIsStoryMenuOpen((prev) => !prev)}
+            onClick={() => {
+              setIsToolMenuOpen(false);
+              setIsStoryMenuOpen((prev) => !prev);
+            }}
             className={`h-10 flex items-center space-x-2 px-3.5 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-sm text-xs sm:text-sm font-extrabold transition-all active:scale-[0.98] min-w-0 ${
               isStoryMenuOpen
                 ? 'bg-slate-100 text-slate-900'
                 : 'hover:bg-slate-50 text-slate-900'
             }`}
           >
-            <span className="truncate max-w-[140px] sm:max-w-[340px]">
+            <span className="truncate max-w-[170px] sm:max-w-[340px]">
               {story ? story.titleEn : 'ストーリーを選択'}
             </span>
             <ChevronDown
@@ -818,7 +855,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                             type="button"
                             onClick={() => {
                               setSelectedStoryId(s.id);
-                              closeMenu();
+                              closeAllMenus();
                             }}
                             className="flex-1 flex items-start space-x-2.5 px-3 py-2.5 text-left min-w-0"
                           >
@@ -850,52 +887,143 @@ export const StoryTab: React.FC<StoryTabProps> = ({
           )}
         </div>
 
-        {/* 右上トグル群：SVOC（4色ドットのみ） ＆ 日本語訳 */}
+        {/* 右側：ツールアイコン ＆ 縦並びドロップダウンメニュー */}
         {story && (
-          <div className="pointer-events-auto flex items-center space-x-1.5 flex-shrink-0">
+          <div className="pointer-events-auto relative flex-shrink-0">
             <button
               type="button"
-              onClick={handleToggleSvoc}
-              disabled={isAnalyzingSvoc}
-              aria-pressed={showSvoc}
-              aria-label="SVOC表示切替"
-              className={`h-10 flex items-center justify-center px-3.5 rounded-full backdrop-blur-md border shadow-sm text-xs font-bold transition active:scale-95 ${
-                showSvoc
-                  ? 'bg-slate-200 text-slate-900 border-slate-300'
+              onClick={() => {
+                setIsStoryMenuOpen(false);
+                setIsToolMenuOpen((prev) => !prev);
+              }}
+              aria-label="学習ツールを開く"
+              aria-expanded={isToolMenuOpen}
+              className={`relative w-10 h-10 rounded-full backdrop-blur-md border shadow-sm flex items-center justify-center transition active:scale-95 ${
+                isToolMenuOpen
+                  ? 'bg-slate-900 text-white border-slate-900'
                   : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50'
               }`}
-              title="SVOC4色マーカー切替（表示中は音声再生オフ）"
             >
               {isAnalyzingSvoc ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-700" />
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <span className="flex items-center space-x-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
-                </span>
+                <SlidersHorizontal className="w-4 h-4" />
+              )}
+              {/* いずれかのツールがONのときは右上に小さな青ドットを表示 */}
+              {hasActiveTool && !isToolMenuOpen && (
+                <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-blue-600 ring-2 ring-white" />
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShowTranslation((prev) => !prev)}
-              aria-pressed={showTranslation}
-              className={`h-10 flex items-center space-x-1.5 px-3.5 rounded-full backdrop-blur-md border shadow-sm text-xs font-bold transition active:scale-95 ${
-                showTranslation
-                  ? 'bg-slate-200 text-slate-900 border-slate-300'
-                  : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50'
-              }`}
-            >
-              <Languages className="w-3.5 h-3.5"/>
-            </button>
+            {isToolMenuOpen && (
+              <div className="absolute right-0 top-full mt-2 w-56 bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-2 z-50 animate-fade-in space-y-0.5">
+                <div className="px-3 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                  ツール
+                </div>
+
+                {/* 1. 翻訳 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowTranslation((prev) => !prev);
+                    setIsToolMenuOpen(false);
+                  }}
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition"
+                >
+                  <div className="flex items-center space-x-3">
+                    <Languages className="w-4 h-4 text-slate-600 flex-shrink-0" />
+                    <span className="text-[13px] font-bold text-slate-900">
+                      翻訳
+                    </span>
+                  </div>
+                  {showTranslation && (
+                    <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
+                  )}
+                </button>
+
+                {/* 2. SVOC */}
+                <button
+                  type="button"
+                  disabled={isAnalyzingSvoc}
+                  onClick={() => {
+                    handleToggleSvoc();
+                    setIsToolMenuOpen(false);
+                  }}
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition disabled:opacity-50"
+                >
+                  <div className="flex items-center space-x-3">
+                    <span className="w-4 flex items-center justify-center flex-shrink-0">
+                      {isAnalyzingSvoc ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-600" />
+                      ) : (
+                        <span className="grid grid-cols-2 gap-0.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-[13px] font-bold text-slate-900">
+                      SVOC
+                    </span>
+                  </div>
+                  {showSvoc && (
+                    <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
+                  )}
+                </button>
+
+                {/* 3. オーディオプレーヤー */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleToggleAudioPlayer();
+                    setIsToolMenuOpen(false);
+                  }}
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition"
+                >
+                  <div className="flex items-center space-x-3">
+                    <Headphones className="w-4 h-4 text-slate-600 flex-shrink-0" />
+                    <span className="text-[13px] font-bold text-slate-900">
+                      オーディオプレーヤー
+                    </span>
+                  </div>
+                  {showAudioPlayer && (
+                    <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
+                  )}
+                </button>
+
+                <div className="my-1 border-t border-slate-100" />
+
+                {/* 4. ライティング（ボトムシート起動） */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopAllPlayback(false);
+                    setIsToolMenuOpen(false);
+                    setIsWritingSheetOpen(true);
+                  }}
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-blue-50/80 active:bg-blue-50 transition"
+                >
+                  <div className="flex items-center space-x-3">
+                    <PenLine className="w-4 h-4 text-blue-600 flex-shrink-0" />
+                    <span className="text-[13px] font-bold text-slate-900">
+                      ライティング
+                    </span>
+                  </div>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
 
-      {/* メインスクロール領域 */}
-      <main className="flex-1 overflow-y-auto bg-white px-5 sm:px-10 pt-18 md:pt-20 pb-36">
+      {/* メインスクロール領域（プレーヤー非表示時は下まで広く読書可能） */}
+      <main
+        className={`flex-1 overflow-y-auto bg-white px-5 sm:px-10 pt-18 md:pt-20 ${
+          showAudioPlayer && !showSvoc ? 'pb-36' : 'pb-14'
+        }`}
+      >
         <div className="w-full max-w-4xl mx-auto">
           {!story ? (
             <div className="min-h-[65vh] flex flex-col items-center justify-center text-center px-4">
@@ -950,7 +1078,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 </p>
               )}
 
-              {/* SVOCモード時の4色凡例バー（長文の下部に配置） */}
               {showSvoc && (
                 <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200/80 text-[11px] font-bold">
                   <div className="flex items-center space-x-3">
@@ -981,10 +1108,20 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         </div>
       </main>
 
-      {/* 下部オーバーレイ音声プレイヤー（SVOC表示中は非表示） */}
-      {story && !showSvoc && (
-        <div className="fixed bottom-4 left-4 right-4 md:left-80 md:right-8 z-30 pointer-events-none">
-          <div className="pointer-events-auto max-w-xl mx-auto bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-3xl shadow-xl shadow-slate-900/10 px-5 py-3.5">
+      {/* 下部オーバーレイ音声プレイヤー（ツールメニューからONにした時のみ表示） */}
+      {story && showAudioPlayer && !showSvoc && (
+        <div className="fixed bottom-4 left-4 right-4 md:left-80 md:right-8 z-30 pointer-events-none animate-fade-in">
+          <div className="pointer-events-auto relative max-w-xl mx-auto bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-3xl shadow-xl shadow-slate-900/10 px-5 pt-4 pb-3.5">
+            {/* プレーヤー右上の閉じるボタン */}
+            <button
+              type="button"
+              onClick={handleToggleAudioPlayer}
+              aria-label="オーディオプレーヤーを閉じる"
+              className="absolute -top-2.5 -right-2 w-7 h-7 rounded-full bg-white border border-slate-200 shadow-xs flex items-center justify-center text-slate-400 hover:text-slate-700 transition"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+
             <div className="mb-2.5">
               <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
                 <div
@@ -1038,6 +1175,18 @@ export const StoryTab: React.FC<StoryTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* ライティング演習ボトムシート */}
+      <WritingSheet
+        isOpen={isWritingSheetOpen}
+        story={story}
+        cards={cards}
+        decks={decks}
+        settings={settings}
+        onClose={() => setIsWritingSheetOpen(false)}
+        onAddWordToDeck={onAddWordToDeck}
+        onNavigateToSettings={onNavigateToSettings}
+      />
 
       {/* Gemini独自AI辞書ボトムシート */}
       <DictionarySheet

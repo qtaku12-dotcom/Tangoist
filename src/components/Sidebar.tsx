@@ -191,11 +191,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: <BookOpen className="w-4 h-4" />,
     },
     {
-      id: 'writing',
-      label: 'ライティング',
-      icon: <PenLine className="w-4 h-4" />,
-    },
-    {
       id: 'library',
       label: 'ライブラリ',
       icon: <Library className="w-4 h-4" />,
