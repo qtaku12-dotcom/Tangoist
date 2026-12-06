@@ -10,7 +10,7 @@ import {
   ChevronDown,
   Check,
   Plus,
-  SlidersHorizontal,
+  Wrench,
   Headphones,
   PenLine,
   X,
@@ -907,7 +907,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               {isAnalyzingSvoc ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <SlidersHorizontal className="w-4 h-4" />
+                <Wrench className="w-4 h-4" />
               )}
               {/* いずれかのツールがONのときは右上に小さな青ドットを表示 */}
               {hasActiveTool && !isToolMenuOpen && (
