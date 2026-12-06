@@ -11,8 +11,6 @@ import {
   Check,
   Plus,
   Wrench,
-  Headphones,
-  PenLine,
   X,
 } from 'lucide-react';
 import type {
@@ -973,7 +971,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   )}
                 </button>
 
-                {/* 3. オーディオプレーヤー */}
+                {/* 3. リスニング */}
                 <button
                   type="button"
                   onClick={() => {
@@ -983,9 +981,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition"
                 >
                   <div className="flex items-center space-x-3">
-                    <Headphones className="w-4 h-4 text-slate-600 flex-shrink-0" />
+                    <span className="w-4 flex items-center justify-center text-sm leading-none flex-shrink-0">
+                      🎧
+                    </span>
                     <span className="text-[13px] font-bold text-slate-900">
-                      オーディオプレーヤー
+                      リスニング
                     </span>
                   </div>
                   {showAudioPlayer && (
@@ -1006,7 +1006,9 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-blue-50/80 active:bg-blue-50 transition"
                 >
                   <div className="flex items-center space-x-3">
-                    <PenLine className="w-4 h-4 text-blue-600 flex-shrink-0" />
+                    <span className="w-4 flex items-center justify-center text-sm leading-none flex-shrink-0">
+                      ✏️
+                    </span>
                     <span className="text-[13px] font-bold text-slate-900">
                       ライティング
                     </span>
@@ -1116,7 +1118,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             <button
               type="button"
               onClick={handleToggleAudioPlayer}
-              aria-label="オーディオプレーヤーを閉じる"
+              aria-label="リスニングプレイヤーを閉じる"
               className="absolute -top-2.5 -right-2 w-7 h-7 rounded-full bg-white border border-slate-200 shadow-xs flex items-center justify-center text-slate-400 hover:text-slate-700 transition"
             >
               <X className="w-3.5 h-3.5" />
