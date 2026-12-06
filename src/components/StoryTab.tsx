@@ -850,7 +850,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
           )}
         </div>
 
-        {/* 右上トグル群：SVOC ＆ 日本語訳 */}
+        {/* 右上トグル群：SVOC（4色ドットのみ） ＆ 日本語訳 */}
         {story && (
           <div className="pointer-events-auto flex items-center space-x-1.5 flex-shrink-0">
             <button
@@ -861,13 +861,13 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               aria-label="SVOC表示切替"
               className={`h-10 flex items-center justify-center px-3.5 rounded-full backdrop-blur-md border shadow-sm text-xs font-bold transition active:scale-95 ${
                 showSvoc
-                  ? 'bg-slate-900 text-white border-slate-900'
+                  ? 'bg-slate-200 text-slate-900 border-slate-300'
                   : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50'
               }`}
               title="SVOC4色マーカー切替（表示中は音声再生オフ）"
             >
               {isAnalyzingSvoc ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-700" />
               ) : (
                 <span className="flex items-center space-x-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
@@ -878,18 +878,17 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               )}
             </button>
 
-
             <button
               type="button"
               onClick={() => setShowTranslation((prev) => !prev)}
               aria-pressed={showTranslation}
               className={`h-10 flex items-center space-x-1.5 px-3.5 rounded-full backdrop-blur-md border shadow-sm text-xs font-bold transition active:scale-95 ${
                 showTranslation
-                  ? 'bg-blue-600 text-white border-blue-600'
+                  ? 'bg-slate-200 text-slate-900 border-slate-300'
                   : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50'
               }`}
             >
-              <Languages className="w-3.5 h-3.5"/>
+              <Languages className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">日本語訳</span>
             </button>
           </div>
@@ -919,33 +918,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             </div>
           ) : (
             <article className="space-y-6">
-              {/* SVOCモード時の4色凡例バー */}
-              {showSvoc && (
-                <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-2xl bg-slate-50 border border-slate-200/80 text-[11px] font-bold">
-                  <div className="flex items-center space-x-3">
-                    <span className="inline-flex items-center space-x-1 text-blue-900">
-                      <span className="w-2.5 h-2.5 rounded-xs bg-blue-200 border border-blue-400" />
-                      <span>S 主語</span>
-                    </span>
-                    <span className="inline-flex items-center space-x-1 text-rose-900">
-                      <span className="w-2.5 h-2.5 rounded-xs bg-rose-200 border border-rose-400" />
-                      <span>V 動詞</span>
-                    </span>
-                    <span className="inline-flex items-center space-x-1 text-emerald-900">
-                      <span className="w-2.5 h-2.5 rounded-xs bg-emerald-200 border border-emerald-400" />
-                      <span>O 目的語</span>
-                    </span>
-                    <span className="inline-flex items-center space-x-1 text-purple-900">
-                      <span className="w-2.5 h-2.5 rounded-xs bg-purple-200 border border-purple-400" />
-                      <span>C 補語</span>
-                    </span>
-                  </div>
-                  <span className="text-[10px] text-slate-400">
-                    下線 = 節内のSVOC
-                  </span>
-                </div>
-              )}
-
               {showTranslation && (
                 <p className="text-xs sm:text-sm font-bold text-slate-500 pb-3 border-b border-slate-200/70">
                   {story.titleJa}
@@ -977,6 +949,33 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                     </React.Fragment>
                   ))}
                 </p>
+              )}
+
+              {/* SVOCモード時の4色凡例バー（長文の下部に配置） */}
+              {showSvoc && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200/80 text-[11px] font-bold">
+                  <div className="flex items-center space-x-3">
+                    <span className="inline-flex items-center space-x-1 text-blue-900">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-blue-200 border border-blue-400" />
+                      <span>S 主語</span>
+                    </span>
+                    <span className="inline-flex items-center space-x-1 text-rose-900">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-rose-200 border border-rose-400" />
+                      <span>V 動詞</span>
+                    </span>
+                    <span className="inline-flex items-center space-x-1 text-emerald-900">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-emerald-200 border border-emerald-400" />
+                      <span>O 目的語</span>
+                    </span>
+                    <span className="inline-flex items-center space-x-1 text-purple-900">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-purple-200 border border-purple-400" />
+                      <span>C 補語</span>
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-slate-400">
+                    下線 = 節内のSVOC
+                  </span>
+                </div>
               )}
             </article>
           )}
