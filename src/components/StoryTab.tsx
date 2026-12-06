@@ -888,7 +888,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50'
               }`}
             >
-              <Languages className="w-3.5 h-3.5" />
+              <Languages className="w-3.5 h-3.5"/>
               <span className="hidden sm:inline">日本語訳</span>
             </button>
           </div>
