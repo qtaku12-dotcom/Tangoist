@@ -43,7 +43,7 @@ function getThinkingLevel(model: StoryModelType): 'minimal' | 'low' | 'medium' {
 }
 
 /**
- * 学習済み単語から1〜3個を自然に含む英語のライティング問題文を生成
+ * ターゲット単語（1〜2語）をユーザー自身が回答内で自然に使いたくなる英語のQuestionを生成
  */
 export async function generateWritingPrompt(
   selectedCards: Flashcard[],
@@ -70,21 +70,21 @@ export async function generateWritingPrompt(
   const limitInfo = WORD_LIMIT_LABELS[wordLimit];
 
   const systemPrompt = `You are an expert English writing instructor and exam creator (IELTS / TOEFL / Eiken).
-Create a realistic, thought-provoking English writing question that naturally incorporates ALL of the given target words inside the question text itself.
+Create a realistic, thought-provoking English opinion question designed so that the student can naturally use ALL of the given required target words in their English response.
 
 【Strict Rules】
 1. "promptEn" MUST be written 100% in natural English (2-3 sentences). NEVER include Japanese in "promptEn".
-2. You MUST naturally embed EVERY single target word listed below into "promptEn" (inflections/conjugations are allowed, e.g., plural or past tense, so they fit grammatically).
-3. Make the question clear and engaging (an opinion question asking whether the student agrees/disagrees or how they view an issue) so the student can write a structured English opinion.
+2. DO NOT include the required target words directly inside "promptEn" (avoid giving them away in the question text; instead, set up a clear scenario, debate, or opinion prompt where using those exact concepts is natural and helpful).
+3. Make the question clear, relatable, and engaging (e.g., asking whether the student agrees/disagrees or how they view a situation) so the student can write a structured English opinion.
 4. Provide a natural Japanese translation of the question in "promptJa" for reference.
 5. Output strictly valid JSON matching this schema:
 {
   "topicType": "Question",
-  "promptEn": "Full English writing question containing all target words...",
+  "promptEn": "Full English writing question...",
   "promptJa": "問題文の自然な日本語訳"
 }`;
 
-  const userPrompt = `Target words to include in the English question:\n${wordListText}\n\nLength guideline for the student's opinion: ${limitInfo.promptInstruction}`;
+  const userPrompt = `Required target words the student must use in their answer:\n${wordListText}\n\nLength guideline for the student's opinion: ${limitInfo.promptInstruction}`;
 
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
@@ -129,7 +129,7 @@ Create a realistic, thought-provoking English writing question that naturally in
 }
 
 /**
- * ユーザーが書いた英文を添削し、スコア・修正箇所・模範解答を返す
+ * ユーザーが書いた英文を添削（必須単語の使用有無・語法・コロケーションも厳密にチェック）
  */
 export async function evaluateWritingAnswer(
   prompt: WritingPrompt,
@@ -155,22 +155,22 @@ export async function evaluateWritingAnswer(
         actualWordCount <= (limitInfo.max ?? 9999);
 
   const targetWordsList = prompt.targetWords
-    .map((w) => `${w.term} (${w.definition})`)
+    .map((w) => `"${w.term}" (${w.definition})`)
     .join(', ');
 
   const systemPrompt = `You are a meticulous, encouraging native English writing tutor for Japanese learners.
-Evaluate and proofread the student's English opinion in response to the given English question.
+Evaluate and proofread the student's English opinion in response to the given English question, paying special attention to whether they used the required vocabulary accurately.
 
 【Evaluation Criteria】
-1. Task achievement & relevance to the English question.
-2. Grammar, tense, articles, prepositions, and sentence structure.
-3. Naturalness of phrasing, collocations, and word choice.
+1. Required Vocabulary Usage: Did the student use ALL required words (${targetWordsList})? Inflections/conjugations are acceptable. Check if the part of speech, collocation, and nuance are natural. If any required word is missing or misused, deduct points and explain how to use it properly in "overallCommentJa" and "corrections".
+2. Task achievement & relevance to the English question.
+3. Grammar, tense, articles, prepositions, and sentence structure.
 4. Word count requirement: ${limitInfo.promptInstruction} (Student wrote ${actualWordCount} words).
 
 【Output Requirements】
-- "score": Integer from 0 to 100 reflecting overall quality, accuracy, and task fulfillment.
-- "overallCommentJa": Concise, constructive feedback in Japanese (2-3 sentences) praising strengths and summarizing key improvements.
-- "correctedFullText": The student's full response rewritten cleanly with all grammatical errors and unnatural phrasing fixed while preserving their original ideas.
+- "score": Integer from 0 to 100 reflecting overall quality, accuracy, and proper use of required words.
+- "overallCommentJa": Concise, constructive feedback in Japanese (2-3 sentences) commenting on how well the required words were used and summarizing key improvements.
+- "correctedFullText": The student's full response rewritten cleanly with all grammatical errors and unnatural phrasing fixed while preserving their original ideas and incorporating all required target words (${targetWordsList}) naturally.
 - "corrections": An array of specific sentence/phrase improvements (up to 6 most impactful points). Each item must have:
   - "original": Exact snippet from the student's text
   - "corrected": Improved English expression
@@ -178,7 +178,7 @@ Evaluate and proofread the student's English opinion in response to the given En
   - "explanationJa": Clear explanation in Japanese of why the change makes it more accurate or natural
 - "modelAnswerEn": A high-scoring native-level model answer to the question${
     prompt.wordLimit !== 'none' ? ` strictly within ${limitInfo.min}-${limitInfo.max} words` : ''
-  }, naturally using at least one of the question's target words (${targetWordsList}) where appropriate.
+  }, naturally using ALL required target words (${targetWordsList}).
 - "modelAnswerJa": Natural Japanese translation of "modelAnswerEn".
 
 Output strictly valid JSON matching this schema:
@@ -190,7 +190,7 @@ Output strictly valid JSON matching this schema:
     {
       "original": "...",
       "corrected": "...",
-      "category": "grammar",
+      "category": "vocabulary",
       "explanationJa": "..."
     }
   ],
@@ -201,7 +201,7 @@ Output strictly valid JSON matching this schema:
   const userPrompt = `【Question (English)】
 ${prompt.promptEn}
 
-【Target Vocabulary in Question】
+【Required Target Words to Use】
 ${targetWordsList}
 
 【Word Count Requirement】

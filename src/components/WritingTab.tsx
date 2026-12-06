@@ -14,6 +14,7 @@ import {
   ArrowRight,
   Folder,
   Hash,
+  Check,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -65,6 +66,18 @@ const CATEGORY_BADGES: Record<
     className: 'bg-purple-50 text-purple-700 border-purple-200',
   },
 };
+
+function buildTermRegex(term: string): RegExp | null {
+  const clean = term.trim();
+  if (!clean) return null;
+  const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // 活用形（-s, -ed, -ing, -ly 等）も柔軟にヒットさせる
+  const stem =
+    clean.length > 4 && !clean.includes(' ')
+      ? escaped.slice(0, escaped.length - 1)
+      : escaped;
+  return new RegExp(`\\b${stem}[a-zA-Z'-]*\\b`, 'i');
+}
 
 export const WritingTab: React.FC<WritingTabProps> = ({
   cards,
@@ -159,16 +172,16 @@ export const WritingTab: React.FC<WritingTabProps> = ({
     return { candidateCards: deckCards, isFallbackToUnlearned: true };
   }, [cards, selectedDeckId]);
 
-  // ランダムに1〜3個の単語をピックアップ
+  // 書きやすさを重視し、ランダムに1〜2個の必須使用単語をピックアップ
   const pickRandomTargetCards = useCallback((pool: Flashcard[]): Flashcard[] => {
     if (pool.length === 0) return [];
-    const maxPick = Math.min(3, pool.length);
+    const maxPick = Math.min(2, pool.length);
     const count = Math.floor(Math.random() * maxPick) + 1;
     const shuffled = [...pool].sort(() => Math.random() - 0.5);
     return shuffled.slice(0, count);
   }, []);
 
-  // 新しい英語問題文を生成
+  // 新しい英語Questionを生成
   const handleCreateNewPrompt = useCallback(
     async (overrideLimit?: WritingWordLimitType) => {
       const reqId = ++requestIdRef.current;
@@ -217,6 +230,16 @@ export const WritingTab: React.FC<WritingTabProps> = ({
     hasAutoLoadedRef.current = true;
     handleCreateNewPrompt();
   }, [cards.length, handleCreateNewPrompt]);
+
+  // 必須使用ワードがユーザー入力内に含まれているかリアルタイム判定
+  const targetWordUsageList = useMemo(() => {
+    if (!currentPrompt) return [];
+    return currentPrompt.targetWords.map((tw) => {
+      const regex = buildTermRegex(tw.term);
+      const isUsed = regex ? regex.test(userDraft) : false;
+      return { ...tw, isUsed };
+    });
+  }, [currentPrompt, userDraft]);
 
   // リアルタイム語数カウント
   const currentWordCount = useMemo(() => {
@@ -293,20 +316,14 @@ export const WritingTab: React.FC<WritingTabProps> = ({
     }
   };
 
-  // ターゲット単語の青ハイライト ＋ 長押しAI辞書対応レンダリング
-  const renderHighlightedText = (
+  // 長押しAI辞書対応 ＆ ターゲット単語の青ハイライトレンダリング
+  const renderInteractiveText = (
     text: string,
-    targetTerms: string[]
+    highlightTerms: string[] = []
   ) => {
-    const regexList = targetTerms
-      .map((term) => term.trim())
-      .filter(Boolean)
-      .map((term) => {
-        const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const stem =
-          term.length > 4 ? escaped.slice(0, escaped.length - 1) : escaped;
-        return new RegExp(`^${stem}[a-zA-Z'-]*$`, 'i');
-      });
+    const regexList = highlightTerms
+      .map((term) => buildTermRegex(term))
+      .filter((re): re is RegExp => re !== null);
 
     const tokens = text.split(/(\s+)/);
     return tokens.map((token, idx) => {
@@ -314,7 +331,7 @@ export const WritingTab: React.FC<WritingTabProps> = ({
         return <React.Fragment key={idx}>{token}</React.Fragment>;
       }
       const pureWord = token.replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '');
-      const isTarget =
+      const isHighlighted =
         Boolean(pureWord) && regexList.some((re) => re.test(pureWord));
 
       return (
@@ -331,7 +348,7 @@ export const WritingTab: React.FC<WritingTabProps> = ({
           onContextMenu={(e) => e.preventDefault()}
           title="長押しでAI辞書"
           className={`inline cursor-pointer select-none transition ${
-            isTarget
+            isHighlighted
               ? 'bg-blue-100 text-blue-800 font-bold px-1.5 py-0.5 rounded-md border-b-2 border-blue-500 mx-0.5 hover:bg-blue-200'
               : 'rounded px-0.5 -mx-0.5 hover:bg-slate-200/70'
           }`}
@@ -446,7 +463,7 @@ export const WritingTab: React.FC<WritingTabProps> = ({
                 まずは単語を追加しましょう
               </p>
               <p className="text-xs text-slate-500 mt-1 mb-5 max-w-xs leading-relaxed">
-                学習した単語を含む英語ライティング問題を作成し、AIが丁寧に添削します
+                学習した単語を使って英語ライティングを行い、AIが丁寧に添削します
               </p>
               <button
                 type="button"
@@ -488,7 +505,7 @@ export const WritingTab: React.FC<WritingTabProps> = ({
                 </div>
               )}
 
-              {/* 1. Questionカード（すべて英語 ＋ 学習済み単語1〜3語の青ハイライト） */}
+              {/* 1. Questionカード */}
               <section className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-2xs space-y-4">
                 <div className="flex items-center space-x-2 flex-wrap gap-y-1">
                   <span className="text-[11px] font-extrabold text-blue-700 bg-blue-50 border border-blue-200/80 px-2.5 py-0.5 rounded-full">
@@ -513,15 +530,12 @@ export const WritingTab: React.FC<WritingTabProps> = ({
                   </div>
                 ) : currentPrompt ? (
                   <p className="text-base sm:text-lg leading-[1.85] font-semibold text-slate-900">
-                    {renderHighlightedText(
-                      currentPrompt.promptEn,
-                      targetTermsList
-                    )}
+                    {renderInteractiveText(currentPrompt.promptEn)}
                   </p>
                 ) : null}
               </section>
 
-              {/* 2. Opinion入力エリア */}
+              {/* 2. Opinion入力エリア（必須使用ワードのリアルタイムチェック付き） */}
               {currentPrompt && !isGeneratingPrompt && (
                 <section className="bg-white border border-slate-200/80 rounded-3xl p-5 sm:p-6 shadow-2xs space-y-3.5">
                   <div className="flex items-center justify-between">
@@ -544,12 +558,47 @@ export const WritingTab: React.FC<WritingTabProps> = ({
                     </div>
                   </div>
 
+                  {/* 回答に使う必須ワード（リアルタイム使用状況チェック） */}
+                  {targetWordUsageList.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {targetWordUsageList.map((tw) => (
+                        <span
+                          key={tw.id}
+                          onPointerDown={(e) =>
+                            handleWordPointerDown(
+                              e,
+                              tw.term,
+                              currentPrompt.promptEn
+                            )
+                          }
+                          onPointerMove={handleWordPointerMove}
+                          onPointerUp={handleWordPointerUpOrCancel}
+                          onPointerCancel={handleWordPointerUpOrCancel}
+                          onContextMenu={(e) => e.preventDefault()}
+                          title="長押しでAI辞書"
+                          className={`inline-flex items-center space-x-1 text-xs font-bold px-2.5 py-1 rounded-lg border cursor-pointer select-none transition ${
+                            tw.isUsed
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                              : 'bg-blue-50 text-blue-700 border-blue-200'
+                          }`}
+                        >
+                          {tw.isUsed ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[2.5]" />
+                          ) : (
+                            <span className="w-1.5 h-1.5 rounded-full bg-blue-500 mr-0.5" />
+                          )}
+                          <span>{tw.term}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
                   <textarea
                     value={userDraft}
                     onChange={(e) => setUserDraft(e.target.value)}
                     disabled={isEvaluating}
                     rows={5}
-                    placeholder="Write your opinion in English here..."
+                    placeholder="Write your opinion in English using the required words..."
                     className="w-full bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-600 rounded-2xl p-4 text-sm sm:text-base leading-relaxed text-slate-900 placeholder-slate-400 outline-none transition resize-y select-text"
                   />
 
@@ -637,7 +686,7 @@ export const WritingTab: React.FC<WritingTabProps> = ({
                     </div>
 
                     <p className="text-sm sm:text-base leading-[1.85] font-medium text-slate-900 bg-slate-50/80 border border-slate-100 rounded-2xl p-4">
-                      {renderHighlightedText(
+                      {renderInteractiveText(
                         feedback.correctedFullText,
                         targetTermsList
                       )}
@@ -699,7 +748,7 @@ export const WritingTab: React.FC<WritingTabProps> = ({
                       </div>
 
                       <p className="text-sm sm:text-base leading-[1.85] font-medium text-slate-900">
-                        {renderHighlightedText(
+                        {renderInteractiveText(
                           feedback.modelAnswerEn,
                           targetTermsList
                         )}
