@@ -993,8 +993,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   )}
                 </button>
 
-                <div className="my-1 border-t border-slate-100" />
-
                 {/* 4. ライティング（ボトムシート起動） */}
                 <button
                   type="button"
