@@ -431,7 +431,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
                 <span className="text-xs font-bold text-slate-500 ml-1">語</span>
               </div>
               <p className="text-[11px] text-slate-400 mt-1">
-                全 {cards.length}語 中
+                全{cards.length}語中
               </p>
             </div>
           </div>
