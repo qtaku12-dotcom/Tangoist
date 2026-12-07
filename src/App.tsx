@@ -87,6 +87,7 @@ async function fetchAllReviewLogs() {
     const { data, error } = await supabase
       .from('review_logs')
       .select('*')
+      .order('reviewed_at', { ascending: true })
       .order('id', { ascending: true })
       .range(from, from + PAGE_SIZE - 1);
 
@@ -99,6 +100,54 @@ async function fetchAllReviewLogs() {
   }
 
   return allRows;
+}
+
+async function upsertStoriesToSupabase(
+  userId: string,
+  storyList: GeneratedStory[]
+) {
+  if (storyList.length === 0) return;
+
+  const fullPayload = storyList.map((s) => ({
+    id: s.id,
+    user_id: userId,
+    title_en: s.titleEn,
+    title_ja: s.titleJa,
+    sentences: s.sentences,
+    used_terms: s.usedTerms,
+    model: s.model,
+    length: s.length,
+    tts_provider: s.ttsProvider,
+    audio_url: s.audioUrl ?? null,
+    word_timings: s.wordTimings ?? null,
+    created_at: s.createdAt,
+  }));
+
+  const { error } = await supabase.from('stories').upsert(fullPayload);
+  if (!error) return;
+
+  console.warn('stories初回保存リトライ（word_timings除外）:', error.message);
+
+  // word_timings カラムがDBに無い場合のフォールバック
+  const withoutTimings = fullPayload.map(({ word_timings, ...rest }) => rest);
+  const { error: retryErr1 } = await supabase
+    .from('stories')
+    .upsert(withoutTimings);
+  if (!retryErr1) return;
+
+  console.warn('stories第2リトライ（拡張カラム除外）:', retryErr1.message);
+
+  // audio_url / tts_provider も未追加の旧スキーマ用フォールバック
+  const minimalPayload = withoutTimings.map(
+    ({ audio_url, tts_provider, ...minimal }) => minimal
+  );
+  const { error: retryErr2 } = await supabase
+    .from('stories')
+    .upsert(minimalPayload);
+
+  if (retryErr2) {
+    console.error('storiesのクラウド保存に完全に失敗:', retryErr2);
+  }
 }
 
 function getTodayDateKey(): string {
@@ -234,7 +283,7 @@ export default function App() {
     };
   }, []);
 
-  // クラウドデータ同期
+  // クラウドデータ同期（ローカルの未同期ストーリー・ストリークを保護してマージ）
   const syncFromCloud = useCallback(async (currentUser: User) => {
     try {
       const [decksRes, allCardsRows, allLogsRows, settingsRes, storiesRes] =
@@ -269,12 +318,12 @@ export default function App() {
         saveSettings(merged);
       }
 
-      if (cloudDecks.length === 0 && cloudCards.length === 0) {
-        const localDecks = getStoredDecks();
-        const localCards = getStoredCards();
-        const localLogs = getReviewLogs();
-        const localStories = getStoredStories();
+      const localDecks = getStoredDecks();
+      const localCards = getStoredCards();
+      const localLogs = getReviewLogs();
+      const localStories = getStoredStories();
 
+      if (cloudDecks.length === 0 && cloudCards.length === 0) {
         if (localDecks.length > 0) {
           await supabase.from('decks').upsert(
             localDecks.map((d) => ({
@@ -304,45 +353,49 @@ export default function App() {
             }))
           );
         }
-        if (localLogs.length > 0) {
-          await supabase.from('review_logs').upsert(
-            localLogs.map((l) => ({
-              id: l.id,
-              user_id: currentUser.id,
-              card_id: l.cardId,
-              deck_id: l.deckId,
-              rating: l.rating,
-              reviewed_at: l.reviewedAt,
-            }))
-          );
-        }
-        if (localStories.length > 0) {
-          await supabase.from('stories').upsert(
-            localStories.map((s) => ({
-              id: s.id,
-              user_id: currentUser.id,
-              title_en: s.titleEn,
-              title_ja: s.titleJa,
-              sentences: s.sentences,
-              used_terms: s.usedTerms,
-              model: s.model,
-              length: s.length,
-              tts_provider: s.ttsProvider,
-              audio_url: s.audioUrl ?? null,
-              word_timings: s.wordTimings ?? null,
-              created_at: s.createdAt,
-            }))
-          );
-        }
       } else {
         setDecks(cloudDecks);
         saveDecks(cloudDecks);
         setCards(cloudCards);
         saveCards(cloudCards);
-        setReviewLogs(cloudLogs);
-        saveReviewLogs(cloudLogs);
-        setStories(cloudStories);
-        saveStories(cloudStories);
+      }
+
+      // 復習ログ（ストリーク）をIDでマージし、未同期分はクラウドへ補完
+      const cloudLogIds = new Set(cloudLogs.map((l) => l.id));
+      const unsyncedLogs = localLogs.filter((l) => !cloudLogIds.has(l.id));
+      const mergedLogs = [...cloudLogs, ...unsyncedLogs].sort(
+        (a, b) => new Date(a.reviewedAt).getTime() - new Date(b.reviewedAt).getTime()
+      );
+      setReviewLogs(mergedLogs);
+      saveReviewLogs(mergedLogs);
+
+      if (unsyncedLogs.length > 0) {
+        const { error: logSyncErr } = await supabase.from('review_logs').upsert(
+          unsyncedLogs.map((l) => ({
+            id: l.id,
+            user_id: currentUser.id,
+            card_id: l.cardId,
+            deck_id: l.deckId,
+            rating: l.rating,
+            reviewed_at: l.reviewedAt,
+          }))
+        );
+        if (logSyncErr) {
+          console.error('復習ログの補完同期エラー:', logSyncErr);
+        }
+      }
+
+      // ストーリーをIDでマージし、未同期分はクラウドへ補完
+      const cloudStoryIds = new Set(cloudStories.map((s) => s.id));
+      const unsyncedStories = localStories.filter((s) => !cloudStoryIds.has(s.id));
+      const mergedStories = [...unsyncedStories, ...cloudStories].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      setStories(mergedStories);
+      saveStories(mergedStories);
+
+      if (unsyncedStories.length > 0) {
+        await upsertStoriesToSupabase(currentUser.id, unsyncedStories);
       }
     } catch (err) {
       console.error('クラウド同期エラー:', err);
@@ -597,12 +650,12 @@ export default function App() {
       setReviewLogs((prev) => [...prev, entry]);
 
       if (user) {
-        await Promise.all([
+        const [cardRes, logRes] = await Promise.all([
           supabase
             .from('cards')
             .update({ fsrs: updatedCard.fsrs })
             .eq('id', updatedCard.id),
-          supabase.from('review_logs').insert({
+          supabase.from('review_logs').upsert({
             id: entry.id,
             user_id: user.id,
             card_id: entry.cardId,
@@ -611,6 +664,8 @@ export default function App() {
             reviewed_at: entry.reviewedAt,
           }),
         ]);
+        if (cardRes.error) console.error('カードFSRS更新エラー:', cardRes.error);
+        if (logRes.error) console.error('復習ログ保存エラー:', logRes.error);
       }
     },
     [user]
@@ -751,23 +806,7 @@ export default function App() {
       setCurrentTab('story');
 
       if (user) {
-        const { error } = await supabase.from('stories').insert({
-          id: newStory.id,
-          user_id: user.id,
-          title_en: newStory.titleEn,
-          title_ja: newStory.titleJa,
-          sentences: newStory.sentences,
-          used_terms: newStory.usedTerms,
-          model: newStory.model,
-          length: newStory.length,
-          tts_provider: newStory.ttsProvider,
-          audio_url: newStory.audioUrl ?? null,
-          word_timings: newStory.wordTimings ?? null,
-          created_at: newStory.createdAt,
-        });
-        if (error) {
-          console.error('ストーリーのクラウド保存エラー:', error);
-        }
+        await upsertStoriesToSupabase(user.id, [newStory]);
       }
     },
     [user]
@@ -784,19 +823,7 @@ export default function App() {
       });
 
       if (user) {
-        const { error } = await supabase
-          .from('stories')
-          .update({
-            sentences: updatedStory.sentences,
-            audio_url: updatedStory.audioUrl ?? null,
-            word_timings: updatedStory.wordTimings ?? null,
-          })
-          .eq('id', updatedStory.id)
-          .eq('user_id', user.id);
-
-        if (error) {
-          console.error('ストーリーの更新エラー:', error);
-        }
+        await upsertStoriesToSupabase(user.id, [updatedStory]);
       }
     },
     [user]
