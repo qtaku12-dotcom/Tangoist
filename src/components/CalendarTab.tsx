@@ -39,9 +39,9 @@ function formatDurationJa(totalSeconds: number): string {
 // 復習枚数に応じた青の5段階濃淡
 function getHeatmapColorClass(count: number): string {
   if (count <= 0) return 'bg-slate-100 border-slate-200/70';
-  if (count <= 9) return 'bg-blue-200 border-blue-300/60';
-  if (count <= 24) return 'bg-blue-400 border-blue-500/60';
-  if (count <= 49) return 'bg-blue-600 border-blue-700/60';
+  if (count <= 49) return 'bg-blue-200 border-blue-300/60';
+  if (count <= 74) return 'bg-blue-400 border-blue-500/60';
+  if (count <= 99) return 'bg-blue-600 border-blue-700/60';
   return 'bg-blue-800 border-blue-900/60';
 }
 
@@ -404,7 +404,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
               <span className="text-xs font-bold text-slate-500">
                 最高連続日数
               </span>
-              <Award className="w-4 h-4 text-blue-600" />
+              <Flame className="w-4 h-4 text-blue-600" />
             </div>
             <div>
               <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
@@ -412,7 +412,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
                 <span className="text-xs font-bold text-slate-500 ml-1">日</span>
               </div>
               <p className="text-[11px] text-slate-400 mt-1 flex items-center space-x-1">
-                <Flame className="w-3 h-3 text-blue-500 inline" />
                 <span>現在 {currentStreak}日 連続</span>
               </p>
             </div>
@@ -431,9 +430,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
                 {reviewStateCount}
                 <span className="text-xs font-bold text-slate-500 ml-1">語</span>
               </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                全 {cards.length}語 中（学習中 {learningStateCount}語）
-              </p>
             </div>
           </div>
 
