@@ -49,7 +49,6 @@ export interface AppSettings {
   enableBackTTS: boolean;
   requestRetention: number;
   maximumInterval: number;
-  syncKey: string;
   newCardsPerDay: number;
   notifyEnabled: boolean;
   notifyAutoAccumulate: boolean;

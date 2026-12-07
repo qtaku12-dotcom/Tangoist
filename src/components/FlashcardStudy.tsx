@@ -3,6 +3,7 @@ import { Rating } from 'ts-fsrs';
 import {
   Volume2,
   Shuffle,
+  ArrowLeftRight,
   Menu,
   Layers,
   Plus,
@@ -27,6 +28,7 @@ import { getTodayNewCardsCount } from '../services/storageService';
 import { playCardAudio } from '../services/ttsService';
 
 export type { StudyModeType };
+export type StudyDirectionType = 'en-to-ja' | 'ja-to-en';
 
 interface FlashcardStudyProps {
   cards: Flashcard[];
@@ -44,6 +46,7 @@ interface FlashcardStudyProps {
 }
 
 const SHUFFLE_PREF_KEY = 'tangoist_shuffle_enabled';
+const DIRECTION_PREF_KEY = 'tangoist_study_direction';
 
 function shuffleCards(list: Flashcard[]): Flashcard[] {
   const arr = [...list];
@@ -81,8 +84,19 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     return localStorage.getItem(SHUFFLE_PREF_KEY) === 'true';
   });
 
+  const [studyDirection, setStudyDirection] = useState<StudyDirectionType>(() => {
+    if (typeof window === 'undefined') return 'en-to-ja';
+    return localStorage.getItem(DIRECTION_PREF_KEY) === 'ja-to-en'
+      ? 'ja-to-en'
+      : 'en-to-ja';
+  });
+
+  // 通常モードのときだけシャッフル・逆順（日→英）を有効化
+  const effectiveShuffle = isNormalMode && isShuffleEnabled;
+  const isReverseDirection = isNormalMode && studyDirection === 'ja-to-en';
+
   const [studyQueue, setStudyQueue] = useState<Flashcard[]>(() =>
-    isShuffleEnabled ? shuffleCards(cards) : sortByAddedOrder(cards)
+    effectiveShuffle ? shuffleCards(cards) : sortByAddedOrder(cards)
   );
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
@@ -114,7 +128,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   useEffect(() => {
     if (prevSignatureRef.current !== sessionSignature) {
       prevSignatureRef.current = sessionSignature;
-      const nextQueue = isShuffleEnabled
+      const nextQueue = effectiveShuffle
         ? shuffleCards(cards)
         : sortByAddedOrder(cards);
       setStudyQueue(nextQueue);
@@ -123,7 +137,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       setDragOffset({ x: 0, y: 0 });
       lastAutoPlayedKeyRef.current = null;
     }
-  }, [sessionSignature, cards, isShuffleEnabled]);
+  }, [sessionSignature, cards, effectiveShuffle]);
 
   const handleRestart = useCallback(() => {
     setRestartKey((prev) => prev + 1);
@@ -155,7 +169,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const isFsrsCompletedCard =
     isCompleted && !isNormalMode && allCards.length > 0;
 
+  // 通常モード限定：シャッフル切り替え
   const handleToggleShuffle = useCallback(() => {
+    if (!isNormalMode) return;
     const nextEnabled = !isShuffleEnabled;
     setIsShuffleEnabled(nextEnabled);
     localStorage.setItem(SHUFFLE_PREF_KEY, String(nextEnabled));
@@ -172,38 +188,59 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       setDragOffset({ x: 0, y: 0 });
       lastAutoPlayedKeyRef.current = null;
     }
-  }, [isShuffleEnabled, studyQueue, currentIndex]);
+  }, [isNormalMode, isShuffleEnabled, studyQueue, currentIndex]);
 
-    // 音声再生（カード作成時に固定された ttsProvider で再生）
+  // 通常モード限定：英→日 / 日→英 トグル切り替え
+  const handleToggleDirection = useCallback(() => {
+    if (!isNormalMode) return;
+    const nextDirection: StudyDirectionType =
+      studyDirection === 'en-to-ja' ? 'ja-to-en' : 'en-to-ja';
+    setStudyDirection(nextDirection);
+    localStorage.setItem(DIRECTION_PREF_KEY, nextDirection);
+    setIsFlipped(false);
+    setDragOffset({ x: 0, y: 0 });
+    lastAutoPlayedKeyRef.current = null;
+  }, [isNormalMode, studyDirection]);
+
+    // 音声再生（visualSide: 画面上の表面/裏面。日→英モード時は元のデータ側を反転して渡す）
   const handlePlayAudio = useCallback(
-    async (cardToPlay: Flashcard, side: 'front' | 'back') => {
+    async (cardToPlay: Flashcard, visualSide: 'front' | 'back') => {
+      const actualDataSide: 'front' | 'back' = isReverseDirection
+        ? visualSide === 'front'
+          ? 'back'
+          : 'front'
+        : visualSide;
+
       setIsPlayingAudio(true);
       try {
-        await playCardAudio(cardToPlay, side, settings, (updated) => {
-          onCardUpdated(updated);
-          setStudyQueue((prev) =>
-            prev.map((c) => (c.id === updated.id ? updated : c))
-          );
-        });
+        await playCardAudio(cardToPlay, actualDataSide, settings);
       } catch (err) {
         console.error(err);
       } finally {
         setIsPlayingAudio(false);
       }
     },
-    [settings, onCardUpdated]
+    [settings, isReverseDirection]
   );
 
 
   // カードが切り替わったら再生済み記録をリセット
   useEffect(() => {
     lastAutoPlayedKeyRef.current = null;
-  }, [currentCard?.id, currentIndex]);
+  }, [currentCard?.id, currentIndex, isReverseDirection]);
+
+  // 各画面面でのTTS有効判定（英語側 = enableFrontTTS、日本語側 = enableBackTTS に連動）
+  const canPlayVisualFront = isReverseDirection
+    ? settings.enableBackTTS
+    : settings.enableFrontTTS;
+  const canPlayVisualBack = isReverseDirection
+    ? settings.enableFrontTTS
+    : settings.enableBackTTS;
 
   // 表面表示時の自動再生（同一カード・同一面につき1回のみ）
   useEffect(() => {
-    if (!currentCard || !settings.autoPlayTTS || !settings.enableFrontTTS) return;
-    const playKey = `${currentCard.id}-${currentIndex}-front`;
+    if (!currentCard || !settings.autoPlayTTS || !canPlayVisualFront) return;
+    const playKey = `${currentCard.id}-${currentIndex}-${studyDirection}-front`;
     if (lastAutoPlayedKeyRef.current === playKey) return;
 
     lastAutoPlayedKeyRef.current = playKey;
@@ -211,8 +248,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   }, [
     currentCard,
     currentIndex,
+    studyDirection,
     settings.autoPlayTTS,
-    settings.enableFrontTTS,
+    canPlayVisualFront,
     handlePlayAudio,
   ]);
 
@@ -222,11 +260,11 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       !isFlipped ||
       !currentCard ||
       !settings.autoPlayTTS ||
-      !settings.enableBackTTS
+      !canPlayVisualBack
     ) {
       return;
     }
-    const playKey = `${currentCard.id}-${currentIndex}-back`;
+    const playKey = `${currentCard.id}-${currentIndex}-${studyDirection}-back`;
     if (lastAutoPlayedKeyRef.current === playKey) return;
 
     lastAutoPlayedKeyRef.current = playKey;
@@ -235,8 +273,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     isFlipped,
     currentCard,
     currentIndex,
+    studyDirection,
     settings.autoPlayTTS,
-    settings.enableBackTTS,
+    canPlayVisualBack,
     handlePlayAudio,
   ]);
 
@@ -299,7 +338,11 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         setIsFlipped((prev) => !prev);
       } else if (e.key === 'r' || e.key === 'R') {
         e.preventDefault();
-        handlePlayAudio(currentCard, isFlipped ? 'back' : 'front');
+        if (isReverseDirection) {
+          handlePlayAudio(currentCard, 'back');
+        } else {
+          handlePlayAudio(currentCard, isFlipped ? 'back' : 'front');
+        }
       } else if (e.key === '1') {
         handleRate(Rating.Again);
       } else if (e.key === '2' && !isNormalMode) {
@@ -319,6 +362,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     isModeMenuOpen,
     isFlipped,
     isNormalMode,
+    isReverseDirection,
     handlePlayAudio,
     handleRate,
   ]);
@@ -526,6 +570,18 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     ? `${ratingConfig.bg} shadow-md`
     : 'bg-white border-slate-200 text-slate-900 shadow-sm';
 
+  // 表裏それぞれの表示テキスト
+  const visualFrontText = currentCard
+    ? isReverseDirection
+      ? currentCard.definition
+      : currentCard.term
+    : '';
+  const visualBackText = currentCard
+    ? isReverseDirection
+      ? currentCard.term
+      : currentCard.definition
+    : '';
+
   return (
     <div className="h-[100dvh] flex flex-col justify-between bg-slate-50 select-none overflow-hidden relative">
       {isModeMenuOpen && (
@@ -579,31 +635,58 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center space-x-2 flex-shrink-0">
-            {!isCompleted && studyQueue.length > 1 && (
+          {/* 右側ツールアイコン：通常モード時のみ「シャッフル」と「英→日 / 日→英」を表示 */}
+          {isNormalMode && !isCompleted && studyQueue.length > 0 && (
+            <div className="flex items-center space-x-1 flex-shrink-0 -mr-1.5">
+              {studyQueue.length > 1 && (
+                <button
+                  type="button"
+                  onClick={handleToggleShuffle}
+                  aria-pressed={isShuffleEnabled}
+                  title={
+                    isShuffleEnabled
+                      ? 'シャッフルON（タップで追加順に戻す）'
+                      : '追加順（タップでシャッフル）'
+                  }
+                  aria-label={isShuffleEnabled ? 'シャッフルON' : 'シャッフルOFF'}
+                  className={`relative p-2 rounded-xl transition active:scale-90 ${
+                    isShuffleEnabled
+                      ? 'text-slate-900 bg-slate-200/70'
+                      : 'text-slate-400 hover:text-slate-800 hover:bg-slate-200/60'
+                  }`}
+                >
+                  {isShuffleEnabled && (
+                    <span className="absolute top-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-slate-900" />
+                  )}
+                  <Shuffle className="w-4 h-4" />
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={handleToggleShuffle}
-                aria-pressed={isShuffleEnabled}
+                onClick={handleToggleDirection}
+                aria-pressed={isReverseDirection}
                 title={
-                  isShuffleEnabled
-                    ? 'シャッフルON（タップで追加順に戻す）'
-                    : '追加順（タップでシャッフル）'
+                  isReverseDirection
+                    ? '現在: 日 → 英（タップで 英 → 日 に戻す）'
+                    : '現在: 英 → 日（タップで 日 → 英 に切り替え）'
                 }
-                aria-label={isShuffleEnabled ? 'シャッフルON' : 'シャッフルOFF'}
-                className={`relative p-2 -mr-1.5 rounded-xl transition active:scale-90 ${
-                  isShuffleEnabled
+                aria-label={
+                  isReverseDirection ? '出題方向: 日から英' : '出題方向: 英から日'
+                }
+                className={`relative p-2 rounded-xl transition active:scale-90 ${
+                  isReverseDirection
                     ? 'text-slate-900 bg-slate-200/70'
                     : 'text-slate-400 hover:text-slate-800 hover:bg-slate-200/60'
                 }`}
               >
-                {isShuffleEnabled && (
+                {isReverseDirection && (
                   <span className="absolute top-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-slate-900" />
                 )}
-                <Shuffle className="w-4 h-4" />
+                <ArrowLeftRight className="w-4 h-4" />
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           {isModeMenuOpen && (
             <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[290px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
@@ -743,19 +826,30 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           )}
         </div>
 
+        {/* カウンター表示（通常モード時は進捗バーなし・数字中央配置 / FSRS時は進捗バー付き） */}
         {studyQueue.length > 0 && (
           <div className="mt-8 max-w-xl mx-auto w-full">
-            <div className="flex justify-end items-center mb-1.5 px-0.5">
-              <span className="text-xs font-bold text-slate-500 font-mono">
-                {Math.min(currentIndex, studyQueue.length)} / {studyQueue.length}枚
-              </span>
-            </div>
-            <div className="w-full bg-slate-200/80 h-3.5 sm:h-3 rounded-full overflow-hidden">
-              <div
-                className="bg-blue-600 h-full rounded-full transition-all duration-300"
-                style={{ width: `${progressPercent}%` }}
-              />
-            </div>
+            {isNormalMode ? (
+              <div className="flex justify-center items-center">
+                <span className="text-xs font-bold text-slate-500 font-mono">
+                  {Math.min(currentIndex + 1, studyQueue.length)} / {studyQueue.length}
+                </span>
+              </div>
+            ) : (
+              <>
+                <div className="flex justify-end items-center mb-1.5 px-0.5">
+                  <span className="text-xs font-bold text-slate-500 font-mono">
+                    {Math.min(currentIndex, studyQueue.length)} / {studyQueue.length}枚
+                  </span>
+                </div>
+                <div className="w-full bg-slate-200/80 h-3.5 sm:h-3 rounded-full overflow-hidden">
+                  <div
+                    className="bg-blue-600 h-full rounded-full transition-all duration-300"
+                    style={{ width: `${progressPercent}%` }}
+                  />
+                </div>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -915,13 +1009,17 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   ) : (
                     <div className="flex flex-col items-center justify-center text-center my-auto w-full">
                       <h3
-                        className={`text-3xl sm:text-5xl font-extrabold tracking-tight break-words text-slate-900 ${
-                          settings.enableFrontTTS ? 'mb-8' : ''
+                        className={`${
+                          isReverseDirection
+                            ? 'text-2xl sm:text-4xl font-bold leading-snug'
+                            : 'text-3xl sm:text-5xl font-extrabold'
+                        } tracking-tight break-words text-slate-900 ${
+                          canPlayVisualFront ? 'mb-8' : ''
                         }`}
                       >
-                        {currentCard.term}
+                        {visualFrontText}
                       </h3>
-                      {settings.enableFrontTTS && (
+                      {canPlayVisualFront && (
                         <button
                           type="button"
                           onPointerDown={(e) => e.stopPropagation()}
@@ -971,13 +1069,17 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   ) : (
                     <div className="flex flex-col items-center justify-center text-center my-auto w-full">
                       <h4
-                        className={`text-2xl sm:text-4xl font-bold tracking-tight leading-snug break-words text-slate-900 ${
-                          settings.enableBackTTS ? 'mb-6' : ''
+                        className={`${
+                          isReverseDirection
+                            ? 'text-3xl sm:text-5xl font-extrabold'
+                            : 'text-2xl sm:text-4xl font-bold leading-snug'
+                        } tracking-tight break-words text-slate-900 ${
+                          canPlayVisualBack ? 'mb-6' : ''
                         }`}
                       >
-                        {currentCard.definition}
+                        {visualBackText}
                       </h4>
-                      {settings.enableBackTTS && (
+                      {canPlayVisualBack && (
                         <button
                           type="button"
                           onPointerDown={(e) => e.stopPropagation()}
@@ -1007,3 +1109,4 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     </div>
   );
 };
+

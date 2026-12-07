@@ -30,7 +30,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   enableBackTTS: true,
   requestRetention: 0.9,
   maximumInterval: 36500,
-  syncKey: '',
   newCardsPerDay: 20,
   notifyEnabled: false,
   notifyAutoAccumulate: true,
@@ -107,7 +106,6 @@ export function getStoredSettings(): AppSettings {
       enableBackTTS: parsed.enableBackTTS ?? false,
       requestRetention: parsed.requestRetention ?? 0.9,
       maximumInterval: parsed.maximumInterval ?? 36500,
-      syncKey: parsed.syncKey || '',
       newCardsPerDay: parsed.newCardsPerDay !== undefined ? parsed.newCardsPerDay : 20,
       notifyEnabled: parsed.notifyEnabled ?? false,
       notifyAutoAccumulate: parsed.notifyAutoAccumulate ?? true,
@@ -191,7 +189,6 @@ export function mergeCloudSettings(
     elevenlabsApiKey: localSettings.elevenlabsApiKey,
     geminiApiKey: localSettings.geminiApiKey,
     llmProvider: 'gemini',
-    syncKey: localSettings.syncKey,
   };
 
   if (

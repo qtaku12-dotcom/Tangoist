@@ -1013,17 +1013,11 @@ export default function App() {
                     saveStudyTarget(mode, deckId);
                     setCurrentTab('study');
                   }}
-                  onAddCardToDeck={() => {
-                    setAddInitialSubTab('flashcard');
-                    setCurrentTab('add');
-                  }}
                   onAddWordToDeck={handleAddWordToDeck}
                   onEditDeck={handleEditDeck}
                   onDeleteDeck={handleDeleteDeck}
                   onDeleteCard={handleDeleteCard}
-                  onCardUpdated={handleCardUpdated}
                   onEditCard={handleEditCard}
-                  onResetCard={handleResetCard}
                   onResetDeck={handleResetDeck}
                   onOpenStory={(storyId) => {
                     setSelectedStoryId(storyId);
@@ -1049,7 +1043,6 @@ export default function App() {
               {currentTab === 'settings' && (
                 <SettingsTab
                   settings={settings}
-                  cards={cards}
                   user={user}
                   onUpdateSettings={handleUpdateSettings}
                 />

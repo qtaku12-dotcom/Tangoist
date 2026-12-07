@@ -30,7 +30,6 @@ import {
 
 interface SettingsTabProps {
   settings: AppSettings;
-  cards: Flashcard[];
   user: User | null;
   onUpdateSettings: (settings: AppSettings) => void;
   onBack?: () => void;

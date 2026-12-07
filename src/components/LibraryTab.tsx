@@ -30,7 +30,6 @@ interface LibraryTabProps {
   initialDeckId?: string | null;
   initialSearchQuery?: string;
   onStartStudy: (deckId: string, isPractice?: boolean) => void;
-  onAddCardToDeck: (deckId: string) => void;
   onAddWordToDeck?: (term: string, definition: string, deckId?: string) => void;
   onEditDeck: (
     deckId: string,
@@ -42,12 +41,10 @@ interface LibraryTabProps {
   ) => Promise<void> | void;
   onDeleteDeck: (deckId: string) => void;
   onDeleteCard: (cardId: string) => void;
-  onCardUpdated: (card: Flashcard) => void;
   onEditCard: (
     cardId: string,
     updates: { term: string; definition: string; ttsProvider: TTSProvider }
   ) => Promise<void> | void;
-  onResetCard: (cardId: string) => void;
   onResetDeck: (deckId: string) => void;
   onOpenStory: (storyId: string) => void;
   onDeleteStory: (storyId: string) => void;
@@ -76,7 +73,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   onEditDeck,
   onDeleteDeck,
   onDeleteCard,
-  onCardUpdated,
   onEditCard,
   onResetDeck,
   onOpenStory,
@@ -159,7 +155,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   const handlePlayWord = async (card: Flashcard) => {
     setPlayingCardId(card.id);
     try {
-      await playCardAudio(card, 'front', settings, onCardUpdated);
+      await playCardAudio(card, 'front', settings);
     } finally {
       setPlayingCardId(null);
     }

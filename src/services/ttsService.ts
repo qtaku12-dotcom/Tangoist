@@ -7,12 +7,6 @@ import type {
   WordTiming,
 } from '../types';
 
-export interface TTSPlayResult {
-  success: boolean;
-  usedFallback?: boolean;
-  errorMessage?: string;
-}
-
 // ストーリー用のボイス・モデル固定値（Sarah / Eleven Flash v2.5）
 const FIXED_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'; // Sarah - Mature, Reassuring, Confident
 const FIXED_ELEVENLABS_MODEL_ID = 'eleven_flash_v2_5';
@@ -34,14 +28,6 @@ function stopAllActiveAudio(): void {
   if (typeof window !== 'undefined' && window.speechSynthesis) {
     window.speechSynthesis.cancel();
   }
-}
-
-function playSingleAudioElement(url: string, rate = 1.0): Promise<void> {
-  stopAllActiveAudio();
-  const audio = new Audio(url);
-  audio.playbackRate = rate || 1.0;
-  activeAudioElement = audio;
-  return audio.play().catch(() => {});
 }
 
 // Web Speech API（日本語・英語自動判定 ＋ 高品質ボイス固定）
@@ -86,7 +72,7 @@ export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
   });
 }
 
-// クラウドTTSから音声Blobを取得する（ストーリー・試聴用）
+// クラウドTTSから音声Blobを取得する（ストーリー用）
 export async function fetchTTSBlob(
   text: string,
   provider: Exclude<TTSProvider, 'web-speech'>,
@@ -265,33 +251,15 @@ async function fetchElevenLabsWithTimestamps(
   return { blob, wordTimings };
 }
 
-// プレビュー・試聴用
-export async function playTTSPreview(
-  text: string,
-  provider: TTSProvider,
-  settings: AppSettings
-): Promise<TTSPlayResult> {
-  if (provider === 'web-speech') {
-    await playWebSpeech(text, settings.speechRate);
-    return { success: true };
-  }
-  const blob = await fetchTTSBlob(text, provider, settings);
-  await playSingleAudioElement(URL.createObjectURL(blob), settings.speechRate);
-  return { success: true };
-}
-
 // カード音声再生（単語カードは常に Web Speech API を使用）
 export async function playCardAudio(
   card: Flashcard,
   side: 'front' | 'back',
-  settings: AppSettings,
-  _onCardUpdated?: (card: Flashcard) => void
-): Promise<TTSPlayResult> {
+  settings: AppSettings
+): Promise<void> {
   const text = side === 'front' ? card.term : card.definition;
-  if (!text?.trim()) return { success: true };
-
+  if (!text?.trim()) return;
   await playWebSpeech(text, settings.speechRate);
-  return { success: true };
 }
 
 // ストーリー用音声取得・クラウド保存（ElevenLabs時は with-timestamps で単語タイミングも保存）
