@@ -784,7 +784,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
   const hasActiveTool = showTranslation || showSvoc || showAudioPlayer;
 
-  return (
+    return (
     <div className="h-[100dvh] flex flex-col bg-white select-none overflow-hidden relative">
       {(isStoryMenuOpen || isToolMenuOpen) && (
         <div
@@ -792,6 +792,12 @@ export const StoryTab: React.FC<StoryTabProps> = ({
           onClick={closeAllMenus}
         />
       )}
+
+      {/* 上部の霧（グラデーションフェード） */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0 left-0 right-0 h-24 bg-gradient-to-b from-white via-white/85 to-transparent z-20"
+      />
 
       {/* 上部オーバーレイコントロール（左：フォルダ選択 / 右：ツールメニューボタン1つ） */}
       <div className="absolute top-3.5 left-3.5 right-3.5 md:left-8 md:right-8 z-40 pointer-events-none flex items-center justify-between gap-2">
@@ -896,9 +902,9 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               }}
               aria-label="学習ツールを開く"
               aria-expanded={isToolMenuOpen}
-              className={`relative w-10 h-10 rounded-full backdrop-blur-md border shadow-sm flex items-center justify-center transition active:scale-95 ${
+              className={`w-10 h-10 rounded-full backdrop-blur-md border shadow-sm flex items-center justify-center transition active:scale-95 ${
                 isToolMenuOpen
-                  ? 'bg-slate-900 text-white border-slate-900'
+                  ? 'bg-slate-200 text-slate-900 border-slate-300/80'
                   : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50'
               }`}
             >
@@ -906,10 +912,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <Wrench className="w-4 h-4" />
-              )}
-              {/* いずれかのツールがONのときは右上に小さな青ドットを表示 */}
-              {hasActiveTool && !isToolMenuOpen && (
-                <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-blue-600 ring-2 ring-white" />
               )}
             </button>
 
@@ -919,12 +921,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   ツール
                 </div>
 
-                {/* 1. 翻訳 */}
+                {/* 1. 翻訳（連続選択できるようメニューは閉じない） */}
                 <button
                   type="button"
                   onClick={() => {
                     setShowTranslation((prev) => !prev);
-                    setIsToolMenuOpen(false);
                   }}
                   className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition"
                 >
@@ -939,13 +940,12 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   )}
                 </button>
 
-                {/* 2. SVOC */}
+                {/* 2. SVOC（連続選択できるようメニューは閉じない） */}
                 <button
                   type="button"
                   disabled={isAnalyzingSvoc}
                   onClick={() => {
                     handleToggleSvoc();
-                    setIsToolMenuOpen(false);
                   }}
                   className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition disabled:opacity-50"
                 >
@@ -971,12 +971,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   )}
                 </button>
 
-                {/* 3. リスニング */}
+                {/* 3. リスニング（連続選択できるようメニューは閉じない） */}
                 <button
                   type="button"
                   onClick={() => {
                     handleToggleAudioPlayer();
-                    setIsToolMenuOpen(false);
                   }}
                   className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition"
                 >
