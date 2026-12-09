@@ -12,7 +12,6 @@ import type {
   SyntaxNode,
   SyntaxRole,
 } from '../types';
-
 import { normalizeDictionaryWord } from './dictionaryService';
 
 const THEME_LABEL_MAP: Record<StoryThemeType, string> = {
@@ -62,6 +61,32 @@ function getThinkingLevel(model: StoryModelType): 'minimal' | 'low' | 'medium' {
   if (model === 'gemini-3.5-flash-lite') return 'minimal';
   if (model === 'gemini-4-carbon') return 'medium';
   return 'low';
+}
+
+/**
+ * 総語数（延べ語数）を数えるヘルパー
+ */
+export function countTotalWordsInSentences(sentences: StorySentence[]): number {
+  return sentences
+    .map((s) => s.en)
+    .join(' ')
+    .split(/\s+/)
+    .filter(Boolean).length;
+}
+
+/**
+ * ユニーク英単語数（異なり語数）を数えるヘルパー
+ */
+export function countUniqueWordsInSentences(sentences: StorySentence[]): number {
+  const uniqueWords = new Set<string>();
+  for (const s of sentences) {
+    const tokens = s.en.split(/\s+/);
+    for (const token of tokens) {
+      const clean = normalizeDictionaryWord(token);
+      if (clean) uniqueWords.add(clean);
+    }
+  }
+  return uniqueWords.size;
 }
 
 export async function generateStoryFromCards(
@@ -162,6 +187,9 @@ Write a coherent English passage following these strict constraints:
     throw new Error('ストーリーの生成結果が空でした。もう一度お試しください。');
   }
 
+  const totalWordCount = countTotalWordsInSentences(sentences);
+  const uniqueWordCount = countUniqueWordsInSentences(sentences);
+
   return {
     id: `story-${Date.now()}`,
     titleEn: String(parsed.titleEn || 'Untitled Story').trim(),
@@ -173,6 +201,10 @@ Write a coherent English passage following these strict constraints:
     model,
     length: targetWords,
     ttsProvider,
+    lookedUpWords: [],
+    totalWordCount,
+    uniqueWordCount,
+    comprehensionRate: 100,
     createdAt: new Date().toISOString(),
   };
 }
@@ -302,7 +334,13 @@ export function calculateStoryComprehensionRate(story: GeneratedStory): {
     }
   }
 
-  const totalUnique = uniqueWordsInStory.size;
+  const totalUnique =
+    uniqueWordsInStory.size > 0
+      ? uniqueWordsInStory.size
+      : typeof story.uniqueWordCount === 'number'
+      ? story.uniqueWordCount
+      : 0;
+
   if (totalUnique === 0) {
     return { rate: 100, unknownCount: 0, totalUnique: 0 };
   }
@@ -310,7 +348,7 @@ export function calculateStoryComprehensionRate(story: GeneratedStory): {
   const lookedUpSet = new Set(story.lookedUpWords || []);
   let unknownCount = 0;
   for (const word of lookedUpSet) {
-    if (uniqueWordsInStory.has(word)) {
+    if (uniqueWordsInStory.size === 0 || uniqueWordsInStory.has(word)) {
       unknownCount++;
     }
   }

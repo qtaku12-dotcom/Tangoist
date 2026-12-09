@@ -342,6 +342,7 @@ export function getStoredStories(): GeneratedStory[] {
     return parsed.map((s: any) => ({
       ...s,
       ttsProvider: sanitizeTTSProvider(s.ttsProvider, Boolean(s.audioUrl)),
+      lookedUpWords: Array.isArray(s.lookedUpWords) ? s.lookedUpWords : [],
     }));
   } catch {
     return [];
@@ -354,11 +355,12 @@ export function saveStories(stories: GeneratedStory[]): void {
 
 export function mapDBToStory(row: any): GeneratedStory {
   const hasAudio = Boolean(row.audio_url);
+  const sentences = Array.isArray(row.sentences) ? row.sentences : [];
   return {
     id: row.id,
     titleEn: row.title_en,
     titleJa: row.title_ja,
-    sentences: Array.isArray(row.sentences) ? row.sentences : [],
+    sentences,
     usedTerms: Array.isArray(row.used_terms) ? row.used_terms : [],
     model: row.model,
     length: row.length,
@@ -366,7 +368,18 @@ export function mapDBToStory(row: any): GeneratedStory {
     audioUrl: row.audio_url ?? undefined,
     wordTimings: Array.isArray(row.word_timings) ? row.word_timings : undefined,
     lookedUpWords: Array.isArray(row.looked_up_words) ? row.looked_up_words : [],
+    totalWordCount:
+      typeof row.total_word_count === 'number' && row.total_word_count > 0
+        ? row.total_word_count
+        : undefined,
+    uniqueWordCount:
+      typeof row.unique_word_count === 'number' && row.unique_word_count > 0
+        ? row.unique_word_count
+        : undefined,
+    comprehensionRate:
+      typeof row.comprehension_rate === 'number'
+        ? row.comprehension_rate
+        : undefined,
     createdAt: row.created_at,
   };
 }
-

@@ -114,6 +114,9 @@ export interface GeneratedStory {
   audioUrl?: string;
   wordTimings?: WordTiming[];
   lookedUpWords?: string[];
+  totalWordCount?: number;
+  uniqueWordCount?: number;
+  comprehensionRate?: number;
   createdAt: string;
 }
 
