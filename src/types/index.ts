@@ -113,6 +113,7 @@ export interface GeneratedStory {
   ttsProvider: StoryTTSProviderType;
   audioUrl?: string;
   wordTimings?: WordTiming[];
+  lookedUpWords?: string[];
   createdAt: string;
 }
 

@@ -13,6 +13,8 @@ import type {
   SyntaxRole,
 } from '../types';
 
+import { normalizeDictionaryWord } from './dictionaryService';
+
 const THEME_LABEL_MAP: Record<StoryThemeType, string> = {
   auto: 'Auto (choose the best-fitting theme and register for the given words)',
   daily: 'Daily life / Short story or essay',
@@ -283,3 +285,38 @@ Analyze the clause-level syntactic structure (S, V, O, C, M) of each given Engli
   }));
 }
 
+/**
+ * ストーリー内のユニーク英単語数と、一度でも辞書を引いたユニーク単語数から理解率(%)を算出
+ */
+export function calculateStoryComprehensionRate(story: GeneratedStory): {
+  rate: number;
+  unknownCount: number;
+  totalUnique: number;
+} {
+  const uniqueWordsInStory = new Set<string>();
+  for (const s of story.sentences) {
+    const tokens = s.en.split(/\s+/);
+    for (const token of tokens) {
+      const clean = normalizeDictionaryWord(token);
+      if (clean) uniqueWordsInStory.add(clean);
+    }
+  }
+
+  const totalUnique = uniqueWordsInStory.size;
+  if (totalUnique === 0) {
+    return { rate: 100, unknownCount: 0, totalUnique: 0 };
+  }
+
+  const lookedUpSet = new Set(story.lookedUpWords || []);
+  let unknownCount = 0;
+  for (const word of lookedUpSet) {
+    if (uniqueWordsInStory.has(word)) {
+      unknownCount++;
+    }
+  }
+
+  const rawRate = ((totalUnique - unknownCount) / totalUnique) * 100;
+  const rate = Math.max(0, Math.round(rawRate * 10) / 10);
+
+  return { rate, unknownCount, totalUnique };
+}

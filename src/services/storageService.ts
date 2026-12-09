@@ -365,6 +365,8 @@ export function mapDBToStory(row: any): GeneratedStory {
     ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
     audioUrl: row.audio_url ?? undefined,
     wordTimings: Array.isArray(row.word_timings) ? row.word_timings : undefined,
+    lookedUpWords: Array.isArray(row.looked_up_words) ? row.looked_up_words : [],
     createdAt: row.created_at,
   };
 }
+

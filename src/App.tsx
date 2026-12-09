@@ -120,25 +120,27 @@ async function upsertStoriesToSupabase(
     tts_provider: s.ttsProvider,
     audio_url: s.audioUrl ?? null,
     word_timings: s.wordTimings ?? null,
+    looked_up_words: s.lookedUpWords ?? [], // 追加
     created_at: s.createdAt,
   }));
 
   const { error } = await supabase.from('stories').upsert(fullPayload);
   if (!error) return;
 
-  console.warn('stories初回保存リトライ（word_timings除外）:', error.message);
+  console.warn('stories初回保存リトライ（拡張カラム除外）:', error.message);
 
-  // word_timings カラムがDBに無い場合のフォールバック
-  const withoutTimings = fullPayload.map(({ word_timings, ...rest }) => rest);
+  // word_timings / looked_up_words カラムが未追加の場合のフォールバック
+  const withoutOptional = fullPayload.map(
+    ({ word_timings, looked_up_words, ...rest }) => rest
+  );
   const { error: retryErr1 } = await supabase
     .from('stories')
-    .upsert(withoutTimings);
+    .upsert(withoutOptional);
   if (!retryErr1) return;
 
-  console.warn('stories第2リトライ（拡張カラム除外）:', retryErr1.message);
+  console.warn('stories第2リトライ（旧スキーマ互換）:', retryErr1.message);
 
-  // audio_url / tts_provider も未追加の旧スキーマ用フォールバック
-  const minimalPayload = withoutTimings.map(
+  const minimalPayload = withoutOptional.map(
     ({ audio_url, tts_provider, ...minimal }) => minimal
   );
   const { error: retryErr2 } = await supabase

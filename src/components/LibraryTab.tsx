@@ -20,6 +20,7 @@ import type {
 } from '../types';
 import { isCardDue, getStateBadge } from '../services/fsrsService';
 import { playCardAudio, playWebSpeech } from '../services/ttsService';
+import { calculateStoryComprehensionRate } from '../services/storyService';
 import { DictionarySheet } from './DictionarySheet';
 
 interface LibraryTabProps {
@@ -748,54 +749,65 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {visibleStories.map((story) => (
-              <div
-                key={story.id}
-                onClick={() => onOpenStory(story.id)}
-                className="group bg-slate-100/85 hover:bg-slate-200/75 rounded-3xl px-5 py-4 flex items-start justify-between cursor-pointer transition-all active:scale-[0.99]"
-              >
-                <div className="flex items-start space-x-3.5 min-w-0 flex-1 pr-2">
-                  <div className="pt-0.5 text-slate-700 flex-shrink-0">
-                    <BookOpen className="w-5 h-5 stroke-[1.8]" />
-                  </div>
-
-                  <div className="min-w-0 flex-1">
-                    <h4 className="text-[15px] font-bold text-slate-900 truncate">
-                      {story.titleEn}
-                    </h4>
-                    <p className="text-xs text-slate-600 truncate mt-0.5">
-                      {story.titleJa}
-                    </p>
-                    <p className="text-[11px] text-slate-400 mt-1.5">
-                      {formatDateTime(story.createdAt)}
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (
-                      confirm(`ストーリー「${story.titleEn}」を削除しますか？`)
-                    ) {
-                      onDeleteStory(story.id);
-                    }
-                  }}
-                  className="p-1.5 -mr-1 text-slate-400 hover:text-rose-600 hover:bg-white/80 rounded-xl transition flex-shrink-0"
-                  title="ストーリーを削除"
+            {visibleStories.map((story) => {
+              const { rate } = calculateStoryComprehensionRate(story);
+              return (
+                <div
+                  key={story.id}
+                  onClick={() => onOpenStory(story.id)}
+                  className="group bg-slate-100/85 hover:bg-slate-200/75 rounded-3xl px-5 py-4 flex items-start justify-between cursor-pointer transition-all active:scale-[0.99]"
                 >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
+                  <div className="flex items-start space-x-3.5 min-w-0 flex-1 pr-2">
+                    <div className="pt-0.5 text-slate-700 flex-shrink-0">
+                      <BookOpen className="w-5 h-5 stroke-[1.8]" />
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <h4 className="text-[15px] font-bold text-slate-900 truncate">
+                        {story.titleEn}
+                      </h4>
+                      <p className="text-xs text-slate-600 truncate mt-0.5">
+                        {story.titleJa}
+                      </p>
+                      <div className="flex items-center space-x-2 text-[11px] text-slate-400 mt-1.5">
+                        <span>{formatDateTime(story.createdAt)}</span>
+                        <span>•</span>
+                        <span
+                          className={`font-mono font-bold ${
+                            rate >= 95
+                              ? 'text-emerald-600'
+                              : rate >= 85
+                              ? 'text-blue-600'
+                              : 'text-amber-600'
+                          }`}
+                        >
+                          理解率 {rate}%
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (
+                        confirm(`ストーリー「${story.titleEn}」を削除しますか？`)
+                      ) {
+                        onDeleteStory(story.id);
+                      }
+                    }}
+                    className="p-1.5 -mr-1 text-slate-400 hover:text-rose-600 hover:bg-white/80 rounded-xl transition flex-shrink-0"
+                    title="ストーリーを削除"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>
     </div>
   );
 };
-
-
-
-

@@ -23,7 +23,11 @@ import type {
   WordTiming,
 } from '../types';
 import { getOrUploadStoryAudio } from '../services/ttsService';
-import { analyzeStorySyntax } from '../services/storyService';
+import {
+  analyzeStorySyntax,
+  calculateStoryComprehensionRate,
+} from '../services/storyService';
+import { normalizeDictionaryWord } from '../services/dictionaryService';
 import { DictionarySheet } from './DictionarySheet';
 import { WritingSheet } from './WritingSheet';
 
@@ -112,6 +116,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     if (stories.length === 0) return null;
     return stories.find((s) => s.id === selectedStoryId) || stories[0];
   }, [stories, selectedStoryId]);
+
+  const comprehension = useMemo(() => {
+    if (!story) return null;
+    return calculateStoryComprehensionRate(story);
+  }, [story]);
 
   // 初期状態はすべて false（＝読書のみモード）
   const [showTranslation, setShowTranslation] = useState(false);
@@ -702,6 +711,18 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       longPressTriggeredRef.current = true;
       longPressTimerRef.current = null;
       setDictTarget({ word: wordText, sentence: sentenceText });
+
+      // 一回限り減点記録（未記録の単語のみ追加し、二度と削除しない）
+      if (story) {
+        const cleanWord = normalizeDictionaryWord(wordText);
+        const currentList = story.lookedUpWords || [];
+        if (cleanWord && !currentList.includes(cleanWord)) {
+          onStoryUpdated({
+            ...story,
+            lookedUpWords: [...currentList, cleanWord],
+          });
+        }
+      }
     }, LONG_PRESS_DELAY_MS);
   };
 
@@ -941,9 +962,23 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 : 'hover:bg-slate-50 text-slate-900'
             }`}
           >
-            <span className="truncate max-w-[170px] sm:max-w-[340px]">
+            <span className="truncate max-w-[140px] sm:max-w-[300px]">
               {story ? story.titleEn : 'ストーリーを選択'}
             </span>
+            {comprehension && (
+              <span
+                title={`未知語 ${comprehension.unknownCount} / ${comprehension.totalUnique}語`}
+                className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full flex-shrink-0 ${
+                  comprehension.rate >= 95
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : comprehension.rate >= 85
+                    ? 'bg-blue-50 text-blue-700'
+                    : 'bg-amber-50 text-amber-700'
+                }`}
+              >
+                {comprehension.rate}%
+              </span>
+            )}
             <ChevronDown
               className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
                 isStoryMenuOpen ? 'rotate-180 text-slate-700' : ''
@@ -961,6 +996,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   <div className="max-h-64 overflow-y-auto space-y-0.5">
                     {stories.map((s) => {
                       const isSelected = story?.id === s.id;
+                      const itemComp = calculateStoryComprehensionRate(s);
                       return (
                         <div
                           key={s.id}
@@ -980,8 +1016,21 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                               )}
                             </span>
                             <div className="min-w-0 flex-1">
-                              <div className="text-[13px] font-bold text-slate-900 truncate">
-                                {s.titleEn}
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[13px] font-bold text-slate-900 truncate">
+                                  {s.titleEn}
+                                </span>
+                                <span
+                                  className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full flex-shrink-0 ${
+                                    itemComp.rate >= 95
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : itemComp.rate >= 85
+                                      ? 'bg-blue-50 text-blue-700'
+                                      : 'bg-amber-50 text-amber-700'
+                                  }`}
+                                >
+                                  {itemComp.rate}%
+                                </span>
                               </div>
                               <div className="text-[11px] text-slate-500 truncate">
                                 {s.titleJa}
