@@ -26,6 +26,7 @@ import { getOrUploadStoryAudio } from '../services/ttsService';
 import {
   analyzeStorySyntax,
   calculateStoryComprehensionRate,
+  countTotalWordsInSentences,
 } from '../services/storyService';
 import { normalizeDictionaryWord } from '../services/dictionaryService';
 import { DictionarySheet } from './DictionarySheet';
@@ -121,6 +122,28 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     if (!story) return null;
     return calculateStoryComprehensionRate(story);
   }, [story]);
+
+  // 既存ストーリーで総語数・ユニーク数・理解率が未計算の場合、自動で算出して保存
+  useEffect(() => {
+    if (!story) return;
+    const needsBackfill =
+      !story.totalWordCount ||
+      story.totalWordCount <= 0 ||
+      !story.uniqueWordCount ||
+      story.uniqueWordCount <= 0 ||
+      typeof story.comprehensionRate !== 'number';
+
+    if (needsBackfill && story.sentences.length > 0) {
+      const totalWords = countTotalWordsInSentences(story.sentences);
+      const comp = calculateStoryComprehensionRate(story);
+      onStoryUpdated({
+        ...story,
+        totalWordCount: totalWords,
+        uniqueWordCount: comp.totalUnique,
+        comprehensionRate: comp.rate,
+      });
+    }
+  }, [story, onStoryUpdated]);
 
   // 初期状態はすべて false（＝読書のみモード）
   const [showTranslation, setShowTranslation] = useState(false);
@@ -712,14 +735,27 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       longPressTimerRef.current = null;
       setDictTarget({ word: wordText, sentence: sentenceText });
 
-      // 一回限り減点記録（未記録の単語のみ追加し、二度と削除しない）
+      // 一回限り減点記録（未記録の単語のみ追加し、総語数・ユニーク数・理解率を保存）
       if (story) {
         const cleanWord = normalizeDictionaryWord(wordText);
         const currentList = story.lookedUpWords || [];
         if (cleanWord && !currentList.includes(cleanWord)) {
+          const nextLookedUp = [...currentList, cleanWord];
+          const totalWords =
+            typeof story.totalWordCount === 'number' && story.totalWordCount > 0
+              ? story.totalWordCount
+              : countTotalWordsInSentences(story.sentences);
+          const nextComp = calculateStoryComprehensionRate({
+            ...story,
+            lookedUpWords: nextLookedUp,
+          });
+
           onStoryUpdated({
             ...story,
-            lookedUpWords: [...currentList, cleanWord],
+            lookedUpWords: nextLookedUp,
+            totalWordCount: totalWords,
+            uniqueWordCount: nextComp.totalUnique,
+            comprehensionRate: nextComp.rate,
           });
         }
       }
