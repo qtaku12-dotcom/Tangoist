@@ -4,6 +4,7 @@ import {
   Pause,
   RotateCcw,
   RotateCw,
+  Repeat,
   Languages,
   Loader2,
   BookOpen,
@@ -11,7 +12,6 @@ import {
   Check,
   Plus,
   Wrench,
-  X,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -51,6 +51,7 @@ interface TokenWord {
 }
 
 const LONG_PRESS_DELAY_MS = 400;
+const PLAYBACK_RATES = [0.75, 1.0, 1.25, 1.5, 2.0] as const;
 
 const OUTER_ROLE_STYLES: Record<SyntaxRole, string> = {
   S: 'bg-blue-100/85 text-blue-950 rounded px-1 py-0.5',
@@ -116,6 +117,12 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const [showSvoc, setShowSvoc] = useState(false);
   const [showAudioPlayer, setShowAudioPlayer] = useState(false);
 
+  // リピート・再生速度ステート
+  const [isLoopEnabled, setIsLoopEnabled] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState<number>(
+    () => settings.speechRate || 1.0
+  );
+
   const [isAnalyzingSvoc, setIsAnalyzingSvoc] = useState(false);
   const [isPreparingAudio, setIsPreparingAudio] = useState(false);
 
@@ -127,6 +134,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const loadedAudioStoryIdRef = useRef<string | null>(null);
   const isPlayingRef = useRef<boolean>(false);
+  const isLoopRef = useRef<boolean>(isLoopEnabled);
+  const playbackRateRef = useRef<number>(playbackRate);
   const webSpeechCancelRef = useRef<boolean>(false);
   const rafIdRef = useRef<number | null>(null);
   const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
@@ -134,6 +143,17 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const longPressTimerRef = useRef<number | null>(null);
   const longPressTriggeredRef = useRef<boolean>(false);
   const pressStartPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    isLoopRef.current = isLoopEnabled;
+  }, [isLoopEnabled]);
+
+  useEffect(() => {
+    playbackRateRef.current = playbackRate;
+    if (audioRef.current) {
+      audioRef.current.playbackRate = playbackRate;
+    }
+  }, [playbackRate]);
 
   const clearLongPressTimer = useCallback(() => {
     if (longPressTimerRef.current !== null) {
@@ -191,7 +211,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     const totalChars =
       story.sentences.reduce((sum, s) => sum + s.en.length, 0) || 1;
     const totalSec =
-      duration > 0 ? duration : totalChars / (13 * (settings.speechRate || 1.0));
+      duration > 0 ? duration : totalChars / (13 * (playbackRate || 1.0));
 
     const weights = allTokens.map((t) => {
       let w = Math.max(2, t.text.replace(/[^A-Za-z0-9]/g, '').length);
@@ -215,7 +235,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         end,
       };
     });
-  }, [story, allTokens, duration, settings.speechRate]);
+  }, [story, allTokens, duration, playbackRate]);
 
   const effectiveDuration = useMemo(() => {
     if (duration > 0) return duration;
@@ -379,7 +399,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       const speakSentence = (sIdx: number) => {
         if (webSpeechCancelRef.current || !isPlayingRef.current) return;
         if (sIdx >= story.sentences.length) {
-          stopAllPlayback(true);
+          if (isLoopRef.current) {
+            speakSentence(0);
+          } else {
+            stopAllPlayback(true);
+          }
           return;
         }
 
@@ -394,7 +418,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
         const uttr = new SpeechSynthesisUtterance(story.sentences[sIdx].en);
         uttr.lang = 'en-US';
-        uttr.rate = settings.speechRate || 1.0;
+        uttr.rate = playbackRateRef.current || 1.0;
 
         uttr.onboundary = (event) => {
           if (webSpeechCancelRef.current || !isPlayingRef.current) return;
@@ -436,7 +460,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       showSvoc,
       tokensBySentence,
       wordTimeline,
-      settings.speechRate,
       stopAllPlayback,
     ]
   );
@@ -465,7 +488,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         }
         isPlayingRef.current = true;
         setIsPlaying(true);
-        audioRef.current.playbackRate = settings.speechRate || 1.0;
+        audioRef.current.playbackRate = playbackRateRef.current || 1.0;
         await audioRef.current.play();
         startAudioSyncLoop();
         return;
@@ -480,7 +503,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         );
 
         const audio = new Audio(audioUrl);
-        audio.playbackRate = settings.speechRate || 1.0;
+        audio.playbackRate = playbackRateRef.current || 1.0;
 
         audio.onloadedmetadata = () => {
           if (audio.duration && isFinite(audio.duration)) {
@@ -492,7 +515,15 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         };
 
         audio.onended = () => {
-          stopAllPlayback(true);
+          if (isLoopRef.current) {
+            audio.currentTime = 0;
+            setCurrentTime(0);
+            setActiveWordIdx(0);
+            audio.playbackRate = playbackRateRef.current || 1.0;
+            audio.play().catch(() => stopAllPlayback(true));
+          } else {
+            stopAllPlayback(true);
+          }
         };
 
         audioRef.current = audio;
@@ -539,6 +570,27 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     await loadAndPlayAudio();
   };
 
+  // 倍速変更ハンドラ（web-speech再生中は新しい速度で現在の文から再適用）
+  const handleChangePlaybackRate = (nextRate: number) => {
+    setPlaybackRate(nextRate);
+    playbackRateRef.current = nextRate;
+
+    if (!story) return;
+
+    if (story.ttsProvider === 'web-speech') {
+      if (isPlaying) {
+        const currentSIdx =
+          activeWordIdx >= 0 && allTokens[activeWordIdx]
+            ? allTokens[activeWordIdx].sentenceIdx
+            : 0;
+        playWebSpeechStoryFromSentence(currentSIdx);
+      }
+    } else if (audioRef.current) {
+      audioRef.current.playbackRate = nextRate;
+    }
+  };
+
+  // 3秒スキップ・戻し
   const handleSeekBy = (deltaSec: number) => {
     if (!story || showSvoc) return;
     if (story.ttsProvider === 'web-speech') {
@@ -1145,17 +1197,42 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             )}
 
             <div className="flex items-center justify-between">
-              <div className="w-9" />
+              {/* 左端：開いているストーリーのみをリピートするボタン */}
+              <div className="w-16 flex items-center justify-start">
+                <button
+                  type="button"
+                  onClick={() => setIsLoopEnabled((prev) => !prev)}
+                  aria-pressed={isLoopEnabled}
+                  aria-label={isLoopEnabled ? 'リピートON' : 'リピートOFF'}
+                  title={
+                    isLoopEnabled
+                      ? 'リピート再生 ON（このストーリーを繰り返し再生）'
+                      : 'リピート再生 OFF'
+                  }
+                  className={`relative w-9 h-9 rounded-full flex items-center justify-center transition active:scale-90 ${
+                    isLoopEnabled
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <Repeat className="w-4 h-4" />
+                </button>
+              </div>
 
+              {/* 中央：3秒戻し ・ 再生/一時停止 ・ 3秒進める */}
               <div className="flex items-center space-x-5">
                 <button
                   type="button"
-                  onClick={() => handleSeekBy(-10)}
+                  onClick={() => handleSeekBy(-3)}
                   disabled={isPreparingAudio}
-                  aria-label="10秒戻す"
-                  className="p-2 rounded-full text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40 transition active:scale-90"
+                  aria-label="3秒戻す"
+                  title="3秒戻す"
+                  className="relative p-2 rounded-full text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40 transition active:scale-90 flex items-center justify-center"
                 >
                   <RotateCcw className="w-5 h-5" />
+                  <span className="text-[8px] font-mono font-extrabold leading-none absolute mt-0.5">
+                    3
+                  </span>
                 </button>
 
                 <button
@@ -1176,26 +1253,39 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => handleSeekBy(10)}
+                  onClick={() => handleSeekBy(3)}
                   disabled={isPreparingAudio}
-                  aria-label="10秒進める"
-                  className="p-2 rounded-full text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40 transition active:scale-90"
+                  aria-label="3秒進める"
+                  title="3秒進める"
+                  className="relative p-2 rounded-full text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-40 transition active:scale-90 flex items-center justify-center"
                 >
                   <RotateCw className="w-5 h-5" />
+                  <span className="text-[8px] font-mono font-extrabold leading-none absolute mt-0.5">
+                    3
+                  </span>
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  stopAllPlayback(false);
-                  setShowAudioPlayer(false);
-                }}
-                aria-label="プレーヤーを閉じる"
-                className="w-9 h-9 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center transition"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              {/* 右端：倍速ドロップダウン */}
+              <div className="w-16 flex items-center justify-end">
+                <div className="relative flex items-center">
+                  <select
+                    aria-label="再生速度"
+                    value={playbackRate}
+                    onChange={(e) =>
+                      handleChangePlaybackRate(parseFloat(e.target.value))
+                    }
+                    className="appearance-none bg-slate-100 hover:bg-slate-200/80 border border-slate-200/80 rounded-xl pl-2 pr-5 py-1.5 text-[11px] font-mono font-extrabold text-slate-800 outline-none cursor-pointer transition"
+                  >
+                    {PLAYBACK_RATES.map((rate) => (
+                      <option key={rate} value={rate}>
+                        {rate.toFixed(rate % 1 === 0 ? 1 : 2)}x
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-3 h-3 text-slate-500 absolute right-1.5 pointer-events-none" />
+                </div>
+              </div>
             </div>
           </div>
         </div>
