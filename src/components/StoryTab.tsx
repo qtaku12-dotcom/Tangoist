@@ -677,7 +677,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               showAudioPlayer ? 'cursor-pointer' : 'cursor-default'
             } ${
               isHighlighted
-                ? 'bg-amber-200 text-slate-950 font-semibold'
+                ? 'bg-amber-200 text-slate-950'
                 : 'hover:bg-slate-200/70'
             } ${
               isVocab
