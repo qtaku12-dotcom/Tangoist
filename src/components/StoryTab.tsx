@@ -271,11 +271,15 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     [stopRafLoop]
   );
 
+  // ストーリー切り替え時は読書モードにリセット
   useEffect(() => {
     stopAllPlayback(true);
     audioRef.current = null;
     loadedAudioStoryIdRef.current = null;
     setDuration(0);
+    setShowTranslation(false);
+    setShowSvoc(false);
+    setShowAudioPlayer(false);
   }, [story?.id, stopAllPlayback]);
 
   useEffect(() => {
@@ -292,7 +296,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     }
   }, [activeWordIdx, isPlaying]);
 
-  // SVOCモード切り替え（有効時はオーディオプレーヤーを閉じる）
+  // SVOCモード切り替え（初回オン時のみ都度APIコールし、結果をストーリーへ保存）
   const handleToggleSvoc = async () => {
     if (!story) return;
 
@@ -311,7 +315,9 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
     if (!hasSyntaxData && !isAnalyzingSvoc) {
       if (!settings.geminiApiKey?.trim()) {
-        alert('SVOC解析を利用するには設定画面で Gemini APIキーを登録してください。');
+        alert(
+          'SVOC解析を利用するには設定画面で Gemini APIキーを登録してください。'
+        );
         setShowSvoc(false);
         return;
       }
@@ -435,6 +441,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     ]
   );
 
+  // 音声の都度生成＆再生（未生成時のみ getOrUploadStoryAudio がAPIを叩いて保存）
   const loadAndPlayAudio = useCallback(
     async (startSec?: number, explicitSentenceIdx?: number) => {
       if (!story || showSvoc) return;
@@ -503,7 +510,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       } catch (err: any) {
         alert(
           err?.message ||
-            '音声の再生に失敗しました。作成時に指定したTTSのAPIキーを設定画面で確認してください。'
+            '音声の再生に失敗しました。設定画面で該当するTTSのAPIキーを確認してください。'
         );
       } finally {
         setIsPreparingAudio(false);
@@ -572,7 +579,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     setActiveWordIdx(targetIdx);
   };
 
-  // オーディオプレーヤーを表示しているときのみ、単語タップでその位置から再生
   const handleWordClick = async (token: TokenWord) => {
     if (!story || !showAudioPlayer || showSvoc) return;
     const timing = wordTimeline[token.globalWordIdx];
@@ -797,7 +803,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         className="pointer-events-none absolute top-0 left-0 right-0 h-24 bg-gradient-to-b from-white via-white/85 to-transparent z-20"
       />
 
-      {/* 上部オーバーレイコントロール（左：フォルダ選択 / 右：ツールメニューボタン1つ） */}
+      {/* 上部オーバーレイコントロール（左：ストーリー選択 / 右：ツールメニューボタン） */}
       <div className="absolute top-3.5 left-3.5 right-3.5 md:left-8 md:right-8 z-40 pointer-events-none flex items-center justify-between gap-2">
         {/* 左側：サイドバー開閉 ＆ ストーリー選択ドロップダウン */}
         <div className="pointer-events-auto flex items-center space-x-2 min-w-0 relative">
@@ -919,7 +925,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   ツール
                 </div>
 
-                {/* 1. 翻訳（連続選択できるようメニューは閉じない） */}
+                {/* 1. 翻訳 */}
                 <button
                   type="button"
                   onClick={() => {
@@ -938,7 +944,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   )}
                 </button>
 
-                {/* 2. SVOC（連続選択できるようメニューは閉じない） */}
+                {/* 2. SVOC（都度生成） */}
                 <button
                   type="button"
                   disabled={isAnalyzingSvoc}
@@ -969,7 +975,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   )}
                 </button>
 
-                {/* 3. リスニング（連続選択できるようメニューは閉じない） */}
+                {/* 3. リスニング（再生時に都度生成） */}
                 <button
                   type="button"
                   onClick={() => {
@@ -990,7 +996,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   )}
                 </button>
 
-                {/* 4. ライティング（ボトムシート起動） */}
+                {/* 4. ライティング */}
                 <button
                   type="button"
                   onClick={() => {
@@ -1048,6 +1054,13 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 </p>
               )}
 
+              {isAnalyzingSvoc && (
+                <div className="flex items-center space-x-2 px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs font-bold text-slate-600">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                  <span>構文（SVOC）を解析しています...</span>
+                </div>
+              )}
+
               {showTranslation ? (
                 <div className="space-y-4">
                   {story.sentences.map((sentence, idx) => (
@@ -1075,7 +1088,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 </p>
               )}
 
-              {showSvoc && (
+              {showSvoc && !isAnalyzingSvoc && (
                 <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200/80 text-[11px] font-bold">
                   <div className="flex items-center space-x-3">
                     <span className="inline-flex items-center space-x-1 text-blue-900">
@@ -1109,20 +1122,27 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       {story && showAudioPlayer && !showSvoc && (
         <div className="fixed bottom-4 left-4 right-4 md:left-84 md:right-8 z-30 pointer-events-none flex justify-center animate-fade-in">
           <div className="pointer-events-auto w-full max-w-2xl bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-3xl shadow-xl shadow-slate-900/10 px-4 py-3 space-y-2.5">
-            <div className="flex items-center space-x-2.5 text-[11px] font-mono text-slate-400">
-              <span className="w-9 text-right flex-shrink-0">
-                {formatTime(currentTime)}
-              </span>
-              <div className="flex-1 h-1.5 bg-slate-200/80 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-slate-900 rounded-full transition-all duration-100"
-                  style={{ width: `${progressPct}%` }}
-                />
+            {isPreparingAudio ? (
+              <div className="flex items-center justify-center space-x-2 text-xs font-bold text-slate-600 py-0.5">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                <span>音声を生成しています...</span>
               </div>
-              <span className="w-9 flex-shrink-0">
-                {formatTime(effectiveDuration)}
-              </span>
-            </div>
+            ) : (
+              <div className="flex items-center space-x-2.5 text-[11px] font-mono text-slate-400">
+                <span className="w-9 text-right flex-shrink-0">
+                  {formatTime(currentTime)}
+                </span>
+                <div className="flex-1 h-1.5 bg-slate-200/80 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-slate-900 rounded-full transition-all duration-100"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+                <span className="w-9 flex-shrink-0">
+                  {formatTime(effectiveDuration)}
+                </span>
+              </div>
+            )}
 
             <div className="flex items-center justify-between">
               <div className="w-9" />

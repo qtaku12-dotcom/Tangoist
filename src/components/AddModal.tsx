@@ -28,11 +28,8 @@ import type {
   StoryCefrLevelType,
   StorySyntaxType,
 } from '../types';
-import { playWebSpeech, getOrUploadStoryAudio } from '../services/ttsService';
-import {
-  generateStoryFromCards,
-  analyzeStorySyntax,
-} from '../services/storyService';
+import { playWebSpeech } from '../services/ttsService';
+import { generateStoryFromCards } from '../services/storyService';
 import { FlashcardIcon } from './icons/FlashcardIcon';
 
 export interface CardRow {
@@ -295,14 +292,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     storyWordCount,
   ]);
 
-  const hasTtsKeyFor = (provider: TTSProvider): boolean => {
-    if (provider === 'web-speech') return true;
-    if (provider === 'gemini-tts') return Boolean(settings.geminiApiKey?.trim());
-    if (provider === 'elevenlabs')
-      return Boolean(settings.elevenlabsApiKey?.trim());
-    return false;
-  };
-
   // --- フラッシュカード操作 ---
   const handleAddRow = () => {
     setCardRows((prev) => [
@@ -471,18 +460,12 @@ export const AddModal: React.FC<AddModalProps> = ({
   const maxPickableWords = Math.max(1, Math.min(25, targetStoryCards.length));
   const clampedWordCount = Math.min(storyWordCount, maxPickableWords);
 
+  // 初回は本文と翻訳のみ生成（SVOC・音声はストーリー画面で都度生成）
   const handleGenerateStory = async () => {
     setStoryErrorMsg(null);
 
     if (!settings.geminiApiKey?.trim()) {
       setStoryErrorMsg('設定画面で Gemini APIキーを登録してください。');
-      return;
-    }
-
-    if (!hasTtsKeyFor(storyTtsProvider)) {
-      setStoryErrorMsg(
-        '選択した発音モデルのAPIキーを設定画面で登録してください。'
-      );
       return;
     }
 
@@ -493,7 +476,6 @@ export const AddModal: React.FC<AddModalProps> = ({
 
     setIsGeneratingStory(true);
     try {
-      // 1回目API：ストーリー（英文と日本語訳）を生成
       const generated = await generateStoryFromCards(
         targetStoryCards,
         storyModel,
@@ -506,31 +488,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         settings
       );
 
-      // 2回目API（多重SVOC解析）と音声生成を並列実行
-      const [analyzedSentences, audioResult] = await Promise.all([
-        analyzeStorySyntax(generated.sentences, storyModel, settings).catch(
-          (err) => {
-            console.warn('SVOC解析をスキップしました:', err);
-            return generated.sentences;
-          }
-        ),
-        storyTtsProvider !== 'web-speech'
-          ? getOrUploadStoryAudio(generated, settings)
-          : Promise.resolve(null),
-      ]);
-
-      const storyToSave: GeneratedStory = {
-        ...generated,
-        sentences: analyzedSentences,
-        ...(audioResult
-          ? {
-              audioUrl: audioResult.audioUrl,
-              wordTimings: audioResult.wordTimings,
-            }
-          : {}),
-      };
-
-      onStoryCreated(storyToSave);
+      onStoryCreated(generated);
     } catch (err: any) {
       setStoryErrorMsg(err?.message || 'ストーリーの生成に失敗しました。');
     } finally {
