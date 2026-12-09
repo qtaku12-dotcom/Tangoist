@@ -1097,7 +1097,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 id="story-length-slider"
                 type="range"
                 min={50}
-                max={600}
+                max={1000}
                 step={10}
                 value={storyLength}
                 onChange={(e) => {
