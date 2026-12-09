@@ -27,6 +27,7 @@ import {
   analyzeStorySyntax,
   calculateStoryComprehensionRate,
   countTotalWordsInSentences,
+  translateStorySentences,
 } from '../services/storyService';
 import { normalizeDictionaryWord } from '../services/dictionaryService';
 import { DictionarySheet } from './DictionarySheet';
@@ -162,6 +163,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     () => settings.speechRate || 1.0
   );
 
+  const [isTranslating, setIsTranslating] = useState(false);
   const [isAnalyzingSvoc, setIsAnalyzingSvoc] = useState(false);
   const [isPreparingAudio, setIsPreparingAudio] = useState(false);
 
@@ -371,6 +373,52 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   }, [activeWordIdx, isPlaying]);
+
+  // 翻訳モード切り替え（初回オン時のみ都度APIコールし、結果をストーリーへ保存）
+  const handleToggleTranslation = async () => {
+    if (!story) return;
+
+    if (showTranslation) {
+      setShowTranslation(false);
+      return;
+    }
+
+    setShowTranslation(true);
+
+    const needsTranslation = story.sentences.some(
+      (s) => !s.ja || !s.ja.trim()
+    );
+
+    if (needsTranslation && !isTranslating) {
+      if (!settings.geminiApiKey?.trim()) {
+        alert(
+          '翻訳機能を利用するには設定画面で Gemini APIキーを登録してください。'
+        );
+        setShowTranslation(false);
+        return;
+      }
+
+      setIsTranslating(true);
+      try {
+        const translated = await translateStorySentences(
+          story.titleEn,
+          story.sentences,
+          story.model,
+          settings
+        );
+        onStoryUpdated({
+          ...story,
+          titleJa: translated.titleJa || story.titleJa,
+          sentences: translated.sentences,
+        });
+      } catch (err: any) {
+        alert(err?.message || '翻訳の生成に失敗しました。');
+        setShowTranslation(false);
+      } finally {
+        setIsTranslating(false);
+      }
+    }
+  };
 
   // SVOCモード切り替え（初回オン時のみ都度APIコールし、結果をストーリーへ保存）
   const handleToggleSvoc = async () => {
@@ -1068,9 +1116,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                                   {itemComp.rate}%
                                 </span>
                               </div>
-                              <div className="text-[11px] text-slate-500 truncate">
-                                {s.titleJa}
-                              </div>
+                              {s.titleJa && (
+                                <div className="text-[11px] text-slate-500 truncate">
+                                  {s.titleJa}
+                                </div>
+                              )}
                             </div>
                           </button>
                         </div>
@@ -1105,7 +1155,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50'
               }`}
             >
-              {isAnalyzingSvoc ? (
+              {isAnalyzingSvoc || isTranslating ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <Wrench className="w-4 h-4" />
@@ -1118,16 +1168,21 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   ツール
                 </div>
 
-                {/* 1. 翻訳 */}
+                {/* 1. 翻訳（オンデマンド生成） */}
                 <button
                   type="button"
+                  disabled={isTranslating}
                   onClick={() => {
-                    setShowTranslation((prev) => !prev);
+                    handleToggleTranslation();
                   }}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition"
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition disabled:opacity-50"
                 >
                   <div className="flex items-center space-x-3">
-                    <Languages className="w-4 h-4 text-slate-600 flex-shrink-0" />
+                    {isTranslating ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-slate-600 flex-shrink-0" />
+                    ) : (
+                      <Languages className="w-4 h-4 text-slate-600 flex-shrink-0" />
+                    )}
                     <span className="text-[13px] font-bold text-slate-900">
                       翻訳
                     </span>
@@ -1137,7 +1192,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   )}
                 </button>
 
-                {/* 2. SVOC（都度生成） */}
+                {/* 2. SVOC（オンデマンド生成） */}
                 <button
                   type="button"
                   disabled={isAnalyzingSvoc}
@@ -1241,10 +1296,17 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             </div>
           ) : (
             <article className="space-y-6">
-              {showTranslation && (
+              {showTranslation && story.titleJa && (
                 <p className="text-xs sm:text-sm font-bold text-slate-500 pb-3 border-b border-slate-200/70">
                   {story.titleJa}
                 </p>
+              )}
+
+              {isTranslating && (
+                <div className="flex items-center space-x-2 px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs font-bold text-slate-600">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                  <span>日本語訳を生成しています...</span>
+                </div>
               )}
 
               {isAnalyzingSvoc && (
@@ -1254,7 +1316,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 </div>
               )}
 
-              {showTranslation ? (
+              {showTranslation && !isTranslating ? (
                 <div className="space-y-4">
                   {story.sentences.map((sentence, idx) => (
                     <div
@@ -1264,9 +1326,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                       <p className="text-base sm:text-lg leading-[1.95] font-medium text-slate-800">
                         {renderSentenceContent(idx)}
                       </p>
-                      <p className="text-xs sm:text-sm text-slate-500 mt-1.5 leading-relaxed select-text">
-                        {sentence.ja}
-                      </p>
+                      {sentence.ja && (
+                        <p className="text-xs sm:text-sm text-slate-500 mt-1.5 leading-relaxed select-text">
+                          {sentence.ja}
+                        </p>
+                      )}
                     </div>
                   ))}
                 </div>

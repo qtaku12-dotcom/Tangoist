@@ -64,6 +64,66 @@ function getThinkingLevel(model: StoryModelType): 'minimal' | 'low' | 'medium' {
 }
 
 /**
+ * 英文テキストを1文ずつの配列に自動分割する
+ */
+function splitEnglishIntoSentences(bodyText: string): string[] {
+  const normalized = bodyText.replace(/\s+/g, ' ').trim();
+  if (!normalized) return [];
+
+  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+    const segmenter = new (Intl as any).Segmenter('en', {
+      granularity: 'sentence',
+    });
+    const segments = Array.from(segmenter.segment(normalized))
+      .map((seg: any) => String(seg.segment).trim())
+      .filter(Boolean);
+    if (segments.length > 0) {
+      return segments;
+    }
+  }
+
+  return normalized
+    .split(/(?<=[.!?]["']?)\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * 渡されたターゲット単語のうち、実際に本文中に使われた単語を自動検出する
+ */
+function detectUsedTargetTerms(
+  pickedCards: Flashcard[],
+  fullBodyText: string
+): string[] {
+  const lowerBody = fullBodyText.toLowerCase();
+  const used: string[] = [];
+
+  for (const card of pickedCards) {
+    const rawTerm = card.term.trim();
+    if (!rawTerm) continue;
+    const lowerTerm = rawTerm.toLowerCase();
+
+    if (lowerTerm.includes(' ')) {
+      if (lowerBody.includes(lowerTerm)) {
+        used.push(rawTerm);
+      }
+    } else {
+      const escaped = lowerTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const stem =
+        lowerTerm.length > 4
+          ? escaped.slice(0, escaped.length - 1)
+          : escaped;
+      const regex = new RegExp(`\\b${stem}[a-z'-]*\\b`, 'i');
+      if (regex.test(fullBodyText)) {
+        used.push(rawTerm);
+      }
+    }
+  }
+
+  return used.length > 0 ? used : pickedCards.map((c) => c.term);
+}
+
+/**
  * 総語数（延べ語数）を数えるヘルパー
  */
 export function countTotalWordsInSentences(sentences: StorySentence[]): number {
@@ -89,6 +149,9 @@ export function countUniqueWordsInSentences(sentences: StorySentence[]): number 
   return uniqueWords.size;
 }
 
+/**
+ * 1. プレーンテキストで英文ストーリーのみを生成（語数精度・自然さを最大化）
+ */
 export async function generateStoryFromCards(
   cards: Flashcard[],
   model: StoryModelType,
@@ -113,6 +176,10 @@ export async function generateStoryFromCards(
     30,
     Math.min(2000, Math.round(Number(length) || 150))
   );
+  const minWords = Math.round(targetWords * 0.9);
+  const maxWords = Math.round(targetWords * 1.1);
+  const recommendedParagraphs = Math.max(1, Math.round(targetWords / 130));
+
   const targetPickCount = Math.max(
     1,
     Math.min(cards.length, Math.round(Number(wordCount) || 4))
@@ -128,23 +195,21 @@ export async function generateStoryFromCards(
   const syntaxInstruction = SYNTAX_RULE_MAP[syntax] || SYNTAX_RULE_MAP.standard;
 
   const systemPrompt = `You are an expert English material writer for academic and standardized test preparation.
-Write a coherent English passage following these strict constraints:
-1. Background vocabulary: Keep 95% or more of the non-target words strictly within CEFR ${cefrLevel} so the reader can read smoothly without stopping.
-2. Syntactic complexity: ${syntaxInstruction}.
-3. Target vocabulary integration: Naturally embed the given target words. Surround each target word with clear semantic context clues (such as contrast, apposition, cause-and-effect, or examples) so the meaning is inferable from the sentence alone. Skip a word if forcing it harms natural flow.
-4. Theme & Register: ${themeInstruction}.
-5. Target length: ${Math.round(targetWords * 0.9)}–${Math.round(targetWords * 1.1)} words.
-6. Output strictly valid JSON matching this schema, splitting sentence by sentence into English (en) and natural Japanese translation (ja):
-{
-  "titleEn": "English Title",
-  "titleJa": "日本語タイトル",
-  "usedTerms": ["base forms of target words actually used"],
-  "sentences": [
-    { "en": "First English sentence.", "ja": "1文目の自然な日本語訳。" }
-  ]
-}`;
+Write a coherent, well-developed English passage in PLAIN TEXT (NO JSON, NO Markdown formatting, NO Japanese).
 
-  const userPrompt = `Target words:\n${wordListStr}`;
+【Strict Constraints】
+1. WORD COUNT REQUIREMENT: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words). Develop ideas thoroughly across approximately ${recommendedParagraphs} paragraphs with concrete examples, explanations, and smooth transitions. Never write a short summary or stop early.
+2. Background vocabulary: Keep 95% or more of the non-target words strictly within CEFR ${cefrLevel}.
+3. Syntactic complexity: ${syntaxInstruction}.
+4. Target vocabulary integration: Naturally embed the given target words and surround each with clear semantic context clues (contrast, apposition, cause-and-effect, or examples). Skip a word only if forcing it harms natural flow.
+5. Theme & Register: ${themeInstruction}.
+
+【Output Format】
+Line 1: TITLE: <Your English Title>
+Line 2: (blank line)
+Line 3+: <English passage paragraphs separated by blank lines>`;
+
+  const userPrompt = `Target words to include:\n${wordListStr}\n\nWrite the English passage now (${minWords}–${maxWords} words, about ${recommendedParagraphs} paragraphs). Output ONLY the TITLE line and the English passage.`;
 
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
@@ -155,7 +220,7 @@ Write a coherent English passage following these strict constraints:
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
         generationConfig: {
-          responseMimeType: 'application/json',
+          maxOutputTokens: 8192,
           thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
         },
       }),
@@ -169,35 +234,53 @@ Write a coherent English passage following these strict constraints:
 
   const data = await res.json();
   const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJsonText =
+  const rawText =
     parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
+    '';
 
-  const parsed = JSON.parse(rawJsonText);
-  const sentences: StorySentence[] = Array.isArray(parsed.sentences)
-    ? parsed.sentences
-        .filter((s: any) => s?.en && s?.ja)
-        .map((s: any) => ({
-          en: String(s.en).trim(),
-          ja: String(s.ja).trim(),
-        }))
-    : [];
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l: string) => l.trim())
+    .filter(Boolean);
 
-  if (sentences.length === 0) {
+  if (lines.length === 0) {
     throw new Error('ストーリーの生成結果が空でした。もう一度お試しください。');
   }
 
+  let titleEn = 'Untitled Story';
+  let bodyLines = lines;
+
+  if (/^TITLE\s*:/i.test(lines[0])) {
+    titleEn = lines[0].replace(/^TITLE\s*:/i, '').trim() || 'Untitled Story';
+    bodyLines = lines.slice(1);
+  } else if (lines.length > 1 && lines[0].split(/\s+/).length <= 12) {
+    titleEn = lines[0].replace(/^#+\s*/, '').trim();
+    bodyLines = lines.slice(1);
+  }
+
+  const fullBodyText = bodyLines.join(' ');
+  const enSentences = splitEnglishIntoSentences(fullBodyText);
+
+  if (enSentences.length === 0) {
+    throw new Error('ストーリーの本文抽出に失敗しました。もう一度お試しください。');
+  }
+
+  // 日本語訳（ja）は「翻訳」ボタン押下時にオンデマンド生成するため初期値は空文字
+  const sentences: StorySentence[] = enSentences.map((en) => ({
+    en,
+    ja: '',
+  }));
+
+  const usedTerms = detectUsedTargetTerms(pickedCards, fullBodyText);
   const totalWordCount = countTotalWordsInSentences(sentences);
   const uniqueWordCount = countUniqueWordsInSentences(sentences);
 
   return {
     id: `story-${Date.now()}`,
-    titleEn: String(parsed.titleEn || 'Untitled Story').trim(),
-    titleJa: String(parsed.titleJa || '無題のストーリー').trim(),
+    titleEn,
+    titleJa: '',
     sentences,
-    usedTerms: Array.isArray(parsed.usedTerms)
-      ? parsed.usedTerms.map((t: any) => String(t))
-      : pickedCards.map((c) => c.term),
+    usedTerms,
     model,
     length: targetWords,
     ttsProvider,
@@ -210,7 +293,101 @@ Write a coherent English passage following these strict constraints:
 }
 
 /**
- * 2回目のAPIコール：ストーリーと同じモデルで全文章の多重構造（入れ子）SVOC解析を行う
+ * 2. オンデマンド翻訳：ユーザーが「翻訳」ボタンを押したときに1文ずつの日本語訳を生成
+ */
+export async function translateStorySentences(
+  titleEn: string,
+  sentences: StorySentence[],
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<{ titleJa: string; sentences: StorySentence[] }> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを登録してください。');
+  }
+  if (sentences.length === 0) {
+    return { titleJa: '', sentences };
+  }
+
+  const systemPrompt = `You are a professional English-to-Japanese translator for language learners.
+Translate the given English title and numbered English sentences into natural, accurate Japanese.
+
+【Rules】
+1. Translate every numbered sentence 1-to-1 while preserving natural context flow across sentences.
+2. Output strictly valid JSON matching this schema:
+{
+  "titleJa": "タイトルの自然な日本語訳",
+  "translations": [
+    { "idx": 0, "ja": "0番目の文の日本語訳" }
+  ]
+}`;
+
+  const numberedText = sentences
+    .map((s, idx) => `[${idx}] ${s.en}`)
+    .join('\n');
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `Title: ${titleEn}\n\nSentences:\n${numberedText}`,
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`翻訳 API エラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJsonText =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
+    '{}';
+
+  const parsed = JSON.parse(rawJsonText);
+  const transList: any[] = Array.isArray(parsed.translations)
+    ? parsed.translations
+    : [];
+
+  const jaByIdx = new Map<number, string>();
+  transList.forEach((item, fallbackIdx) => {
+    const idx = typeof item?.idx === 'number' ? item.idx : fallbackIdx;
+    if (typeof item?.ja === 'string' && item.ja.trim()) {
+      jaByIdx.set(idx, item.ja.trim());
+    }
+  });
+
+  const updatedSentences = sentences.map((s, idx) => ({
+    ...s,
+    ja: jaByIdx.get(idx) || s.ja || '',
+  }));
+
+  return {
+    titleJa: String(parsed.titleJa || '').trim(),
+    sentences: updatedSentences,
+  };
+}
+
+/**
+ * 3. オンデマンドSVOC解析：全文章の多重構造（入れ子）SVOC解析を行う
  */
 export async function analyzeStorySyntax(
   sentences: StorySentence[],
