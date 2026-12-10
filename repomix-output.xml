@@ -3123,6 +3123,1015 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
 };
 </file>
 
+<file path="src/components/SettingsTab.tsx">
+import React, { useState } from 'react';
+import type { User } from '@supabase/supabase-js';
+import {
+  Volume2,
+  Sliders,
+  User as UserIcon,
+  ChevronRight,
+  ChevronsUpDown,
+  ArrowLeft,
+  Key,
+  Check,
+  Eye,
+  EyeOff,
+  X,
+  LogOut,
+  Layers,
+  CircleHelp,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  Bell,
+  Plus,
+} from 'lucide-react';
+import type { AppSettings, Flashcard } from '../types';
+import { signInWithGoogle, signOut } from '../services/supabase';
+import {
+  subscribePushNotification,
+  unsubscribePushNotification,
+} from '../services/pushService';
+
+interface SettingsTabProps {
+  settings: AppSettings;
+  user: User | null;
+  onUpdateSettings: (settings: AppSettings) => void;
+  onBack?: () => void;
+}
+
+type SubViewType =
+  | 'menu'
+  | 'tts'
+  | 'fsrs'
+  | 'llm'
+  | 'notifications'
+  | 'account'
+  | 'about';
+
+export const SettingsTab: React.FC<SettingsTabProps> = ({
+  settings,
+  user,
+  onUpdateSettings,
+  onBack,
+}) => {
+  const [subView, setSubView] = useState<SubViewType>('menu');
+  const [showElevenKey, setShowElevenKey] = useState(false);
+  const [saveToast, setSaveToast] = useState(false);
+
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [llmTestStatus, setLlmTestStatus] = useState<
+    'idle' | 'testing' | 'success' | 'error'
+  >('idle');
+  const [llmTestMessage, setLlmTestMessage] = useState('');
+
+  // 通知設定用のステート
+  const [newNotifyTime, setNewNotifyTime] = useState('12:00');
+  const [pushLoading, setPushLoading] = useState(false);
+
+  const showSaved = () => {
+    setSaveToast(true);
+    setTimeout(() => setSaveToast(false), 1200);
+  };
+
+  const handleSettingChange = (field: keyof AppSettings, value: any) => {
+    onUpdateSettings({ ...settings, [field]: value });
+  };
+
+  const handleClearGeminiKey = () => {
+    setLlmTestStatus('idle');
+    setLlmTestMessage('');
+    onUpdateSettings({
+      ...settings,
+      geminiApiKey: '',
+    });
+    showSaved();
+  };
+
+  const handleTestGeminiKey = async () => {
+    const apiKey = settings.geminiApiKey?.trim();
+    if (!apiKey) {
+      setLlmTestStatus('error');
+      setLlmTestMessage('Gemini APIキーを入力してください');
+      return;
+    }
+
+    setLlmTestStatus('testing');
+    setLlmTestMessage('');
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
+          }),
+        }
+      );
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(
+          errData?.error?.message || `HTTPエラー (${res.status})`
+        );
+      }
+
+      setLlmTestStatus('success');
+      setLlmTestMessage('接続成功：Gemini API が利用可能です');
+    } catch (err: any) {
+      setLlmTestStatus('error');
+      setLlmTestMessage(err?.message || '接続に失敗しました');
+    }
+  };
+
+  const configuredTtsCount =
+    (settings.geminiApiKey?.trim() ? 1 : 0) +
+    (settings.elevenlabsApiKey?.trim() ? 1 : 0);
+
+  const renderHeader = (title: string, onArrowClick?: () => void) => {
+    if (onArrowClick) {
+      return (
+        <div className="relative flex items-center justify-center py-2 mb-4">
+          <button
+            type="button"
+            onClick={onArrowClick}
+            className="absolute left-0 p-2 -ml-2 rounded-xl text-slate-700 hover:bg-slate-200/60 active:bg-slate-200 transition"
+            aria-label="戻る"
+          >
+            <ArrowLeft className="w-5 h-5 stroke-[2]" />
+          </button>
+          <h2 className="text-base font-extrabold text-slate-900 tracking-tight">
+            {title}
+          </h2>
+        </div>
+      );
+    }
+
+    return (
+      <div className="hidden md:block px-1 mb-5">
+        <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+          {title}
+        </h2>
+      </div>
+    );
+  };
+
+  // ==========================================
+  // 1. トップメニュー画面
+  // ==========================================
+  if (subView === 'menu') {
+    return (
+      <div className="pb-20 pt-1">
+        {saveToast && (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
+            <Check className="w-3.5 h-3.5 text-emerald-400" />
+            <span>設定を保存しました</span>
+          </div>
+        )}
+
+        {renderHeader('設定', onBack)}
+
+        <div className="space-y-5">
+          {/* アカウントを管理 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setSubView('account')}
+              className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
+            >
+              <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                <UserIcon className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                <span className="text-[15px] font-medium text-slate-900 truncate">
+                  アカウントを管理
+                </span>
+              </div>
+              <div className="flex items-center space-x-2 flex-shrink-0">
+                {user && (
+                  <span className="text-xs text-slate-500 truncate max-w-[110px]">
+                    {user.user_metadata?.full_name || '連携中'}
+                  </span>
+                )}
+                <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
+              </div>
+            </button>
+          </div>
+
+          {/* セクション1：設定 */}
+          <div>
+            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+              設定
+            </h3>
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs divide-y divide-slate-100 overflow-hidden">
+              {/* 音声・TTSキー */}
+              <button
+                type="button"
+                onClick={() => setSubView('tts')}
+                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <Volume2 className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
+                    音声・TTS APIキー
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2 flex-shrink-0">
+                  <span className="text-xs font-medium text-slate-500">
+                    {configuredTtsCount > 0
+                      ? `有効モデル ${configuredTtsCount}件`
+                      : 'キー未設定'}
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
+                </div>
+              </button>
+
+              {/* 1日の新規上限 */}
+              <div className="relative w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 transition">
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <Layers className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
+                    1日の新規上限
+                  </span>
+                </div>
+                <div className="flex items-center space-x-1.5 text-slate-500 flex-shrink-0 pointer-events-none">
+                  <span className="text-xs font-medium">
+                    {settings.newCardsPerDay >= 9999 || settings.newCardsPerDay < 0
+                      ? '無制限'
+                      : settings.newCardsPerDay === 0
+                      ? '復習のみ'
+                      : `${settings.newCardsPerDay}枚`}
+                  </span>
+                  <ChevronsUpDown className="w-4 h-4 stroke-[1.85]" />
+                </div>
+                <select
+                  aria-label="1日の新規上限"
+                  value={
+                    settings.newCardsPerDay >= 9999 || settings.newCardsPerDay < 0
+                      ? 9999
+                      : settings.newCardsPerDay
+                  }
+                  onChange={(e) =>
+                    handleSettingChange(
+                      'newCardsPerDay',
+                      parseInt(e.target.value, 10)
+                    )
+                  }
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                >
+                  <option value={0}>復習のみ</option>
+                  <option value={10}>10枚</option>
+                  <option value={20}>20枚</option>
+                  <option value={30}>30枚</option>
+                  <option value={50}>50枚</option>
+                  <option value={9999}>無制限</option>
+                </select>
+              </div>
+
+              {/* 学習プラン (FSRS) */}
+              <button
+                type="button"
+                onClick={() => setSubView('fsrs')}
+                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <Sliders className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
+                    学習プラン (FSRS)
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2 flex-shrink-0">
+                  <span className="text-xs font-mono font-medium text-slate-500">
+                    {Math.round(settings.requestRetention * 100)}%
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
+                </div>
+              </button>
+
+              {/* リマインド通知 */}
+              <button
+                type="button"
+                onClick={() => setSubView('notifications')}
+                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <Bell className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
+                    リマインド通知
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2 flex-shrink-0">
+                  <span className="text-xs font-medium text-slate-500">
+                    {settings.notifyEnabled ? 'オン' : 'オフ'}
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
+                </div>
+              </button>
+
+              {/* Gemini APIキー */}
+              <button
+                type="button"
+                onClick={() => setSubView('llm')}
+                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <Key className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
+                    Gemini APIキー
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2 flex-shrink-0">
+                  <span className="text-xs font-medium text-slate-500">
+                    {settings.geminiApiKey?.trim() ? '設定済み' : '未設定'}
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {/* セクション2：サポートを利用する */}
+          <div>
+            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+              サポートを利用する
+            </h3>
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setSubView('about')}
+                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <CircleHelp className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
+                    ヘルプ・アプリ情報
+                  </span>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2] flex-shrink-0" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // 2. 音声・TTS APIキー 詳細画面
+  // ==========================================
+  if (subView === 'tts') {
+    return (
+      <div className="pb-20 pt-1">
+        {saveToast && (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
+            <Check className="w-3.5 h-3.5 text-emerald-400" />
+            <span>設定を保存しました</span>
+          </div>
+        )}
+
+        {renderHeader('音声・TTS APIキー', () => setSubView('menu'))}
+
+        <div className="space-y-5">
+          <div>
+            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+              TTS モデル連携
+            </h3>
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-5">
+              {/* Gemini TTS 案内 */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-slate-900">
+                    Gemini TTS (gemini-3.8-flash-lite-tts)
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                    {settings.geminiApiKey?.trim() ? '利用可能' : 'キー未設定'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <p className="text-xs text-slate-500">
+                    「Gemini APIキー」と共通のキーで動作します。
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSubView('llm')}
+                    className="text-xs font-bold text-blue-600 hover:underline flex-shrink-0 ml-2"
+                  >
+                    キーを設定 →
+                  </button>
+                </div>
+              </div>
+
+              {/* ElevenLabs */}
+              <div className="space-y-2 pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-bold text-slate-900">
+                    ElevenLabs APIキー
+                  </label>
+                  <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                    {settings.elevenlabsApiKey?.trim() ? '設定済み' : '未設定'}
+                  </span>
+                </div>
+                <div className="relative flex items-center">
+                  <input
+                    type={showElevenKey ? 'text' : 'password'}
+                    placeholder="xi-...（ElevenLabs APIキー）"
+                    value={settings.elevenlabsApiKey || ''}
+                    onChange={(e) =>
+                      handleSettingChange('elevenlabsApiKey', e.target.value.trim())
+                    }
+                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
+                  />
+                  <div className="absolute right-3 flex items-center space-x-1.5">
+                    {settings.elevenlabsApiKey && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleSettingChange('elevenlabsApiKey', '');
+                          showSaved();
+                        }}
+                        className="p-1 text-slate-400 hover:text-rose-500 transition"
+                        title="キーを消去"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowElevenKey(!showElevenKey)}
+                      className="p-1 text-slate-400 hover:text-slate-700 transition"
+                      title={showElevenKey ? '隠す' : '表示'}
+                    >
+                      {showElevenKey ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+              再生オプション
+            </h3>
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+              <label className="flex items-center justify-between cursor-pointer">
+                <div>
+                  <span className="text-[15px] font-medium text-slate-900 block">
+                    カード表示時の自動発音
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    カードめくり時に自動で読み上げます
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.autoPlayTTS}
+                  onChange={(e) =>
+                    handleSettingChange('autoPlayTTS', e.target.checked)
+                  }
+                  className="w-4 h-4 rounded accent-slate-900 cursor-pointer"
+                />
+              </label>
+
+              <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                <span className="text-[15px] font-medium text-slate-900">
+                  再生速度:{' '}
+                  <span className="font-mono text-slate-600">
+                    {settings.speechRate}x
+                  </span>
+                </span>
+                <input
+                  type="range"
+                  min="0.75"
+                  max="1.5"
+                  step="0.05"
+                  value={settings.speechRate}
+                  onChange={(e) =>
+                    handleSettingChange('speechRate', parseFloat(e.target.value))
+                  }
+                  className="w-32 accent-slate-900 cursor-pointer"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // 3. 学習プラン (FSRS) 詳細画面
+  // ==========================================
+  if (subView === 'fsrs') {
+    return (
+      <div className="pb-20 pt-1">
+        {renderHeader('学習プラン (FSRS)', () => setSubView('menu'))}
+
+        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-6">
+          <div className="space-y-2.5">
+            <div className="flex justify-between items-center">
+              <div>
+                <label className="text-[15px] font-medium text-slate-900 block">
+                  目標記憶定着率
+                </label>
+                <span className="text-xs text-slate-500">
+                  FSRSアルゴリズムの復習間隔を調整
+                </span>
+              </div>
+              <span className="text-xs font-bold font-mono text-slate-800 bg-slate-100 px-2.5 py-1 rounded-full">
+                {Math.round(settings.requestRetention * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min="0.80"
+              max="0.95"
+              step="0.01"
+              value={settings.requestRetention}
+              onChange={(e) =>
+                handleSettingChange(
+                  'requestRetention',
+                  parseFloat(e.target.value)
+                )
+              }
+              className="w-full accent-slate-900 cursor-pointer"
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // 4. リマインド通知 詳細画面
+  // ==========================================
+  if (subView === 'notifications') {
+    const handleTogglePush = async (enabled: boolean) => {
+      if (!user) {
+        alert(
+          '通知機能を利用するには「アカウントを管理」からGoogleログインしてください。'
+        );
+        return;
+      }
+      setPushLoading(true);
+      try {
+        if (enabled) {
+          await subscribePushNotification(user.id);
+        } else {
+          await unsubscribePushNotification(user.id);
+        }
+        handleSettingChange('notifyEnabled', enabled);
+        showSaved();
+      } catch (err: any) {
+        alert(err?.message || '通知設定に失敗しました');
+      } finally {
+        setPushLoading(false);
+      }
+    };
+
+    const handleAddTime = () => {
+      if (!newNotifyTime) return;
+      const current = settings.notifyTimes || [];
+      if (!current.includes(newNotifyTime)) {
+        const next = [...current, newNotifyTime].sort();
+        handleSettingChange('notifyTimes', next);
+      }
+    };
+
+    const handleRemoveTime = (target: string) => {
+      const next = (settings.notifyTimes || []).filter((t) => t !== target);
+      handleSettingChange('notifyTimes', next);
+    };
+
+    return (
+      <div className="pb-20 pt-1">
+        {saveToast && (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
+            <Check className="w-3.5 h-3.5 text-emerald-400" />
+            <span>設定を保存しました</span>
+          </div>
+        )}
+
+        {renderHeader('リマインド通知', () => setSubView('menu'))}
+
+        <div className="space-y-5">
+          <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+            <label className="flex items-center justify-between cursor-pointer">
+              <div>
+                <span className="text-[15px] font-bold text-slate-900 block">
+                  スマホへ通知を送る
+                </span>
+                <span className="text-xs text-slate-500">
+                  1つの通知カードに復習枚数を集約して表示します
+                </span>
+              </div>
+              {pushLoading ? (
+                <Loader2 className="w-5 h-5 animate-spin text-slate-500" />
+              ) : (
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.notifyEnabled)}
+                  onChange={(e) => handleTogglePush(e.target.checked)}
+                  className="w-4 h-4 rounded accent-slate-900 cursor-pointer"
+                />
+              )}
+            </label>
+          </div>
+
+          {settings.notifyEnabled && (
+            <>
+              <div>
+                <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+                  FSRSカードの溜まり具合に応じた更新
+                </h3>
+                <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <div className="pr-3">
+                      <span className="text-[15px] font-medium text-slate-900 block">
+                        溜まるたびに件数を自動更新
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        通知を増やさず、既存の通知の枚数だけを静かに更新します
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.notifyAutoAccumulate)}
+                      onChange={(e) =>
+                        handleSettingChange(
+                          'notifyAutoAccumulate',
+                          e.target.checked
+                        )
+                      }
+                      className="w-4 h-4 rounded accent-slate-900 cursor-pointer flex-shrink-0"
+                    />
+                  </label>
+
+                  <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                    <div className="pr-3">
+                      <span className="text-[15px] font-medium text-slate-900 block">
+                        通知し始める枚数
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        復習待ちがこの枚数以上になったら通知
+                      </span>
+                    </div>
+                    <select
+                      value={settings.notifyMinDueCards ?? 5}
+                      onChange={(e) =>
+                        handleSettingChange(
+                          'notifyMinDueCards',
+                          Number(e.target.value)
+                        )
+                      }
+                      className="bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 flex-shrink-0"
+                    >
+                      <option value={1}>1枚以上</option>
+                      <option value={5}>5枚以上</option>
+                      <option value={10}>10枚以上</option>
+                      <option value={20}>20枚以上</option>
+                      <option value={30}>30枚以上</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+                  指定時刻と1日の回数上限
+                </h3>
+                <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[15px] font-medium text-slate-900 pr-3">
+                      1日の定時通知の最大回数
+                    </span>
+                    <select
+                      value={settings.notifyMaxPerDay ?? 3}
+                      onChange={(e) =>
+                        handleSettingChange(
+                          'notifyMaxPerDay',
+                          Number(e.target.value)
+                        )
+                      }
+                      className="bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 flex-shrink-0"
+                    >
+                      <option value={1}>1日 1回まで</option>
+                      <option value={2}>1日 2回まで</option>
+                      <option value={3}>1日 3回まで</option>
+                      <option value={5}>1日 5回まで</option>
+                      <option value={99}>制限なし</option>
+                    </select>
+                  </div>
+
+                  <div className="pt-3 border-t border-slate-100 space-y-3">
+                    <span className="text-xs font-bold text-slate-600 block">
+                      リマインドする時刻
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      {(settings.notifyTimes || []).map((t) => (
+                        <span
+                          key={t}
+                          className="inline-flex items-center space-x-1.5 bg-slate-100 text-slate-800 px-3 py-1.5 rounded-xl text-xs font-mono font-bold"
+                        >
+                          <span>{t}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveTime(t)}
+                            className="text-slate-400 hover:text-rose-500 transition"
+                            aria-label={`${t} を削除`}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center space-x-2 pt-1">
+                      <input
+                        type="time"
+                        value={newNotifyTime}
+                        onChange={(e) => setNewNotifyTime(e.target.value)}
+                        className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono font-bold text-slate-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddTime}
+                        className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center space-x-1 transition active:scale-95"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>時刻を追加</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // 5. Gemini APIキー 詳細画面
+  // ==========================================
+  if (subView === 'llm') {
+    return (
+      <div className="pb-20 pt-1">
+        {saveToast && (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
+            <Check className="w-3.5 h-3.5 text-emerald-400" />
+            <span>設定を保存しました</span>
+          </div>
+        )}
+
+        {renderHeader('Gemini APIキー', () => setSubView('menu'))}
+
+        <div className="space-y-5">
+          <div>
+            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+              ストーリー生成・ライティング・Gemini TTS 共通エンジン
+            </h3>
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center space-x-3">
+                  <Key className="w-5 h-5 text-slate-700 stroke-[1.85]" />
+                  <label
+                    htmlFor="gemini-api-key-input"
+                    className="text-[15px] font-medium text-slate-900"
+                  >
+                    Gemini APIキー
+                  </label>
+                </div>
+                <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-full">
+                  Gemini
+                </span>
+              </div>
+
+              <div className="relative flex items-center">
+                <input
+                  id="gemini-api-key-input"
+                  type={showGeminiKey ? 'text' : 'password'}
+                  placeholder="AIzaSy...（Google AI StudioのAPIキー）"
+                  value={settings.geminiApiKey || ''}
+                  onChange={(e) => {
+                    setLlmTestStatus('idle');
+                    onUpdateSettings({
+                      ...settings,
+                      llmProvider: 'gemini',
+                      geminiApiKey: e.target.value,
+                    });
+                  }}
+                  className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
+                />
+                <div className="absolute right-3 flex items-center space-x-1.5">
+                  {settings.geminiApiKey && (
+                    <button
+                      type="button"
+                      onClick={handleClearGeminiKey}
+                      className="p-1 text-slate-400 hover:text-rose-500 transition"
+                      title="キーを消去"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowGeminiKey(!showGeminiKey)}
+                    className="p-1 text-slate-400 hover:text-slate-700 transition"
+                    title={showGeminiKey ? '隠す' : '表示'}
+                  >
+                    {showGeminiKey ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-bold text-blue-600 hover:underline"
+                >
+                  Google AI Studio でキーを取得 ↗
+                </a>
+
+                <button
+                  type="button"
+                  onClick={handleTestGeminiKey}
+                  disabled={llmTestStatus === 'testing'}
+                  className="px-4 py-2 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold flex items-center space-x-1.5 transition active:scale-95"
+                >
+                  {llmTestStatus === 'testing' ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>確認中...</span>
+                    </>
+                  ) : (
+                    <span>接続テスト</span>
+                  )}
+                </button>
+              </div>
+
+              {llmTestStatus !== 'idle' && llmTestMessage && (
+                <div
+                  className={`flex items-center space-x-1.5 text-xs font-medium px-3.5 py-2.5 rounded-2xl ${
+                    llmTestStatus === 'success'
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : llmTestStatus === 'error'
+                      ? 'bg-rose-50 text-rose-700'
+                      : 'bg-slate-50 text-slate-600'
+                  }`}
+                >
+                  {llmTestStatus === 'success' && (
+                    <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                  )}
+                  {llmTestStatus === 'error' && (
+                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  )}
+                  <span>{llmTestMessage}</span>
+                </div>
+              )}
+
+              <p className="text-xs text-slate-500 leading-relaxed pt-1 border-t border-slate-100">
+                ストーリー生成・ライティング添削・Gemini TTS音声合成に使用します。APIキーはこの端末のブラウザ内にのみ保存され、クラウドには送信されません。
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // 6. アカウントを管理 詳細画面
+  // ==========================================
+  if (subView === 'account') {
+    return (
+      <div className="pb-20 pt-1">
+        {renderHeader('アカウントを管理', () => setSubView('menu'))}
+
+        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+          {user ? (
+            <div className="space-y-4">
+              <div className="flex items-center space-x-3.5">
+                {user.user_metadata?.avatar_url ? (
+                  <img
+                    src={user.user_metadata.avatar_url}
+                    alt="Avatar"
+                    className="w-12 h-12 rounded-full object-cover border border-slate-200"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-800 flex items-center justify-center font-bold text-base">
+                    {user.email?.charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <p className="text-[15px] font-bold text-slate-900 truncate">
+                    {user.user_metadata?.full_name || 'ログイン中'}
+                  </p>
+                  <p className="text-xs text-slate-500 truncate">{user.email}</p>
+                </div>
+              </div>
+
+              <p className="text-xs text-slate-500 leading-relaxed">
+                単語帳・カードデータおよび学習履歴はSupabaseクラウドにリアルタイム同期されています。
+              </p>
+
+              <button
+                onClick={signOut}
+                className="w-full py-3 px-4 rounded-2xl bg-slate-50 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-700 hover:text-rose-600 text-xs font-bold flex items-center justify-center space-x-2 transition active:scale-[0.99]"
+              >
+                <LogOut className="w-4 h-4 stroke-[1.85]" />
+                <span>ログアウトする</span>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Googleアカウントでログインすると、スマホとPC間で単語帳や進捗データを自動同期できます。
+              </p>
+              <button
+                onClick={signInWithGoogle}
+                className="w-full py-3 px-4 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-900 font-bold text-xs flex items-center justify-center space-x-2.5 transition active:scale-[0.99]"
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24">
+                  <path
+                    fill="#4285F4"
+                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                  />
+                </svg>
+                <span>Google アカウントでログイン</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // 7. ヘルプ・アプリ情報 詳細画面
+  // ==========================================
+  return (
+    <div className="pb-20 pt-1">
+      {renderHeader('ヘルプ・アプリ情報', () => setSubView('menu'))}
+
+      <div className="space-y-5">
+        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-2.5">
+          <div>
+            <h4 className="text-[15px] font-bold text-slate-900">
+              Tangoist
+            </h4>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Anki FSRS × Quizlet風UI
+            </p>
+          </div>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            最新の記憶定着アルゴリズム FSRS (Free Spaced Repetition Scheduler) と、直感的な3Dカードスワイプ操作を融合した英単語学習アプリケーションです。
+          </p>
+        </div>
+
+        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs divide-y divide-slate-100 overflow-hidden">
+          <div className="flex items-center justify-between px-5 py-4">
+            <span className="text-[15px] font-medium text-slate-900">
+              バージョン
+            </span>
+            <span className="text-sm font-mono text-slate-500">1.0.0</span>
+          </div>
+          <div className="flex items-center justify-between px-5 py-4">
+            <span className="text-[15px] font-medium text-slate-900">
+              FSRS エンジン
+            </span>
+            <span className="text-sm font-mono text-slate-500">v6.0</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+</file>
+
 <file path="src/components/FlashcardStudy.tsx">
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Rating } from 'ts-fsrs';
@@ -4260,6 +5269,7 @@ import type {
 } from '../types';
 import { isCardDue, getStateBadge } from '../services/fsrsService';
 import { playCardAudio, playWebSpeech } from '../services/ttsService';
+import { calculateStoryComprehensionRate } from '../services/storyService';
 import { DictionarySheet } from './DictionarySheet';
 
 interface LibraryTabProps {
@@ -4988,1349 +5998,68 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {visibleStories.map((story) => (
-              <div
-                key={story.id}
-                onClick={() => onOpenStory(story.id)}
-                className="group bg-slate-100/85 hover:bg-slate-200/75 rounded-3xl px-5 py-4 flex items-start justify-between cursor-pointer transition-all active:scale-[0.99]"
-              >
-                <div className="flex items-start space-x-3.5 min-w-0 flex-1 pr-2">
-                  <div className="pt-0.5 text-slate-700 flex-shrink-0">
-                    <BookOpen className="w-5 h-5 stroke-[1.8]" />
-                  </div>
-
-                  <div className="min-w-0 flex-1">
-                    <h4 className="text-[15px] font-bold text-slate-900 truncate">
-                      {story.titleEn}
-                    </h4>
-                    <p className="text-xs text-slate-600 truncate mt-0.5">
-                      {story.titleJa}
-                    </p>
-                    <p className="text-[11px] text-slate-400 mt-1.5">
-                      {formatDateTime(story.createdAt)}
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (
-                      confirm(`ストーリー「${story.titleEn}」を削除しますか？`)
-                    ) {
-                      onDeleteStory(story.id);
-                    }
-                  }}
-                  className="p-1.5 -mr-1 text-slate-400 hover:text-rose-600 hover:bg-white/80 rounded-xl transition flex-shrink-0"
-                  title="ストーリーを削除"
+            {visibleStories.map((story) => {
+              const { rate } = calculateStoryComprehensionRate(story);
+              return (
+                <div
+                  key={story.id}
+                  onClick={() => onOpenStory(story.id)}
+                  className="group bg-slate-100/85 hover:bg-slate-200/75 rounded-3xl px-5 py-4 flex items-start justify-between cursor-pointer transition-all active:scale-[0.99]"
                 >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
+                  <div className="flex items-start space-x-3.5 min-w-0 flex-1 pr-2">
+                    <div className="pt-0.5 text-slate-700 flex-shrink-0">
+                      <BookOpen className="w-5 h-5 stroke-[1.8]" />
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <h4 className="text-[15px] font-bold text-slate-900 truncate">
+                        {story.titleEn}
+                      </h4>
+                      <p className="text-xs text-slate-600 truncate mt-0.5">
+                        {story.titleJa}
+                      </p>
+                      <div className="flex items-center space-x-2 text-[11px] text-slate-400 mt-1.5">
+                        <span>{formatDateTime(story.createdAt)}</span>
+                        <span>•</span>
+                        <span
+                          className={`font-mono font-bold ${
+                            rate >= 95
+                              ? 'text-emerald-600'
+                              : rate >= 85
+                              ? 'text-blue-600'
+                              : 'text-amber-600'
+                          }`}
+                        >
+                          理解率 {rate}%
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (
+                        confirm(`ストーリー「${story.titleEn}」を削除しますか？`)
+                      ) {
+                        onDeleteStory(story.id);
+                      }
+                    }}
+                    className="p-1.5 -mr-1 text-slate-400 hover:text-rose-600 hover:bg-white/80 rounded-xl transition flex-shrink-0"
+                    title="ストーリーを削除"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>
     </div>
   );
 };
-</file>
-
-<file path="src/components/SettingsTab.tsx">
-import React, { useState } from 'react';
-import type { User } from '@supabase/supabase-js';
-import {
-  Volume2,
-  Sliders,
-  User as UserIcon,
-  ChevronRight,
-  ChevronsUpDown,
-  ArrowLeft,
-  Key,
-  Check,
-  Eye,
-  EyeOff,
-  X,
-  LogOut,
-  Layers,
-  CircleHelp,
-  CheckCircle2,
-  AlertCircle,
-  Loader2,
-  Bell,
-  Plus,
-} from 'lucide-react';
-import type { AppSettings, Flashcard } from '../types';
-import { signInWithGoogle, signOut } from '../services/supabase';
-import {
-  subscribePushNotification,
-  unsubscribePushNotification,
-} from '../services/pushService';
-
-interface SettingsTabProps {
-  settings: AppSettings;
-  user: User | null;
-  onUpdateSettings: (settings: AppSettings) => void;
-  onBack?: () => void;
-}
-
-type SubViewType =
-  | 'menu'
-  | 'tts'
-  | 'fsrs'
-  | 'llm'
-  | 'notifications'
-  | 'account'
-  | 'about';
-
-export const SettingsTab: React.FC<SettingsTabProps> = ({
-  settings,
-  user,
-  onUpdateSettings,
-  onBack,
-}) => {
-  const [subView, setSubView] = useState<SubViewType>('menu');
-  const [showElevenKey, setShowElevenKey] = useState(false);
-  const [saveToast, setSaveToast] = useState(false);
-
-  const [showGeminiKey, setShowGeminiKey] = useState(false);
-  const [llmTestStatus, setLlmTestStatus] = useState<
-    'idle' | 'testing' | 'success' | 'error'
-  >('idle');
-  const [llmTestMessage, setLlmTestMessage] = useState('');
-
-  // 通知設定用のステート
-  const [newNotifyTime, setNewNotifyTime] = useState('12:00');
-  const [pushLoading, setPushLoading] = useState(false);
-
-  const showSaved = () => {
-    setSaveToast(true);
-    setTimeout(() => setSaveToast(false), 1200);
-  };
-
-  const handleSettingChange = (field: keyof AppSettings, value: any) => {
-    onUpdateSettings({ ...settings, [field]: value });
-  };
-
-  const handleClearGeminiKey = () => {
-    setLlmTestStatus('idle');
-    setLlmTestMessage('');
-    onUpdateSettings({
-      ...settings,
-      geminiApiKey: '',
-    });
-    showSaved();
-  };
-
-  const handleTestGeminiKey = async () => {
-    const apiKey = settings.geminiApiKey?.trim();
-    if (!apiKey) {
-      setLlmTestStatus('error');
-      setLlmTestMessage('Gemini APIキーを入力してください');
-      return;
-    }
-
-    setLlmTestStatus('testing');
-    setLlmTestMessage('');
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
-          }),
-        }
-      );
-
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(
-          errData?.error?.message || `HTTPエラー (${res.status})`
-        );
-      }
-
-      setLlmTestStatus('success');
-      setLlmTestMessage('接続成功：Gemini API が利用可能です');
-    } catch (err: any) {
-      setLlmTestStatus('error');
-      setLlmTestMessage(err?.message || '接続に失敗しました');
-    }
-  };
-
-  const configuredTtsCount =
-    (settings.geminiApiKey?.trim() ? 1 : 0) +
-    (settings.elevenlabsApiKey?.trim() ? 1 : 0);
-
-  const renderHeader = (title: string, onArrowClick?: () => void) => {
-    if (onArrowClick) {
-      return (
-        <div className="relative flex items-center justify-center py-2 mb-4">
-          <button
-            type="button"
-            onClick={onArrowClick}
-            className="absolute left-0 p-2 -ml-2 rounded-xl text-slate-700 hover:bg-slate-200/60 active:bg-slate-200 transition"
-            aria-label="戻る"
-          >
-            <ArrowLeft className="w-5 h-5 stroke-[2]" />
-          </button>
-          <h2 className="text-base font-extrabold text-slate-900 tracking-tight">
-            {title}
-          </h2>
-        </div>
-      );
-    }
-
-    return (
-      <div className="hidden md:block px-1 mb-5">
-        <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-          {title}
-        </h2>
-      </div>
-    );
-  };
-
-  // ==========================================
-  // 1. トップメニュー画面
-  // ==========================================
-  if (subView === 'menu') {
-    return (
-      <div className="pb-20 pt-1">
-        {saveToast && (
-          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
-            <Check className="w-3.5 h-3.5 text-emerald-400" />
-            <span>設定を保存しました</span>
-          </div>
-        )}
-
-        {renderHeader('設定', onBack)}
-
-        <div className="space-y-5">
-          {/* アカウントを管理 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setSubView('account')}
-              className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
-            >
-              <div className="flex items-center space-x-3.5 min-w-0 pr-2">
-                <UserIcon className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
-                <span className="text-[15px] font-medium text-slate-900 truncate">
-                  アカウントを管理
-                </span>
-              </div>
-              <div className="flex items-center space-x-2 flex-shrink-0">
-                {user && (
-                  <span className="text-xs text-slate-500 truncate max-w-[110px]">
-                    {user.user_metadata?.full_name || '連携中'}
-                  </span>
-                )}
-                <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
-              </div>
-            </button>
-          </div>
-
-          {/* セクション1：設定 */}
-          <div>
-            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              設定
-            </h3>
-            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs divide-y divide-slate-100 overflow-hidden">
-              {/* 音声・TTSキー */}
-              <button
-                type="button"
-                onClick={() => setSubView('tts')}
-                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
-              >
-                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
-                  <Volume2 className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
-                  <span className="text-[15px] font-medium text-slate-900">
-                    音声・TTS APIキー
-                  </span>
-                </div>
-                <div className="flex items-center space-x-2 flex-shrink-0">
-                  <span className="text-xs font-medium text-slate-500">
-                    {configuredTtsCount > 0
-                      ? `有効モデル ${configuredTtsCount}件`
-                      : 'キー未設定'}
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
-                </div>
-              </button>
-
-              {/* 1日の新規上限 */}
-              <div className="relative w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 transition">
-                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
-                  <Layers className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
-                  <span className="text-[15px] font-medium text-slate-900">
-                    1日の新規上限
-                  </span>
-                </div>
-                <div className="flex items-center space-x-1.5 text-slate-500 flex-shrink-0 pointer-events-none">
-                  <span className="text-xs font-medium">
-                    {settings.newCardsPerDay >= 9999 || settings.newCardsPerDay < 0
-                      ? '無制限'
-                      : settings.newCardsPerDay === 0
-                      ? '復習のみ'
-                      : `${settings.newCardsPerDay}枚`}
-                  </span>
-                  <ChevronsUpDown className="w-4 h-4 stroke-[1.85]" />
-                </div>
-                <select
-                  aria-label="1日の新規上限"
-                  value={
-                    settings.newCardsPerDay >= 9999 || settings.newCardsPerDay < 0
-                      ? 9999
-                      : settings.newCardsPerDay
-                  }
-                  onChange={(e) =>
-                    handleSettingChange(
-                      'newCardsPerDay',
-                      parseInt(e.target.value, 10)
-                    )
-                  }
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                >
-                  <option value={0}>復習のみ</option>
-                  <option value={10}>10枚</option>
-                  <option value={20}>20枚</option>
-                  <option value={30}>30枚</option>
-                  <option value={50}>50枚</option>
-                  <option value={9999}>無制限</option>
-                </select>
-              </div>
-
-              {/* 学習プラン (FSRS) */}
-              <button
-                type="button"
-                onClick={() => setSubView('fsrs')}
-                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
-              >
-                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
-                  <Sliders className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
-                  <span className="text-[15px] font-medium text-slate-900">
-                    学習プラン (FSRS)
-                  </span>
-                </div>
-                <div className="flex items-center space-x-2 flex-shrink-0">
-                  <span className="text-xs font-mono font-medium text-slate-500">
-                    {Math.round(settings.requestRetention * 100)}%
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
-                </div>
-              </button>
-
-              {/* リマインド通知 */}
-              <button
-                type="button"
-                onClick={() => setSubView('notifications')}
-                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
-              >
-                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
-                  <Bell className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
-                  <span className="text-[15px] font-medium text-slate-900">
-                    リマインド通知
-                  </span>
-                </div>
-                <div className="flex items-center space-x-2 flex-shrink-0">
-                  <span className="text-xs font-medium text-slate-500">
-                    {settings.notifyEnabled ? 'オン' : 'オフ'}
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
-                </div>
-              </button>
-
-              {/* Gemini APIキー */}
-              <button
-                type="button"
-                onClick={() => setSubView('llm')}
-                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
-              >
-                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
-                  <Key className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
-                  <span className="text-[15px] font-medium text-slate-900">
-                    Gemini APIキー
-                  </span>
-                </div>
-                <div className="flex items-center space-x-2 flex-shrink-0">
-                  <span className="text-xs font-medium text-slate-500">
-                    {settings.geminiApiKey?.trim() ? '設定済み' : '未設定'}
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
-                </div>
-              </button>
-            </div>
-          </div>
-
-          {/* セクション2：サポートを利用する */}
-          <div>
-            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              サポートを利用する
-            </h3>
-            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setSubView('about')}
-                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
-              >
-                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
-                  <CircleHelp className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
-                  <span className="text-[15px] font-medium text-slate-900">
-                    ヘルプ・アプリ情報
-                  </span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2] flex-shrink-0" />
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // ==========================================
-  // 2. 音声・TTS APIキー 詳細画面
-  // ==========================================
-  if (subView === 'tts') {
-    return (
-      <div className="pb-20 pt-1">
-        {saveToast && (
-          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
-            <Check className="w-3.5 h-3.5 text-emerald-400" />
-            <span>設定を保存しました</span>
-          </div>
-        )}
-
-        {renderHeader('音声・TTS APIキー', () => setSubView('menu'))}
-
-        <div className="space-y-5">
-          <div>
-            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              TTS モデル連携
-            </h3>
-            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-5">
-              {/* Gemini TTS 案内 */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-bold text-slate-900">
-                    Gemini TTS (gemini-3.8-flash-lite-tts)
-                  </span>
-                  <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
-                    {settings.geminiApiKey?.trim() ? '利用可能' : 'キー未設定'}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <p className="text-xs text-slate-500">
-                    「Gemini APIキー」と共通のキーで動作します。
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setSubView('llm')}
-                    className="text-xs font-bold text-blue-600 hover:underline flex-shrink-0 ml-2"
-                  >
-                    キーを設定 →
-                  </button>
-                </div>
-              </div>
-
-              {/* ElevenLabs */}
-              <div className="space-y-2 pt-3 border-t border-slate-100">
-                <div className="flex items-center justify-between">
-                  <label className="text-sm font-bold text-slate-900">
-                    ElevenLabs APIキー
-                  </label>
-                  <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
-                    {settings.elevenlabsApiKey?.trim() ? '設定済み' : '未設定'}
-                  </span>
-                </div>
-                <div className="relative flex items-center">
-                  <input
-                    type={showElevenKey ? 'text' : 'password'}
-                    placeholder="xi-...（ElevenLabs APIキー）"
-                    value={settings.elevenlabsApiKey || ''}
-                    onChange={(e) =>
-                      handleSettingChange('elevenlabsApiKey', e.target.value.trim())
-                    }
-                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
-                  />
-                  <div className="absolute right-3 flex items-center space-x-1.5">
-                    {settings.elevenlabsApiKey && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleSettingChange('elevenlabsApiKey', '');
-                          showSaved();
-                        }}
-                        className="p-1 text-slate-400 hover:text-rose-500 transition"
-                        title="キーを消去"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setShowElevenKey(!showElevenKey)}
-                      className="p-1 text-slate-400 hover:text-slate-700 transition"
-                      title={showElevenKey ? '隠す' : '表示'}
-                    >
-                      {showElevenKey ? (
-                        <EyeOff className="w-4 h-4" />
-                      ) : (
-                        <Eye className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              再生オプション
-            </h3>
-            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
-              <label className="flex items-center justify-between cursor-pointer">
-                <div>
-                  <span className="text-[15px] font-medium text-slate-900 block">
-                    カード表示時の自動発音
-                  </span>
-                  <span className="text-xs text-slate-500">
-                    カードめくり時に自動で読み上げます
-                  </span>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.autoPlayTTS}
-                  onChange={(e) =>
-                    handleSettingChange('autoPlayTTS', e.target.checked)
-                  }
-                  className="w-4 h-4 rounded accent-slate-900 cursor-pointer"
-                />
-              </label>
-
-              <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-                <span className="text-[15px] font-medium text-slate-900">
-                  再生速度:{' '}
-                  <span className="font-mono text-slate-600">
-                    {settings.speechRate}x
-                  </span>
-                </span>
-                <input
-                  type="range"
-                  min="0.75"
-                  max="1.5"
-                  step="0.05"
-                  value={settings.speechRate}
-                  onChange={(e) =>
-                    handleSettingChange('speechRate', parseFloat(e.target.value))
-                  }
-                  className="w-32 accent-slate-900 cursor-pointer"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // ==========================================
-  // 3. 学習プラン (FSRS) 詳細画面
-  // ==========================================
-  if (subView === 'fsrs') {
-    return (
-      <div className="pb-20 pt-1">
-        {renderHeader('学習プラン (FSRS)', () => setSubView('menu'))}
-
-        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-6">
-          <div className="space-y-2.5">
-            <div className="flex justify-between items-center">
-              <div>
-                <label className="text-[15px] font-medium text-slate-900 block">
-                  目標記憶定着率
-                </label>
-                <span className="text-xs text-slate-500">
-                  FSRSアルゴリズムの復習間隔を調整
-                </span>
-              </div>
-              <span className="text-xs font-bold font-mono text-slate-800 bg-slate-100 px-2.5 py-1 rounded-full">
-                {Math.round(settings.requestRetention * 100)}%
-              </span>
-            </div>
-            <input
-              type="range"
-              min="0.80"
-              max="0.95"
-              step="0.01"
-              value={settings.requestRetention}
-              onChange={(e) =>
-                handleSettingChange(
-                  'requestRetention',
-                  parseFloat(e.target.value)
-                )
-              }
-              className="w-full accent-slate-900 cursor-pointer"
-            />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // ==========================================
-  // 4. リマインド通知 詳細画面
-  // ==========================================
-  if (subView === 'notifications') {
-    const handleTogglePush = async (enabled: boolean) => {
-      if (!user) {
-        alert(
-          '通知機能を利用するには「アカウントを管理」からGoogleログインしてください。'
-        );
-        return;
-      }
-      setPushLoading(true);
-      try {
-        if (enabled) {
-          await subscribePushNotification(user.id);
-        } else {
-          await unsubscribePushNotification(user.id);
-        }
-        handleSettingChange('notifyEnabled', enabled);
-        showSaved();
-      } catch (err: any) {
-        alert(err?.message || '通知設定に失敗しました');
-      } finally {
-        setPushLoading(false);
-      }
-    };
-
-    const handleAddTime = () => {
-      if (!newNotifyTime) return;
-      const current = settings.notifyTimes || [];
-      if (!current.includes(newNotifyTime)) {
-        const next = [...current, newNotifyTime].sort();
-        handleSettingChange('notifyTimes', next);
-      }
-    };
-
-    const handleRemoveTime = (target: string) => {
-      const next = (settings.notifyTimes || []).filter((t) => t !== target);
-      handleSettingChange('notifyTimes', next);
-    };
-
-    return (
-      <div className="pb-20 pt-1">
-        {saveToast && (
-          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
-            <Check className="w-3.5 h-3.5 text-emerald-400" />
-            <span>設定を保存しました</span>
-          </div>
-        )}
-
-        {renderHeader('リマインド通知', () => setSubView('menu'))}
-
-        <div className="space-y-5">
-          <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
-            <label className="flex items-center justify-between cursor-pointer">
-              <div>
-                <span className="text-[15px] font-bold text-slate-900 block">
-                  スマホへ通知を送る
-                </span>
-                <span className="text-xs text-slate-500">
-                  1つの通知カードに復習枚数を集約して表示します
-                </span>
-              </div>
-              {pushLoading ? (
-                <Loader2 className="w-5 h-5 animate-spin text-slate-500" />
-              ) : (
-                <input
-                  type="checkbox"
-                  checked={Boolean(settings.notifyEnabled)}
-                  onChange={(e) => handleTogglePush(e.target.checked)}
-                  className="w-4 h-4 rounded accent-slate-900 cursor-pointer"
-                />
-              )}
-            </label>
-          </div>
-
-          {settings.notifyEnabled && (
-            <>
-              <div>
-                <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-                  FSRSカードの溜まり具合に応じた更新
-                </h3>
-                <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
-                  <label className="flex items-center justify-between cursor-pointer">
-                    <div className="pr-3">
-                      <span className="text-[15px] font-medium text-slate-900 block">
-                        溜まるたびに件数を自動更新
-                      </span>
-                      <span className="text-xs text-slate-500">
-                        通知を増やさず、既存の通知の枚数だけを静かに更新します
-                      </span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(settings.notifyAutoAccumulate)}
-                      onChange={(e) =>
-                        handleSettingChange(
-                          'notifyAutoAccumulate',
-                          e.target.checked
-                        )
-                      }
-                      className="w-4 h-4 rounded accent-slate-900 cursor-pointer flex-shrink-0"
-                    />
-                  </label>
-
-                  <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-                    <div className="pr-3">
-                      <span className="text-[15px] font-medium text-slate-900 block">
-                        通知し始める枚数
-                      </span>
-                      <span className="text-xs text-slate-500">
-                        復習待ちがこの枚数以上になったら通知
-                      </span>
-                    </div>
-                    <select
-                      value={settings.notifyMinDueCards ?? 5}
-                      onChange={(e) =>
-                        handleSettingChange(
-                          'notifyMinDueCards',
-                          Number(e.target.value)
-                        )
-                      }
-                      className="bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 flex-shrink-0"
-                    >
-                      <option value={1}>1枚以上</option>
-                      <option value={5}>5枚以上</option>
-                      <option value={10}>10枚以上</option>
-                      <option value={20}>20枚以上</option>
-                      <option value={30}>30枚以上</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-                  指定時刻と1日の回数上限
-                </h3>
-                <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[15px] font-medium text-slate-900 pr-3">
-                      1日の定時通知の最大回数
-                    </span>
-                    <select
-                      value={settings.notifyMaxPerDay ?? 3}
-                      onChange={(e) =>
-                        handleSettingChange(
-                          'notifyMaxPerDay',
-                          Number(e.target.value)
-                        )
-                      }
-                      className="bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 flex-shrink-0"
-                    >
-                      <option value={1}>1日 1回まで</option>
-                      <option value={2}>1日 2回まで</option>
-                      <option value={3}>1日 3回まで</option>
-                      <option value={5}>1日 5回まで</option>
-                      <option value={99}>制限なし</option>
-                    </select>
-                  </div>
-
-                  <div className="pt-3 border-t border-slate-100 space-y-3">
-                    <span className="text-xs font-bold text-slate-600 block">
-                      リマインドする時刻
-                    </span>
-                    <div className="flex flex-wrap gap-2">
-                      {(settings.notifyTimes || []).map((t) => (
-                        <span
-                          key={t}
-                          className="inline-flex items-center space-x-1.5 bg-slate-100 text-slate-800 px-3 py-1.5 rounded-xl text-xs font-mono font-bold"
-                        >
-                          <span>{t}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveTime(t)}
-                            className="text-slate-400 hover:text-rose-500 transition"
-                            aria-label={`${t} を削除`}
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-
-                    <div className="flex items-center space-x-2 pt-1">
-                      <input
-                        type="time"
-                        value={newNotifyTime}
-                        onChange={(e) => setNewNotifyTime(e.target.value)}
-                        className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono font-bold text-slate-900"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleAddTime}
-                        className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center space-x-1 transition active:scale-95"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>時刻を追加</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  // ==========================================
-  // 5. Gemini APIキー 詳細画面
-  // ==========================================
-  if (subView === 'llm') {
-    return (
-      <div className="pb-20 pt-1">
-        {saveToast && (
-          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
-            <Check className="w-3.5 h-3.5 text-emerald-400" />
-            <span>設定を保存しました</span>
-          </div>
-        )}
-
-        {renderHeader('Gemini APIキー', () => setSubView('menu'))}
-
-        <div className="space-y-5">
-          <div>
-            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              ストーリー生成・ライティング・Gemini TTS 共通エンジン
-            </h3>
-            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-3">
-                  <Key className="w-5 h-5 text-slate-700 stroke-[1.85]" />
-                  <label
-                    htmlFor="gemini-api-key-input"
-                    className="text-[15px] font-medium text-slate-900"
-                  >
-                    Gemini APIキー
-                  </label>
-                </div>
-                <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-full">
-                  Gemini
-                </span>
-              </div>
-
-              <div className="relative flex items-center">
-                <input
-                  id="gemini-api-key-input"
-                  type={showGeminiKey ? 'text' : 'password'}
-                  placeholder="AIzaSy...（Google AI StudioのAPIキー）"
-                  value={settings.geminiApiKey || ''}
-                  onChange={(e) => {
-                    setLlmTestStatus('idle');
-                    onUpdateSettings({
-                      ...settings,
-                      llmProvider: 'gemini',
-                      geminiApiKey: e.target.value,
-                    });
-                  }}
-                  className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
-                />
-                <div className="absolute right-3 flex items-center space-x-1.5">
-                  {settings.geminiApiKey && (
-                    <button
-                      type="button"
-                      onClick={handleClearGeminiKey}
-                      className="p-1 text-slate-400 hover:text-rose-500 transition"
-                      title="キーを消去"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setShowGeminiKey(!showGeminiKey)}
-                    className="p-1 text-slate-400 hover:text-slate-700 transition"
-                    title={showGeminiKey ? '隠す' : '表示'}
-                  >
-                    {showGeminiKey ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between pt-1">
-                <a
-                  href="https://aistudio.google.com/apikey"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs font-bold text-blue-600 hover:underline"
-                >
-                  Google AI Studio でキーを取得 ↗
-                </a>
-
-                <button
-                  type="button"
-                  onClick={handleTestGeminiKey}
-                  disabled={llmTestStatus === 'testing'}
-                  className="px-4 py-2 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold flex items-center space-x-1.5 transition active:scale-95"
-                >
-                  {llmTestStatus === 'testing' ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>確認中...</span>
-                    </>
-                  ) : (
-                    <span>接続テスト</span>
-                  )}
-                </button>
-              </div>
-
-              {llmTestStatus !== 'idle' && llmTestMessage && (
-                <div
-                  className={`flex items-center space-x-1.5 text-xs font-medium px-3.5 py-2.5 rounded-2xl ${
-                    llmTestStatus === 'success'
-                      ? 'bg-emerald-50 text-emerald-700'
-                      : llmTestStatus === 'error'
-                      ? 'bg-rose-50 text-rose-700'
-                      : 'bg-slate-50 text-slate-600'
-                  }`}
-                >
-                  {llmTestStatus === 'success' && (
-                    <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
-                  )}
-                  {llmTestStatus === 'error' && (
-                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                  )}
-                  <span>{llmTestMessage}</span>
-                </div>
-              )}
-
-              <p className="text-xs text-slate-500 leading-relaxed pt-1 border-t border-slate-100">
-                ストーリー生成・ライティング添削・Gemini TTS音声合成に使用します。APIキーはこの端末のブラウザ内にのみ保存され、クラウドには送信されません。
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // ==========================================
-  // 6. アカウントを管理 詳細画面
-  // ==========================================
-  if (subView === 'account') {
-    return (
-      <div className="pb-20 pt-1">
-        {renderHeader('アカウントを管理', () => setSubView('menu'))}
-
-        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
-          {user ? (
-            <div className="space-y-4">
-              <div className="flex items-center space-x-3.5">
-                {user.user_metadata?.avatar_url ? (
-                  <img
-                    src={user.user_metadata.avatar_url}
-                    alt="Avatar"
-                    className="w-12 h-12 rounded-full object-cover border border-slate-200"
-                  />
-                ) : (
-                  <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-800 flex items-center justify-center font-bold text-base">
-                    {user.email?.charAt(0).toUpperCase()}
-                  </div>
-                )}
-                <div className="min-w-0">
-                  <p className="text-[15px] font-bold text-slate-900 truncate">
-                    {user.user_metadata?.full_name || 'ログイン中'}
-                  </p>
-                  <p className="text-xs text-slate-500 truncate">{user.email}</p>
-                </div>
-              </div>
-
-              <p className="text-xs text-slate-500 leading-relaxed">
-                単語帳・カードデータおよび学習履歴はSupabaseクラウドにリアルタイム同期されています。
-              </p>
-
-              <button
-                onClick={signOut}
-                className="w-full py-3 px-4 rounded-2xl bg-slate-50 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-700 hover:text-rose-600 text-xs font-bold flex items-center justify-center space-x-2 transition active:scale-[0.99]"
-              >
-                <LogOut className="w-4 h-4 stroke-[1.85]" />
-                <span>ログアウトする</span>
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <p className="text-xs text-slate-500 leading-relaxed">
-                Googleアカウントでログインすると、スマホとPC間で単語帳や進捗データを自動同期できます。
-              </p>
-              <button
-                onClick={signInWithGoogle}
-                className="w-full py-3 px-4 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-900 font-bold text-xs flex items-center justify-center space-x-2.5 transition active:scale-[0.99]"
-              >
-                <svg className="w-4 h-4" viewBox="0 0 24 24">
-                  <path
-                    fill="#4285F4"
-                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                  />
-                </svg>
-                <span>Google アカウントでログイン</span>
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  // ==========================================
-  // 7. ヘルプ・アプリ情報 詳細画面
-  // ==========================================
-  return (
-    <div className="pb-20 pt-1">
-      {renderHeader('ヘルプ・アプリ情報', () => setSubView('menu'))}
-
-      <div className="space-y-5">
-        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-2.5">
-          <div>
-            <h4 className="text-[15px] font-bold text-slate-900">
-              Tangoist
-            </h4>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Anki FSRS × Quizlet風UI
-            </p>
-          </div>
-          <p className="text-xs text-slate-600 leading-relaxed">
-            最新の記憶定着アルゴリズム FSRS (Free Spaced Repetition Scheduler) と、直感的な3Dカードスワイプ操作を融合した英単語学習アプリケーションです。
-          </p>
-        </div>
-
-        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs divide-y divide-slate-100 overflow-hidden">
-          <div className="flex items-center justify-between px-5 py-4">
-            <span className="text-[15px] font-medium text-slate-900">
-              バージョン
-            </span>
-            <span className="text-sm font-mono text-slate-500">1.0.0</span>
-          </div>
-          <div className="flex items-center justify-between px-5 py-4">
-            <span className="text-[15px] font-medium text-slate-900">
-              FSRS エンジン
-            </span>
-            <span className="text-sm font-mono text-slate-500">v6.0</span>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
-</file>
-
-<file path="src/services/storyService.ts">
-import type {
-  AppSettings,
-  Flashcard,
-  GeneratedStory,
-  StoryCefrLevelType,
-  StoryLengthType,
-  StoryModelType,
-  StorySentence,
-  StorySyntaxType,
-  StoryThemeType,
-  StoryTTSProviderType,
-  SyntaxNode,
-  SyntaxRole,
-} from '../types';
-
-const THEME_LABEL_MAP: Record<StoryThemeType, string> = {
-  auto: 'Auto (choose the best-fitting theme and register for the given words)',
-  daily: 'Daily life / Short story or essay',
-  business: 'Business / Workplace communication (announcement, report, or article)',
-  biology: 'Biology / Ecology / Evolution (academic passage)',
-  earth_space: 'Geology / Astronomy / Environmental science (academic passage)',
-  social_science: 'Psychology / Sociology / Economics (academic passage)',
-  humanities: 'History / Archaeology / Art & Architecture (academic passage)',
-};
-
-const SYNTAX_RULE_MAP: Record<StorySyntaxType, string> = {
-  simple:
-    'Simple syntax (10-15 words/sentence, clear SVO, minimal nested clauses or heavy noun phrases)',
-  standard:
-    'Standard syntax (15-22 words/sentence, moderate subordination with relative and adverbial clauses)',
-  complex:
-    'Complex syntax (25-35 words/sentence, embedded subordinate clauses, nominalization, inanimate subjects, and compressed complex noun phrases)',
-};
-
-const VALID_ROLES = new Set<SyntaxRole>(['S', 'V', 'O', 'C', 'M']);
-
-function sanitizeSyntaxNodes(rawNodes: any): SyntaxNode[] {
-  if (!Array.isArray(rawNodes)) return [];
-  const result: SyntaxNode[] = [];
-
-  for (const item of rawNodes) {
-    if (!item || typeof item !== 'object') continue;
-    const role: SyntaxRole | undefined = VALID_ROLES.has(item.role)
-      ? item.role
-      : undefined;
-
-    if (Array.isArray(item.children) && item.children.length > 0) {
-      const cleanedChildren = sanitizeSyntaxNodes(item.children);
-      if (cleanedChildren.length > 0) {
-        result.push({ role, children: cleanedChildren });
-      }
-    } else if (typeof item.text === 'string' && item.text.length > 0) {
-      result.push({ role, text: item.text });
-    }
-  }
-  return result;
-}
-
-function getThinkingLevel(model: StoryModelType): 'minimal' | 'low' | 'medium' {
-  if (model === 'gemini-3.5-flash-lite') return 'minimal';
-  if (model === 'gemini-4-carbon') return 'medium';
-  return 'low';
-}
-
-export async function generateStoryFromCards(
-  cards: Flashcard[],
-  model: StoryModelType,
-  length: StoryLengthType,
-  wordCount: number,
-  theme: StoryThemeType,
-  cefrLevel: StoryCefrLevelType,
-  syntax: StorySyntaxType,
-  ttsProvider: StoryTTSProviderType,
-  settings: AppSettings
-): Promise<GeneratedStory> {
-  if (cards.length === 0) {
-    throw new Error('単語が登録されていません。先に単語を追加してください。');
-  }
-
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを設定してください。');
-  }
-
-  const targetWords = Math.max(
-    30,
-    Math.min(2000, Math.round(Number(length) || 150))
-  );
-  const targetPickCount = Math.max(
-    1,
-    Math.min(cards.length, Math.round(Number(wordCount) || 4))
-  );
-
-  const shuffled = [...cards].sort(() => Math.random() - 0.5);
-  const pickedCards = shuffled.slice(0, targetPickCount);
-  const wordListStr = pickedCards
-    .map((c) => `- ${c.term} (${c.definition})`)
-    .join('\n');
-
-  const themeInstruction = THEME_LABEL_MAP[theme] || THEME_LABEL_MAP.auto;
-  const syntaxInstruction = SYNTAX_RULE_MAP[syntax] || SYNTAX_RULE_MAP.standard;
-
-  const systemPrompt = `You are an expert English material writer for academic and standardized test preparation.
-Write a coherent English passage following these strict constraints:
-1. Background vocabulary: Keep 95% or more of the non-target words strictly within CEFR ${cefrLevel} so the reader can read smoothly without stopping.
-2. Syntactic complexity: ${syntaxInstruction}.
-3. Target vocabulary integration: Naturally embed the given target words. Surround each target word with clear semantic context clues (such as contrast, apposition, cause-and-effect, or examples) so the meaning is inferable from the sentence alone. Skip a word if forcing it harms natural flow.
-4. Theme & Register: ${themeInstruction}.
-5. Target length: ${Math.round(targetWords * 0.9)}–${Math.round(targetWords * 1.1)} words.
-6. Output strictly valid JSON matching this schema, splitting sentence by sentence into English (en) and natural Japanese translation (ja):
-{
-  "titleEn": "English Title",
-  "titleJa": "日本語タイトル",
-  "usedTerms": ["base forms of target words actually used"],
-  "sentences": [
-    { "en": "First English sentence.", "ja": "1文目の自然な日本語訳。" }
-  ]
-}`;
-
-  const userPrompt = `Target words:\n${wordListStr}`;
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJsonText =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
-
-  const parsed = JSON.parse(rawJsonText);
-  const sentences: StorySentence[] = Array.isArray(parsed.sentences)
-    ? parsed.sentences
-        .filter((s: any) => s?.en && s?.ja)
-        .map((s: any) => ({
-          en: String(s.en).trim(),
-          ja: String(s.ja).trim(),
-        }))
-    : [];
-
-  if (sentences.length === 0) {
-    throw new Error('ストーリーの生成結果が空でした。もう一度お試しください。');
-  }
-
-  return {
-    id: `story-${Date.now()}`,
-    titleEn: String(parsed.titleEn || 'Untitled Story').trim(),
-    titleJa: String(parsed.titleJa || '無題のストーリー').trim(),
-    sentences,
-    usedTerms: Array.isArray(parsed.usedTerms)
-      ? parsed.usedTerms.map((t: any) => String(t))
-      : pickedCards.map((c) => c.term),
-    model,
-    length: targetWords,
-    ttsProvider,
-    createdAt: new Date().toISOString(),
-  };
-}
-
-/**
- * 2回目のAPIコール：ストーリーと同じモデルで全文章の多重構造（入れ子）SVOC解析を行う
- */
-export async function analyzeStorySyntax(
-  sentences: StorySentence[],
-  model: StoryModelType,
-  settings: AppSettings
-): Promise<StorySentence[]> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey || sentences.length === 0) {
-    return sentences;
-  }
-
-  const systemPrompt = `You are an expert English syntax analyzer for Japanese learners.
-Analyze the clause-level syntactic structure (S, V, O, C, M) of each given English sentence, supporting nested (embedded) clauses such as relative clauses, noun clauses, adverbial clauses, and participial phrases.
-
-【Rules】
-1. Preserve the EXACT original text, spacing, and punctuation of every sentence. Concatenating all leaf "text" values in "nodes" must reproduce the exact input sentence.
-2. "role" must be one of "S" (Subject), "V" (Verb), "O" (Object), "C" (Complement), or "M" (Modifier / Conjunction / Prepositional phrase / Adverbial clause).
-3. Support nesting up to 2 levels: if a Subject ("S"), Object ("O"), Complement ("C"), or Modifier ("M") contains an embedded clause, nest its inner "S", "V", "O", "C", "M" inside "children".
-4. Keep plain connectors/punctuation without a syntactic role as leaf nodes \`{ "text": "..." }\` (omit "role").
-5. Output strictly valid JSON matching this schema:
-{
-  "results": [
-    {
-      "sentenceIdx": 0,
-      "nodes": [
-        {
-          "role": "S",
-          "children": [
-            { "text": "The book " },
-            {
-              "role": "M",
-              "children": [
-                { "text": "that " },
-                { "role": "S", "text": "they " },
-                { "role": "V", "text": "found " },
-                { "role": "M", "text": "yesterday" }
-              ]
-            }
-          ]
-        },
-        { "text": " " },
-        { "role": "V", "text": "was" },
-        { "text": " " },
-        { "role": "C", "text": "very interesting." }
-      ]
-    }
-  ]
-}`;
-
-  const numberedSentences = sentences
-    .map((s, idx) => `[${idx}] ${s.en}`)
-    .join('\n');
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: `Sentences:\n${numberedSentences}` }],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`SVOC解析 API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJsonText =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
-
-  const parsed = JSON.parse(rawJsonText);
-  const resultsList: any[] = Array.isArray(parsed.results)
-    ? parsed.results
-    : [];
-
-  const nodesByIdx = new Map<number, SyntaxNode[]>();
-  resultsList.forEach((item, fallbackIdx) => {
-    const idx =
-      typeof item?.sentenceIdx === 'number' ? item.sentenceIdx : fallbackIdx;
-    const cleaned = sanitizeSyntaxNodes(item?.nodes);
-    if (cleaned.length > 0) {
-      nodesByIdx.set(idx, cleaned);
-    }
-  });
-
-  return sentences.map((s, idx) => ({
-    ...s,
-    syntaxNodes: nodesByIdx.get(idx) ?? s.syntaxNodes,
-  }));
-}
 </file>
 
 <file path="src/components/Sidebar.tsx">
@@ -6842,6 +6571,546 @@ export const Sidebar: React.FC<SidebarProps> = ({
 };
 </file>
 
+<file path="src/services/storyService.ts">
+import type {
+  AppSettings,
+  Flashcard,
+  GeneratedStory,
+  StoryCefrLevelType,
+  StoryLengthType,
+  StoryModelType,
+  StorySentence,
+  StorySyntaxType,
+  StoryThemeType,
+  StoryTTSProviderType,
+  SyntaxNode,
+  SyntaxRole,
+} from '../types';
+import { normalizeDictionaryWord } from './dictionaryService';
+
+const THEME_LABEL_MAP: Record<StoryThemeType, string> = {
+  auto: 'Auto (choose the best-fitting theme and register for the given words)',
+  daily: 'Daily life / Short story or essay',
+  business: 'Business / Workplace communication (announcement, report, or article)',
+  biology: 'Biology / Ecology / Evolution (academic passage)',
+  earth_space: 'Geology / Astronomy / Environmental science (academic passage)',
+  social_science: 'Psychology / Sociology / Economics (academic passage)',
+  humanities: 'History / Archaeology / Art & Architecture (academic passage)',
+};
+
+const SYNTAX_RULE_MAP: Record<StorySyntaxType, string> = {
+  simple:
+    'Simple syntax (10-15 words/sentence, clear SVO, minimal nested clauses or heavy noun phrases)',
+  standard:
+    'Standard syntax (15-22 words/sentence, moderate subordination with relative and adverbial clauses)',
+  complex:
+    'Complex syntax (25-35 words/sentence, embedded subordinate clauses, nominalization, inanimate subjects, and compressed complex noun phrases)',
+};
+
+const VALID_ROLES = new Set<SyntaxRole>(['S', 'V', 'O', 'C', 'M']);
+
+function sanitizeSyntaxNodes(rawNodes: any): SyntaxNode[] {
+  if (!Array.isArray(rawNodes)) return [];
+  const result: SyntaxNode[] = [];
+
+  for (const item of rawNodes) {
+    if (!item || typeof item !== 'object') continue;
+    const role: SyntaxRole | undefined = VALID_ROLES.has(item.role)
+      ? item.role
+      : undefined;
+
+    if (Array.isArray(item.children) && item.children.length > 0) {
+      const cleanedChildren = sanitizeSyntaxNodes(item.children);
+      if (cleanedChildren.length > 0) {
+        result.push({ role, children: cleanedChildren });
+      }
+    } else if (typeof item.text === 'string' && item.text.length > 0) {
+      result.push({ role, text: item.text });
+    }
+  }
+  return result;
+}
+
+function getThinkingLevel(model: StoryModelType): 'minimal' | 'low' | 'medium' {
+  if (model === 'gemini-3.5-flash-lite') return 'minimal';
+  if (model === 'gemini-4-carbon') return 'medium';
+  return 'low';
+}
+
+/**
+ * 英文テキストを1文ずつの配列に自動分割する
+ */
+function splitEnglishIntoSentences(bodyText: string): string[] {
+  const normalized = bodyText.replace(/\s+/g, ' ').trim();
+  if (!normalized) return [];
+
+  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+    const segmenter = new (Intl as any).Segmenter('en', {
+      granularity: 'sentence',
+    });
+    const segments = Array.from(segmenter.segment(normalized))
+      .map((seg: any) => String(seg.segment).trim())
+      .filter(Boolean);
+    if (segments.length > 0) {
+      return segments;
+    }
+  }
+
+  return normalized
+    .split(/(?<=[.!?]["']?)\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * 渡されたターゲット単語のうち、実際に本文中に使われた単語を自動検出する
+ */
+function detectUsedTargetTerms(
+  pickedCards: Flashcard[],
+  fullBodyText: string
+): string[] {
+  const lowerBody = fullBodyText.toLowerCase();
+  const used: string[] = [];
+
+  for (const card of pickedCards) {
+    const rawTerm = card.term.trim();
+    if (!rawTerm) continue;
+    const lowerTerm = rawTerm.toLowerCase();
+
+    if (lowerTerm.includes(' ')) {
+      if (lowerBody.includes(lowerTerm)) {
+        used.push(rawTerm);
+      }
+    } else {
+      const escaped = lowerTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const stem =
+        lowerTerm.length > 4
+          ? escaped.slice(0, escaped.length - 1)
+          : escaped;
+      const regex = new RegExp(`\\b${stem}[a-z'-]*\\b`, 'i');
+      if (regex.test(fullBodyText)) {
+        used.push(rawTerm);
+      }
+    }
+  }
+
+  return used.length > 0 ? used : pickedCards.map((c) => c.term);
+}
+
+/**
+ * 総語数（延べ語数）を数えるヘルパー
+ */
+export function countTotalWordsInSentences(sentences: StorySentence[]): number {
+  return sentences
+    .map((s) => s.en)
+    .join(' ')
+    .split(/\s+/)
+    .filter(Boolean).length;
+}
+
+/**
+ * ユニーク英単語数（異なり語数）を数えるヘルパー
+ */
+export function countUniqueWordsInSentences(sentences: StorySentence[]): number {
+  const uniqueWords = new Set<string>();
+  for (const s of sentences) {
+    const tokens = s.en.split(/\s+/);
+    for (const token of tokens) {
+      const clean = normalizeDictionaryWord(token);
+      if (clean) uniqueWords.add(clean);
+    }
+  }
+  return uniqueWords.size;
+}
+
+/**
+ * 1. プレーンテキストで英文ストーリーのみを生成（語数精度・自然さを最大化）
+ */
+export async function generateStoryFromCards(
+  cards: Flashcard[],
+  model: StoryModelType,
+  length: StoryLengthType,
+  wordCount: number,
+  theme: StoryThemeType,
+  cefrLevel: StoryCefrLevelType,
+  syntax: StorySyntaxType,
+  ttsProvider: StoryTTSProviderType,
+  settings: AppSettings
+): Promise<GeneratedStory> {
+  if (cards.length === 0) {
+    throw new Error('単語が登録されていません。先に単語を追加してください。');
+  }
+
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを設定してください。');
+  }
+
+  const targetWords = Math.max(
+    30,
+    Math.min(2000, Math.round(Number(length) || 150))
+  );
+  const minWords = Math.round(targetWords * 0.9);
+  const maxWords = Math.round(targetWords * 1.1);
+  const recommendedParagraphs = Math.max(1, Math.round(targetWords / 130));
+
+  const targetPickCount = Math.max(
+    1,
+    Math.min(cards.length, Math.round(Number(wordCount) || 4))
+  );
+
+  const shuffled = [...cards].sort(() => Math.random() - 0.5);
+  const pickedCards = shuffled.slice(0, targetPickCount);
+  const wordListStr = pickedCards
+    .map((c) => `- ${c.term} (${c.definition})`)
+    .join('\n');
+
+  const themeInstruction = THEME_LABEL_MAP[theme] || THEME_LABEL_MAP.auto;
+  const syntaxInstruction = SYNTAX_RULE_MAP[syntax] || SYNTAX_RULE_MAP.standard;
+
+  const systemPrompt = `You are an expert English material writer for academic and standardized test preparation.
+Write a coherent, well-developed English passage in PLAIN TEXT (NO JSON, NO Markdown formatting, NO Japanese).
+
+【Strict Constraints】
+1. WORD COUNT REQUIREMENT: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words). Develop ideas thoroughly across approximately ${recommendedParagraphs} paragraphs with concrete examples, explanations, and smooth transitions. Never write a short summary or stop early.
+2. Background vocabulary: Keep 95% or more of the non-target words strictly within CEFR ${cefrLevel}.
+3. Syntactic complexity: ${syntaxInstruction}.
+4. Target vocabulary integration: Naturally embed the given target words and surround each with clear semantic context clues (contrast, apposition, cause-and-effect, or examples). Skip a word only if forcing it harms natural flow.
+5. Theme & Register: ${themeInstruction}.
+
+【Output Format】
+Line 1: TITLE: <Your English Title>
+Line 2: (blank line)
+Line 3+: <English passage paragraphs separated by blank lines>`;
+
+  const userPrompt = `Target words to include:\n${wordListStr}\n\nWrite the English passage now (${minWords}–${maxWords} words, about ${recommendedParagraphs} paragraphs). Output ONLY the TITLE line and the English passage.`;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          maxOutputTokens: 8192,
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini API エラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawText =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
+    '';
+
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l: string) => l.trim())
+    .filter(Boolean);
+
+  if (lines.length === 0) {
+    throw new Error('ストーリーの生成結果が空でした。もう一度お試しください。');
+  }
+
+  let titleEn = 'Untitled Story';
+  let bodyLines = lines;
+
+  if (/^TITLE\s*:/i.test(lines[0])) {
+    titleEn = lines[0].replace(/^TITLE\s*:/i, '').trim() || 'Untitled Story';
+    bodyLines = lines.slice(1);
+  } else if (lines.length > 1 && lines[0].split(/\s+/).length <= 12) {
+    titleEn = lines[0].replace(/^#+\s*/, '').trim();
+    bodyLines = lines.slice(1);
+  }
+
+  const fullBodyText = bodyLines.join(' ');
+  const enSentences = splitEnglishIntoSentences(fullBodyText);
+
+  if (enSentences.length === 0) {
+    throw new Error('ストーリーの本文抽出に失敗しました。もう一度お試しください。');
+  }
+
+  // 日本語訳（ja）は「翻訳」ボタン押下時にオンデマンド生成するため初期値は空文字
+  const sentences: StorySentence[] = enSentences.map((en) => ({
+    en,
+    ja: '',
+  }));
+
+  const usedTerms = detectUsedTargetTerms(pickedCards, fullBodyText);
+  const totalWordCount = countTotalWordsInSentences(sentences);
+  const uniqueWordCount = countUniqueWordsInSentences(sentences);
+
+  return {
+    id: `story-${Date.now()}`,
+    titleEn,
+    titleJa: '',
+    sentences,
+    usedTerms,
+    model,
+    length: targetWords,
+    ttsProvider,
+    lookedUpWords: [],
+    totalWordCount,
+    uniqueWordCount,
+    comprehensionRate: 100,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * 2. オンデマンド翻訳：ユーザーが「翻訳」ボタンを押したときに1文ずつの日本語訳を生成
+ */
+export async function translateStorySentences(
+  titleEn: string,
+  sentences: StorySentence[],
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<{ titleJa: string; sentences: StorySentence[] }> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを登録してください。');
+  }
+  if (sentences.length === 0) {
+    return { titleJa: '', sentences };
+  }
+
+  const systemPrompt = `You are a professional English-to-Japanese translator for language learners.
+Translate the given English title and numbered English sentences into natural, accurate Japanese.
+
+【Rules】
+1. Translate every numbered sentence 1-to-1 while preserving natural context flow across sentences.
+2. Output strictly valid JSON matching this schema:
+{
+  "titleJa": "タイトルの自然な日本語訳",
+  "translations": [
+    { "idx": 0, "ja": "0番目の文の日本語訳" }
+  ]
+}`;
+
+  const numberedText = sentences
+    .map((s, idx) => `[${idx}] ${s.en}`)
+    .join('\n');
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `Title: ${titleEn}\n\nSentences:\n${numberedText}`,
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`翻訳 API エラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJsonText =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
+    '{}';
+
+  const parsed = JSON.parse(rawJsonText);
+  const transList: any[] = Array.isArray(parsed.translations)
+    ? parsed.translations
+    : [];
+
+  const jaByIdx = new Map<number, string>();
+  transList.forEach((item, fallbackIdx) => {
+    const idx = typeof item?.idx === 'number' ? item.idx : fallbackIdx;
+    if (typeof item?.ja === 'string' && item.ja.trim()) {
+      jaByIdx.set(idx, item.ja.trim());
+    }
+  });
+
+  const updatedSentences = sentences.map((s, idx) => ({
+    ...s,
+    ja: jaByIdx.get(idx) || s.ja || '',
+  }));
+
+  return {
+    titleJa: String(parsed.titleJa || '').trim(),
+    sentences: updatedSentences,
+  };
+}
+
+/**
+ * 3. オンデマンドSVOC解析：全文章の多重構造（入れ子）SVOC解析を行う
+ */
+export async function analyzeStorySyntax(
+  sentences: StorySentence[],
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<StorySentence[]> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey || sentences.length === 0) {
+    return sentences;
+  }
+
+  const systemPrompt = `You are an expert English syntax analyzer for Japanese learners.
+Analyze the clause-level syntactic structure (S, V, O, C, M) of each given English sentence, supporting nested (embedded) clauses such as relative clauses, noun clauses, adverbial clauses, and participial phrases.
+
+【Rules】
+1. Preserve the EXACT original text, spacing, and punctuation of every sentence. Concatenating all leaf "text" values in "nodes" must reproduce the exact input sentence.
+2. "role" must be one of "S" (Subject), "V" (Verb), "O" (Object), "C" (Complement), or "M" (Modifier / Conjunction / Prepositional phrase / Adverbial clause).
+3. Support nesting up to 2 levels: if a Subject ("S"), Object ("O"), Complement ("C"), or Modifier ("M") contains an embedded clause, nest its inner "S", "V", "O", "C", "M" inside "children".
+4. Keep plain connectors/punctuation without a syntactic role as leaf nodes \`{ "text": "..." }\` (omit "role").
+5. Output strictly valid JSON matching this schema:
+{
+  "results": [
+    {
+      "sentenceIdx": 0,
+      "nodes": [
+        {
+          "role": "S",
+          "children": [
+            { "text": "The book " },
+            {
+              "role": "M",
+              "children": [
+                { "text": "that " },
+                { "role": "S", "text": "they " },
+                { "role": "V", "text": "found " },
+                { "role": "M", "text": "yesterday" }
+              ]
+            }
+          ]
+        },
+        { "text": " " },
+        { "role": "V", "text": "was" },
+        { "text": " " },
+        { "role": "C", "text": "very interesting." }
+      ]
+    }
+  ]
+}`;
+
+  const numberedSentences = sentences
+    .map((s, idx) => `[${idx}] ${s.en}`)
+    .join('\n');
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: `Sentences:\n${numberedSentences}` }],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`SVOC解析 API エラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJsonText =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
+    '{}';
+
+  const parsed = JSON.parse(rawJsonText);
+  const resultsList: any[] = Array.isArray(parsed.results)
+    ? parsed.results
+    : [];
+
+  const nodesByIdx = new Map<number, SyntaxNode[]>();
+  resultsList.forEach((item, fallbackIdx) => {
+    const idx =
+      typeof item?.sentenceIdx === 'number' ? item.sentenceIdx : fallbackIdx;
+    const cleaned = sanitizeSyntaxNodes(item?.nodes);
+    if (cleaned.length > 0) {
+      nodesByIdx.set(idx, cleaned);
+    }
+  });
+
+  return sentences.map((s, idx) => ({
+    ...s,
+    syntaxNodes: nodesByIdx.get(idx) ?? s.syntaxNodes,
+  }));
+}
+
+/**
+ * ストーリー内のユニーク英単語数と、一度でも辞書を引いたユニーク単語数から理解率(%)を算出
+ */
+export function calculateStoryComprehensionRate(story: GeneratedStory): {
+  rate: number;
+  unknownCount: number;
+  totalUnique: number;
+} {
+  const uniqueWordsInStory = new Set<string>();
+  for (const s of story.sentences) {
+    const tokens = s.en.split(/\s+/);
+    for (const token of tokens) {
+      const clean = normalizeDictionaryWord(token);
+      if (clean) uniqueWordsInStory.add(clean);
+    }
+  }
+
+  const totalUnique =
+    uniqueWordsInStory.size > 0
+      ? uniqueWordsInStory.size
+      : typeof story.uniqueWordCount === 'number'
+      ? story.uniqueWordCount
+      : 0;
+
+  if (totalUnique === 0) {
+    return { rate: 100, unknownCount: 0, totalUnique: 0 };
+  }
+
+  const lookedUpSet = new Set(story.lookedUpWords || []);
+  let unknownCount = 0;
+  for (const word of lookedUpSet) {
+    if (uniqueWordsInStory.size === 0 || uniqueWordsInStory.has(word)) {
+      unknownCount++;
+    }
+  }
+
+  const rawRate = ((totalUnique - unknownCount) / totalUnique) * 100;
+  const rate = Math.max(0, Math.round(rawRate * 10) / 10);
+
+  return { rate, unknownCount, totalUnique };
+}
+</file>
+
 <file path="src/services/storageService.ts">
 import type {
   Deck,
@@ -7187,6 +7456,7 @@ export function getStoredStories(): GeneratedStory[] {
     return parsed.map((s: any) => ({
       ...s,
       ttsProvider: sanitizeTTSProvider(s.ttsProvider, Boolean(s.audioUrl)),
+      lookedUpWords: Array.isArray(s.lookedUpWords) ? s.lookedUpWords : [],
     }));
   } catch {
     return [];
@@ -7199,17 +7469,31 @@ export function saveStories(stories: GeneratedStory[]): void {
 
 export function mapDBToStory(row: any): GeneratedStory {
   const hasAudio = Boolean(row.audio_url);
+  const sentences = Array.isArray(row.sentences) ? row.sentences : [];
   return {
     id: row.id,
     titleEn: row.title_en,
     titleJa: row.title_ja,
-    sentences: Array.isArray(row.sentences) ? row.sentences : [],
+    sentences,
     usedTerms: Array.isArray(row.used_terms) ? row.used_terms : [],
     model: row.model,
     length: row.length,
     ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
     audioUrl: row.audio_url ?? undefined,
     wordTimings: Array.isArray(row.word_timings) ? row.word_timings : undefined,
+    lookedUpWords: Array.isArray(row.looked_up_words) ? row.looked_up_words : [],
+    totalWordCount:
+      typeof row.total_word_count === 'number' && row.total_word_count > 0
+        ? row.total_word_count
+        : undefined,
+    uniqueWordCount:
+      typeof row.unique_word_count === 'number' && row.unique_word_count > 0
+        ? row.unique_word_count
+        : undefined,
+    comprehensionRate:
+      typeof row.comprehension_rate === 'number'
+        ? row.comprehension_rate
+        : undefined,
     createdAt: row.created_at,
   };
 }
@@ -8727,6 +9011,176 @@ export async function getOrUploadStoryAudio(
 }
 </file>
 
+<file path="src/types/index.ts">
+import type { Card as FSRSCard, Grade } from 'ts-fsrs';
+
+export type ReviewRating = Grade;
+
+export type TTSProvider = 'web-speech' | 'gemini-tts' | 'elevenlabs';
+
+export interface Deck {
+  id: string;
+  name: string;
+  description: string;
+  color: string;
+  icon: string;
+  createdAt: string;
+}
+
+export interface Flashcard {
+  id: string;
+  deckId: string;
+  term: string;
+  definition: string;
+  ttsProvider: TTSProvider;
+  frontAudioUrl?: string;
+  backAudioUrl?: string;
+  fsrs: FSRSCard;
+  createdAt: string;
+}
+
+export interface ReviewHistory {
+  id: string;
+  cardId: string;
+  deckId: string;
+  rating: ReviewRating;
+  reviewedAt: string;
+}
+
+export interface DailyUsageStat {
+  opens: number;
+  seconds: number;
+}
+
+export interface AppSettings {
+  elevenlabsApiKey: string;
+  elevenlabsVoiceId: string;
+  llmProvider?: 'gemini';
+  geminiApiKey?: string;
+  speechRate: number;
+  autoPlayTTS: boolean;
+  enableFrontTTS: boolean;
+  enableBackTTS: boolean;
+  requestRetention: number;
+  maximumInterval: number;
+  newCardsPerDay: number;
+  notifyEnabled: boolean;
+  notifyAutoAccumulate: boolean;
+  notifyMinDueCards: number;
+  notifyTimes: string[];
+  notifyMaxPerDay: number;
+  usageStats?: Record<string, DailyUsageStat>;
+}
+
+export type TabType = 'study' | 'story' | 'library' | 'add' | 'settings' | 'calendar';
+export type StudyModeType = 'fsrs' | 'normal';
+
+export type StoryLengthType = number;
+export type StoryThemeType =
+  | 'auto'
+  | 'daily'
+  | 'business'
+  | 'biology'
+  | 'earth_space'
+  | 'social_science'
+  | 'humanities';
+export type StoryCefrLevelType = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
+export type StorySyntaxType = 'simple' | 'standard' | 'complex';
+
+export type StoryModelType =
+  | 'gemini-3.5-flash-lite'
+  | 'gemini-4-hydrogen'
+  | 'gemini-4-neon'
+  | 'gemini-4-carbon';
+
+export type StoryTTSProviderType = TTSProvider;
+
+export type SyntaxRole = 'S' | 'V' | 'O' | 'C' | 'M';
+
+export interface SyntaxNode {
+  role?: SyntaxRole;
+  text?: string;
+  children?: SyntaxNode[];
+}
+
+export interface StorySentence {
+  en: string;
+  ja: string;
+  syntaxNodes?: SyntaxNode[];
+}
+
+export interface WordTiming {
+  word: string;
+  sentenceIdx: number;
+  start: number;
+  end: number;
+}
+
+export interface GeneratedStory {
+  id: string;
+  titleEn: string;
+  titleJa: string;
+  sentences: StorySentence[];
+  usedTerms: string[];
+  model: StoryModelType;
+  length: StoryLengthType;
+  ttsProvider: StoryTTSProviderType;
+  audioUrl?: string;
+  wordTimings?: WordTiming[];
+  lookedUpWords?: string[];
+  totalWordCount?: number;
+  uniqueWordCount?: number;
+  comprehensionRate?: number;
+  createdAt: string;
+}
+
+export interface DictionaryEntry {
+  word: string;
+  displayWord: string;
+  partOfSpeech: string;
+  meaningJa: string;
+  nuanceJa: string;
+  createdAt: string;
+}
+
+export type WritingWordLimitType = 'none' | '30-50' | '80-120' | '150-200';
+
+export interface WritingTargetWord {
+  id: string;
+  deckId: string;
+  term: string;
+  definition: string;
+}
+
+export interface WritingPrompt {
+  id: string;
+  topicType: string;
+  promptEn: string;
+  promptJa: string;
+  targetWords: WritingTargetWord[];
+  wordLimit: WritingWordLimitType;
+  createdAt: string;
+}
+
+export interface WritingCorrectionPoint {
+  original: string;
+  corrected: string;
+  category: 'grammar' | 'vocabulary' | 'naturalness' | 'structure';
+  explanationJa: string;
+}
+
+export interface WritingFeedback {
+  score: number;
+  wordCount: number;
+  isWithinWordLimit: boolean;
+  overallCommentJa: string;
+  correctedFullText: string;
+  corrections: WritingCorrectionPoint[];
+  modelAnswerEn: string;
+  modelAnswerJa: string;
+}
+</file>
+
 <file path="src/components/StoryTab.tsx">
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
@@ -8753,7 +9207,13 @@ import type {
   WordTiming,
 } from '../types';
 import { getOrUploadStoryAudio } from '../services/ttsService';
-import { analyzeStorySyntax } from '../services/storyService';
+import {
+  analyzeStorySyntax,
+  calculateStoryComprehensionRate,
+  countTotalWordsInSentences,
+  translateStorySentences,
+} from '../services/storyService';
+import { normalizeDictionaryWord } from '../services/dictionaryService';
 import { DictionarySheet } from './DictionarySheet';
 import { WritingSheet } from './WritingSheet';
 
@@ -8843,6 +9303,33 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     return stories.find((s) => s.id === selectedStoryId) || stories[0];
   }, [stories, selectedStoryId]);
 
+  const comprehension = useMemo(() => {
+    if (!story) return null;
+    return calculateStoryComprehensionRate(story);
+  }, [story]);
+
+  // 既存ストーリーで総語数・ユニーク数・理解率が未計算の場合、自動で算出して保存
+  useEffect(() => {
+    if (!story) return;
+    const needsBackfill =
+      !story.totalWordCount ||
+      story.totalWordCount <= 0 ||
+      !story.uniqueWordCount ||
+      story.uniqueWordCount <= 0 ||
+      typeof story.comprehensionRate !== 'number';
+
+    if (needsBackfill && story.sentences.length > 0) {
+      const totalWords = countTotalWordsInSentences(story.sentences);
+      const comp = calculateStoryComprehensionRate(story);
+      onStoryUpdated({
+        ...story,
+        totalWordCount: totalWords,
+        uniqueWordCount: comp.totalUnique,
+        comprehensionRate: comp.rate,
+      });
+    }
+  }, [story, onStoryUpdated]);
+
   // 初期状態はすべて false（＝読書のみモード）
   const [showTranslation, setShowTranslation] = useState(false);
   const [showSvoc, setShowSvoc] = useState(false);
@@ -8860,6 +9347,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     () => settings.speechRate || 1.0
   );
 
+  const [isTranslating, setIsTranslating] = useState(false);
   const [isAnalyzingSvoc, setIsAnalyzingSvoc] = useState(false);
   const [isPreparingAudio, setIsPreparingAudio] = useState(false);
 
@@ -9069,6 +9557,52 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   }, [activeWordIdx, isPlaying]);
+
+  // 翻訳モード切り替え（初回オン時のみ都度APIコールし、結果をストーリーへ保存）
+  const handleToggleTranslation = async () => {
+    if (!story) return;
+
+    if (showTranslation) {
+      setShowTranslation(false);
+      return;
+    }
+
+    setShowTranslation(true);
+
+    const needsTranslation = story.sentences.some(
+      (s) => !s.ja || !s.ja.trim()
+    );
+
+    if (needsTranslation && !isTranslating) {
+      if (!settings.geminiApiKey?.trim()) {
+        alert(
+          '翻訳機能を利用するには設定画面で Gemini APIキーを登録してください。'
+        );
+        setShowTranslation(false);
+        return;
+      }
+
+      setIsTranslating(true);
+      try {
+        const translated = await translateStorySentences(
+          story.titleEn,
+          story.sentences,
+          story.model,
+          settings
+        );
+        onStoryUpdated({
+          ...story,
+          titleJa: translated.titleJa || story.titleJa,
+          sentences: translated.sentences,
+        });
+      } catch (err: any) {
+        alert(err?.message || '翻訳の生成に失敗しました。');
+        setShowTranslation(false);
+      } finally {
+        setIsTranslating(false);
+      }
+    }
+  };
 
   // SVOCモード切り替え（初回オン時のみ都度APIコールし、結果をストーリーへ保存）
   const handleToggleSvoc = async () => {
@@ -9432,6 +9966,31 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       longPressTriggeredRef.current = true;
       longPressTimerRef.current = null;
       setDictTarget({ word: wordText, sentence: sentenceText });
+
+      // 一回限り減点記録（未記録の単語のみ追加し、総語数・ユニーク数・理解率を保存）
+      if (story) {
+        const cleanWord = normalizeDictionaryWord(wordText);
+        const currentList = story.lookedUpWords || [];
+        if (cleanWord && !currentList.includes(cleanWord)) {
+          const nextLookedUp = [...currentList, cleanWord];
+          const totalWords =
+            typeof story.totalWordCount === 'number' && story.totalWordCount > 0
+              ? story.totalWordCount
+              : countTotalWordsInSentences(story.sentences);
+          const nextComp = calculateStoryComprehensionRate({
+            ...story,
+            lookedUpWords: nextLookedUp,
+          });
+
+          onStoryUpdated({
+            ...story,
+            lookedUpWords: nextLookedUp,
+            totalWordCount: totalWords,
+            uniqueWordCount: nextComp.totalUnique,
+            comprehensionRate: nextComp.rate,
+          });
+        }
+      }
     }, LONG_PRESS_DELAY_MS);
   };
 
@@ -9671,9 +10230,23 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 : 'hover:bg-slate-50 text-slate-900'
             }`}
           >
-            <span className="truncate max-w-[170px] sm:max-w-[340px]">
+            <span className="truncate max-w-[140px] sm:max-w-[300px]">
               {story ? story.titleEn : 'ストーリーを選択'}
             </span>
+            {comprehension && (
+              <span
+                title={`未知語 ${comprehension.unknownCount} / ${comprehension.totalUnique}語`}
+                className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full flex-shrink-0 ${
+                  comprehension.rate >= 95
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : comprehension.rate >= 85
+                    ? 'bg-blue-50 text-blue-700'
+                    : 'bg-amber-50 text-amber-700'
+                }`}
+              >
+                {comprehension.rate}%
+              </span>
+            )}
             <ChevronDown
               className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
                 isStoryMenuOpen ? 'rotate-180 text-slate-700' : ''
@@ -9691,6 +10264,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   <div className="max-h-64 overflow-y-auto space-y-0.5">
                     {stories.map((s) => {
                       const isSelected = story?.id === s.id;
+                      const itemComp = calculateStoryComprehensionRate(s);
                       return (
                         <div
                           key={s.id}
@@ -9710,12 +10284,27 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                               )}
                             </span>
                             <div className="min-w-0 flex-1">
-                              <div className="text-[13px] font-bold text-slate-900 truncate">
-                                {s.titleEn}
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[13px] font-bold text-slate-900 truncate">
+                                  {s.titleEn}
+                                </span>
+                                <span
+                                  className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full flex-shrink-0 ${
+                                    itemComp.rate >= 95
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : itemComp.rate >= 85
+                                      ? 'bg-blue-50 text-blue-700'
+                                      : 'bg-amber-50 text-amber-700'
+                                  }`}
+                                >
+                                  {itemComp.rate}%
+                                </span>
                               </div>
-                              <div className="text-[11px] text-slate-500 truncate">
-                                {s.titleJa}
-                              </div>
+                              {s.titleJa && (
+                                <div className="text-[11px] text-slate-500 truncate">
+                                  {s.titleJa}
+                                </div>
+                              )}
                             </div>
                           </button>
                         </div>
@@ -9750,7 +10339,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50'
               }`}
             >
-              {isAnalyzingSvoc ? (
+              {isAnalyzingSvoc || isTranslating ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <Wrench className="w-4 h-4" />
@@ -9763,16 +10352,21 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   ツール
                 </div>
 
-                {/* 1. 翻訳 */}
+                {/* 1. 翻訳（オンデマンド生成） */}
                 <button
                   type="button"
+                  disabled={isTranslating}
                   onClick={() => {
-                    setShowTranslation((prev) => !prev);
+                    handleToggleTranslation();
                   }}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition"
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition disabled:opacity-50"
                 >
                   <div className="flex items-center space-x-3">
-                    <Languages className="w-4 h-4 text-slate-600 flex-shrink-0" />
+                    {isTranslating ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-slate-600 flex-shrink-0" />
+                    ) : (
+                      <Languages className="w-4 h-4 text-slate-600 flex-shrink-0" />
+                    )}
                     <span className="text-[13px] font-bold text-slate-900">
                       翻訳
                     </span>
@@ -9782,7 +10376,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   )}
                 </button>
 
-                {/* 2. SVOC（都度生成） */}
+                {/* 2. SVOC（オンデマンド生成） */}
                 <button
                   type="button"
                   disabled={isAnalyzingSvoc}
@@ -9886,10 +10480,17 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             </div>
           ) : (
             <article className="space-y-6">
-              {showTranslation && (
+              {showTranslation && story.titleJa && (
                 <p className="text-xs sm:text-sm font-bold text-slate-500 pb-3 border-b border-slate-200/70">
                   {story.titleJa}
                 </p>
+              )}
+
+              {isTranslating && (
+                <div className="flex items-center space-x-2 px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs font-bold text-slate-600">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                  <span>日本語訳を生成しています...</span>
+                </div>
               )}
 
               {isAnalyzingSvoc && (
@@ -9899,7 +10500,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 </div>
               )}
 
-              {showTranslation ? (
+              {showTranslation && !isTranslating ? (
                 <div className="space-y-4">
                   {story.sentences.map((sentence, idx) => (
                     <div
@@ -9909,9 +10510,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                       <p className="text-base sm:text-lg leading-[1.95] font-medium text-slate-800">
                         {renderSentenceContent(idx)}
                       </p>
-                      <p className="text-xs sm:text-sm text-slate-500 mt-1.5 leading-relaxed select-text">
-                        {sentence.ja}
-                      </p>
+                      {sentence.ja && (
+                        <p className="text-xs sm:text-sm text-slate-500 mt-1.5 leading-relaxed select-text">
+                          {sentence.ja}
+                        </p>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -10180,172 +10783,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 };
 </file>
 
-<file path="src/types/index.ts">
-import type { Card as FSRSCard, Grade } from 'ts-fsrs';
-
-export type ReviewRating = Grade;
-
-export type TTSProvider = 'web-speech' | 'gemini-tts' | 'elevenlabs';
-
-export interface Deck {
-  id: string;
-  name: string;
-  description: string;
-  color: string;
-  icon: string;
-  createdAt: string;
-}
-
-export interface Flashcard {
-  id: string;
-  deckId: string;
-  term: string;
-  definition: string;
-  ttsProvider: TTSProvider;
-  frontAudioUrl?: string;
-  backAudioUrl?: string;
-  fsrs: FSRSCard;
-  createdAt: string;
-}
-
-export interface ReviewHistory {
-  id: string;
-  cardId: string;
-  deckId: string;
-  rating: ReviewRating;
-  reviewedAt: string;
-}
-
-export interface DailyUsageStat {
-  opens: number;
-  seconds: number;
-}
-
-export interface AppSettings {
-  elevenlabsApiKey: string;
-  elevenlabsVoiceId: string;
-  llmProvider?: 'gemini';
-  geminiApiKey?: string;
-  speechRate: number;
-  autoPlayTTS: boolean;
-  enableFrontTTS: boolean;
-  enableBackTTS: boolean;
-  requestRetention: number;
-  maximumInterval: number;
-  newCardsPerDay: number;
-  notifyEnabled: boolean;
-  notifyAutoAccumulate: boolean;
-  notifyMinDueCards: number;
-  notifyTimes: string[];
-  notifyMaxPerDay: number;
-  usageStats?: Record<string, DailyUsageStat>;
-}
-
-export type TabType = 'study' | 'story' | 'library' | 'add' | 'settings' | 'calendar';
-export type StudyModeType = 'fsrs' | 'normal';
-
-export type StoryLengthType = number;
-export type StoryThemeType =
-  | 'auto'
-  | 'daily'
-  | 'business'
-  | 'biology'
-  | 'earth_space'
-  | 'social_science'
-  | 'humanities';
-export type StoryCefrLevelType = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
-export type StorySyntaxType = 'simple' | 'standard' | 'complex';
-
-export type StoryModelType =
-  | 'gemini-3.5-flash-lite'
-  | 'gemini-4-hydrogen'
-  | 'gemini-4-neon'
-  | 'gemini-4-carbon';
-
-export type StoryTTSProviderType = TTSProvider;
-
-export type SyntaxRole = 'S' | 'V' | 'O' | 'C' | 'M';
-
-export interface SyntaxNode {
-  role?: SyntaxRole;
-  text?: string;
-  children?: SyntaxNode[];
-}
-
-export interface StorySentence {
-  en: string;
-  ja: string;
-  syntaxNodes?: SyntaxNode[];
-}
-
-export interface WordTiming {
-  word: string;
-  sentenceIdx: number;
-  start: number;
-  end: number;
-}
-
-export interface GeneratedStory {
-  id: string;
-  titleEn: string;
-  titleJa: string;
-  sentences: StorySentence[];
-  usedTerms: string[];
-  model: StoryModelType;
-  length: StoryLengthType;
-  ttsProvider: StoryTTSProviderType;
-  audioUrl?: string;
-  wordTimings?: WordTiming[];
-  createdAt: string;
-}
-
-export interface DictionaryEntry {
-  word: string;
-  displayWord: string;
-  partOfSpeech: string;
-  meaningJa: string;
-  nuanceJa: string;
-  createdAt: string;
-}
-
-export type WritingWordLimitType = 'none' | '30-50' | '80-120' | '150-200';
-
-export interface WritingTargetWord {
-  id: string;
-  deckId: string;
-  term: string;
-  definition: string;
-}
-
-export interface WritingPrompt {
-  id: string;
-  topicType: string;
-  promptEn: string;
-  promptJa: string;
-  targetWords: WritingTargetWord[];
-  wordLimit: WritingWordLimitType;
-  createdAt: string;
-}
-
-export interface WritingCorrectionPoint {
-  original: string;
-  corrected: string;
-  category: 'grammar' | 'vocabulary' | 'naturalness' | 'structure';
-  explanationJa: string;
-}
-
-export interface WritingFeedback {
-  score: number;
-  wordCount: number;
-  isWithinWordLimit: boolean;
-  overallCommentJa: string;
-  correctedFullText: string;
-  corrections: WritingCorrectionPoint[];
-  modelAnswerEn: string;
-  modelAnswerJa: string;
-}
-</file>
-
 <file path="src/App.tsx">
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { User } from '@supabase/supabase-js';
@@ -10385,6 +10822,10 @@ import {
   mapDBToStory,
 } from './services/storageService';
 import { createNewFSRSCard, getFSRSDueCards } from './services/fsrsService';
+import {
+  calculateStoryComprehensionRate,
+  countTotalWordsInSentences,
+} from './services/storyService';
 import { Sidebar } from './components/Sidebar';
 import { FlashcardStudy } from './components/FlashcardStudy';
 import { StoryTab } from './components/StoryTab';
@@ -10457,37 +10898,57 @@ async function upsertStoriesToSupabase(
 ) {
   if (storyList.length === 0) return;
 
-  const fullPayload = storyList.map((s) => ({
-    id: s.id,
-    user_id: userId,
-    title_en: s.titleEn,
-    title_ja: s.titleJa,
-    sentences: s.sentences,
-    used_terms: s.usedTerms,
-    model: s.model,
-    length: s.length,
-    tts_provider: s.ttsProvider,
-    audio_url: s.audioUrl ?? null,
-    word_timings: s.wordTimings ?? null,
-    created_at: s.createdAt,
-  }));
+  const fullPayload = storyList.map((s) => {
+    const comp = calculateStoryComprehensionRate(s);
+    const totalWords =
+      typeof s.totalWordCount === 'number' && s.totalWordCount > 0
+        ? s.totalWordCount
+        : countTotalWordsInSentences(s.sentences);
+
+    return {
+      id: s.id,
+      user_id: userId,
+      title_en: s.titleEn,
+      title_ja: s.titleJa,
+      sentences: s.sentences,
+      used_terms: s.usedTerms,
+      model: s.model,
+      length: s.length,
+      tts_provider: s.ttsProvider,
+      audio_url: s.audioUrl ?? null,
+      word_timings: s.wordTimings ?? null,
+      looked_up_words: s.lookedUpWords ?? [],
+      total_word_count: totalWords,
+      unique_word_count: comp.totalUnique,
+      comprehension_rate: comp.rate,
+      created_at: s.createdAt,
+    };
+  });
 
   const { error } = await supabase.from('stories').upsert(fullPayload);
   if (!error) return;
 
-  console.warn('stories初回保存リトライ（word_timings除外）:', error.message);
+  console.warn('stories初回保存リトライ（拡張カラム除外）:', error.message);
 
-  // word_timings カラムがDBに無い場合のフォールバック
-  const withoutTimings = fullPayload.map(({ word_timings, ...rest }) => rest);
+  // 追加カラムがDBに未作成の場合のフォールバック
+  const withoutOptional = fullPayload.map(
+    ({
+      word_timings,
+      looked_up_words,
+      total_word_count,
+      unique_word_count,
+      comprehension_rate,
+      ...rest
+    }) => rest
+  );
   const { error: retryErr1 } = await supabase
     .from('stories')
-    .upsert(withoutTimings);
+    .upsert(withoutOptional);
   if (!retryErr1) return;
 
-  console.warn('stories第2リトライ（拡張カラム除外）:', retryErr1.message);
+  console.warn('stories第2リトライ（旧スキーマ互換）:', retryErr1.message);
 
-  // audio_url / tts_provider も未追加の旧スキーマ用フォールバック
-  const minimalPayload = withoutTimings.map(
+  const minimalPayload = withoutOptional.map(
     ({ audio_url, tts_provider, ...minimal }) => minimal
   );
   const { error: retryErr2 } = await supabase
@@ -10737,7 +11198,7 @@ export default function App() {
       // ストーリーをIDでマージし、未同期分はクラウドへ補完
       const cloudStoryIds = new Set(cloudStories.map((s) => s.id));
       const unsyncedStories = localStories.filter((s) => !cloudStoryIds.has(s.id));
-      const mergedStories = [...unsyncedStories, ...cloudStories].sort(
+      const mergedStories = [...cloudStories, ...unsyncedStories].sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
       setStories(mergedStories);
@@ -10753,55 +11214,96 @@ export default function App() {
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
-      const u = session?.user ?? null;
-      setUser(u);
-      if (u) syncFromCloud(u);
+      const currentUser = session?.user ?? null;
+      setUser(currentUser);
+      if (currentUser) syncFromCloud(currentUser);
     });
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
-      const u = session?.user ?? null;
-      setUser(u);
-      if (u) {
-        syncFromCloud(u);
-      }
+      const currentUser = session?.user ?? null;
+      setUser(currentUser);
+      if (currentUser) syncFromCloud(currentUser);
     });
 
     return () => subscription.unsubscribe();
   }, [syncFromCloud]);
 
-  const handleUpdateSettings = useCallback(
-    async (newSettings: AppSettings) => {
-      setSettings(newSettings);
-      saveSettings(newSettings);
+  // 復習待ちカウント計算
+  const dueCount = useMemo(() => {
+    const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
+    return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount).dueCards.length;
+  }, [cards, reviewLogs, settings.newCardsPerDay]);
 
-      if (user) {
-        const cloudPayload = extractCloudSettings(newSettings);
-        const { error } = await supabase.from('user_settings').upsert({
-          user_id: user.id,
-          settings: cloudPayload,
-          updated_at: new Date().toISOString(),
-        });
-        if (error) {
-          console.error('設定のクラウド保存失敗:', error);
-        }
+  useEffect(() => {
+    syncAppBadge(dueCount);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        clearActiveDueNotifications();
+        syncAppBadge(dueCount);
       }
-    },
-    [user]
+    };
+    window.addEventListener('focus', handleVisibility);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', handleVisibility);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [dueCount]);
+
+  // 学習対象カードの計算
+  const studyCards = useMemo(() => {
+    const filtered = studyDeckId
+      ? cards.filter((c) => c.deckId === studyDeckId)
+      : cards;
+
+    if (studyMode === 'fsrs') {
+      const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
+      return getFSRSDueCards(filtered, settings.newCardsPerDay, todayNewCount).dueCards;
+    }
+    return filtered;
+  }, [cards, reviewLogs, studyDeckId, studyMode, settings.newCardsPerDay]);
+
+  const activeDeck = useMemo(
+    () => decks.find((d) => d.id === studyDeckId),
+    [decks, studyDeckId]
   );
 
-  // ==========================================
-  // フラッシュカード関連ハンドラ
-  // ==========================================
+  // 学習モード・デッキ切り替えハンドラ
+  const handleSelectStudyTarget = useCallback(
+    (mode: StudyModeType, deckId: string | null) => {
+      setStudyMode(mode);
+      setStudyDeckId(deckId);
+      saveStudyTarget(mode, deckId);
+      setCurrentTab('study');
+    },
+    []
+  );
+
+  const handleUpdateSettings = async (newSettings: AppSettings) => {
+    setSettings(newSettings);
+    saveSettings(newSettings);
+
+    if (user) {
+      const { error } = await supabase.from('user_settings').upsert({
+        user_id: user.id,
+        settings: extractCloudSettings(newSettings),
+        updated_at: new Date().toISOString(),
+      });
+      if (error) console.error('設定のクラウド保存エラー:', error);
+    }
+  };
+
+  // 単語セット新規作成
   const handleCreateSet = async (
     deckInfo: { name: string; description: string; existingDeckId?: string },
     newCardItems: { term: string; definition: string }[],
-    ttsProvider: TTSProvider,
+    ttsProvider: TTSProvider = 'web-speech',
     autoStudy = false
   ) => {
     let targetDeckId = deckInfo.existingDeckId;
-    const nowIso = new Date().toISOString();
 
     if (!targetDeckId) {
       const newDeck: Deck = {
@@ -10809,8 +11311,8 @@ export default function App() {
         name: deckInfo.name,
         description: deckInfo.description,
         color: '#2563eb',
-        icon: '📚',
-        createdAt: nowIso,
+        icon: 'BookOpen',
+        createdAt: new Date().toISOString(),
       };
       const updatedDecks = [newDeck, ...decks];
       setDecks(updatedDecks);
@@ -10818,7 +11320,7 @@ export default function App() {
       targetDeckId = newDeck.id;
 
       if (user) {
-        await supabase.from('decks').insert({
+        const { error } = await supabase.from('decks').insert({
           id: newDeck.id,
           user_id: user.id,
           name: newDeck.name,
@@ -10827,17 +11329,19 @@ export default function App() {
           icon: newDeck.icon,
           created_at: newDeck.createdAt,
         });
+        if (error) console.error('デッキ保存エラー:', error);
       }
     }
 
+    const baseTime = Date.now();
     const createdCards: Flashcard[] = newCardItems.map((item, idx) => ({
-      id: `card-${Date.now()}-${idx}`,
+      id: `card-${baseTime}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
       deckId: targetDeckId!,
       term: item.term,
       definition: item.definition,
       ttsProvider,
       fsrs: createNewFSRSCard(),
-      createdAt: new Date(Date.now() + idx).toISOString(),
+      createdAt: new Date(baseTime + idx).toISOString(),
     }));
 
     const updatedCards = [...cards, ...createdCards];
@@ -10845,7 +11349,7 @@ export default function App() {
     saveCards(updatedCards);
 
     if (user) {
-      await supabase.from('cards').insert(
+      const { error } = await supabase.from('cards').insert(
         createdCards.map((c) => ({
           id: c.id,
           user_id: user.id,
@@ -10853,240 +11357,163 @@ export default function App() {
           term: c.term,
           definition: c.definition,
           tts_provider: c.ttsProvider,
-          front_audio_url: null,
-          back_audio_url: null,
           fsrs: c.fsrs,
           created_at: c.createdAt,
         }))
       );
+      if (error) console.error('カード一括保存エラー:', error);
     }
 
     if (autoStudy && targetDeckId) {
-      setStudyMode('fsrs');
-      setStudyDeckId(targetDeckId);
-      saveStudyTarget('fsrs', targetDeckId);
-      setCurrentTab('study');
+      handleSelectStudyTarget('normal', targetDeckId);
     } else {
-      setLibraryFilter({ deckId: null, query: '' });
+      setLibraryFilter({ deckId: targetDeckId ?? null, query: '' });
       setCurrentTab('library');
     }
   };
 
-  // AI辞書から単語帳へ1枚追加するハンドラ
-  const handleAddWordToDeck = useCallback(
-    async (term: string, definition: string, targetDeckId?: string) => {
-      const nowIso = new Date().toISOString();
-      let deckIdToUse = targetDeckId;
+  // AI辞書から1単語をデッキへ追加
+  const handleAddWordFromDictionary = async (
+    term: string,
+    definition: string,
+    deckId?: string
+  ) => {
+    let targetDeckId = deckId;
 
-      if (!deckIdToUse) {
-        const existingDictDeck = decks.find(
-          (d) => d.name === 'AI辞書から追加'
-        );
-        if (existingDictDeck) {
-          deckIdToUse = existingDictDeck.id;
-        } else {
-          const newDeck: Deck = {
-            id: `deck-${Date.now()}`,
-            name: 'AI辞書から追加',
-            description: 'ストーリーや単語帳の辞書から登録した単語',
-            color: '#2563eb',
-            icon: '📖',
-            createdAt: nowIso,
-          };
-          const updatedDecks = [newDeck, ...decks];
-          setDecks(updatedDecks);
-          saveDecks(updatedDecks);
-          deckIdToUse = newDeck.id;
+    if (!targetDeckId || !decks.some((d) => d.id === targetDeckId)) {
+      if (decks.length > 0) {
+        targetDeckId = decks[0].id;
+      } else {
+        const newDeck: Deck = {
+          id: `deck-${Date.now()}`,
+          name: 'AI辞書から追加',
+          description: 'ストーリー・辞書から保存した英単語',
+          color: '#2563eb',
+          icon: 'BookOpen',
+          createdAt: new Date().toISOString(),
+        };
+        const updatedDecks = [newDeck, ...decks];
+        setDecks(updatedDecks);
+        saveDecks(updatedDecks);
+        targetDeckId = newDeck.id;
 
-          if (user) {
-            await supabase.from('decks').insert({
-              id: newDeck.id,
-              user_id: user.id,
-              name: newDeck.name,
-              description: newDeck.description,
-              color: newDeck.color,
-              icon: newDeck.icon,
-              created_at: newDeck.createdAt,
-            });
-          }
-        }
-      }
-
-      const newCard: Flashcard = {
-        id: `card-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        deckId: deckIdToUse,
-        term: term.trim(),
-        definition: definition.trim(),
-        ttsProvider: 'web-speech',
-        fsrs: createNewFSRSCard(),
-        createdAt: nowIso,
-      };
-
-      const updatedCards = [...cards, newCard];
-      setCards(updatedCards);
-      saveCards(updatedCards);
-
-      if (user) {
-        await supabase.from('cards').insert({
-          id: newCard.id,
-          user_id: user.id,
-          deck_id: newCard.deckId,
-          term: newCard.term,
-          definition: newCard.definition,
-          tts_provider: newCard.ttsProvider,
-          front_audio_url: null,
-          back_audio_url: null,
-          fsrs: newCard.fsrs,
-          created_at: newCard.createdAt,
-        });
-      }
-    },
-    [decks, cards, user]
-  );
-
-  const handleEditDeck = useCallback(
-    async (
-      deckId: string,
-      updates: {
-        name: string;
-        description: string;
-        ttsProvider?: TTSProvider;
-      }
-    ) => {
-      const updatedDecks = decks.map((d) =>
-        d.id === deckId
-          ? {
-              ...d,
-              name: updates.name,
-              description: updates.description,
-            }
-          : d
-      );
-      setDecks(updatedDecks);
-      saveDecks(updatedDecks);
-
-      if (user) {
-        const { error } = await supabase
-          .from('decks')
-          .update({
-            name: updates.name,
-            description: updates.description,
-          })
-          .eq('id', deckId)
-          .eq('user_id', user.id);
-
-        if (error) {
-          console.error('デッキ更新エラー:', error);
-        }
-      }
-    },
-    [decks, user]
-  );
-
-  const handleCardReviewed = useCallback(
-    async (updatedCard: Flashcard, rating: ReviewRating) => {
-      setCards((prev) => {
-        const next = prev.map((c) => (c.id === updatedCard.id ? updatedCard : c));
-        saveCards(next);
-        return next;
-      });
-
-      const entry = logReview({
-        cardId: updatedCard.id,
-        deckId: updatedCard.deckId,
-        rating,
-      });
-      setReviewLogs((prev) => [...prev, entry]);
-
-      if (user) {
-        const [cardRes, logRes] = await Promise.all([
-          supabase
-            .from('cards')
-            .update({ fsrs: updatedCard.fsrs })
-            .eq('id', updatedCard.id),
-          supabase.from('review_logs').upsert({
-            id: entry.id,
+        if (user) {
+          await supabase.from('decks').insert({
+            id: newDeck.id,
             user_id: user.id,
-            card_id: entry.cardId,
-            deck_id: entry.deckId,
-            rating: entry.rating,
-            reviewed_at: entry.reviewedAt,
-          }),
-        ]);
-        if (cardRes.error) console.error('カードFSRS更新エラー:', cardRes.error);
-        if (logRes.error) console.error('復習ログ保存エラー:', logRes.error);
+            name: newDeck.name,
+            description: newDeck.description,
+            color: newDeck.color,
+            icon: newDeck.icon,
+            created_at: newDeck.createdAt,
+          });
+        }
       }
-    },
-    [user]
-  );
+    }
 
-  const handleCardUpdated = useCallback(
-    async (updatedCard: Flashcard) => {
-      setCards((prev) => {
-        const next = prev.map((c) => (c.id === updatedCard.id ? updatedCard : c));
-        saveCards(next);
-        return next;
+    const newCard: Flashcard = {
+      id: `card-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      deckId: targetDeckId!,
+      term,
+      definition,
+      ttsProvider: 'web-speech',
+      fsrs: createNewFSRSCard(),
+      createdAt: new Date().toISOString(),
+    };
+
+    const updatedCards = [...cards, newCard];
+    setCards(updatedCards);
+    saveCards(updatedCards);
+
+    if (user) {
+      const { error } = await supabase.from('cards').insert({
+        id: newCard.id,
+        user_id: user.id,
+        deck_id: newCard.deckId,
+        term: newCard.term,
+        definition: newCard.definition,
+        tts_provider: newCard.ttsProvider,
+        fsrs: newCard.fsrs,
+        created_at: newCard.createdAt,
       });
+      if (error) console.error('辞書カードの保存エラー:', error);
+    }
+  };
 
-      if (user) {
-        await supabase
-          .from('cards')
-          .update({
-            front_audio_url: updatedCard.frontAudioUrl ?? null,
-            back_audio_url: updatedCard.backAudioUrl ?? null,
-          })
-          .eq('id', updatedCard.id);
-      }
-    },
-    [user]
-  );
+  // ストーリー新規作成・更新・削除
+  const handleStoryCreated = async (newStory: GeneratedStory) => {
+    const updated = [newStory, ...stories];
+    setStories(updated);
+    saveStories(updated);
+    setSelectedStoryId(newStory.id);
+    setCurrentTab('story');
 
-  const handleEditCard = useCallback(
-    async (
-      cardId: string,
-      updates: { term: string; definition: string; ttsProvider: TTSProvider }
-    ) => {
-      const target = cards.find((c) => c.id === cardId);
-      if (!target) return;
+    if (user) {
+      await upsertStoriesToSupabase(user.id, [newStory]);
+    }
+  };
 
-      const updatedCard: Flashcard = {
-        ...target,
-        term: updates.term,
-        definition: updates.definition,
-        ttsProvider: updates.ttsProvider,
-        frontAudioUrl: undefined,
-        backAudioUrl: undefined,
-      };
+  const handleStoryUpdated = async (updatedStory: GeneratedStory) => {
+    const updated = stories.map((s) =>
+      s.id === updatedStory.id ? updatedStory : s
+    );
+    setStories(updated);
+    saveStories(updated);
 
-      setCards((prev) => {
-        const next = prev.map((c) => (c.id === cardId ? updatedCard : c));
-        saveCards(next);
-        return next;
-      });
+    if (user) {
+      await upsertStoriesToSupabase(user.id, [updatedStory]);
+    }
+  };
 
-      if (user) {
-        await supabase
-          .from('cards')
-          .update({
-            term: updatedCard.term,
-            definition: updatedCard.definition,
-            tts_provider: updatedCard.ttsProvider,
-            front_audio_url: null,
-            back_audio_url: null,
-          })
-          .eq('id', cardId);
-      }
-    },
-    [cards, user]
-  );
+  const handleStoryDeleted = async (storyId: string) => {
+    const updated = stories.filter((s) => s.id !== storyId);
+    setStories(updated);
+    saveStories(updated);
+    if (selectedStoryId === storyId) {
+      setSelectedStoryId(updated[0]?.id ?? null);
+    }
+
+    if (user) {
+      await supabase
+        .from('stories')
+        .delete()
+        .eq('id', storyId)
+        .eq('user_id', user.id);
+    }
+  };
+
+  const handleEditDeck = async (
+    deckId: string,
+    updates: {
+      name: string;
+      description: string;
+    }
+  ) => {
+    const updatedDecks = decks.map((d) =>
+      d.id === deckId
+        ? { ...d, name: updates.name, description: updates.description }
+        : d
+    );
+    setDecks(updatedDecks);
+    saveDecks(updatedDecks);
+
+    if (user) {
+      const { error } = await supabase
+        .from('decks')
+        .update({ name: updates.name, description: updates.description })
+        .eq('id', deckId)
+        .eq('user_id', user.id);
+      if (error) console.error('デッキ更新エラー:', error);
+    }
+  };
 
   const handleDeleteDeck = async (deckId: string) => {
-    const remainingDecks = decks.filter((d) => d.id !== deckId);
-    const remainingCards = cards.filter((c) => c.deckId !== deckId);
-    setDecks(remainingDecks);
-    saveDecks(remainingDecks);
-    setCards(remainingCards);
-    saveCards(remainingCards);
+    const updatedDecks = decks.filter((d) => d.id !== deckId);
+    const updatedCards = cards.filter((c) => c.deckId !== deckId);
+    setDecks(updatedDecks);
+    saveDecks(updatedDecks);
+    setCards(updatedCards);
+    saveCards(updatedCards);
 
     if (studyDeckId === deckId) {
       setStudyDeckId(null);
@@ -11094,173 +11521,147 @@ export default function App() {
     }
 
     if (user) {
-      await supabase.from('decks').delete().eq('id', deckId);
+      await supabase.from('decks').delete().eq('id', deckId).eq('user_id', user.id);
     }
   };
 
   const handleDeleteCard = async (cardId: string) => {
-    const remainingCards = cards.filter((c) => c.id !== cardId);
-    setCards(remainingCards);
-    saveCards(remainingCards);
+    const updatedCards = cards.filter((c) => c.id !== cardId);
+    setCards(updatedCards);
+    saveCards(updatedCards);
 
     if (user) {
-      await supabase.from('cards').delete().eq('id', cardId);
+      await supabase.from('cards').delete().eq('id', cardId).eq('user_id', user.id);
     }
   };
 
-  const handleResetCard = async (cardId: string) => {
-    const freshFsrs = createNewFSRSCard();
-    const updated = cards.map((c) =>
-      c.id === cardId ? { ...c, fsrs: freshFsrs } : c
-    );
-    setCards(updated);
-    saveCards(updated);
+  const handleEditCard = async (
+    cardId: string,
+    updates: { term: string; definition: string; ttsProvider: TTSProvider }
+  ) => {
+    const targetCard = cards.find((c) => c.id === cardId);
+    if (!targetCard) return;
+
+    const termChanged = targetCard.term !== updates.term;
+    const defChanged = targetCard.definition !== updates.definition;
+
+    const updatedCard: Flashcard = {
+      ...targetCard,
+      term: updates.term,
+      definition: updates.definition,
+      ttsProvider: 'web-speech',
+      frontAudioUrl: termChanged ? undefined : targetCard.frontAudioUrl,
+      backAudioUrl: defChanged ? undefined : targetCard.backAudioUrl,
+    };
+
+    const updatedCards = cards.map((c) => (c.id === cardId ? updatedCard : c));
+    setCards(updatedCards);
+    saveCards(updatedCards);
 
     if (user) {
-      await supabase
+      const { error } = await supabase
         .from('cards')
-        .update({ fsrs: freshFsrs })
-        .eq('id', cardId);
+        .update({
+          term: updatedCard.term,
+          definition: updatedCard.definition,
+          tts_provider: 'web-speech',
+          front_audio_url: updatedCard.frontAudioUrl ?? null,
+          back_audio_url: updatedCard.backAudioUrl ?? null,
+        })
+        .eq('id', cardId)
+        .eq('user_id', user.id);
+      if (error) console.error('カード編集保存エラー:', error);
     }
   };
 
   const handleResetDeck = async (deckId: string) => {
-    const updated = cards.map((c) =>
+    const updatedCards = cards.map((c) =>
       c.deckId === deckId ? { ...c, fsrs: createNewFSRSCard() } : c
     );
-    setCards(updated);
-    saveCards(updated);
+    setCards(updatedCards);
+    saveCards(updatedCards);
 
     if (user) {
-      const targetCards = updated.filter((c) => c.deckId === deckId);
-      await Promise.all(
-        targetCards.map((c) =>
-          supabase.from('cards').update({ fsrs: c.fsrs }).eq('id', c.id)
-        )
-      );
-    }
-  };
-
-  // ==========================================
-  // ストーリー関連ハンドラ
-  // ==========================================
-  const handleStoryCreated = useCallback(
-    async (newStory: GeneratedStory) => {
-      setStories((prev) => {
-        const next = [newStory, ...prev];
-        saveStories(next);
-        return next;
-      });
-      setSelectedStoryId(newStory.id);
-      setCurrentTab('story');
-
-      if (user) {
-        await upsertStoriesToSupabase(user.id, [newStory]);
-      }
-    },
-    [user]
-  );
-
-  const handleStoryUpdated = useCallback(
-    async (updatedStory: GeneratedStory) => {
-      setStories((prev) => {
-        const next = prev.map((s) =>
-          s.id === updatedStory.id ? updatedStory : s
-        );
-        saveStories(next);
-        return next;
-      });
-
-      if (user) {
-        await upsertStoriesToSupabase(user.id, [updatedStory]);
-      }
-    },
-    [user]
-  );
-
-  const handleDeleteStory = useCallback(
-    async (storyId: string) => {
-      setStories((prev) => {
-        const next = prev.filter((s) => s.id !== storyId);
-        saveStories(next);
-        return next;
-      });
-      if (selectedStoryId === storyId) {
-        setSelectedStoryId(null);
-      }
-
-      if (user) {
+      const targetCards = updatedCards.filter((c) => c.deckId === deckId);
+      for (const card of targetCards) {
         await supabase
-          .from('stories')
-          .delete()
-          .eq('id', storyId)
+          .from('cards')
+          .update({ fsrs: card.fsrs })
+          .eq('id', card.id)
           .eq('user_id', user.id);
       }
-    },
-    [user, selectedStoryId]
-  );
-
-  const handleSelectTarget = (mode: StudyModeType, deckId: string | null) => {
-    setStudyMode(mode);
-    setStudyDeckId(deckId);
-    saveStudyTarget(mode, deckId);
+    }
   };
 
-  const todayNewCount = useMemo(
-    () => getTodayNewCardsCount(cards, reviewLogs),
-    [cards, reviewLogs]
-  );
+  const handleCardReviewed = async (
+    updatedCard: Flashcard,
+    rating: ReviewRating
+  ) => {
+    const updatedCards = cards.map((c) =>
+      c.id === updatedCard.id ? updatedCard : c
+    );
+    setCards(updatedCards);
+    saveCards(updatedCards);
 
-  const totalDueCount = useMemo(() => {
-    return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount)
-      .dueCards.length;
-  }, [cards, settings.newCardsPerDay, todayNewCount]);
+    const newLog = logReview({
+      cardId: updatedCard.id,
+      deckId: updatedCard.deckId,
+      rating,
+    });
+    setReviewLogs((prev) => [...prev, newLog]);
 
-  // 復習待ち枚数が変わったらアプリアイコンのバッジを更新＆完了時は通知を消去
-  useEffect(() => {
-    syncAppBadge(totalDueCount);
-    if (totalDueCount === 0) {
-      clearActiveDueNotifications();
+    if (user) {
+      await Promise.all([
+        supabase
+          .from('cards')
+          .update({ fsrs: updatedCard.fsrs })
+          .eq('id', updatedCard.id)
+          .eq('user_id', user.id),
+        supabase.from('review_logs').insert({
+          id: newLog.id,
+          user_id: user.id,
+          card_id: newLog.cardId,
+          deck_id: newLog.deckId,
+          rating: newLog.rating,
+          reviewed_at: newLog.reviewedAt,
+        }),
+      ]);
     }
-  }, [totalDueCount]);
+  };
 
-  // アプリを前面で開いた時にスマホ通知バーから残っている通知を即座に消去
-  useEffect(() => {
-    clearActiveDueNotifications();
+  const handleCardUpdated = async (updatedCard: Flashcard) => {
+    const updatedCards = cards.map((c) =>
+      c.id === updatedCard.id ? updatedCard : c
+    );
+    setCards(updatedCards);
+    saveCards(updatedCards);
 
-    const handleVisible = () => {
-      if (document.visibilityState === 'visible') {
-        clearActiveDueNotifications();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisible);
-    window.addEventListener('focus', handleVisible);
-
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisible);
-      window.removeEventListener('focus', handleVisible);
-    };
-  }, []);
-
-  const currentStudyDeck = studyDeckId
-    ? decks.find((d) => d.id === studyDeckId)
-    : undefined;
-
-  const targetStudyCards = useMemo(() => {
-    const filteredByDeck = studyDeckId
-      ? cards.filter((c) => c.deckId === studyDeckId)
-      : cards;
-
-    if (studyMode === 'normal') {
-      return filteredByDeck;
+    if (user) {
+      await supabase
+        .from('cards')
+        .update({
+          front_audio_url: updatedCard.frontAudioUrl ?? null,
+          back_audio_url: updatedCard.backAudioUrl ?? null,
+        })
+        .eq('id', updatedCard.id)
+        .eq('user_id', user.id);
     }
+  };
 
-    return getFSRSDueCards(
-      filteredByDeck,
-      settings.newCardsPerDay,
-      todayNewCount
-    ).dueCards;
-  }, [cards, studyDeckId, studyMode, settings.newCardsPerDay, todayNewCount]);
+  const handleSelectHistoryCard = (card: Flashcard) => {
+    setLibraryFilter({ deckId: card.deckId, query: card.term });
+    setCurrentTab('library');
+  };
+
+  const handleTabChange = (tab: TabType) => {
+    if (tab === 'library') {
+      setLibraryFilter({ deckId: null, query: '' });
+    }
+    if (tab === 'add') {
+      setAddInitialSubTab('flashcard');
+    }
+    setCurrentTab(tab);
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col md:flex-row">
@@ -11268,39 +11669,29 @@ export default function App() {
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
         currentTab={currentTab}
-        onTabChange={(tab) => {
-          if (tab === 'library') {
-            setLibraryFilter({ deckId: null, query: '' });
-          } else if (tab === 'add') {
-            setAddInitialSubTab('flashcard');
-          }
-          setCurrentTab(tab);
-        }}
-        dueCount={totalDueCount}
+        onTabChange={handleTabChange}
+        dueCount={dueCount}
         totalDecks={decks.length}
         cards={cards}
         decks={decks}
+        onSelectHistoryCard={handleSelectHistoryCard}
         user={user}
-        onSelectHistoryCard={(card) => {
-          setLibraryFilter({ deckId: card.deckId, query: card.term });
-          setCurrentTab('library');
-        }}
       />
 
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-screen">
         {currentTab === 'study' ? (
           <FlashcardStudy
-            cards={targetStudyCards}
+            cards={studyCards}
             allCards={cards}
             decks={decks}
-            deck={currentStudyDeck}
+            deck={activeDeck}
             studyMode={studyMode}
             selectedDeckId={studyDeckId}
             settings={settings}
             onCardReviewed={handleCardReviewed}
             onCardUpdated={handleCardUpdated}
             onOpenSidebar={() => setIsSidebarOpen(true)}
-            onSelectTarget={handleSelectTarget}
+            onSelectTarget={handleSelectStudyTarget}
             onNavigateToAdd={() => {
               setAddInitialSubTab('flashcard');
               setCurrentTab('add');
@@ -11314,8 +11705,8 @@ export default function App() {
             settings={settings}
             initialStoryId={selectedStoryId}
             onStoryUpdated={handleStoryUpdated}
-            onStoryDeleted={handleDeleteStory}
-            onAddWordToDeck={handleAddWordToDeck}
+            onStoryDeleted={handleStoryDeleted}
+            onAddWordToDeck={handleAddWordFromDictionary}
             onOpenSidebar={() => setIsSidebarOpen(true)}
             onNavigateToCreateStory={() => {
               setAddInitialSubTab('story');
@@ -11346,36 +11737,7 @@ export default function App() {
               </h1>
             </header>
 
-            <main className="flex-1 max-w-3xl w-full mx-auto px-4 pt-3 md:pt-7 pb-10">
-              {currentTab === 'library' && (
-                <LibraryTab
-                  decks={decks}
-                  cards={cards}
-                  stories={stories}
-                  settings={settings}
-                  initialDeckId={libraryFilter.deckId}
-                  initialSearchQuery={libraryFilter.query}
-                  onStartStudy={(deckId, isPractice) => {
-                    const mode: StudyModeType = isPractice ? 'normal' : 'fsrs';
-                    setStudyMode(mode);
-                    setStudyDeckId(deckId);
-                    saveStudyTarget(mode, deckId);
-                    setCurrentTab('study');
-                  }}
-                  onAddWordToDeck={handleAddWordToDeck}
-                  onEditDeck={handleEditDeck}
-                  onDeleteDeck={handleDeleteDeck}
-                  onDeleteCard={handleDeleteCard}
-                  onEditCard={handleEditCard}
-                  onResetDeck={handleResetDeck}
-                  onOpenStory={(storyId) => {
-                    setSelectedStoryId(storyId);
-                    setCurrentTab('story');
-                  }}
-                  onDeleteStory={handleDeleteStory}
-                />
-              )}
-
+            <main className="flex-1 max-w-3xl w-full mx-auto px-4 pt-3 md:pt-7">
               {currentTab === 'add' && (
                 <AddModal
                   decks={decks}
@@ -11389,11 +11751,37 @@ export default function App() {
                 />
               )}
 
+              {currentTab === 'library' && (
+                <LibraryTab
+                  decks={decks}
+                  cards={cards}
+                  stories={stories}
+                  settings={settings}
+                  initialDeckId={libraryFilter.deckId}
+                  initialSearchQuery={libraryFilter.query}
+                  onStartStudy={(deckId) => {
+                    handleSelectStudyTarget('normal', deckId);
+                  }}
+                  onAddWordToDeck={handleAddWordFromDictionary}
+                  onEditDeck={handleEditDeck}
+                  onDeleteDeck={handleDeleteDeck}
+                  onDeleteCard={handleDeleteCard}
+                  onEditCard={handleEditCard}
+                  onResetDeck={handleResetDeck}
+                  onOpenStory={(storyId) => {
+                    setSelectedStoryId(storyId);
+                    setCurrentTab('story');
+                  }}
+                  onDeleteStory={handleStoryDeleted}
+                />
+              )}
+
               {currentTab === 'settings' && (
                 <SettingsTab
                   settings={settings}
                   user={user}
                   onUpdateSettings={handleUpdateSettings}
+                  onBack={() => setCurrentTab('study')}
                 />
               )}
             </main>
