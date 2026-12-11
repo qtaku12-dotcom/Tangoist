@@ -215,7 +215,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     return () => window.clearInterval(timerId);
   }, [isWpmMeasuring, isStopwatchPaused, isWpmQuizMode, dictTarget]);
 
-  // 学習ツール表示ステート（ターゲット単語のみデフォルトON、他は読書モードでOFF）
+  // 学習ツール表示ステート
   const [showTargetWords, setShowTargetWords] = useState(false);
   const [showTranslation, setShowTranslation] = useState(false);
   const [showSvoc, setShowSvoc] = useState(false);
