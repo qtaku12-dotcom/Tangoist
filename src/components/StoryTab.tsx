@@ -1131,14 +1131,15 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     return renderSentenceWords(sentenceIdx);
   };
 
-  const progressPct =
+    const progressPct =
     effectiveDuration > 0
       ? Math.min(100, (currentTime / effectiveDuration) * 100)
       : 0;
 
-  const sheetOpacity = isPlayerClosing
-    ? 0
-    : Math.max(0.25, 1 - Math.max(0, playerDragY) / 170);
+  const remainingTime = Math.max(0, effectiveDuration - currentTime);
+
+  // スワイプ中はパネルを薄くせず（opacity: 1）、閉じる瞬間だけフェードアウトする
+  const sheetOpacity = isPlayerClosing ? 0 : 1;
 
   // 本文モザイク（ぼかし）判定：WPM測定中に停止ボタンを押した瞬間オンにする
   const isTextBlurred = isWpmMeasuring && isStopwatchPaused && !isWpmQuizMode;
@@ -1735,15 +1736,15 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             }}
             className="pointer-events-auto w-full max-w-2xl bg-white/95 backdrop-blur-md border-t border-x border-slate-200/90 rounded-t-3xl shadow-[0_-10px_30px_-10px_rgba(15,23,42,0.12)] px-5 pt-2.5 pb-5 sm:pb-6 space-y-3 touch-none animate-fade-in"
           >
-            {/* ボトムシート上部ドラッグハンドル */}
+            {/* ボトムシート上部ドラッグハンドル（黒） */}
             <div
               className="flex justify-center pt-0.5 pb-1 cursor-grab active:cursor-grabbing"
               title="下にスワイプして閉じる"
             >
-              <div className="w-10 h-1 rounded-full bg-slate-200" />
+              <div className="w-10 h-1 rounded-full bg-slate-900" />
             </div>
 
-            {/* 進捗バー（青） */}
+            {/* 進捗バー（左の経過時間は非表示・右に残り時間を表示） */}
             {isPreparingAudio ? (
               <div className="flex items-center justify-center space-x-2 text-xs font-bold text-blue-600 py-0.5">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1751,17 +1752,14 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               </div>
             ) : (
               <div className="flex items-center space-x-2.5 text-[11px] font-mono text-slate-400">
-                <span className="w-9 text-right flex-shrink-0">
-                  {formatTime(currentTime)}
-                </span>
                 <div className="flex-1 h-1.5 bg-blue-100/80 rounded-full overflow-hidden">
                   <div
                     className="h-full bg-blue-600 rounded-full transition-all duration-100"
                     style={{ width: `${progressPct}%` }}
                   />
                 </div>
-                <span className="w-9 flex-shrink-0">
-                  {formatTime(effectiveDuration)}
+                <span className="w-11 text-right flex-shrink-0">
+                  -{formatTime(remainingTime)}
                 </span>
               </div>
             )}
