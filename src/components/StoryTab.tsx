@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   HelpCircle,
   Home,
+  Highlighter,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -214,7 +215,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     return () => window.clearInterval(timerId);
   }, [isWpmMeasuring, isStopwatchPaused, isWpmQuizMode, dictTarget]);
 
-  // 初期状態はすべて false（＝読書のみモード）
+  // 学習ツール表示ステート（ターゲット単語のみデフォルトON、他は読書モードでOFF）
+  const [showTargetWords, setShowTargetWords] = useState(true);
   const [showTranslation, setShowTranslation] = useState(false);
   const [showSvoc, setShowSvoc] = useState(false);
   const [showAudioPlayer, setShowAudioPlayer] = useState(false);
@@ -421,6 +423,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     audioRef.current = null;
     loadedAudioStoryIdRef.current = null;
     setDuration(0);
+    setShowTargetWords(true);
     setShowTranslation(false);
     setShowSvoc(false);
     setShowAudioPlayer(false);
@@ -979,6 +982,9 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     [usedSet]
   );
 
+  // ターゲット単語のハイライト（青下線・太字）を表示すべきか判定
+  const shouldHighlightTargetWords = !isWpmMeasuring && showTargetWords;
+
   const renderSentenceWords = (sentenceIdx: number) => {
     const tokens = tokensBySentence[sentenceIdx] || [];
     const sentenceText = story?.sentences[sentenceIdx]?.en || '';
@@ -986,7 +992,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     return tokens.map((token, idx) => {
       const isHighlighted =
         showAudioPlayer && token.globalWordIdx === activeWordIdx;
-      const showVocabUnderline = !isWpmMeasuring && isTargetVocabWord(token.text);
+      const showVocabUnderline =
+        shouldHighlightTargetWords && isTargetVocabWord(token.text);
 
       return (
         <React.Fragment key={token.globalWordIdx}>
@@ -1075,7 +1082,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         if (/^\s+$/.test(seg) || seg === '') {
           return <React.Fragment key={segIdx}>{seg}</React.Fragment>;
         }
-        const isVocab = !isWpmMeasuring && isTargetVocabWord(seg);
+        const isVocab = shouldHighlightTargetWords && isTargetVocabWord(seg);
         return (
           <span
             key={segIdx}
@@ -1157,13 +1164,13 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         />
       )}
 
-    {/* 上部の霧（グラデーションフェード：少し上に上げてスッキリさせる） */}
+      {/* 上部の霧（グラデーションフェード） */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute top-0 left-0 right-0 h-14 bg-gradient-to-b from-white via-white/80 to-transparent z-20"
       />
 
-      {/* 上部オーバーレイコントロール（WPM測定中は上部のストップウォッチボタンも含め完全非表示） */}
+      {/* 上部オーバーレイコントロール（WPM測定中は完全非表示） */}
       {!isWpmMeasuring && (
         <div className="absolute top-3.5 left-3.5 right-3.5 md:left-8 md:right-8 z-40 pointer-events-none flex items-center justify-between gap-2">
           {/* 左側：サイドバー開閉 ＆ ストーリー選択ドロップダウン */}
@@ -1290,7 +1297,25 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                     ツール
                   </div>
 
-                  {/* 1. 翻訳 */}
+                  {/* 1. ターゲット単語（青下線ハイライト表示切替） */}
+                  <button
+                    type="button"
+                    onClick={() => setShowTargetWords((prev) => !prev)}
+                    aria-pressed={showTargetWords}
+                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition"
+                  >
+                    <div className="flex items-center space-x-3">
+                      <Highlighter className="w-4 h-4 text-blue-600 flex-shrink-0" />
+                      <span className="text-[13px] font-bold text-slate-900">
+                        ターゲット単語
+                      </span>
+                    </div>
+                    {showTargetWords && (
+                      <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
+                    )}
+                  </button>
+
+                  {/* 2. 翻訳 */}
                   <button
                     type="button"
                     disabled={isTranslating}
@@ -1314,7 +1339,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                     )}
                   </button>
 
-                  {/* 2. SVOC */}
+                  {/* 3. SVOC */}
                   <button
                     type="button"
                     disabled={isAnalyzingSvoc}
@@ -1345,7 +1370,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                     )}
                   </button>
 
-                  {/* 3. リスニング */}
+                  {/* 4. リスニング */}
                   <button
                     type="button"
                     onClick={() => {
@@ -1366,7 +1391,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                     )}
                   </button>
 
-                  {/* 4. ライティング */}
+                  {/* 5. ライティング */}
                   <button
                     type="button"
                     onClick={() => {
@@ -1392,9 +1417,9 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         </div>
       )}
 
-      {/* メインスクロール領域 */}
+      {/* メインスクロール領域（ボタンより下に十分な余白を確保） */}
       <main
-        className={`flex-1 overflow-y-auto bg-white px-5 sm:px-10 pt-20 md:pt-20 ${
+        className={`flex-1 overflow-y-auto bg-white px-5 sm:px-10 pt-24 md:pt-24 ${
           isWpmMeasuring || (showAudioPlayer && !showSvoc) ? 'pb-40' : 'pb-16'
         }`}
       >
