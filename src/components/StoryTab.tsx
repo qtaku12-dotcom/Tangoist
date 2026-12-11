@@ -124,21 +124,10 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   // WPM測定中かどうか（WPMモードがオン かつ まだ計測値が確定していない状態）
   const isWpmMeasuring = Boolean(story?.wpmMode && !story?.measuredWpm);
 
-  // WPMストップウォッチ ＆ 確認問題ステート
+  // WPMストップウォッチステート
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [isStopwatchPaused, setIsStopwatchPaused] = useState(false);
-  const [isGeneratingQuestions, setIsGeneratingQuestions] = useState(false);
-  const [showWpmResultPanel, setShowWpmResultPanel] = useState(false);
-  const [selectedAnswers, setSelectedAnswers] = useState<Record<number, number>>(
-    {}
-  );
-  const [quizSubmitted, setQuizSubmitted] = useState(false);
   const prefetchedQuizStoryIdRef = useRef<string | null>(null);
-
-  const comprehension = useMemo(() => {
-    if (!story) return null;
-    return calculateStoryComprehensionRate(story);
-  }, [story]);
 
   // 既存ストーリーで総語数・ユニーク数・理解率が未計算の場合、自動で算出して保存
   useEffect(() => {
@@ -164,17 +153,10 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
   // WPM測定対象ストーリーを開いたら、ストップウォッチ初期化＆読んでいる裏側で確認問題を生成
   useEffect(() => {
-    if (!story) return;
-
-    if (!isWpmMeasuring) {
-      return;
-    }
+    if (!story || !isWpmMeasuring) return;
 
     setElapsedSeconds(0);
     setIsStopwatchPaused(false);
-    setShowWpmResultPanel(false);
-    setSelectedAnswers({});
-    setQuizSubmitted(false);
 
     if (
       (!story.comprehensionQuestions ||
@@ -182,7 +164,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       prefetchedQuizStoryIdRef.current !== story.id
     ) {
       prefetchedQuizStoryIdRef.current = story.id;
-      setIsGeneratingQuestions(true);
 
       generateStoryComprehensionQuestions(
         story.titleEn,
@@ -200,21 +181,13 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         })
         .catch((err) => {
           console.warn('確認問題の事前生成をスキップしました:', err);
-        })
-        .finally(() => {
-          setIsGeneratingQuestions(false);
         });
     }
   }, [story?.id, isWpmMeasuring]);
 
-  // ストップウォッチのカウントアップ（AI辞書表示中・一時停止中・結果表示中は自動停止）
+  // ストップウォッチのカウントアップ（AI辞書表示中・一時停止中は自動停止）
   useEffect(() => {
-    if (
-      !isWpmMeasuring ||
-      isStopwatchPaused ||
-      Boolean(dictTarget) ||
-      showWpmResultPanel
-    ) {
+    if (!isWpmMeasuring || isStopwatchPaused || Boolean(dictTarget)) {
       return;
     }
 
@@ -225,7 +198,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     }, 1000);
 
     return () => window.clearInterval(timerId);
-  }, [isWpmMeasuring, isStopwatchPaused, dictTarget, showWpmResultPanel]);
+  }, [isWpmMeasuring, isStopwatchPaused, dictTarget]);
 
   // 初期状態はすべて false（＝読書のみモード）
   const [showTranslation, setShowTranslation] = useState(false);
@@ -439,7 +412,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     setShowAudioPlayer(false);
     setPlayerDragY(0);
     setIsPlayerClosing(false);
-    setShowWpmResultPanel(false);
   }, [story?.id, stopAllPlayback]);
 
   useEffect(() => {
@@ -456,7 +428,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     }
   }, [activeWordIdx, isPlaying]);
 
-  // 読み終わり（WPM確定）ボタン押下時の処理
+  // 読み終わり（WPM確定）ボタン押下時の処理（下部パネルは出さず、数値のみ保存して通常画面へ戻る）
   const handleFinishWpmReading = () => {
     if (!story) return;
     const safeSeconds = Math.max(1, elapsedSeconds);
@@ -467,7 +439,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
     const calculatedWpm = Math.round((totalWords / safeSeconds) * 60);
 
-    setShowWpmResultPanel(true);
     onStoryUpdated({
       ...story,
       totalWordCount: totalWords,
@@ -1141,7 +1112,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
           </div>
         ) : (
           <>
-            {/* 左側：サイドバー開閉 ＆ ストーリー選択ドロップダウン */}
+            {/* 左側：サイドバー開閉 ＆ ストーリー選択ドロップダウン（WPM・理解率は非表示） */}
             <div className="pointer-events-auto flex items-center space-x-2 min-w-0 relative">
               <button
                 type="button"
@@ -1171,28 +1142,9 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                     : 'hover:bg-slate-50 text-slate-900'
                 }`}
               >
-                <span className="truncate max-w-[140px] sm:max-w-[300px]">
+                <span className="truncate max-w-[180px] sm:max-w-[340px]">
                   {story ? story.titleEn : 'ストーリーを選択'}
                 </span>
-                {story?.measuredWpm && (
-                  <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 flex-shrink-0">
-                    {story.measuredWpm} WPM
-                  </span>
-                )}
-                {comprehension && (
-                  <span
-                    title={`未知語 ${comprehension.unknownCount} / ${comprehension.totalUnique}語`}
-                    className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full flex-shrink-0 ${
-                      comprehension.rate >= 95
-                        ? 'bg-emerald-50 text-emerald-700'
-                        : comprehension.rate >= 85
-                        ? 'bg-blue-50 text-blue-700'
-                        : 'bg-amber-50 text-amber-700'
-                    }`}
-                  >
-                    {comprehension.rate}%
-                  </span>
-                )}
                 <ChevronDown
                   className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
                     isStoryMenuOpen ? 'rotate-180 text-slate-700' : ''
@@ -1210,7 +1162,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                       <div className="max-h-64 overflow-y-auto space-y-0.5">
                         {stories.map((s) => {
                           const isSelected = story?.id === s.id;
-                          const itemComp = calculateStoryComprehensionRate(s);
                           return (
                             <div
                               key={s.id}
@@ -1230,28 +1181,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                                   )}
                                 </span>
                                 <div className="min-w-0 flex-1">
-                                  <div className="flex items-center justify-between gap-1.5">
-                                    <span className="text-[13px] font-bold text-slate-900 truncate">
-                                      {s.titleEn}
-                                    </span>
-                                    <div className="flex items-center space-x-1 flex-shrink-0">
-                                      {s.measuredWpm && (
-                                        <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                                          {s.measuredWpm}WPM
-                                        </span>
-                                      )}
-                                      <span
-                                        className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full ${
-                                          itemComp.rate >= 95
-                                            ? 'bg-emerald-50 text-emerald-700'
-                                            : itemComp.rate >= 85
-                                            ? 'bg-blue-50 text-blue-700'
-                                            : 'bg-amber-50 text-amber-700'
-                                        }`}
-                                      >
-                                        {itemComp.rate}%
-                                      </span>
-                                    </div>
+                                  <div className="text-[13px] font-bold text-slate-900 truncate">
+                                    {s.titleEn}
                                   </div>
                                   {s.titleJa && (
                                     <div className="text-[11px] text-slate-500 truncate">
@@ -1510,7 +1441,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 </div>
               )}
 
-              {/* WPM測定中の記事末尾「読み終わり」ボタン */}
+              {/* WPM測定中の記事末尾「読み終わり」ボタン（下部パネルは出さず数値保存のみ） */}
               {isWpmMeasuring && (
                 <div className="pt-8 pb-4 flex flex-col items-center">
                   <button
@@ -1522,143 +1453,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                     <span>読み終わり（WPMを確定）</span>
                   </button>
                 </div>
-              )}
-
-              {/* WPM測定完了直後の結果＆理解度確認問題 */}
-              {showWpmResultPanel && story.measuredWpm && (
-                <section className="mt-6 bg-slate-50 border border-blue-200/80 rounded-3xl p-5 sm:p-6 space-y-5 animate-fade-in">
-                  <div className="flex items-center justify-between border-b border-slate-200/80 pb-4">
-                    <div>
-                      <span className="text-[11px] font-bold text-blue-700 bg-blue-100/80 px-2.5 py-0.5 rounded-full">
-                        WPM 測定完了
-                      </span>
-                      <div className="flex items-baseline space-x-2 mt-1.5">
-                        <span className="text-3xl sm:text-4xl font-black font-mono text-slate-900">
-                          {story.measuredWpm}
-                        </span>
-                        <span className="text-sm font-bold text-slate-500">
-                          WPM
-                        </span>
-                        {story.readingSeconds && (
-                          <span className="text-xs font-mono text-slate-400 ml-1">
-                            ({formatTime(story.readingSeconds)})
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {comprehension && (
-                      <div className="text-right">
-                        <span className="text-[11px] font-bold text-slate-400 block">
-                          語彙カバー率（理解率）
-                        </span>
-                        <span
-                          className={`text-xl font-black font-mono ${
-                            comprehension.rate >= 96
-                              ? 'text-emerald-600'
-                              : comprehension.rate >= 95
-                              ? 'text-blue-600'
-                              : 'text-amber-600'
-                          }`}
-                        >
-                          {comprehension.rate}%
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  {isGeneratingQuestions ? (
-                    <div className="py-4 flex items-center justify-center space-x-2 text-xs font-bold text-slate-500">
-                      <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
-                      <span>理解度チェック問題を準備しています...</span>
-                    </div>
-                  ) : (
-                    story.comprehensionQuestions &&
-                    story.comprehensionQuestions.length > 0 && (
-                      <div className="space-y-4">
-                        <h4 className="text-xs font-extrabold text-slate-800">
-                          内容理解チェック（全{story.comprehensionQuestions.length}問）
-                        </h4>
-
-                        {story.comprehensionQuestions.map((q, qIdx) => (
-                          <div
-                            key={qIdx}
-                            className="bg-white border border-slate-200/80 rounded-2xl p-4 space-y-2.5"
-                          >
-                            <p className="text-xs sm:text-sm font-bold text-slate-900">
-                              Q{qIdx + 1}. {q.questionJa}
-                            </p>
-                            <div className="space-y-1.5">
-                              {q.options.map((opt, optIdx) => {
-                                const isPicked = selectedAnswers[qIdx] === optIdx;
-                                const isCorrect = q.correctIndex === optIdx;
-
-                                let btnClass =
-                                  'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800';
-                                if (quizSubmitted) {
-                                  if (isCorrect) {
-                                    btnClass =
-                                      'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold';
-                                  } else if (isPicked) {
-                                    btnClass =
-                                      'bg-rose-50 border-rose-300 text-rose-800 line-through';
-                                  }
-                                } else if (isPicked) {
-                                  btnClass =
-                                    'bg-blue-50 border-blue-500 text-blue-900 font-bold';
-                                }
-
-                                return (
-                                  <button
-                                    key={optIdx}
-                                    type="button"
-                                    disabled={quizSubmitted}
-                                    onClick={() =>
-                                      setSelectedAnswers((prev) => ({
-                                        ...prev,
-                                        [qIdx]: optIdx,
-                                      }))
-                                    }
-                                    className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-xs transition ${btnClass}`}
-                                  >
-                                    {opt}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                            {quizSubmitted && q.explanationJa && (
-                              <p className="text-[11px] text-slate-500 pt-1.5 border-t border-slate-100">
-                                {q.explanationJa}
-                              </p>
-                            )}
-                          </div>
-                        ))}
-
-                        {!quizSubmitted ? (
-                          <button
-                            type="button"
-                            disabled={
-                              Object.keys(selectedAnswers).length <
-                              story.comprehensionQuestions.length
-                            }
-                            onClick={() => setQuizSubmitted(true)}
-                            className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold transition"
-                          >
-                            答え合わせをする
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setShowWpmResultPanel(false)}
-                            className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition"
-                          >
-                            閉じる（ツールメニューで精読する）
-                          </button>
-                        )}
-                      </div>
-                    )
-                  )}
-                </section>
               )}
             </article>
           )}
@@ -1887,4 +1681,3 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     </div>
   );
 };
-

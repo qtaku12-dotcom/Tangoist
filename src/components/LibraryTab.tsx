@@ -10,6 +10,12 @@ import {
   Pencil,
   X,
   BookOpen,
+  Timer,
+  Clock,
+  CheckCircle2,
+  FileText,
+  Sparkles,
+  Search,
 } from 'lucide-react';
 import type {
   Deck,
@@ -20,7 +26,10 @@ import type {
 } from '../types';
 import { isCardDue, getStateBadge } from '../services/fsrsService';
 import { playCardAudio, playWebSpeech } from '../services/ttsService';
-import { calculateStoryComprehensionRate } from '../services/storyService';
+import {
+  calculateStoryComprehensionRate,
+  countTotalWordsInSentences,
+} from '../services/storyService';
 import { DictionarySheet } from './DictionarySheet';
 
 interface LibraryTabProps {
@@ -62,6 +71,14 @@ function formatDateTime(isoString: string): string {
   return `${year}年${month}月${day}日 ${hours}:${minutes}`;
 }
 
+function formatReadingDuration(seconds?: number): string {
+  if (typeof seconds !== 'number' || seconds <= 0) return '未計測';
+  const mins = Math.floor(seconds / 60);
+  const rem = seconds % 60;
+  if (mins === 0) return `${rem}秒`;
+  return `${mins}分${String(rem).padStart(2, '0')}秒`;
+}
+
 export const LibraryTab: React.FC<LibraryTabProps> = ({
   decks,
   cards,
@@ -82,6 +99,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(
     initialDeckId ?? null
   );
+  const [selectedStoryId, setSelectedStoryId] = useState<string | null>(null);
   const [highlightQuery, setHighlightQuery] = useState(initialSearchQuery ?? '');
   const [playingCardId, setPlayingCardId] = useState<string | null>(null);
 
@@ -110,11 +128,14 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   useEffect(() => {
     if (initialDeckId !== undefined) {
       setSelectedDeckId(initialDeckId);
+      setSelectedStoryId(null);
       setHighlightQuery(initialSearchQuery ?? '');
     }
   }, [initialDeckId, initialSearchQuery]);
 
   const selectedDeck = decks.find((d) => d.id === selectedDeckId);
+  const selectedStory = stories.find((s) => s.id === selectedStoryId);
+
   const deckCards = selectedDeckId
     ? cards.filter((c) => c.deckId === selectedDeckId)
     : [];
@@ -239,6 +260,285 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   const visibleStories = showAllStories
     ? sortedStories
     : sortedStories.slice(0, 4);
+
+  // ==========================================
+  // ストーリー詳細（メタデータ確認画面）
+  // ==========================================
+  if (selectedStory) {
+    const comp = calculateStoryComprehensionRate(selectedStory);
+    const totalWords =
+      typeof selectedStory.totalWordCount === 'number' &&
+      selectedStory.totalWordCount > 0
+        ? selectedStory.totalWordCount
+        : countTotalWordsInSentences(selectedStory.sentences);
+    const uniqueWords = comp.totalUnique;
+    const ttrPercent =
+      totalWords > 0 ? Math.round((uniqueWords / totalWords) * 1000) / 10 : 0;
+    const lookedUpWords = selectedStory.lookedUpWords || [];
+
+    return (
+      <div className="space-y-4 pb-28 pt-1">
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => setSelectedStoryId(null)}
+            className="flex items-center space-x-1 text-xs text-blue-600 hover:text-blue-700 font-bold py-1.5 px-2 -ml-2 rounded-xl transition hover:bg-blue-50"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>ライブラリーに戻る</span>
+          </button>
+        </div>
+
+        {/* ストーリー概要カード */}
+        <div className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-xs">
+          <div className="flex items-start justify-between mb-3">
+            <div className="flex-1 pr-3 min-w-0">
+              <div className="flex items-center space-x-2 mb-1.5">
+                <span className="text-[11px] font-bold text-blue-600 bg-blue-50 px-2.5 py-0.5 rounded-full">
+                  ストーリー
+                </span>
+                {selectedStory.wpmMode && (
+                  <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                    WPM測定モード
+                  </span>
+                )}
+              </div>
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight break-words">
+                {selectedStory.titleEn}
+              </h2>
+              {selectedStory.titleJa && (
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  {selectedStory.titleJa}
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (
+                  confirm(`ストーリー「${selectedStory.titleEn}」を削除しますか？`)
+                ) {
+                  onDeleteStory(selectedStory.id);
+                  setSelectedStoryId(null);
+                }
+              }}
+              className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition flex-shrink-0"
+              title="ストーリーを削除"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 mb-5 font-medium border-t border-slate-100 pt-3">
+            <span>{formatDateTime(selectedStory.createdAt)}</span>
+            <span>•</span>
+            <span className="font-mono">{selectedStory.model}</span>
+            <span>•</span>
+            <span>{selectedStory.sentences.length} 文</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onOpenStory(selectedStory.id)}
+            className="w-full py-3.5 px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center justify-center space-x-2 shadow-sm shadow-blue-600/20 transition-all active:scale-98"
+          >
+            <BookOpen className="w-4 h-4" />
+            <span>このストーリーを開く</span>
+          </button>
+        </div>
+
+        {/* メタデータ統計グリッド */}
+        <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          {/* WPM */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">WPM</span>
+              <Timer className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              {typeof selectedStory.measuredWpm === 'number' &&
+              selectedStory.measuredWpm > 0 ? (
+                <>
+                  <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                    {selectedStory.measuredWpm}
+                    <span className="text-xs font-bold text-slate-500 ml-1">
+                      WPM
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    初見読解スピード
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="text-lg font-black text-slate-400">未計測</div>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    WPM測定なし
+                  </p>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* 読んだ時間 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                読んだ時間
+              </span>
+              <Clock className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
+                {formatReadingDuration(selectedStory.readingSeconds)}
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                辞書参照時間を除く
+              </p>
+            </div>
+          </div>
+
+          {/* 理解率（語彙カバー率） */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">理解率</span>
+              <CheckCircle2 className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              <div
+                className={`text-2xl font-black font-mono tracking-tight ${
+                  comp.rate >= 96
+                    ? 'text-emerald-600'
+                    : comp.rate >= 95
+                    ? 'text-blue-600'
+                    : 'text-amber-600'
+                }`}
+              >
+                {comp.rate}%
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                未知語 {comp.unknownCount} / {uniqueWords} 語
+              </p>
+            </div>
+          </div>
+
+          {/* 総合単語数 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                総合単語数
+              </span>
+              <FileText className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                {totalWords.toLocaleString()}
+                <span className="text-xs font-bold text-slate-500 ml-1">語</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                目標設定: 約{selectedStory.length}語
+              </p>
+            </div>
+          </div>
+
+          {/* ユニーク単語数 & TTR */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between col-span-2 sm:col-span-2">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                ユニーク単語数（異なり語数）
+              </span>
+              <Sparkles className="w-4 h-4 text-blue-600" />
+            </div>
+            <div className="flex items-baseline justify-between">
+              <div>
+                <span className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                  {uniqueWords.toLocaleString()}
+                </span>
+                <span className="text-xs font-bold text-slate-500 ml-1">語</span>
+              </div>
+              <span className="text-xs font-bold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-full font-mono">
+                TTR {ttrPercent}%
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* 辞書を引いた単語（looked_up_words）リスト */}
+        <section className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-2xs space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-2">
+              <Search className="w-4 h-4 text-blue-600" />
+              <h3 className="text-sm font-extrabold text-slate-900">
+                辞書を引いた単語（未知語リスト）
+              </h3>
+            </div>
+            <span className="text-xs font-mono font-bold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full">
+              {lookedUpWords.length} 語
+            </span>
+          </div>
+
+          {lookedUpWords.length === 0 ? (
+            <p className="text-xs text-slate-400 py-4 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+              辞書を引いた単語はありません（カバー率 100%）
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {lookedUpWords.map((word) => (
+                <button
+                  key={word}
+                  type="button"
+                  onClick={() => setDictTarget({ word, sentence: '' })}
+                  title="タップしてAI辞書を確認"
+                  className="px-3.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-200/80 text-amber-900 text-xs font-bold transition active:scale-95"
+                >
+                  {word}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* 出題ターゲット単語リスト */}
+        {selectedStory.usedTerms.length > 0 && (
+          <section className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-2xs space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-extrabold text-slate-900">
+                挿入されたターゲット単語
+              </h3>
+              <span className="text-xs font-mono font-bold text-slate-500">
+                {selectedStory.usedTerms.length} 語
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {selectedStory.usedTerms.map((term) => (
+                <button
+                  key={term}
+                  type="button"
+                  onClick={() => setDictTarget({ word: term, sentence: '' })}
+                  title="タップしてAI辞書を確認"
+                  className="px-3.5 py-1.5 rounded-full bg-blue-50 hover:bg-blue-100 border border-blue-200/80 text-blue-800 text-xs font-bold transition active:scale-95"
+                >
+                  {term}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Gemini独自AI辞書ボトムシート */}
+        <DictionarySheet
+          targetWord={dictTarget?.word ?? null}
+          contextSentence={dictTarget?.sentence}
+          settings={settings}
+          decks={decks}
+          cards={cards}
+          onClose={() => setDictTarget(null)}
+          onAddWordToDeck={onAddWordToDeck}
+        />
+      </div>
+    );
+  }
 
   // ==========================================
   // デッキ詳細（単語一覧・編集・AI辞書画面）
@@ -754,7 +1054,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
               return (
                 <div
                   key={story.id}
-                  onClick={() => onOpenStory(story.id)}
+                  onClick={() => setSelectedStoryId(story.id)}
                   className="group bg-slate-100/85 hover:bg-slate-200/75 rounded-3xl px-5 py-4 flex items-start justify-between cursor-pointer transition-all active:scale-[0.99]"
                 >
                   <div className="flex items-start space-x-3.5 min-w-0 flex-1 pr-2">
@@ -769,12 +1069,12 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                       <p className="text-xs text-slate-600 truncate mt-0.5">
                         {story.titleJa}
                       </p>
-                      <div className="flex items-center space-x-2 text-[11px] text-slate-400 mt-1.5">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400 mt-1.5">
                         <span>{formatDateTime(story.createdAt)}</span>
                         <span>•</span>
                         <span
                           className={`font-mono font-bold ${
-                            rate >= 95
+                            rate >= 96
                               ? 'text-emerald-600'
                               : rate >= 85
                               ? 'text-blue-600'
@@ -783,6 +1083,15 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                         >
                           理解率 {rate}%
                         </span>
+                        {typeof story.measuredWpm === 'number' &&
+                          story.measuredWpm > 0 && (
+                            <>
+                              <span>•</span>
+                              <span className="font-mono font-bold text-slate-600">
+                                {story.measuredWpm} WPM
+                              </span>
+                            </>
+                          )}
                       </div>
                     </div>
                   </div>
