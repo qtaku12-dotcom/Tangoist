@@ -293,16 +293,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
         <div className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-xs">
           <div className="flex items-start justify-between mb-3">
             <div className="flex-1 pr-3 min-w-0">
-              <div className="flex items-center space-x-2 mb-1.5">
-                <span className="text-[11px] font-bold text-blue-600 bg-blue-50 px-2.5 py-0.5 rounded-full">
-                  ストーリー
-                </span>
-                {selectedStory.wpmMode && (
-                  <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
-                    WPM測定モード
-                  </span>
-                )}
-              </div>
               <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight break-words">
                 {selectedStory.titleEn}
               </h2>
@@ -332,10 +322,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 mb-5 font-medium border-t border-slate-100 pt-3">
             <span>{formatDateTime(selectedStory.createdAt)}</span>
-            <span>•</span>
-            <span className="font-mono">{selectedStory.model}</span>
-            <span>•</span>
-            <span>{selectedStory.sentences.length} 文</span>
           </div>
 
           <button
@@ -367,7 +353,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    初見読解スピード
+                    読解スピード
                   </p>
                 </>
               ) : (
@@ -402,7 +388,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           {/* 理解率（語彙カバー率） */}
           <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
             <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">理解率</span>
+              <span className="text-xs font-bold text-slate-500">語彙カバー率</span>
               <CheckCircle2 className="w-4 h-4 text-blue-600" />
             </div>
             <div>
@@ -418,7 +404,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                 {comp.rate}%
               </div>
               <p className="text-[11px] text-slate-400 mt-1">
-                未知語 {comp.unknownCount} / {uniqueWords} 語
+                未知語: {comp.unknownCount}語
               </p>
             </div>
           </div>
@@ -437,7 +423,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                 <span className="text-xs font-bold text-slate-500 ml-1">語</span>
               </div>
               <p className="text-[11px] text-slate-400 mt-1">
-                目標設定: 約{selectedStory.length}語
+                設定単語数: 約{selectedStory.length}語
               </p>
             </div>
           </div>
@@ -446,7 +432,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between col-span-2 sm:col-span-2">
             <div className="flex items-center justify-between text-slate-400 mb-2">
               <span className="text-xs font-bold text-slate-500">
-                ユニーク単語数（異なり語数）
+                単語の種類
               </span>
               <Sparkles className="w-4 h-4 text-blue-600" />
             </div>
@@ -470,7 +456,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
             <div className="flex items-center space-x-2">
               <Search className="w-4 h-4 text-blue-600" />
               <h3 className="text-sm font-extrabold text-slate-900">
-                辞書を引いた単語（未知語リスト）
+                辞書を引いた単語
               </h3>
             </div>
             <span className="text-xs font-mono font-bold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full">
@@ -504,7 +490,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           <section className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-2xs space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-slate-900">
-                挿入されたターゲット単語
+                ターゲット単語
               </h3>
               <span className="text-xs font-mono font-bold text-slate-500">
                 {selectedStory.usedTerms.length} 語
