@@ -5246,822 +5246,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 };
 </file>
 
-<file path="src/components/LibraryTab.tsx">
-import React, { useState, useMemo, useEffect } from 'react';
-import {
-  Play,
-  Trash2,
-  Volume2,
-  ArrowLeft,
-  RotateCcw,
-  ChevronRight,
-  Layers,
-  Pencil,
-  X,
-  BookOpen,
-} from 'lucide-react';
-import type {
-  Deck,
-  Flashcard,
-  AppSettings,
-  TTSProvider,
-  GeneratedStory,
-} from '../types';
-import { isCardDue, getStateBadge } from '../services/fsrsService';
-import { playCardAudio, playWebSpeech } from '../services/ttsService';
-import { calculateStoryComprehensionRate } from '../services/storyService';
-import { DictionarySheet } from './DictionarySheet';
-
-interface LibraryTabProps {
-  decks: Deck[];
-  cards: Flashcard[];
-  stories: GeneratedStory[];
-  settings: AppSettings;
-  initialDeckId?: string | null;
-  initialSearchQuery?: string;
-  onStartStudy: (deckId: string, isPractice?: boolean) => void;
-  onAddWordToDeck?: (term: string, definition: string, deckId?: string) => void;
-  onEditDeck: (
-    deckId: string,
-    updates: {
-      name: string;
-      description: string;
-      ttsProvider?: TTSProvider;
-    }
-  ) => Promise<void> | void;
-  onDeleteDeck: (deckId: string) => void;
-  onDeleteCard: (cardId: string) => void;
-  onEditCard: (
-    cardId: string,
-    updates: { term: string; definition: string; ttsProvider: TTSProvider }
-  ) => Promise<void> | void;
-  onResetDeck: (deckId: string) => void;
-  onOpenStory: (storyId: string) => void;
-  onDeleteStory: (storyId: string) => void;
-}
-
-function formatDateTime(isoString: string): string {
-  const d = new Date(isoString);
-  if (isNaN(d.getTime())) return '';
-  const year = d.getFullYear();
-  const month = d.getMonth() + 1;
-  const day = d.getDate();
-  const hours = String(d.getHours()).padStart(2, '0');
-  const minutes = String(d.getMinutes()).padStart(2, '0');
-  return `${year}年${month}月${day}日 ${hours}:${minutes}`;
-}
-
-export const LibraryTab: React.FC<LibraryTabProps> = ({
-  decks,
-  cards,
-  stories,
-  settings,
-  initialDeckId,
-  initialSearchQuery,
-  onStartStudy,
-  onAddWordToDeck,
-  onEditDeck,
-  onDeleteDeck,
-  onDeleteCard,
-  onEditCard,
-  onResetDeck,
-  onOpenStory,
-  onDeleteStory,
-}) => {
-  const [selectedDeckId, setSelectedDeckId] = useState<string | null>(
-    initialDeckId ?? null
-  );
-  const [highlightQuery, setHighlightQuery] = useState(initialSearchQuery ?? '');
-  const [playingCardId, setPlayingCardId] = useState<string | null>(null);
-
-  // 辞書ポップアップ用ステート
-  const [dictTarget, setDictTarget] = useState<{
-    word: string;
-    sentence: string;
-  } | null>(null);
-
-  const [showAllDecks, setShowAllDecks] = useState(false);
-  const [showAllStories, setShowAllStories] = useState(false);
-
-  // デッキ編集モーダル用ステート
-  const [isEditingDeck, setIsEditingDeck] = useState(false);
-  const [editDeckName, setEditDeckName] = useState('');
-  const [editDeckDescription, setEditDeckDescription] = useState('');
-  const [isSavingDeck, setIsSavingDeck] = useState(false);
-
-  // 単語編集モーダル用ステート
-  const [editingCard, setEditingCard] = useState<Flashcard | null>(null);
-  const [editTerm, setEditTerm] = useState('');
-  const [editDefinition, setEditDefinition] = useState('');
-  const [previewSide, setPreviewSide] = useState<'front' | 'back' | null>(null);
-  const [isSavingEdit, setIsSavingEdit] = useState(false);
-
-  useEffect(() => {
-    if (initialDeckId !== undefined) {
-      setSelectedDeckId(initialDeckId);
-      setHighlightQuery(initialSearchQuery ?? '');
-    }
-  }, [initialDeckId, initialSearchQuery]);
-
-  const selectedDeck = decks.find((d) => d.id === selectedDeckId);
-  const deckCards = selectedDeckId
-    ? cards.filter((c) => c.deckId === selectedDeckId)
-    : [];
-
-  const openDeckEditModal = () => {
-    if (!selectedDeck) return;
-    setEditDeckName(selectedDeck.name);
-    setEditDeckDescription(selectedDeck.description || '');
-    setIsEditingDeck(true);
-  };
-
-  const closeDeckEditModal = () => {
-    if (isSavingDeck) return;
-    setIsEditingDeck(false);
-  };
-
-  const handleSaveDeckEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedDeck) return;
-
-    const trimmedName = editDeckName.trim();
-    if (!trimmedName) {
-      alert('デッキ名を入力してください。');
-      return;
-    }
-
-    setIsSavingDeck(true);
-    try {
-      await onEditDeck(selectedDeck.id, {
-        name: trimmedName,
-        description: editDeckDescription.trim(),
-      });
-      setIsEditingDeck(false);
-    } finally {
-      setIsSavingDeck(false);
-    }
-  };
-
-  const handlePlayWord = async (card: Flashcard) => {
-    setPlayingCardId(card.id);
-    try {
-      await playCardAudio(card, 'front', settings);
-    } finally {
-      setPlayingCardId(null);
-    }
-  };
-
-  const openEditModal = (card: Flashcard) => {
-    setEditingCard(card);
-    setEditTerm(card.term);
-    setEditDefinition(card.definition);
-  };
-
-  const closeEditModal = () => {
-    if (isSavingEdit) return;
-    setEditingCard(null);
-    setPreviewSide(null);
-  };
-
-  const handlePreviewEditAudio = async (side: 'front' | 'back') => {
-    const text = side === 'front' ? editTerm.trim() : editDefinition.trim();
-    if (!text) return;
-    setPreviewSide(side);
-    try {
-      await playWebSpeech(text, settings.speechRate);
-    } finally {
-      setPreviewSide(null);
-    }
-  };
-
-  const handleSaveEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingCard) return;
-
-    const trimmedTerm = editTerm.trim();
-    const trimmedDefinition = editDefinition.trim();
-
-    if (!trimmedTerm || !trimmedDefinition) {
-      alert('表面と裏面の両方を入力してください。');
-      return;
-    }
-
-    setIsSavingEdit(true);
-    try {
-      await onEditCard(editingCard.id, {
-        term: trimmedTerm,
-        definition: trimmedDefinition,
-        ttsProvider: 'web-speech',
-      });
-      setEditingCard(null);
-      setPreviewSide(null);
-    } finally {
-      setIsSavingEdit(false);
-    }
-  };
-
-  const sortedDecks = useMemo(() => {
-    return [...decks]
-      .map((deck) => {
-        const dCards = cards.filter((c) => c.deckId === deck.id);
-        const dueCount = dCards.filter((c) => isCardDue(c)).length;
-        return {
-          ...deck,
-          cardCount: dCards.length,
-          dueCount,
-        };
-      })
-      .sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      );
-  }, [decks, cards]);
-
-  const sortedStories = useMemo(() => {
-    return [...stories].sort(
-      (a, b) =>
-        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    );
-  }, [stories]);
-
-  const visibleDecks = showAllDecks ? sortedDecks : sortedDecks.slice(0, 3);
-  const visibleStories = showAllStories
-    ? sortedStories
-    : sortedStories.slice(0, 4);
-
-  // ==========================================
-  // デッキ詳細（単語一覧・編集・AI辞書画面）
-  // ==========================================
-  if (selectedDeck) {
-    const dueCount = deckCards.filter((c) => isCardDue(c)).length;
-    const displayCards = highlightQuery.trim()
-      ? deckCards.filter(
-          (c) =>
-            c.term.toLowerCase().includes(highlightQuery.toLowerCase()) ||
-            c.definition.toLowerCase().includes(highlightQuery.toLowerCase())
-        )
-      : deckCards;
-
-    return (
-      <div className="space-y-4 pb-28 pt-1">
-        <div className="flex items-center justify-between">
-          <button
-            onClick={() => {
-              setSelectedDeckId(null);
-              setHighlightQuery('');
-            }}
-            className="flex items-center space-x-1 text-xs text-blue-600 hover:text-blue-700 font-bold py-1.5 px-2 -ml-2 rounded-xl transition hover:bg-blue-50"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>ライブラリーに戻る</span>
-          </button>
-
-          {highlightQuery.trim() && (
-            <button
-              type="button"
-              onClick={() => setHighlightQuery('')}
-              className="text-xs font-bold text-slate-500 hover:text-slate-800 px-2.5 py-1 rounded-lg bg-slate-100"
-            >
-              全カードを表示 ({deckCards.length}語)
-            </button>
-          )}
-        </div>
-
-        <div className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-xs">
-          <div className="flex items-start justify-between mb-3">
-            <div className="flex-1 pr-3">
-              <span className="text-[11px] font-bold text-blue-600 bg-blue-50 px-2.5 py-0.5 rounded-full inline-block mb-1.5">
-                デッキ
-              </span>
-              <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-                {selectedDeck.name}
-              </h2>
-              {selectedDeck.description && (
-                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                  {selectedDeck.description}
-                </p>
-              )}
-            </div>
-
-            <div className="flex items-center space-x-1">
-              <button
-                type="button"
-                onClick={openDeckEditModal}
-                className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition"
-                title="デッキを編集"
-              >
-                <Pencil className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (
-                    confirm(
-                      `${selectedDeck.name}内の全単語の学習進捗をリセットしますか？`
-                    )
-                  ) {
-                    onResetDeck(selectedDeck.id);
-                  }
-                }}
-                className="p-2 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition"
-                title="進捗をリセット"
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (confirm(`${selectedDeck.name}を削除しますか？`)) {
-                    onDeleteDeck(selectedDeck.id);
-                    setSelectedDeckId(null);
-                  }
-                }}
-                className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition"
-                title="削除"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          <div className="flex items-center space-x-3 text-xs text-slate-500 mb-5 font-medium border-t border-slate-100 pt-3">
-            <span>
-              全 <strong className="text-slate-800">{deckCards.length}</strong> 用語
-            </span>
-            <span>•</span>
-            <span
-              className={
-                dueCount > 0 ? 'text-blue-600 font-bold' : 'text-slate-500'
-              }
-            >
-              復習待ち {dueCount} 語
-            </span>
-          </div>
-
-          <button
-            onClick={() => onStartStudy(selectedDeck.id, true)}
-            disabled={deckCards.length === 0}
-            className={`w-full py-3.5 px-4 rounded-2xl flex items-center justify-center space-x-2 font-bold text-sm transition-all shadow-sm ${
-              deckCards.length === 0
-                ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/20 active:scale-98'
-            }`}
-          >
-            <Play className="w-4 h-4 fill-white" />
-            <span>このデッキを学習</span>
-          </button>
-        </div>
-
-        <div className="space-y-2">
-          {displayCards.length === 0 ? (
-            <div className="text-center py-12 text-slate-400 text-xs bg-white rounded-2xl border border-dashed border-slate-200">
-              カードがありません
-            </div>
-          ) : (
-            displayCards.map((card) => {
-              const stateBadge = getStateBadge(card.fsrs.state);
-
-              return (
-                <div
-                  key={card.id}
-                  onClick={() =>
-                    setDictTarget({ word: card.term, sentence: '' })
-                  }
-                  title="タップしてAI辞書を表示・生成"
-                  className="bg-white border border-slate-200/80 rounded-2xl p-3.5 flex items-center justify-between hover:border-blue-300 hover:shadow-xs cursor-pointer transition active:scale-[0.99]"
-                >
-                  <div className="flex-1 min-w-0 pr-3">
-                    <div className="flex items-center space-x-2 mb-1">
-                      <span className="font-bold text-slate-900 text-sm">
-                        {card.term}
-                      </span>
-                      <span
-                        className={`text-[10px] px-2 py-0.2 rounded-full border font-medium ${stateBadge.color}`}
-                      >
-                        {stateBadge.label}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500 truncate">
-                      {card.definition}
-                    </p>
-                  </div>
-
-                  <div
-                    className="flex items-center space-x-1 flex-shrink-0"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handlePlayWord(card)}
-                      className={`p-2 rounded-xl transition ${
-                        playingCardId === card.id
-                          ? 'bg-blue-600 text-white'
-                          : 'text-slate-400 hover:text-blue-600 hover:bg-blue-50'
-                      }`}
-                      title="発音を再生"
-                    >
-                      <Volume2 className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(card)}
-                      className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition"
-                      title="単語を編集"
-                    >
-                      <Pencil className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (confirm(`単語「${card.term}」を削除しますか？`)) {
-                          onDeleteCard(card.id);
-                        }
-                      }}
-                      className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition"
-                      title="削除"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        {/* Gemini独自AI辞書ボトムシート */}
-        <DictionarySheet
-          targetWord={dictTarget?.word ?? null}
-          contextSentence={dictTarget?.sentence}
-          settings={settings}
-          decks={decks}
-          cards={cards}
-          onClose={() => setDictTarget(null)}
-          onAddWordToDeck={onAddWordToDeck}
-        />
-
-        {/* デッキ編集モーダル */}
-        {isEditingDeck && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-fade-in"
-            onClick={closeDeckEditModal}
-          >
-            <div
-              className="w-full max-w-md bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                <h3 className="text-base font-extrabold text-slate-900">
-                  デッキを編集
-                </h3>
-                <button
-                  type="button"
-                  onClick={closeDeckEditModal}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition"
-                  aria-label="閉じる"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <form onSubmit={handleSaveDeckEdit} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5 px-1">
-                    デッキ名
-                  </label>
-                  <input
-                    type="text"
-                    value={editDeckName}
-                    onChange={(e) => setEditDeckName(e.target.value)}
-                    placeholder="デッキ名を入力"
-                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-900 outline-none transition"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5 px-1">
-                    説明（任意）
-                  </label>
-                  <textarea
-                    value={editDeckDescription}
-                    onChange={(e) => setEditDeckDescription(e.target.value)}
-                    placeholder="説明を入力..."
-                    rows={3}
-                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 outline-none transition resize-none"
-                  />
-                </div>
-
-                <div className="flex items-center justify-end space-x-2.5 pt-2">
-                  <button
-                    type="button"
-                    onClick={closeDeckEditModal}
-                    disabled={isSavingDeck}
-                    className="px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition"
-                  >
-                    キャンセル
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSavingDeck}
-                    className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm shadow-blue-600/20 transition active:scale-95"
-                  >
-                    {isSavingDeck ? '保存中...' : '保存する'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* 単語編集モーダル */}
-        {editingCard && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-fade-in"
-            onClick={closeEditModal}
-          >
-            <div
-              className="w-full max-w-md bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                <h3 className="text-base font-extrabold text-slate-900">
-                  単語カードを編集
-                </h3>
-                <button
-                  type="button"
-                  onClick={closeEditModal}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition"
-                  aria-label="閉じる"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <form onSubmit={handleSaveEdit} className="space-y-4">
-                <div>
-                  <div className="flex items-center justify-between mb-1.5 px-1">
-                    <label className="text-xs font-bold text-slate-700">
-                      表面（用語）
-                    </label>
-                    {editTerm.trim() && (
-                      <button
-                        type="button"
-                        onClick={() => handlePreviewEditAudio('front')}
-                        className={`flex items-center space-x-1 text-[11px] font-bold transition ${
-                          previewSide === 'front'
-                            ? 'text-blue-600 animate-pulse'
-                            : 'text-slate-500 hover:text-blue-600'
-                        }`}
-                      >
-                        <Volume2 className="w-3.5 h-3.5" />
-                        <span>試聴</span>
-                      </button>
-                    )}
-                  </div>
-                  <input
-                    type="text"
-                    value={editTerm}
-                    onChange={(e) => setEditTerm(e.target.value)}
-                    placeholder="表を入力"
-                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-900 outline-none transition"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1.5 px-1">
-                    <label className="text-xs font-bold text-slate-700">
-                      裏面（意味・定義）
-                    </label>
-                    {editDefinition.trim() && (
-                      <button
-                        type="button"
-                        onClick={() => handlePreviewEditAudio('back')}
-                        className={`flex items-center space-x-1 text-[11px] font-bold transition ${
-                          previewSide === 'back'
-                            ? 'text-blue-600 animate-pulse'
-                            : 'text-slate-500 hover:text-blue-600'
-                        }`}
-                      >
-                        <Volume2 className="w-3.5 h-3.5" />
-                        <span>試聴</span>
-                      </button>
-                    )}
-                  </div>
-                  <input
-                    type="text"
-                    value={editDefinition}
-                    onChange={(e) => setEditDefinition(e.target.value)}
-                    placeholder="裏を入力"
-                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 outline-none transition"
-                  />
-                </div>
-
-                <div className="flex items-center justify-end space-x-2.5 pt-2">
-                  <button
-                    type="button"
-                    onClick={closeEditModal}
-                    disabled={isSavingEdit}
-                    className="px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition"
-                  >
-                    キャンセル
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSavingEdit}
-                    className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm shadow-blue-600/20 transition active:scale-95"
-                  >
-                    {isSavingEdit ? '保存中...' : '保存する'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // ==========================================
-  // ライブラリートップ（上：デッキ / 下：ストーリー）
-  // ==========================================
-  return (
-    <div className="space-y-8 pb-28 pt-2">
-      <div className="hidden md:block px-1">
-        <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-          ライブラリ
-        </h2>
-      </div>
-
-      {/* 上段セクション：デッキ */}
-      <section className="space-y-3.5">
-        <div className="flex items-center justify-between px-1">
-          <h3 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
-            デッキ
-          </h3>
-          {sortedDecks.length > 3 && (
-            <button
-              type="button"
-              onClick={() => setShowAllDecks((prev) => !prev)}
-              className="w-9 h-9 rounded-full bg-slate-200/75 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition active:scale-95"
-              aria-label={showAllDecks ? '折りたたむ' : 'すべてのデッキを表示'}
-              title={showAllDecks ? '折りたたむ' : 'すべて表示'}
-            >
-              <ChevronRight
-                className={`w-4 h-4 transition-transform duration-200 ${
-                  showAllDecks ? 'rotate-90' : ''
-                }`}
-              />
-            </button>
-          )}
-        </div>
-
-        {sortedDecks.length === 0 ? (
-          <div className="bg-slate-100/80 rounded-3xl p-8 text-center">
-            <Layers className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-            <p className="text-sm font-bold text-slate-700">
-              デッキがありません
-            </p>
-            <p className="text-xs text-slate-400 mt-1">
-              「新規作成」から単語セットを作成できます
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {visibleDecks.map((deck) => (
-              <div
-                key={deck.id}
-                onClick={() => setSelectedDeckId(deck.id)}
-                className="group bg-slate-100/85 hover:bg-slate-200/75 rounded-3xl px-5 py-4 flex items-center justify-between cursor-pointer transition-all active:scale-[0.99]"
-              >
-                <div className="flex items-start space-x-4 min-w-0 flex-1 pr-3">
-                  <div className="pt-0.5 text-slate-700 flex-shrink-0">
-                    <Layers className="w-5 h-5 stroke-[1.8]" />
-                  </div>
-
-                  <div className="min-w-0 flex-1">
-                    <h4 className="text-[15px] sm:text-base font-bold text-slate-900 truncate">
-                      {deck.name}
-                    </h4>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 mt-1">
-                      <span>{formatDateTime(deck.createdAt)}</span>
-                      <span>•</span>
-                      <span>{deck.cardCount}語</span>
-                    </div>
-                  </div>
-                </div>
-
-                {deck.dueCount > 0 && (
-                  <span className="text-[11px] font-bold bg-blue-600 text-white px-2.5 py-0.5 rounded-full flex-shrink-0">
-                    復習 {deck.dueCount}
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* 下段セクション：ストーリー */}
-      <section className="space-y-3.5">
-        <div className="flex items-center justify-between px-1">
-          <h3 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
-            ストーリー
-          </h3>
-          {sortedStories.length > 4 && (
-            <button
-              type="button"
-              onClick={() => setShowAllStories((prev) => !prev)}
-              className="w-9 h-9 rounded-full bg-slate-200/75 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition active:scale-95"
-              aria-label={
-                showAllStories ? '折りたたむ' : 'すべてのストーリーを表示'
-              }
-              title={showAllStories ? '折りたたむ' : 'すべて表示'}
-            >
-              <ChevronRight
-                className={`w-4 h-4 transition-transform duration-200 ${
-                  showAllStories ? 'rotate-90' : ''
-                }`}
-              />
-            </button>
-          )}
-        </div>
-
-        {sortedStories.length === 0 ? (
-          <div className="bg-slate-100/80 rounded-3xl p-8 text-center">
-            <BookOpen className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-            <p className="text-sm font-bold text-slate-700">
-              ストーリーがありません
-            </p>
-            <p className="text-xs text-slate-400 mt-1">
-              「新規作成」のストーリー生成から作成できます
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {visibleStories.map((story) => {
-              const { rate } = calculateStoryComprehensionRate(story);
-              return (
-                <div
-                  key={story.id}
-                  onClick={() => onOpenStory(story.id)}
-                  className="group bg-slate-100/85 hover:bg-slate-200/75 rounded-3xl px-5 py-4 flex items-start justify-between cursor-pointer transition-all active:scale-[0.99]"
-                >
-                  <div className="flex items-start space-x-3.5 min-w-0 flex-1 pr-2">
-                    <div className="pt-0.5 text-slate-700 flex-shrink-0">
-                      <BookOpen className="w-5 h-5 stroke-[1.8]" />
-                    </div>
-
-                    <div className="min-w-0 flex-1">
-                      <h4 className="text-[15px] font-bold text-slate-900 truncate">
-                        {story.titleEn}
-                      </h4>
-                      <p className="text-xs text-slate-600 truncate mt-0.5">
-                        {story.titleJa}
-                      </p>
-                      <div className="flex items-center space-x-2 text-[11px] text-slate-400 mt-1.5">
-                        <span>{formatDateTime(story.createdAt)}</span>
-                        <span>•</span>
-                        <span
-                          className={`font-mono font-bold ${
-                            rate >= 95
-                              ? 'text-emerald-600'
-                              : rate >= 85
-                              ? 'text-blue-600'
-                              : 'text-amber-600'
-                          }`}
-                        >
-                          理解率 {rate}%
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (
-                        confirm(`ストーリー「${story.titleEn}」を削除しますか？`)
-                      ) {
-                        onDeleteStory(story.id);
-                      }
-                    }}
-                    className="p-1.5 -mr-1 text-slate-400 hover:text-rose-600 hover:bg-white/80 rounded-xl transition flex-shrink-0"
-                    title="ストーリーを削除"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-    </div>
-  );
-};
-</file>
-
 <file path="src/components/Sidebar.tsx">
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import type { User } from '@supabase/supabase-js';
@@ -6577,6 +5761,7 @@ import type {
   Flashcard,
   GeneratedStory,
   StoryCefrLevelType,
+  StoryComprehensionQuestion,
   StoryLengthType,
   StoryModelType,
   StorySentence,
@@ -6735,7 +5920,8 @@ export async function generateStoryFromCards(
   cefrLevel: StoryCefrLevelType,
   syntax: StorySyntaxType,
   ttsProvider: StoryTTSProviderType,
-  settings: AppSettings
+  settings: AppSettings,
+  wpmMode = false
 ): Promise<GeneratedStory> {
   if (cards.length === 0) {
     throw new Error('単語が登録されていません。先に単語を追加してください。');
@@ -6748,7 +5934,7 @@ export async function generateStoryFromCards(
 
   const targetWords = Math.max(
     30,
-    Math.min(2000, Math.round(Number(length) || 150))
+    Math.min(4000, Math.round(Number(length) || 150))
   );
   const minWords = Math.round(targetWords * 0.9);
   const maxWords = Math.round(targetWords * 1.1);
@@ -6839,7 +6025,6 @@ Line 3+: <English passage paragraphs separated by blank lines>`;
     throw new Error('ストーリーの本文抽出に失敗しました。もう一度お試しください。');
   }
 
-  // 日本語訳（ja）は「翻訳」ボタン押下時にオンデマンド生成するため初期値は空文字
   const sentences: StorySentence[] = enSentences.map((en) => ({
     en,
     ja: '',
@@ -6862,6 +6047,7 @@ Line 3+: <English passage paragraphs separated by blank lines>`;
     totalWordCount,
     uniqueWordCount,
     comprehensionRate: 100,
+    wpmMode,
     createdAt: new Date().toISOString(),
   };
 }
@@ -7069,6 +6255,83 @@ Analyze the clause-level syntactic structure (S, V, O, C, M) of each given Engli
 }
 
 /**
+ * 4. WPM測定用：読んでいる最中にバックグラウンドで理解度確認問題（4択2問）を生成する
+ */
+export async function generateStoryComprehensionQuestions(
+  titleEn: string,
+  sentences: StorySentence[],
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<StoryComprehensionQuestion[]> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey || sentences.length === 0) return [];
+
+  const fullText = sentences.map((s) => s.en).join(' ');
+
+  const systemPrompt = `You are an English reading comprehension test creator.
+Create 2 multiple-choice comprehension questions in Japanese to verify that the reader truly understood the main ideas and key details of the given English passage (not just skimming without understanding).
+
+【Rules】
+1. Write "questionJa", "options" (4 choices), and "explanationJa" in natural Japanese.
+2. Focus on overall meaning, cause-and-effect, or key conclusions rather than trivial word-matching.
+3. "correctIndex" must be an integer from 0 to 3.
+4. Output strictly valid JSON matching this schema:
+{
+  "questions": [
+    {
+      "questionJa": "質問文（日本語）",
+      "options": ["選択肢1", "選択肢2", "選択肢3", "選択肢4"],
+      "correctIndex": 0,
+      "explanationJa": "簡潔な解説（日本語）"
+    }
+  ]
+}`;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: `Title: ${titleEn}\n\nPassage:\n${fullText}` }],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error('確認問題の生成に失敗しました');
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJson =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
+    '{}';
+  const parsed = JSON.parse(rawJson);
+
+  if (!Array.isArray(parsed.questions)) return [];
+
+  return parsed.questions.slice(0, 3).map((q: any) => ({
+    questionJa: String(q.questionJa || '').trim(),
+    options: Array.isArray(q.options)
+      ? q.options.slice(0, 4).map((o: any) => String(o).trim())
+      : [],
+    correctIndex: Math.max(0, Math.min(3, Number(q.correctIndex) || 0)),
+    explanationJa: String(q.explanationJa || '').trim(),
+  }));
+}
+
+/**
  * ストーリー内のユニーク英単語数と、一度でも辞書を引いたユニーク単語数から理解率(%)を算出
  */
 export function calculateStoryComprehensionRate(story: GeneratedStory): {
@@ -7109,6 +6372,1117 @@ export function calculateStoryComprehensionRate(story: GeneratedStory): {
 
   return { rate, unknownCount, totalUnique };
 }
+</file>
+
+<file path="src/components/LibraryTab.tsx">
+import React, { useState, useMemo, useEffect } from 'react';
+import {
+  Play,
+  Trash2,
+  Volume2,
+  ArrowLeft,
+  RotateCcw,
+  ChevronRight,
+  Layers,
+  Pencil,
+  X,
+  BookOpen,
+  Timer,
+  Clock,
+  CheckCircle2,
+  FileText,
+  Sparkles,
+  Search,
+} from 'lucide-react';
+import type {
+  Deck,
+  Flashcard,
+  AppSettings,
+  TTSProvider,
+  GeneratedStory,
+} from '../types';
+import { isCardDue, getStateBadge } from '../services/fsrsService';
+import { playCardAudio, playWebSpeech } from '../services/ttsService';
+import {
+  calculateStoryComprehensionRate,
+  countTotalWordsInSentences,
+} from '../services/storyService';
+import { DictionarySheet } from './DictionarySheet';
+
+interface LibraryTabProps {
+  decks: Deck[];
+  cards: Flashcard[];
+  stories: GeneratedStory[];
+  settings: AppSettings;
+  initialDeckId?: string | null;
+  initialSearchQuery?: string;
+  onStartStudy: (deckId: string, isPractice?: boolean) => void;
+  onAddWordToDeck?: (term: string, definition: string, deckId?: string) => void;
+  onEditDeck: (
+    deckId: string,
+    updates: {
+      name: string;
+      description: string;
+      ttsProvider?: TTSProvider;
+    }
+  ) => Promise<void> | void;
+  onDeleteDeck: (deckId: string) => void;
+  onDeleteCard: (cardId: string) => void;
+  onEditCard: (
+    cardId: string,
+    updates: { term: string; definition: string; ttsProvider: TTSProvider }
+  ) => Promise<void> | void;
+  onResetDeck: (deckId: string) => void;
+  onOpenStory: (storyId: string) => void;
+  onDeleteStory: (storyId: string) => void;
+}
+
+function formatDateTime(isoString: string): string {
+  const d = new Date(isoString);
+  if (isNaN(d.getTime())) return '';
+  const year = d.getFullYear();
+  const month = d.getMonth() + 1;
+  const day = d.getDate();
+  const hours = String(d.getHours()).padStart(2, '0');
+  const minutes = String(d.getMinutes()).padStart(2, '0');
+  return `${year}年${month}月${day}日 ${hours}:${minutes}`;
+}
+
+function formatReadingDuration(seconds?: number): string {
+  if (typeof seconds !== 'number' || seconds <= 0) return '未計測';
+  const mins = Math.floor(seconds / 60);
+  const rem = seconds % 60;
+  if (mins === 0) return `${rem}秒`;
+  return `${mins}分${String(rem).padStart(2, '0')}秒`;
+}
+
+export const LibraryTab: React.FC<LibraryTabProps> = ({
+  decks,
+  cards,
+  stories,
+  settings,
+  initialDeckId,
+  initialSearchQuery,
+  onStartStudy,
+  onAddWordToDeck,
+  onEditDeck,
+  onDeleteDeck,
+  onDeleteCard,
+  onEditCard,
+  onResetDeck,
+  onOpenStory,
+  onDeleteStory,
+}) => {
+  const [selectedDeckId, setSelectedDeckId] = useState<string | null>(
+    initialDeckId ?? null
+  );
+  const [selectedStoryId, setSelectedStoryId] = useState<string | null>(null);
+  const [highlightQuery, setHighlightQuery] = useState(initialSearchQuery ?? '');
+  const [playingCardId, setPlayingCardId] = useState<string | null>(null);
+
+  // 辞書ポップアップ用ステート
+  const [dictTarget, setDictTarget] = useState<{
+    word: string;
+    sentence: string;
+  } | null>(null);
+
+  const [showAllDecks, setShowAllDecks] = useState(false);
+  const [showAllStories, setShowAllStories] = useState(false);
+
+  // デッキ編集モーダル用ステート
+  const [isEditingDeck, setIsEditingDeck] = useState(false);
+  const [editDeckName, setEditDeckName] = useState('');
+  const [editDeckDescription, setEditDeckDescription] = useState('');
+  const [isSavingDeck, setIsSavingDeck] = useState(false);
+
+  // 単語編集モーダル用ステート
+  const [editingCard, setEditingCard] = useState<Flashcard | null>(null);
+  const [editTerm, setEditTerm] = useState('');
+  const [editDefinition, setEditDefinition] = useState('');
+  const [previewSide, setPreviewSide] = useState<'front' | 'back' | null>(null);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+  useEffect(() => {
+    if (initialDeckId !== undefined) {
+      setSelectedDeckId(initialDeckId);
+      setSelectedStoryId(null);
+      setHighlightQuery(initialSearchQuery ?? '');
+    }
+  }, [initialDeckId, initialSearchQuery]);
+
+  const selectedDeck = decks.find((d) => d.id === selectedDeckId);
+  const selectedStory = stories.find((s) => s.id === selectedStoryId);
+
+  const deckCards = selectedDeckId
+    ? cards.filter((c) => c.deckId === selectedDeckId)
+    : [];
+
+  const openDeckEditModal = () => {
+    if (!selectedDeck) return;
+    setEditDeckName(selectedDeck.name);
+    setEditDeckDescription(selectedDeck.description || '');
+    setIsEditingDeck(true);
+  };
+
+  const closeDeckEditModal = () => {
+    if (isSavingDeck) return;
+    setIsEditingDeck(false);
+  };
+
+  const handleSaveDeckEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedDeck) return;
+
+    const trimmedName = editDeckName.trim();
+    if (!trimmedName) {
+      alert('デッキ名を入力してください。');
+      return;
+    }
+
+    setIsSavingDeck(true);
+    try {
+      await onEditDeck(selectedDeck.id, {
+        name: trimmedName,
+        description: editDeckDescription.trim(),
+      });
+      setIsEditingDeck(false);
+    } finally {
+      setIsSavingDeck(false);
+    }
+  };
+
+  const handlePlayWord = async (card: Flashcard) => {
+    setPlayingCardId(card.id);
+    try {
+      await playCardAudio(card, 'front', settings);
+    } finally {
+      setPlayingCardId(null);
+    }
+  };
+
+  const openEditModal = (card: Flashcard) => {
+    setEditingCard(card);
+    setEditTerm(card.term);
+    setEditDefinition(card.definition);
+  };
+
+  const closeEditModal = () => {
+    if (isSavingEdit) return;
+    setEditingCard(null);
+    setPreviewSide(null);
+  };
+
+  const handlePreviewEditAudio = async (side: 'front' | 'back') => {
+    const text = side === 'front' ? editTerm.trim() : editDefinition.trim();
+    if (!text) return;
+    setPreviewSide(side);
+    try {
+      await playWebSpeech(text, settings.speechRate);
+    } finally {
+      setPreviewSide(null);
+    }
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCard) return;
+
+    const trimmedTerm = editTerm.trim();
+    const trimmedDefinition = editDefinition.trim();
+
+    if (!trimmedTerm || !trimmedDefinition) {
+      alert('表面と裏面の両方を入力してください。');
+      return;
+    }
+
+    setIsSavingEdit(true);
+    try {
+      await onEditCard(editingCard.id, {
+        term: trimmedTerm,
+        definition: trimmedDefinition,
+        ttsProvider: 'web-speech',
+      });
+      setEditingCard(null);
+      setPreviewSide(null);
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
+  const sortedDecks = useMemo(() => {
+    return [...decks]
+      .map((deck) => {
+        const dCards = cards.filter((c) => c.deckId === deck.id);
+        const dueCount = dCards.filter((c) => isCardDue(c)).length;
+        return {
+          ...deck,
+          cardCount: dCards.length,
+          dueCount,
+        };
+      })
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+  }, [decks, cards]);
+
+  const sortedStories = useMemo(() => {
+    return [...stories].sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  }, [stories]);
+
+  const visibleDecks = showAllDecks ? sortedDecks : sortedDecks.slice(0, 3);
+  const visibleStories = showAllStories
+    ? sortedStories
+    : sortedStories.slice(0, 4);
+
+  // ==========================================
+  // ストーリー詳細（メタデータ確認画面）
+  // ==========================================
+  if (selectedStory) {
+    const comp = calculateStoryComprehensionRate(selectedStory);
+    const totalWords =
+      typeof selectedStory.totalWordCount === 'number' &&
+      selectedStory.totalWordCount > 0
+        ? selectedStory.totalWordCount
+        : countTotalWordsInSentences(selectedStory.sentences);
+    const uniqueWords = comp.totalUnique;
+    const ttrPercent =
+      totalWords > 0 ? Math.round((uniqueWords / totalWords) * 1000) / 10 : 0;
+    const lookedUpWords = selectedStory.lookedUpWords || [];
+
+    return (
+      <div className="space-y-4 pb-28 pt-1">
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => setSelectedStoryId(null)}
+            className="flex items-center space-x-1 text-xs text-blue-600 hover:text-blue-700 font-bold py-1.5 px-2 -ml-2 rounded-xl transition hover:bg-blue-50"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>ライブラリーに戻る</span>
+          </button>
+        </div>
+
+        {/* ストーリー概要カード */}
+        <div className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-xs">
+          <div className="flex items-start justify-between mb-3">
+            <div className="flex-1 pr-3 min-w-0">
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight break-words">
+                {selectedStory.titleEn}
+              </h2>
+              {selectedStory.titleJa && (
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  {selectedStory.titleJa}
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (
+                  confirm(`ストーリー「${selectedStory.titleEn}」を削除しますか？`)
+                ) {
+                  onDeleteStory(selectedStory.id);
+                  setSelectedStoryId(null);
+                }
+              }}
+              className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition flex-shrink-0"
+              title="ストーリーを削除"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 mb-5 font-medium border-t border-slate-100 pt-3">
+            <span>{formatDateTime(selectedStory.createdAt)}</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onOpenStory(selectedStory.id)}
+            className="w-full py-3.5 px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center justify-center space-x-2 shadow-sm shadow-blue-600/20 transition-all active:scale-98"
+          >
+            <BookOpen className="w-4 h-4" />
+            <span>このストーリーを開く</span>
+          </button>
+        </div>
+
+        {/* メタデータ統計グリッド */}
+        <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          {/* WPM */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">WPM</span>
+              <Timer className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              {typeof selectedStory.measuredWpm === 'number' &&
+              selectedStory.measuredWpm > 0 ? (
+                <>
+                  <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                    {selectedStory.measuredWpm}
+                    <span className="text-xs font-bold text-slate-500 ml-1">
+                      WPM
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    読解スピード
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="text-lg font-black text-slate-400">未計測</div>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    WPM測定なし
+                  </p>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* 読んだ時間 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                読んだ時間
+              </span>
+              <Clock className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
+                {formatReadingDuration(selectedStory.readingSeconds)}
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                辞書参照時間を除く
+              </p>
+            </div>
+          </div>
+
+          {/* 理解率（語彙カバー率） */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">語彙カバー率</span>
+              <CheckCircle2 className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              <div
+                className={`text-2xl font-black font-mono tracking-tight ${
+                  comp.rate >= 96
+                    ? 'text-emerald-600'
+                    : comp.rate >= 95
+                    ? 'text-blue-600'
+                    : 'text-amber-600'
+                }`}
+              >
+                {comp.rate}%
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                未知語: {comp.unknownCount}語
+              </p>
+            </div>
+          </div>
+
+          {/* 総合単語数 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                総合単語数
+              </span>
+              <FileText className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                {totalWords.toLocaleString()}
+                <span className="text-xs font-bold text-slate-500 ml-1">語</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                設定単語数: 約{selectedStory.length}語
+              </p>
+            </div>
+          </div>
+
+          {/* ユニーク単語数 & TTR */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between col-span-2 sm:col-span-2">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                単語の種類
+              </span>
+              <Sparkles className="w-4 h-4 text-blue-600" />
+            </div>
+            <div className="flex items-baseline justify-between">
+              <div>
+                <span className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                  {uniqueWords.toLocaleString()}
+                </span>
+                <span className="text-xs font-bold text-slate-500 ml-1">語</span>
+              </div>
+              <span className="text-xs font-bold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-full font-mono">
+                TTR {ttrPercent}%
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* 辞書を引いた単語（looked_up_words）リスト */}
+        <section className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-2xs space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-2">
+              <Search className="w-4 h-4 text-blue-600" />
+              <h3 className="text-sm font-extrabold text-slate-900">
+                辞書を引いた単語
+              </h3>
+            </div>
+            <span className="text-xs font-mono font-bold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full">
+              {lookedUpWords.length} 語
+            </span>
+          </div>
+
+          {lookedUpWords.length === 0 ? (
+            <p className="text-xs text-slate-400 py-4 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+              辞書を引いた単語はありません（カバー率 100%）
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {lookedUpWords.map((word) => (
+                <button
+                  key={word}
+                  type="button"
+                  onClick={() => setDictTarget({ word, sentence: '' })}
+                  title="タップしてAI辞書を確認"
+                  className="px-3.5 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-200/80 text-amber-900 text-xs font-bold transition active:scale-95"
+                >
+                  {word}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* 出題ターゲット単語リスト */}
+        {selectedStory.usedTerms.length > 0 && (
+          <section className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-2xs space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-extrabold text-slate-900">
+                ターゲット単語
+              </h3>
+              <span className="text-xs font-mono font-bold text-slate-500">
+                {selectedStory.usedTerms.length} 語
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {selectedStory.usedTerms.map((term) => (
+                <button
+                  key={term}
+                  type="button"
+                  onClick={() => setDictTarget({ word: term, sentence: '' })}
+                  title="タップしてAI辞書を確認"
+                  className="px-3.5 py-1.5 rounded-full bg-blue-50 hover:bg-blue-100 border border-blue-200/80 text-blue-800 text-xs font-bold transition active:scale-95"
+                >
+                  {term}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Gemini独自AI辞書ボトムシート */}
+        <DictionarySheet
+          targetWord={dictTarget?.word ?? null}
+          contextSentence={dictTarget?.sentence}
+          settings={settings}
+          decks={decks}
+          cards={cards}
+          onClose={() => setDictTarget(null)}
+          onAddWordToDeck={onAddWordToDeck}
+        />
+      </div>
+    );
+  }
+
+  // ==========================================
+  // デッキ詳細（単語一覧・編集・AI辞書画面）
+  // ==========================================
+  if (selectedDeck) {
+    const dueCount = deckCards.filter((c) => isCardDue(c)).length;
+    const displayCards = highlightQuery.trim()
+      ? deckCards.filter(
+          (c) =>
+            c.term.toLowerCase().includes(highlightQuery.toLowerCase()) ||
+            c.definition.toLowerCase().includes(highlightQuery.toLowerCase())
+        )
+      : deckCards;
+
+    return (
+      <div className="space-y-4 pb-28 pt-1">
+        <div className="flex items-center justify-between">
+          <button
+            onClick={() => {
+              setSelectedDeckId(null);
+              setHighlightQuery('');
+            }}
+            className="flex items-center space-x-1 text-xs text-blue-600 hover:text-blue-700 font-bold py-1.5 px-2 -ml-2 rounded-xl transition hover:bg-blue-50"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>ライブラリーに戻る</span>
+          </button>
+
+          {highlightQuery.trim() && (
+            <button
+              type="button"
+              onClick={() => setHighlightQuery('')}
+              className="text-xs font-bold text-slate-500 hover:text-slate-800 px-2.5 py-1 rounded-lg bg-slate-100"
+            >
+              全カードを表示 ({deckCards.length}語)
+            </button>
+          )}
+        </div>
+
+        <div className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-xs">
+          <div className="flex items-start justify-between mb-3">
+            <div className="flex-1 pr-3">
+              <span className="text-[11px] font-bold text-blue-600 bg-blue-50 px-2.5 py-0.5 rounded-full inline-block mb-1.5">
+                デッキ
+              </span>
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                {selectedDeck.name}
+              </h2>
+              {selectedDeck.description && (
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  {selectedDeck.description}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center space-x-1">
+              <button
+                type="button"
+                onClick={openDeckEditModal}
+                className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition"
+                title="デッキを編集"
+              >
+                <Pencil className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (
+                    confirm(
+                      `${selectedDeck.name}内の全単語の学習進捗をリセットしますか？`
+                    )
+                  ) {
+                    onResetDeck(selectedDeck.id);
+                  }
+                }}
+                className="p-2 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition"
+                title="進捗をリセット"
+              >
+                <RotateCcw className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (confirm(`${selectedDeck.name}を削除しますか？`)) {
+                    onDeleteDeck(selectedDeck.id);
+                    setSelectedDeckId(null);
+                  }
+                }}
+                className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition"
+                title="削除"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center space-x-3 text-xs text-slate-500 mb-5 font-medium border-t border-slate-100 pt-3">
+            <span>
+              全 <strong className="text-slate-800">{deckCards.length}</strong> 用語
+            </span>
+            <span>•</span>
+            <span
+              className={
+                dueCount > 0 ? 'text-blue-600 font-bold' : 'text-slate-500'
+              }
+            >
+              復習待ち {dueCount} 語
+            </span>
+          </div>
+
+          <button
+            onClick={() => onStartStudy(selectedDeck.id, true)}
+            disabled={deckCards.length === 0}
+            className={`w-full py-3.5 px-4 rounded-2xl flex items-center justify-center space-x-2 font-bold text-sm transition-all shadow-sm ${
+              deckCards.length === 0
+                ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/20 active:scale-98'
+            }`}
+          >
+            <Play className="w-4 h-4 fill-white" />
+            <span>このデッキを学習</span>
+          </button>
+        </div>
+
+        <div className="space-y-2">
+          {displayCards.length === 0 ? (
+            <div className="text-center py-12 text-slate-400 text-xs bg-white rounded-2xl border border-dashed border-slate-200">
+              カードがありません
+            </div>
+          ) : (
+            displayCards.map((card) => {
+              const stateBadge = getStateBadge(card.fsrs.state);
+
+              return (
+                <div
+                  key={card.id}
+                  onClick={() =>
+                    setDictTarget({ word: card.term, sentence: '' })
+                  }
+                  title="タップしてAI辞書を表示・生成"
+                  className="bg-white border border-slate-200/80 rounded-2xl p-3.5 flex items-center justify-between hover:border-blue-300 hover:shadow-xs cursor-pointer transition active:scale-[0.99]"
+                >
+                  <div className="flex-1 min-w-0 pr-3">
+                    <div className="flex items-center space-x-2 mb-1">
+                      <span className="font-bold text-slate-900 text-sm">
+                        {card.term}
+                      </span>
+                      <span
+                        className={`text-[10px] px-2 py-0.2 rounded-full border font-medium ${stateBadge.color}`}
+                      >
+                        {stateBadge.label}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 truncate">
+                      {card.definition}
+                    </p>
+                  </div>
+
+                  <div
+                    className="flex items-center space-x-1 flex-shrink-0"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handlePlayWord(card)}
+                      className={`p-2 rounded-xl transition ${
+                        playingCardId === card.id
+                          ? 'bg-blue-600 text-white'
+                          : 'text-slate-400 hover:text-blue-600 hover:bg-blue-50'
+                      }`}
+                      title="発音を再生"
+                    >
+                      <Volume2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(card)}
+                      className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition"
+                      title="単語を編集"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (confirm(`単語「${card.term}」を削除しますか？`)) {
+                          onDeleteCard(card.id);
+                        }
+                      }}
+                      className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition"
+                      title="削除"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Gemini独自AI辞書ボトムシート */}
+        <DictionarySheet
+          targetWord={dictTarget?.word ?? null}
+          contextSentence={dictTarget?.sentence}
+          settings={settings}
+          decks={decks}
+          cards={cards}
+          onClose={() => setDictTarget(null)}
+          onAddWordToDeck={onAddWordToDeck}
+        />
+
+        {/* デッキ編集モーダル */}
+        {isEditingDeck && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-fade-in"
+            onClick={closeDeckEditModal}
+          >
+            <div
+              className="w-full max-w-md bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <h3 className="text-base font-extrabold text-slate-900">
+                  デッキを編集
+                </h3>
+                <button
+                  type="button"
+                  onClick={closeDeckEditModal}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition"
+                  aria-label="閉じる"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveDeckEdit} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5 px-1">
+                    デッキ名
+                  </label>
+                  <input
+                    type="text"
+                    value={editDeckName}
+                    onChange={(e) => setEditDeckName(e.target.value)}
+                    placeholder="デッキ名を入力"
+                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-900 outline-none transition"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5 px-1">
+                    説明（任意）
+                  </label>
+                  <textarea
+                    value={editDeckDescription}
+                    onChange={(e) => setEditDeckDescription(e.target.value)}
+                    placeholder="説明を入力..."
+                    rows={3}
+                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 rounded-xl px-3.5 py-2.5 text-xs text-slate-900 outline-none transition resize-none"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end space-x-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={closeDeckEditModal}
+                    disabled={isSavingDeck}
+                    className="px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition"
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingDeck}
+                    className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm shadow-blue-600/20 transition active:scale-95"
+                  >
+                    {isSavingDeck ? '保存中...' : '保存する'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* 単語編集モーダル */}
+        {editingCard && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-fade-in"
+            onClick={closeEditModal}
+          >
+            <div
+              className="w-full max-w-md bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <h3 className="text-base font-extrabold text-slate-900">
+                  単語カードを編集
+                </h3>
+                <button
+                  type="button"
+                  onClick={closeEditModal}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition"
+                  aria-label="閉じる"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveEdit} className="space-y-4">
+                <div>
+                  <div className="flex items-center justify-between mb-1.5 px-1">
+                    <label className="text-xs font-bold text-slate-700">
+                      表面（用語）
+                    </label>
+                    {editTerm.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => handlePreviewEditAudio('front')}
+                        className={`flex items-center space-x-1 text-[11px] font-bold transition ${
+                          previewSide === 'front'
+                            ? 'text-blue-600 animate-pulse'
+                            : 'text-slate-500 hover:text-blue-600'
+                        }`}
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>試聴</span>
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={editTerm}
+                    onChange={(e) => setEditTerm(e.target.value)}
+                    placeholder="表を入力"
+                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-900 outline-none transition"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5 px-1">
+                    <label className="text-xs font-bold text-slate-700">
+                      裏面（意味・定義）
+                    </label>
+                    {editDefinition.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => handlePreviewEditAudio('back')}
+                        className={`flex items-center space-x-1 text-[11px] font-bold transition ${
+                          previewSide === 'back'
+                            ? 'text-blue-600 animate-pulse'
+                            : 'text-slate-500 hover:text-blue-600'
+                        }`}
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>試聴</span>
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={editDefinition}
+                    onChange={(e) => setEditDefinition(e.target.value)}
+                    placeholder="裏を入力"
+                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-blue-600 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 outline-none transition"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end space-x-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={closeEditModal}
+                    disabled={isSavingEdit}
+                    className="px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition"
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingEdit}
+                    className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm shadow-blue-600/20 transition active:scale-95"
+                  >
+                    {isSavingEdit ? '保存中...' : '保存する'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ==========================================
+  // ライブラリートップ（上：デッキ / 下：ストーリー）
+  // ==========================================
+  return (
+    <div className="space-y-8 pb-28 pt-2">
+      <div className="hidden md:block px-1">
+        <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+          ライブラリ
+        </h2>
+      </div>
+
+      {/* 上段セクション：デッキ */}
+      <section className="space-y-3.5">
+        <div className="flex items-center justify-between px-1">
+          <h3 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
+            デッキ
+          </h3>
+          {sortedDecks.length > 3 && (
+            <button
+              type="button"
+              onClick={() => setShowAllDecks((prev) => !prev)}
+              className="w-9 h-9 rounded-full bg-slate-200/75 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition active:scale-95"
+              aria-label={showAllDecks ? '折りたたむ' : 'すべてのデッキを表示'}
+              title={showAllDecks ? '折りたたむ' : 'すべて表示'}
+            >
+              <ChevronRight
+                className={`w-4 h-4 transition-transform duration-200 ${
+                  showAllDecks ? 'rotate-90' : ''
+                }`}
+              />
+            </button>
+          )}
+        </div>
+
+        {sortedDecks.length === 0 ? (
+          <div className="bg-slate-100/80 rounded-3xl p-8 text-center">
+            <Layers className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+            <p className="text-sm font-bold text-slate-700">
+              デッキがありません
+            </p>
+            <p className="text-xs text-slate-400 mt-1">
+              「新規作成」から単語セットを作成できます
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {visibleDecks.map((deck) => (
+              <div
+                key={deck.id}
+                onClick={() => setSelectedDeckId(deck.id)}
+                className="group bg-slate-100/85 hover:bg-slate-200/75 rounded-3xl px-5 py-4 flex items-center justify-between cursor-pointer transition-all active:scale-[0.99]"
+              >
+                <div className="flex items-start space-x-4 min-w-0 flex-1 pr-3">
+                  <div className="pt-0.5 text-slate-700 flex-shrink-0">
+                    <Layers className="w-5 h-5 stroke-[1.8]" />
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <h4 className="text-[15px] sm:text-base font-bold text-slate-900 truncate">
+                      {deck.name}
+                    </h4>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 mt-1">
+                      <span>{formatDateTime(deck.createdAt)}</span>
+                      <span>•</span>
+                      <span>{deck.cardCount}語</span>
+                    </div>
+                  </div>
+                </div>
+
+                {deck.dueCount > 0 && (
+                  <span className="text-[11px] font-bold bg-blue-600 text-white px-2.5 py-0.5 rounded-full flex-shrink-0">
+                    復習 {deck.dueCount}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* 下段セクション：ストーリー */}
+      <section className="space-y-3.5">
+        <div className="flex items-center justify-between px-1">
+          <h3 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
+            ストーリー
+          </h3>
+          {sortedStories.length > 4 && (
+            <button
+              type="button"
+              onClick={() => setShowAllStories((prev) => !prev)}
+              className="w-9 h-9 rounded-full bg-slate-200/75 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition active:scale-95"
+              aria-label={
+                showAllStories ? '折りたたむ' : 'すべてのストーリーを表示'
+              }
+              title={showAllStories ? '折りたたむ' : 'すべて表示'}
+            >
+              <ChevronRight
+                className={`w-4 h-4 transition-transform duration-200 ${
+                  showAllStories ? 'rotate-90' : ''
+                }`}
+              />
+            </button>
+          )}
+        </div>
+
+        {sortedStories.length === 0 ? (
+          <div className="bg-slate-100/80 rounded-3xl p-8 text-center">
+            <BookOpen className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+            <p className="text-sm font-bold text-slate-700">
+              ストーリーがありません
+            </p>
+            <p className="text-xs text-slate-400 mt-1">
+              「新規作成」のストーリー生成から作成できます
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {visibleStories.map((story) => {
+              const { rate } = calculateStoryComprehensionRate(story);
+              return (
+                <div
+                  key={story.id}
+                  onClick={() => setSelectedStoryId(story.id)}
+                  className="group bg-slate-100/85 hover:bg-slate-200/75 rounded-3xl px-5 py-4 flex items-start justify-between cursor-pointer transition-all active:scale-[0.99]"
+                >
+                  <div className="flex items-start space-x-3.5 min-w-0 flex-1 pr-2">
+                    <div className="pt-0.5 text-slate-700 flex-shrink-0">
+                      <BookOpen className="w-5 h-5 stroke-[1.8]" />
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <h4 className="text-[15px] font-bold text-slate-900 truncate">
+                        {story.titleEn}
+                      </h4>
+                      <p className="text-xs text-slate-600 truncate mt-0.5">
+                        {story.titleJa}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400 mt-1.5">
+                        <span>{formatDateTime(story.createdAt)}</span>
+                        <span>•</span>
+                        <span
+                          className={`font-mono font-bold ${
+                            rate >= 96
+                              ? 'text-emerald-600'
+                              : rate >= 85
+                              ? 'text-blue-600'
+                              : 'text-amber-600'
+                          }`}
+                        >
+                          理解率 {rate}%
+                        </span>
+                        {typeof story.measuredWpm === 'number' &&
+                          story.measuredWpm > 0 && (
+                            <>
+                              <span>•</span>
+                              <span className="font-mono font-bold text-slate-600">
+                                {story.measuredWpm} WPM
+                              </span>
+                            </>
+                          )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (
+                        confirm(`ストーリー「${story.titleEn}」を削除しますか？`)
+                      ) {
+                        onDeleteStory(story.id);
+                      }
+                    }}
+                    className="p-1.5 -mr-1 text-slate-400 hover:text-rose-600 hover:bg-white/80 rounded-xl transition flex-shrink-0"
+                    title="ストーリーを削除"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+};
 </file>
 
 <file path="src/services/storageService.ts">
@@ -7457,6 +7831,12 @@ export function getStoredStories(): GeneratedStory[] {
       ...s,
       ttsProvider: sanitizeTTSProvider(s.ttsProvider, Boolean(s.audioUrl)),
       lookedUpWords: Array.isArray(s.lookedUpWords) ? s.lookedUpWords : [],
+      wpmMode: Boolean(s.wpmMode),
+      measuredWpm: typeof s.measuredWpm === 'number' ? s.measuredWpm : undefined,
+      readingSeconds: typeof s.readingSeconds === 'number' ? s.readingSeconds : undefined,
+      comprehensionQuestions: Array.isArray(s.comprehensionQuestions)
+        ? s.comprehensionQuestions
+        : undefined,
     }));
   } catch {
     return [];
@@ -7494,8 +7874,360 @@ export function mapDBToStory(row: any): GeneratedStory {
       typeof row.comprehension_rate === 'number'
         ? row.comprehension_rate
         : undefined,
+    wpmMode: Boolean(row.wpm_mode),
+    measuredWpm:
+      typeof row.measured_wpm === 'number' ? row.measured_wpm : undefined,
+    readingSeconds:
+      typeof row.reading_seconds === 'number' ? row.reading_seconds : undefined,
+    comprehensionQuestions: Array.isArray(row.comprehension_questions)
+      ? row.comprehension_questions
+      : undefined,
     createdAt: row.created_at,
   };
+}
+</file>
+
+<file path="src/services/ttsService.ts">
+import { supabase } from './supabase';
+import type {
+  AppSettings,
+  Flashcard,
+  GeneratedStory,
+  TTSProvider,
+  WordTiming,
+} from '../types';
+
+// ストーリー用のボイス・モデル固定値（Sarah / Eleven Flash v2.5）
+const FIXED_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'; // Sarah - Mature, Reassuring, Confident
+const FIXED_ELEVENLABS_MODEL_ID = 'eleven_flash_v2_5';
+const STORY_ELEVENLABS_VOICE_SETTINGS = {
+  stability: 0.6,
+  similarity_boost: 0.8,
+  style: 0.2,
+  use_speaker_boost: true,
+} as const;
+
+let activeAudioElement: HTMLAudioElement | null = null;
+
+function stopAllActiveAudio(): void {
+  if (activeAudioElement) {
+    activeAudioElement.pause();
+    activeAudioElement.currentTime = 0;
+    activeAudioElement = null;
+  }
+  if (typeof window !== 'undefined' && window.speechSynthesis) {
+    window.speechSynthesis.cancel();
+  }
+}
+
+// Web Speech API（日本語・英語自動判定 ＋ 高品質ボイス固定）
+export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
+  return new Promise((resolve) => {
+    const trimmed = text?.trim();
+    if (!trimmed || typeof window === 'undefined' || !window.speechSynthesis) {
+      return resolve();
+    }
+
+    stopAllActiveAudio();
+
+    const isJapanese = /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]/.test(trimmed);
+    const utterance = new SpeechSynthesisUtterance(trimmed);
+    utterance.lang = isJapanese ? 'ja-JP' : 'en-US';
+    utterance.rate = rate || 1.0;
+
+    // 端末内の高品質ボイスを優先選択して声質・アクセントを安定させる
+    const voices = window.speechSynthesis.getVoices();
+    if (voices.length > 0) {
+      if (isJapanese) {
+        const jaVoice =
+          voices.find((v) => v.name.includes('Kyoko')) ||
+          voices.find((v) => v.name.includes('O-Ren')) ||
+          voices.find((v) => v.name.includes('Google 日本語')) ||
+          voices.find((v) => v.lang.startsWith('ja'));
+        if (jaVoice) utterance.voice = jaVoice;
+      } else {
+        const enVoice =
+          voices.find((v) => v.name.includes('Samantha')) ||
+          voices.find((v) => v.name.includes('Alex')) ||
+          voices.find((v) => v.name.includes('Google US English')) ||
+          voices.find((v) => v.lang === 'en-US') ||
+          voices.find((v) => v.lang.startsWith('en'));
+        if (enVoice) utterance.voice = enVoice;
+      }
+    }
+
+    utterance.onend = () => resolve();
+    utterance.onerror = () => resolve();
+    window.speechSynthesis.speak(utterance);
+  });
+}
+
+// クラウドTTSから音声Blobを取得する（ストーリー用）
+export async function fetchTTSBlob(
+  text: string,
+  provider: Exclude<TTSProvider, 'web-speech'>,
+  settings: AppSettings
+): Promise<Blob> {
+  if (provider === 'elevenlabs') {
+    if (!settings.elevenlabsApiKey?.trim()) {
+      throw new Error('設定画面で ElevenLabs APIキーを設定してください');
+    }
+
+    const res = await fetch(
+      `https://api.elevenlabs.io/v1/text-to-speech/${FIXED_ELEVENLABS_VOICE_ID}`,
+      {
+        method: 'POST',
+        headers: {
+          'xi-api-key': settings.elevenlabsApiKey.trim(),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          text: text.trim(),
+          model_id: FIXED_ELEVENLABS_MODEL_ID,
+          language_code: 'en',
+          voice_settings: STORY_ELEVENLABS_VOICE_SETTINGS,
+        }),
+      }
+    );
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => null);
+      const detailMsg =
+        errJson?.detail?.message || JSON.stringify(errJson) || res.statusText;
+      throw new Error(`ElevenLabs エラー (${res.status}): ${detailMsg}`);
+    }
+    return await res.blob();
+  }
+
+  if (provider === 'gemini-tts') {
+    const apiKey = settings.geminiApiKey?.trim();
+    if (!apiKey) {
+      throw new Error('設定画面で Gemini APIキーを設定してください');
+    }
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent?key=${apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: text.trim() }],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.1,
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: {
+                  voiceName: 'Kore',
+                },
+              },
+            },
+          },
+        }),
+      }
+    );
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => null);
+      const detailMsg =
+        errJson?.error?.message || JSON.stringify(errJson) || res.statusText;
+      throw new Error(`Gemini TTS エラー (${res.status}): ${detailMsg}`);
+    }
+    const data = await res.json();
+    const parts = data.candidates?.[0]?.content?.parts || [];
+    const audioPart = parts.find((p: any) => p.inlineData?.data);
+
+    if (!audioPart?.inlineData?.data) {
+      throw new Error('Gemini TTS から音声データが返されませんでした');
+    }
+
+    const mimeType = audioPart.inlineData.mimeType || 'audio/wav';
+    const binary = atob(audioPart.inlineData.data);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mimeType });
+  }
+
+  throw new Error('有効な発音モデル（Gemini TTS / ElevenLabs）を選択してください');
+}
+
+// ElevenLabs with-timestamps API を使って音声Blobと単語ごとのタイムスタンプを取得（ストーリー用）
+async function fetchElevenLabsWithTimestamps(
+  story: GeneratedStory,
+  settings: AppSettings
+): Promise<{ blob: Blob; wordTimings: WordTiming[] }> {
+  if (!settings.elevenlabsApiKey?.trim()) {
+    throw new Error('設定画面で ElevenLabs APIキーを設定してください');
+  }
+
+  const sentenceTexts = story.sentences.map((s) => s.en.trim());
+  const fullText = sentenceTexts.join(' ');
+
+  const res = await fetch(
+    `https://api.elevenlabs.io/v1/text-to-speech/${FIXED_ELEVENLABS_VOICE_ID}/with-timestamps`,
+    {
+      method: 'POST',
+      headers: {
+        'xi-api-key': settings.elevenlabsApiKey.trim(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        text: fullText,
+        model_id: FIXED_ELEVENLABS_MODEL_ID,
+        language_code: 'en',
+        voice_settings: STORY_ELEVENLABS_VOICE_SETTINGS,
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => null);
+    const detailMsg =
+      errJson?.detail?.message || JSON.stringify(errJson) || res.statusText;
+    throw new Error(`ElevenLabs エラー (${res.status}): ${detailMsg}`);
+  }
+
+  const data = await res.json();
+  const base64Audio: string = data.audio_base64;
+  const alignment = data.alignment || data.normalized_alignment;
+
+  const binary = atob(base64Audio);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: 'audio/mp3' });
+
+  const startTimes: number[] = alignment?.character_start_times_seconds || [];
+  const endTimes: number[] = alignment?.character_end_times_seconds || [];
+
+  const wordTimings: WordTiming[] = [];
+  let charCursor = 0;
+
+  sentenceTexts.forEach((sentenceStr, sentenceIdx) => {
+    const regex = /\S+/g;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(sentenceStr)) !== null) {
+      const wordText = match[0];
+      const globalStartChar = charCursor + match.index;
+      const globalEndChar = globalStartChar + wordText.length - 1;
+
+      const start =
+        startTimes[globalStartChar] !== undefined
+          ? startTimes[globalStartChar]
+          : wordTimings.length > 0
+          ? wordTimings[wordTimings.length - 1].end
+          : 0;
+
+      const end =
+        endTimes[globalEndChar] !== undefined
+          ? endTimes[globalEndChar]
+          : start + 0.25;
+
+      wordTimings.push({
+        word: wordText,
+        sentenceIdx,
+        start,
+        end,
+      });
+    }
+    charCursor += sentenceStr.length + 1;
+  });
+
+  return { blob, wordTimings };
+}
+
+// カード音声再生（単語カードは常に Web Speech API を使用）
+export async function playCardAudio(
+  card: Flashcard,
+  side: 'front' | 'back',
+  settings: AppSettings
+): Promise<void> {
+  const text = side === 'front' ? card.term : card.definition;
+  if (!text?.trim()) return;
+  await playWebSpeech(text, settings.speechRate);
+}
+
+// ストーリー用音声取得・クラウド保存（ElevenLabs時は with-timestamps で単語タイミングも保存）
+export async function getOrUploadStoryAudio(
+  story: GeneratedStory,
+  settings: AppSettings,
+  onStoryUpdated?: (updated: GeneratedStory) => void
+): Promise<{ audioUrl: string; wordTimings?: WordTiming[] }> {
+  if (story.ttsProvider === 'web-speech') {
+    throw new Error('このストーリーは端末標準音声で作成されています。');
+  }
+
+  if (story.audioUrl) {
+    return { audioUrl: story.audioUrl, wordTimings: story.wordTimings };
+  }
+
+  let blob: Blob;
+  let wordTimings: WordTiming[] | undefined = undefined;
+
+  if (story.ttsProvider === 'elevenlabs') {
+    const result = await fetchElevenLabsWithTimestamps(story, settings);
+    blob = result.blob;
+    wordTimings = result.wordTimings;
+  } else {
+    const fullText = story.sentences.map((s) => s.en.trim()).join(' ');
+    blob = await fetchTTSBlob(fullText, story.ttsProvider, settings);
+  }
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (user) {
+    const isWav = story.ttsProvider === 'gemini-tts';
+    const ext = isWav ? 'wav' : 'mp3';
+    const contentType = isWav ? 'audio/wav' : 'audio/mp3';
+    const filePath = `${user.id}/stories/${story.id}.${ext}`;
+
+    const { error } = await supabase.storage
+      .from('card-audios')
+      .upload(filePath, blob, { contentType, upsert: false });
+
+    if (
+      !error ||
+      error.message?.includes('already exists') ||
+      (error as any).statusCode === '409'
+    ) {
+      const {
+        data: { publicUrl },
+      } = supabase.storage.from('card-audios').getPublicUrl(filePath);
+
+      const updatePayload: Record<string, any> = { audio_url: publicUrl };
+      if (wordTimings) {
+        updatePayload.word_timings = wordTimings;
+      }
+
+      const { error: dbErr } = await supabase
+        .from('stories')
+        .update(updatePayload)
+        .eq('id', story.id)
+        .eq('user_id', user.id);
+
+      if (dbErr && wordTimings) {
+        await supabase
+          .from('stories')
+          .update({ audio_url: publicUrl })
+          .eq('id', story.id)
+          .eq('user_id', user.id);
+      }
+
+      onStoryUpdated?.({ ...story, audioUrl: publicUrl, wordTimings });
+      return { audioUrl: publicUrl, wordTimings };
+    }
+  }
+
+  const localBlobUrl = URL.createObjectURL(blob);
+  onStoryUpdated?.({ ...story, audioUrl: localBlobUrl, wordTimings });
+  return { audioUrl: localBlobUrl, wordTimings };
 }
 </file>
 
@@ -7517,6 +8249,7 @@ import {
   Loader2,
   AlertCircle,
   Settings,
+  Timer,
 } from 'lucide-react';
 import type {
   Deck,
@@ -7553,6 +8286,7 @@ interface StoryGeneratorPrefs {
   cefrLevel: StoryCefrLevelType;
   syntax: StorySyntaxType;
   length: StoryLengthType;
+  wpmMode: boolean;
 }
 
 const STORY_GEN_PREFS_KEY = 'tangoist_story_gen_prefs';
@@ -7566,6 +8300,7 @@ const DEFAULT_STORY_PREFS: StoryGeneratorPrefs = {
   cefrLevel: 'B2',
   syntax: 'standard',
   length: 150,
+  wpmMode: false,
 };
 
 function loadStoryGenPrefs(): StoryGeneratorPrefs {
@@ -7643,6 +8378,7 @@ function loadStoryGenPrefs(): StoryGeneratorPrefs {
         ? parsed.syntax
         : DEFAULT_STORY_PREFS.syntax,
       length: resolvedLength,
+      wpmMode: Boolean(parsed.wpmMode),
     };
   } catch {
     return DEFAULT_STORY_PREFS;
@@ -7745,6 +8481,9 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [storyLength, setStoryLength] = useState<number>(
     initialStoryPrefs.length
   );
+  const [storyWpmMode, setStoryWpmMode] = useState<boolean>(
+    initialStoryPrefs.wpmMode
+  );
   const [isGeneratingStory, setIsGeneratingStory] = useState(false);
   const [storyErrorMsg, setStoryErrorMsg] = useState<string | null>(null);
 
@@ -7772,6 +8511,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         cefrLevel: storyCefrLevel,
         syntax: storySyntax,
         length: storyLength,
+        wpmMode: storyWpmMode,
       };
       localStorage.setItem(STORY_GEN_PREFS_KEY, JSON.stringify(prefs));
     } catch {
@@ -7786,6 +8526,7 @@ export const AddModal: React.FC<AddModalProps> = ({
     storyCefrLevel,
     storySyntax,
     storyLength,
+    storyWpmMode,
   ]);
 
   // --- フラッシュカード操作 ---
@@ -7985,7 +8726,8 @@ export const AddModal: React.FC<AddModalProps> = ({
         storyCefrLevel,
         storySyntax,
         storyTtsProvider,
-        settings
+        settings,
+        storyWpmMode
       );
 
       onStoryCreated(generated);
@@ -8575,6 +9317,29 @@ export const AddModal: React.FC<AddModalProps> = ({
                 <span>1000語</span>
               </div>
             </div>
+
+            {/* 9. WPM測定モード切り替えスイッチ */}
+            <label className="flex items-center justify-between bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3.5 cursor-pointer hover:bg-slate-100/70 transition">
+              <div className="flex items-start space-x-3 pr-3">
+                <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center flex-shrink-0 mt-0.5">
+                  <Timer className="w-4 h-4" />
+                </div>
+                <div>
+                  <span className="text-xs font-bold text-slate-900 block">
+                    WPM測定
+                  </span>
+                  <span className="text-[11px] text-slate-500 leading-snug block mt-0.5">
+                    ストップウォッチで読解速度と理解度テストを計測
+                  </span>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={storyWpmMode}
+                onChange={(e) => setStoryWpmMode(e.target.checked)}
+                className="w-4 h-4 rounded accent-blue-600 cursor-pointer flex-shrink-0"
+              />
+            </label>
           </div>
 
           {storyErrorMsg && (
@@ -8629,350 +9394,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     </div>
   );
 };
-</file>
-
-<file path="src/services/ttsService.ts">
-import { supabase } from './supabase';
-import type {
-  AppSettings,
-  Flashcard,
-  GeneratedStory,
-  TTSProvider,
-  WordTiming,
-} from '../types';
-
-// ストーリー用のボイス・モデル固定値（Sarah / Eleven Flash v2.5）
-const FIXED_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL'; // Sarah - Mature, Reassuring, Confident
-const FIXED_ELEVENLABS_MODEL_ID = 'eleven_flash_v2_5';
-const STORY_ELEVENLABS_VOICE_SETTINGS = {
-  stability: 0.6,
-  similarity_boost: 0.8,
-  style: 0.2,
-  use_speaker_boost: true,
-} as const;
-
-let activeAudioElement: HTMLAudioElement | null = null;
-
-function stopAllActiveAudio(): void {
-  if (activeAudioElement) {
-    activeAudioElement.pause();
-    activeAudioElement.currentTime = 0;
-    activeAudioElement = null;
-  }
-  if (typeof window !== 'undefined' && window.speechSynthesis) {
-    window.speechSynthesis.cancel();
-  }
-}
-
-// Web Speech API（日本語・英語自動判定 ＋ 高品質ボイス固定）
-export function playWebSpeech(text: string, rate = 1.0): Promise<void> {
-  return new Promise((resolve) => {
-    const trimmed = text?.trim();
-    if (!trimmed || typeof window === 'undefined' || !window.speechSynthesis) {
-      return resolve();
-    }
-
-    stopAllActiveAudio();
-
-    const isJapanese = /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF]/.test(trimmed);
-    const utterance = new SpeechSynthesisUtterance(trimmed);
-    utterance.lang = isJapanese ? 'ja-JP' : 'en-US';
-    utterance.rate = rate || 1.0;
-
-    // 端末内の高品質ボイスを優先選択して声質・アクセントを安定させる
-    const voices = window.speechSynthesis.getVoices();
-    if (voices.length > 0) {
-      if (isJapanese) {
-        const jaVoice =
-          voices.find((v) => v.name.includes('Kyoko')) ||
-          voices.find((v) => v.name.includes('O-Ren')) ||
-          voices.find((v) => v.name.includes('Google 日本語')) ||
-          voices.find((v) => v.lang.startsWith('ja'));
-        if (jaVoice) utterance.voice = jaVoice;
-      } else {
-        const enVoice =
-          voices.find((v) => v.name.includes('Samantha')) ||
-          voices.find((v) => v.name.includes('Alex')) ||
-          voices.find((v) => v.name.includes('Google US English')) ||
-          voices.find((v) => v.lang === 'en-US') ||
-          voices.find((v) => v.lang.startsWith('en'));
-        if (enVoice) utterance.voice = enVoice;
-      }
-    }
-
-    utterance.onend = () => resolve();
-    utterance.onerror = () => resolve();
-    window.speechSynthesis.speak(utterance);
-  });
-}
-
-// クラウドTTSから音声Blobを取得する（ストーリー用）
-export async function fetchTTSBlob(
-  text: string,
-  provider: Exclude<TTSProvider, 'web-speech'>,
-  settings: AppSettings
-): Promise<Blob> {
-  if (provider === 'elevenlabs') {
-    if (!settings.elevenlabsApiKey?.trim()) {
-      throw new Error('設定画面で ElevenLabs APIキーを設定してください');
-    }
-
-    const res = await fetch(
-      `https://api.elevenlabs.io/v1/text-to-speech/${FIXED_ELEVENLABS_VOICE_ID}`,
-      {
-        method: 'POST',
-        headers: {
-          'xi-api-key': settings.elevenlabsApiKey.trim(),
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          text: text.trim(),
-          model_id: FIXED_ELEVENLABS_MODEL_ID,
-          language_code: 'en',
-          voice_settings: STORY_ELEVENLABS_VOICE_SETTINGS,
-        }),
-      }
-    );
-    if (!res.ok) {
-      const errJson = await res.json().catch(() => null);
-      const detailMsg =
-        errJson?.detail?.message || JSON.stringify(errJson) || res.statusText;
-      throw new Error(`ElevenLabs エラー (${res.status}): ${detailMsg}`);
-    }
-    return await res.blob();
-  }
-
-  if (provider === 'gemini-tts') {
-    const apiKey = settings.geminiApiKey?.trim();
-    if (!apiKey) {
-      throw new Error('設定画面で Gemini APIキーを設定してください');
-    }
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent?key=${apiKey}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: text.trim() }],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.1,
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: {
-                  voiceName: 'Kore',
-                },
-              },
-            },
-          },
-        }),
-      }
-    );
-    if (!res.ok) {
-      const errJson = await res.json().catch(() => null);
-      const detailMsg =
-        errJson?.error?.message || JSON.stringify(errJson) || res.statusText;
-      throw new Error(`Gemini TTS エラー (${res.status}): ${detailMsg}`);
-    }
-    const data = await res.json();
-    const parts = data.candidates?.[0]?.content?.parts || [];
-    const audioPart = parts.find((p: any) => p.inlineData?.data);
-
-    if (!audioPart?.inlineData?.data) {
-      throw new Error('Gemini TTS から音声データが返されませんでした');
-    }
-
-    const mimeType = audioPart.inlineData.mimeType || 'audio/wav';
-    const binary = atob(audioPart.inlineData.data);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return new Blob([bytes], { type: mimeType });
-  }
-
-  throw new Error('有効な発音モデル（Gemini TTS / ElevenLabs）を選択してください');
-}
-
-// ElevenLabs with-timestamps API を使って音声Blobと単語ごとのタイムスタンプを取得（ストーリー用）
-async function fetchElevenLabsWithTimestamps(
-  story: GeneratedStory,
-  settings: AppSettings
-): Promise<{ blob: Blob; wordTimings: WordTiming[] }> {
-  if (!settings.elevenlabsApiKey?.trim()) {
-    throw new Error('設定画面で ElevenLabs APIキーを設定してください');
-  }
-
-  const sentenceTexts = story.sentences.map((s) => s.en.trim());
-  const fullText = sentenceTexts.join(' ');
-
-  const res = await fetch(
-    `https://api.elevenlabs.io/v1/text-to-speech/${FIXED_ELEVENLABS_VOICE_ID}/with-timestamps`,
-    {
-      method: 'POST',
-      headers: {
-        'xi-api-key': settings.elevenlabsApiKey.trim(),
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        text: fullText,
-        model_id: FIXED_ELEVENLABS_MODEL_ID,
-        language_code: 'en',
-        voice_settings: STORY_ELEVENLABS_VOICE_SETTINGS,
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errJson = await res.json().catch(() => null);
-    const detailMsg =
-      errJson?.detail?.message || JSON.stringify(errJson) || res.statusText;
-    throw new Error(`ElevenLabs エラー (${res.status}): ${detailMsg}`);
-  }
-
-  const data = await res.json();
-  const base64Audio: string = data.audio_base64;
-  const alignment = data.alignment || data.normalized_alignment;
-
-  const binary = atob(base64Audio);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  const blob = new Blob([bytes], { type: 'audio/mp3' });
-
-  const startTimes: number[] = alignment?.character_start_times_seconds || [];
-  const endTimes: number[] = alignment?.character_end_times_seconds || [];
-
-  const wordTimings: WordTiming[] = [];
-  let charCursor = 0;
-
-  sentenceTexts.forEach((sentenceStr, sentenceIdx) => {
-    const regex = /\S+/g;
-    let match: RegExpExecArray | null;
-    while ((match = regex.exec(sentenceStr)) !== null) {
-      const wordText = match[0];
-      const globalStartChar = charCursor + match.index;
-      const globalEndChar = globalStartChar + wordText.length - 1;
-
-      const start =
-        startTimes[globalStartChar] !== undefined
-          ? startTimes[globalStartChar]
-          : wordTimings.length > 0
-          ? wordTimings[wordTimings.length - 1].end
-          : 0;
-
-      const end =
-        endTimes[globalEndChar] !== undefined
-          ? endTimes[globalEndChar]
-          : start + 0.25;
-
-      wordTimings.push({
-        word: wordText,
-        sentenceIdx,
-        start,
-        end,
-      });
-    }
-    charCursor += sentenceStr.length + 1;
-  });
-
-  return { blob, wordTimings };
-}
-
-// カード音声再生（単語カードは常に Web Speech API を使用）
-export async function playCardAudio(
-  card: Flashcard,
-  side: 'front' | 'back',
-  settings: AppSettings
-): Promise<void> {
-  const text = side === 'front' ? card.term : card.definition;
-  if (!text?.trim()) return;
-  await playWebSpeech(text, settings.speechRate);
-}
-
-// ストーリー用音声取得・クラウド保存（ElevenLabs時は with-timestamps で単語タイミングも保存）
-export async function getOrUploadStoryAudio(
-  story: GeneratedStory,
-  settings: AppSettings,
-  onStoryUpdated?: (updated: GeneratedStory) => void
-): Promise<{ audioUrl: string; wordTimings?: WordTiming[] }> {
-  if (story.ttsProvider === 'web-speech') {
-    throw new Error('このストーリーは端末標準音声で作成されています。');
-  }
-
-  if (story.audioUrl) {
-    return { audioUrl: story.audioUrl, wordTimings: story.wordTimings };
-  }
-
-  let blob: Blob;
-  let wordTimings: WordTiming[] | undefined = undefined;
-
-  if (story.ttsProvider === 'elevenlabs') {
-    const result = await fetchElevenLabsWithTimestamps(story, settings);
-    blob = result.blob;
-    wordTimings = result.wordTimings;
-  } else {
-    const fullText = story.sentences.map((s) => s.en.trim()).join(' ');
-    blob = await fetchTTSBlob(fullText, story.ttsProvider, settings);
-  }
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (user) {
-    const isWav = story.ttsProvider === 'gemini-tts';
-    const ext = isWav ? 'wav' : 'mp3';
-    const contentType = isWav ? 'audio/wav' : 'audio/mp3';
-    const filePath = `${user.id}/stories/${story.id}.${ext}`;
-
-    const { error } = await supabase.storage
-      .from('card-audios')
-      .upload(filePath, blob, { contentType, upsert: false });
-
-    if (
-      !error ||
-      error.message?.includes('already exists') ||
-      (error as any).statusCode === '409'
-    ) {
-      const {
-        data: { publicUrl },
-      } = supabase.storage.from('card-audios').getPublicUrl(filePath);
-
-      const updatePayload: Record<string, any> = { audio_url: publicUrl };
-      if (wordTimings) {
-        updatePayload.word_timings = wordTimings;
-      }
-
-      const { error: dbErr } = await supabase
-        .from('stories')
-        .update(updatePayload)
-        .eq('id', story.id)
-        .eq('user_id', user.id);
-
-      if (dbErr && wordTimings) {
-        await supabase
-          .from('stories')
-          .update({ audio_url: publicUrl })
-          .eq('id', story.id)
-          .eq('user_id', user.id);
-      }
-
-      onStoryUpdated?.({ ...story, audioUrl: publicUrl, wordTimings });
-      return { audioUrl: publicUrl, wordTimings };
-    }
-  }
-
-  const localBlobUrl = URL.createObjectURL(blob);
-  onStoryUpdated?.({ ...story, audioUrl: localBlobUrl, wordTimings });
-  return { audioUrl: localBlobUrl, wordTimings };
-}
 </file>
 
 <file path="src/types/index.ts">
@@ -9080,6 +9501,13 @@ export interface WordTiming {
   end: number;
 }
 
+export interface StoryComprehensionQuestion {
+  questionJa: string;
+  options: string[];
+  correctIndex: number;
+  explanationJa: string;
+}
+
 export interface GeneratedStory {
   id: string;
   titleEn: string;
@@ -9095,6 +9523,10 @@ export interface GeneratedStory {
   totalWordCount?: number;
   uniqueWordCount?: number;
   comprehensionRate?: number;
+  wpmMode?: boolean;
+  measuredWpm?: number;
+  readingSeconds?: number;
+  comprehensionQuestions?: StoryComprehensionQuestion[];
   createdAt: string;
 }
 
@@ -9160,6 +9592,7 @@ import {
   Check,
   Plus,
   Wrench,
+  CheckCircle2,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -9175,6 +9608,7 @@ import {
   analyzeStorySyntax,
   calculateStoryComprehensionRate,
   countTotalWordsInSentences,
+  generateStoryComprehensionQuestions,
   translateStorySentences,
 } from '../services/storyService';
 import { normalizeDictionaryWord } from '../services/dictionaryService';
@@ -9267,10 +9701,13 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     return stories.find((s) => s.id === selectedStoryId) || stories[0];
   }, [stories, selectedStoryId]);
 
-  const comprehension = useMemo(() => {
-    if (!story) return null;
-    return calculateStoryComprehensionRate(story);
-  }, [story]);
+  // WPM測定中かどうか（WPMモードがオン かつ まだ計測値が確定していない状態）
+  const isWpmMeasuring = Boolean(story?.wpmMode && !story?.measuredWpm);
+
+  // WPMストップウォッチステート
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [isStopwatchPaused, setIsStopwatchPaused] = useState(false);
+  const prefetchedQuizStoryIdRef = useRef<string | null>(null);
 
   // 既存ストーリーで総語数・ユニーク数・理解率が未計算の場合、自動で算出して保存
   useEffect(() => {
@@ -9293,6 +9730,55 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       });
     }
   }, [story, onStoryUpdated]);
+
+  // WPM測定対象ストーリーを開いたら、ストップウォッチ初期化＆読んでいる裏側で確認問題を生成
+  useEffect(() => {
+    if (!story || !isWpmMeasuring) return;
+
+    setElapsedSeconds(0);
+    setIsStopwatchPaused(false);
+
+    if (
+      (!story.comprehensionQuestions ||
+        story.comprehensionQuestions.length === 0) &&
+      prefetchedQuizStoryIdRef.current !== story.id
+    ) {
+      prefetchedQuizStoryIdRef.current = story.id;
+
+      generateStoryComprehensionQuestions(
+        story.titleEn,
+        story.sentences,
+        story.model,
+        settings
+      )
+        .then((questions) => {
+          if (questions.length > 0) {
+            onStoryUpdated({
+              ...story,
+              comprehensionQuestions: questions,
+            });
+          }
+        })
+        .catch((err) => {
+          console.warn('確認問題の事前生成をスキップしました:', err);
+        });
+    }
+  }, [story?.id, isWpmMeasuring]);
+
+  // ストップウォッチのカウントアップ（AI辞書表示中・一時停止中は自動停止）
+  useEffect(() => {
+    if (!isWpmMeasuring || isStopwatchPaused || Boolean(dictTarget)) {
+      return;
+    }
+
+    const timerId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setElapsedSeconds((prev) => prev + 1);
+      }
+    }, 1000);
+
+    return () => window.clearInterval(timerId);
+  }, [isWpmMeasuring, isStopwatchPaused, dictTarget]);
 
   // 初期状態はすべて false（＝読書のみモード）
   const [showTranslation, setShowTranslation] = useState(false);
@@ -9522,6 +10008,25 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     }
   }, [activeWordIdx, isPlaying]);
 
+  // 読み終わり（WPM確定）ボタン押下時の処理（下部パネルは出さず、数値のみ保存して通常画面へ戻る）
+  const handleFinishWpmReading = () => {
+    if (!story) return;
+    const safeSeconds = Math.max(1, elapsedSeconds);
+    const totalWords =
+      typeof story.totalWordCount === 'number' && story.totalWordCount > 0
+        ? story.totalWordCount
+        : countTotalWordsInSentences(story.sentences);
+
+    const calculatedWpm = Math.round((totalWords / safeSeconds) * 60);
+
+    onStoryUpdated({
+      ...story,
+      totalWordCount: totalWords,
+      measuredWpm: calculatedWpm,
+      readingSeconds: safeSeconds,
+    });
+  };
+
   // 翻訳モード切り替え（初回オン時のみ都度APIコールし、結果をストーリーへ保存）
   const handleToggleTranslation = async () => {
     if (!story) return;
@@ -9637,7 +10142,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const handleSheetPointerMove = (e: React.PointerEvent) => {
     if (!isPlayerDragging || playerDragStartYRef.current === null) return;
     const dy = e.clientY - playerDragStartYRef.current;
-    // 下方向のみ追従（上方向はわずかな抵抗のみ）
     setPlayerDragY(dy > 0 ? dy : dy * 0.15);
   };
 
@@ -9741,7 +10245,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     [story, showSvoc, tokensBySentence, wordTimeline, stopAllPlayback]
   );
 
-  // 音声の都度生成＆再生（未生成時のみ getOrUploadStoryAudio がAPIを叩いて保存）
+  // 音声の都度生成＆再生
   const loadAndPlayAudio = useCallback(
     async (startSec?: number, explicitSentenceIdx?: number) => {
       if (!story || showSvoc) return;
@@ -9847,7 +10351,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     await loadAndPlayAudio();
   };
 
-  // 倍速変更ハンドラ（web-speech再生中は新しい速度で現在の文から再適用）
+  // 倍速変更ハンドラ
   const handleChangePlaybackRate = (nextRate: number) => {
     setPlaybackRate(nextRate);
     playbackRateRef.current = nextRate;
@@ -10000,7 +10504,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     return tokens.map((token, idx) => {
       const isHighlighted =
         showAudioPlayer && token.globalWordIdx === activeWordIdx;
-      const isVocab = isTargetVocabWord(token.text);
+      // WPM測定中はターゲット単語の青下線を非表示にする
+      const showVocabUnderline = !isWpmMeasuring && isTargetVocabWord(token.text);
 
       return (
         <React.Fragment key={token.globalWordIdx}>
@@ -10035,7 +10540,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 ? 'bg-amber-200 text-slate-950'
                 : 'hover:bg-slate-200/70'
             } ${
-              isVocab
+              showVocabUnderline
                 ? 'underline decoration-blue-400/80 decoration-2 underline-offset-4 font-bold text-slate-950'
                 : ''
             }`}
@@ -10089,7 +10594,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         if (/^\s+$/.test(seg) || seg === '') {
           return <React.Fragment key={segIdx}>{seg}</React.Fragment>;
         }
-        const isVocab = isTargetVocabWord(seg);
+        const isVocab = !isWpmMeasuring && isTargetVocabWord(seg);
         return (
           <span
             key={segIdx}
@@ -10162,265 +10667,262 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         className="pointer-events-none absolute top-0 left-0 right-0 h-24 bg-gradient-to-b from-white via-white/85 to-transparent z-20"
       />
 
-      {/* 上部オーバーレイコントロール（左：ストーリー選択 / 右：ツールメニューボタン） */}
+      {/* 上部オーバーレイコントロール */}
       <div className="absolute top-3.5 left-3.5 right-3.5 md:left-8 md:right-8 z-40 pointer-events-none flex items-center justify-between gap-2">
-        {/* 左側：サイドバー開閉 ＆ ストーリー選択ドロップダウン */}
-        <div className="pointer-events-auto flex items-center space-x-2 min-w-0 relative">
-          <button
-            type="button"
-            onClick={() => {
-              closeAllMenus();
-              onOpenSidebar();
-            }}
-            className="md:hidden w-10 h-10 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-sm flex items-center justify-center text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition active:scale-95 flex-shrink-0"
-            aria-label="サイドバーを開く"
-          >
-            <span className="flex flex-col space-y-1.5 w-4">
-              <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
-              <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setIsToolMenuOpen(false);
-              setIsRateMenuOpen(false);
-              setIsStoryMenuOpen((prev) => !prev);
-            }}
-            className={`h-10 flex items-center space-x-2 px-3.5 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-sm text-xs sm:text-sm font-extrabold transition-all active:scale-[0.98] min-w-0 ${
-              isStoryMenuOpen
-                ? 'bg-slate-100 text-slate-900'
-                : 'hover:bg-slate-50 text-slate-900'
-            }`}
-          >
-            <span className="truncate max-w-[140px] sm:max-w-[300px]">
-              {story ? story.titleEn : 'ストーリーを選択'}
-            </span>
-            {comprehension && (
+        {isWpmMeasuring ? (
+          /* WPM測定中：サイドバーボタン・ストーリー選択・ツールボタンをすべて隠し、ストップウォッチのみ表示 */
+          <div className="w-full flex justify-center pointer-events-auto">
+            <div className="h-10 flex items-center space-x-3 px-4 rounded-full bg-white/95 backdrop-blur-md border border-blue-200/90 shadow-sm">
               <span
-                title={`未知語 ${comprehension.unknownCount} / ${comprehension.totalUnique}語`}
-                className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full flex-shrink-0 ${
-                  comprehension.rate >= 95
-                    ? 'bg-emerald-50 text-emerald-700'
-                    : comprehension.rate >= 85
-                    ? 'bg-blue-50 text-blue-700'
-                    : 'bg-amber-50 text-amber-700'
+                className={`w-2 h-2 rounded-full ${
+                  isStopwatchPaused ? 'bg-amber-400' : 'bg-blue-600 animate-pulse'
+                }`}
+              />
+              <span className="text-sm font-mono font-black text-slate-900 tracking-wider">
+                {formatTime(elapsedSeconds)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsStopwatchPaused((prev) => !prev)}
+                className="text-[11px] font-bold text-blue-700 hover:bg-blue-100/80 px-2.5 py-0.5 rounded-full bg-blue-50 transition"
+              >
+                {isStopwatchPaused ? '再開' : '一時停止'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* 左側：サイドバー開閉 ＆ ストーリー選択ドロップダウン（WPM・理解率は非表示） */}
+            <div className="pointer-events-auto flex items-center space-x-2 min-w-0 relative">
+              <button
+                type="button"
+                onClick={() => {
+                  closeAllMenus();
+                  onOpenSidebar();
+                }}
+                className="md:hidden w-10 h-10 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-sm flex items-center justify-center text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition active:scale-95 flex-shrink-0"
+                aria-label="サイドバーを開く"
+              >
+                <span className="flex flex-col space-y-1.5 w-4">
+                  <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
+                  <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsToolMenuOpen(false);
+                  setIsRateMenuOpen(false);
+                  setIsStoryMenuOpen((prev) => !prev);
+                }}
+                className={`h-10 flex items-center space-x-2 px-3.5 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-sm text-xs sm:text-sm font-extrabold transition-all active:scale-[0.98] min-w-0 ${
+                  isStoryMenuOpen
+                    ? 'bg-slate-100 text-slate-900'
+                    : 'hover:bg-slate-50 text-slate-900'
                 }`}
               >
-                {comprehension.rate}%
-              </span>
-            )}
-            <ChevronDown
-              className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
-                isStoryMenuOpen ? 'rotate-180 text-slate-700' : ''
-              }`}
-            />
-          </button>
+                <span className="truncate max-w-[180px] sm:max-w-[340px]">
+                  {story ? story.titleEn : 'ストーリーを選択'}
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
+                    isStoryMenuOpen ? 'rotate-180 text-slate-700' : ''
+                  }`}
+                />
+              </button>
 
-          {isStoryMenuOpen && (
-            <div className="absolute left-0 top-full mt-2 w-[300px] sm:w-[360px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
-              {stories.length > 0 ? (
-                <>
-                  <div className="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    ストーリー
-                  </div>
-                  <div className="max-h-64 overflow-y-auto space-y-0.5">
-                    {stories.map((s) => {
-                      const isSelected = story?.id === s.id;
-                      const itemComp = calculateStoryComprehensionRate(s);
-                      return (
-                        <div
-                          key={s.id}
-                          className="flex items-center justify-between rounded-2xl hover:bg-slate-100/80 transition pr-1.5"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedStoryId(s.id);
-                              closeAllMenus();
-                            }}
-                            className="flex-1 flex items-start space-x-2.5 px-3 py-2.5 text-left min-w-0"
-                          >
-                            <span className="w-4 flex items-center justify-center pt-0.5 flex-shrink-0">
-                              {isSelected && (
-                                <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
-                              )}
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-[13px] font-bold text-slate-900 truncate">
-                                  {s.titleEn}
+              {isStoryMenuOpen && (
+                <div className="absolute left-0 top-full mt-2 w-[300px] sm:w-[360px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
+                  {stories.length > 0 ? (
+                    <>
+                      <div className="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                        ストーリー
+                      </div>
+                      <div className="max-h-64 overflow-y-auto space-y-0.5">
+                        {stories.map((s) => {
+                          const isSelected = story?.id === s.id;
+                          return (
+                            <div
+                              key={s.id}
+                              className="flex items-center justify-between rounded-2xl hover:bg-slate-100/80 transition pr-1.5"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedStoryId(s.id);
+                                  closeAllMenus();
+                                }}
+                                className="flex-1 flex items-start space-x-2.5 px-3 py-2.5 text-left min-w-0"
+                              >
+                                <span className="w-4 flex items-center justify-center pt-0.5 flex-shrink-0">
+                                  {isSelected && (
+                                    <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                                  )}
                                 </span>
-                                <span
-                                  className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full flex-shrink-0 ${
-                                    itemComp.rate >= 95
-                                      ? 'bg-emerald-50 text-emerald-700'
-                                      : itemComp.rate >= 85
-                                      ? 'bg-blue-50 text-blue-700'
-                                      : 'bg-amber-50 text-amber-700'
-                                  }`}
-                                >
-                                  {itemComp.rate}%
-                                </span>
-                              </div>
-                              {s.titleJa && (
-                                <div className="text-[11px] text-slate-500 truncate">
-                                  {s.titleJa}
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-[13px] font-bold text-slate-900 truncate">
+                                    {s.titleEn}
+                                  </div>
+                                  {s.titleJa && (
+                                    <div className="text-[11px] text-slate-500 truncate">
+                                      {s.titleJa}
+                                    </div>
+                                  )}
                                 </div>
-                              )}
+                              </button>
                             </div>
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </>
-              ) : (
-                <div className="px-3 py-4 text-center text-xs text-slate-400">
-                  ストーリーがありません
+                          );
+                        })}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="px-3 py-4 text-center text-xs text-slate-400">
+                      ストーリーがありません
+                    </div>
+                  )}
                 </div>
               )}
             </div>
-          )}
-        </div>
 
-        {/* 右側：ツールアイコン ＆ 縦並びドロップダウンメニュー */}
-        {story && (
-          <div className="pointer-events-auto relative flex-shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setIsStoryMenuOpen(false);
-                setIsRateMenuOpen(false);
-                setIsToolMenuOpen((prev) => !prev);
-              }}
-              aria-label="学習ツールを開く"
-              aria-expanded={isToolMenuOpen}
-              className={`w-10 h-10 rounded-full backdrop-blur-md border shadow-sm flex items-center justify-center transition active:scale-95 ${
-                isToolMenuOpen
-                  ? 'bg-slate-200 text-slate-900 border-slate-300/80'
-                  : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50'
-              }`}
-            >
-              {isAnalyzingSvoc || isTranslating ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Wrench className="w-4 h-4" />
-              )}
-            </button>
-
-            {isToolMenuOpen && (
-              <div className="absolute right-0 top-full mt-2 w-56 bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-2 z-50 animate-fade-in space-y-0.5">
-                <div className="px-3 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                  ツール
-                </div>
-
-                {/* 1. 翻訳（オンデマンド生成） */}
+            {/* 右側：ツールアイコン ＆ 縦並びドロップダウンメニュー */}
+            {story && (
+              <div className="pointer-events-auto relative flex-shrink-0">
                 <button
                   type="button"
-                  disabled={isTranslating}
                   onClick={() => {
-                    handleToggleTranslation();
+                    setIsStoryMenuOpen(false);
+                    setIsRateMenuOpen(false);
+                    setIsToolMenuOpen((prev) => !prev);
                   }}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition disabled:opacity-50"
+                  aria-label="学習ツールを開く"
+                  aria-expanded={isToolMenuOpen}
+                  className={`w-10 h-10 rounded-full backdrop-blur-md border shadow-sm flex items-center justify-center transition active:scale-95 ${
+                    isToolMenuOpen
+                      ? 'bg-slate-200 text-slate-900 border-slate-300/80'
+                      : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50'
+                  }`}
                 >
-                  <div className="flex items-center space-x-3">
-                    {isTranslating ? (
-                      <Loader2 className="w-4 h-4 animate-spin text-slate-600 flex-shrink-0" />
-                    ) : (
-                      <Languages className="w-4 h-4 text-slate-600 flex-shrink-0" />
-                    )}
-                    <span className="text-[13px] font-bold text-slate-900">
-                      翻訳
-                    </span>
-                  </div>
-                  {showTranslation && (
-                    <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
+                  {isAnalyzingSvoc || isTranslating ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Wrench className="w-4 h-4" />
                   )}
                 </button>
 
-                {/* 2. SVOC（オンデマンド生成） */}
-                <button
-                  type="button"
-                  disabled={isAnalyzingSvoc}
-                  onClick={() => {
-                    handleToggleSvoc();
-                  }}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition disabled:opacity-50"
-                >
-                  <div className="flex items-center space-x-3">
-                    <span className="w-4 flex items-center justify-center flex-shrink-0">
-                      {isAnalyzingSvoc ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-600" />
-                      ) : (
-                        <span className="grid grid-cols-2 gap-0.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-                          <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                          <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
+                {isToolMenuOpen && (
+                  <div className="absolute right-0 top-full mt-2 w-56 bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-2 z-50 animate-fade-in space-y-0.5">
+                    <div className="px-3 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                      ツール
+                    </div>
+
+                    {/* 1. 翻訳（オンデマンド生成） */}
+                    <button
+                      type="button"
+                      disabled={isTranslating}
+                      onClick={() => {
+                        handleToggleTranslation();
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition disabled:opacity-50"
+                    >
+                      <div className="flex items-center space-x-3">
+                        {isTranslating ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-slate-600 flex-shrink-0" />
+                        ) : (
+                          <Languages className="w-4 h-4 text-slate-600 flex-shrink-0" />
+                        )}
+                        <span className="text-[13px] font-bold text-slate-900">
+                          翻訳
                         </span>
+                      </div>
+                      {showTranslation && (
+                        <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
                       )}
-                    </span>
-                    <span className="text-[13px] font-bold text-slate-900">
-                      SVOC
-                    </span>
-                  </div>
-                  {showSvoc && (
-                    <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
-                  )}
-                </button>
+                    </button>
 
-                {/* 3. リスニング（再生時に都度生成） */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleToggleAudioPlayer();
-                  }}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition"
-                >
-                  <div className="flex items-center space-x-3">
-                    <span className="w-4 flex items-center justify-center text-sm leading-none flex-shrink-0">
-                      🎧
-                    </span>
-                    <span className="text-[13px] font-bold text-slate-900">
-                      リスニング
-                    </span>
-                  </div>
-                  {showAudioPlayer && !isPlayerClosing && (
-                    <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
-                  )}
-                </button>
+                    {/* 2. SVOC（オンデマンド生成） */}
+                    <button
+                      type="button"
+                      disabled={isAnalyzingSvoc}
+                      onClick={() => {
+                        handleToggleSvoc();
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition disabled:opacity-50"
+                    >
+                      <div className="flex items-center space-x-3">
+                        <span className="w-4 flex items-center justify-center flex-shrink-0">
+                          {isAnalyzingSvoc ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-600" />
+                          ) : (
+                            <span className="grid grid-cols-2 gap-0.5">
+                              <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
+                              <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                              <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
+                            </span>
+                          )}
+                        </span>
+                        <span className="text-[13px] font-bold text-slate-900">
+                          SVOC
+                        </span>
+                      </div>
+                      {showSvoc && (
+                        <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
+                      )}
+                    </button>
 
-                {/* 4. ライティング */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    stopAllPlayback(false);
-                    closeAllMenus();
-                    setIsWritingSheetOpen(true);
-                  }}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-blue-50/80 active:bg-blue-50 transition"
-                >
-                  <div className="flex items-center space-x-3">
-                    <span className="w-4 flex items-center justify-center text-sm leading-none flex-shrink-0">
-                      ✏️
-                    </span>
-                    <span className="text-[13px] font-bold text-slate-900">
-                      ライティング
-                    </span>
+                    {/* 3. リスニング（再生時に都度生成） */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleToggleAudioPlayer();
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition"
+                    >
+                      <div className="flex items-center space-x-3">
+                        <span className="w-4 flex items-center justify-center text-sm leading-none flex-shrink-0">
+                          🎧
+                        </span>
+                        <span className="text-[13px] font-bold text-slate-900">
+                          リスニング
+                        </span>
+                      </div>
+                      {showAudioPlayer && !isPlayerClosing && (
+                        <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
+                      )}
+                    </button>
+
+                    {/* 4. ライティング */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopAllPlayback(false);
+                        closeAllMenus();
+                        setIsWritingSheetOpen(true);
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-blue-50/80 active:bg-blue-50 transition"
+                    >
+                      <div className="flex items-center space-x-3">
+                        <span className="w-4 flex items-center justify-center text-sm leading-none flex-shrink-0">
+                          ✏️
+                        </span>
+                        <span className="text-[13px] font-bold text-slate-900">
+                          ライティング
+                        </span>
+                      </div>
+                    </button>
                   </div>
-                </button>
+                )}
               </div>
             )}
-          </div>
+          </>
         )}
       </div>
 
       {/* メインスクロール領域 */}
       <main
         className={`flex-1 overflow-y-auto bg-white px-5 sm:px-10 pt-18 md:pt-20 ${
-          showAudioPlayer && !showSvoc ? 'pb-40' : 'pb-14'
+          showAudioPlayer && !showSvoc ? 'pb-40' : 'pb-16'
         }`}
       >
         <div className="w-full max-w-4xl mx-auto">
@@ -10518,13 +11020,27 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   </span>
                 </div>
               )}
+
+              {/* WPM測定中の記事末尾「読み終わり」ボタン（下部パネルは出さず数値保存のみ） */}
+              {isWpmMeasuring && (
+                <div className="pt-8 pb-4 flex flex-col items-center">
+                  <button
+                    type="button"
+                    onClick={handleFinishWpmReading}
+                    className="px-8 py-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-black text-sm shadow-lg shadow-blue-600/25 flex items-center space-x-2 transition active:scale-95"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>読み終わり（WPMを確定）</span>
+                  </button>
+                </div>
+              )}
             </article>
           )}
         </div>
       </main>
 
       {/* ボトムシート型オーディオプレーヤー（下にスワイプでフェードアウト） */}
-      {story && showAudioPlayer && !showSvoc && (
+      {story && !isWpmMeasuring && showAudioPlayer && !showSvoc && (
         <div className="fixed bottom-0 left-0 right-0 md:left-80 z-35 pointer-events-none flex justify-center px-0 sm:px-6">
           <div
             onPointerDown={handleSheetPointerDown}
@@ -10646,7 +11162,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 </button>
               </div>
 
-              {/* 右端：洗練された倍速ポップオーバーメニュー */}
+              {/* 右端：倍速ポップオーバーメニュー */}
               <div
                 className="w-20 flex items-center justify-end relative"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -10720,7 +11236,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         </div>
       )}
 
-      {/* 単語長押し時のAI辞書ボトムシート */}
+      {/* Gemini独自AI辞書ボトムシート */}
       <DictionarySheet
         targetWord={dictTarget?.word ?? null}
         contextSentence={dictTarget?.sentence}
@@ -10731,7 +11247,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         onAddWordToDeck={onAddWordToDeck}
       />
 
-      {/* ライティング演習ボトムシート */}
+      {/* ライティング演習シート */}
       <WritingSheet
         isOpen={isWritingSheetOpen}
         story={story}
@@ -10885,6 +11401,10 @@ async function upsertStoriesToSupabase(
       total_word_count: totalWords,
       unique_word_count: comp.totalUnique,
       comprehension_rate: comp.rate,
+      wpm_mode: Boolean(s.wpmMode),
+      measured_wpm: s.measuredWpm ?? null,
+      reading_seconds: s.readingSeconds ?? null,
+      comprehension_questions: s.comprehensionQuestions ?? null,
       created_at: s.createdAt,
     };
   });
@@ -10902,6 +11422,10 @@ async function upsertStoriesToSupabase(
       total_word_count,
       unique_word_count,
       comprehension_rate,
+      wpm_mode,
+      measured_wpm,
+      reading_seconds,
+      comprehension_questions,
       ...rest
     }) => rest
   );
