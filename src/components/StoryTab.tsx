@@ -1419,7 +1419,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
       {/* メインスクロール領域（ボタンより下に十分な余白を確保） */}
       <main
-        className={`flex-1 overflow-y-auto bg-white px-5 sm:px-10 pt-24 md:pt-24 ${
+        className={`flex-1 overflow-y-auto bg-white px-5 sm:px-10 pt-20 md:pt-24 ${
           isWpmMeasuring || (showAudioPlayer && !showSvoc) ? 'pb-40' : 'pb-16'
         }`}
       >
