@@ -423,7 +423,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     audioRef.current = null;
     loadedAudioStoryIdRef.current = null;
     setDuration(0);
-    setShowTargetWords(true);
+    setShowTargetWords(false);
     setShowTranslation(false);
     setShowSvoc(false);
     setShowAudioPlayer(false);
