@@ -935,6 +935,7 @@ export default function App() {
               setCurrentTab('add');
             }}
             onNavigateToSettings={() => setCurrentTab('settings')}
+            onNavigateToHome={() => setCurrentTab('study')}
           />
         ) : currentTab === 'calendar' ? (
           <CalendarTab
