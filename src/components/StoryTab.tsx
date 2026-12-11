@@ -12,6 +12,7 @@ import {
   Check,
   Plus,
   Wrench,
+  CheckCircle2,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -27,6 +28,7 @@ import {
   analyzeStorySyntax,
   calculateStoryComprehensionRate,
   countTotalWordsInSentences,
+  generateStoryComprehensionQuestions,
   translateStorySentences,
 } from '../services/storyService';
 import { normalizeDictionaryWord } from '../services/dictionaryService';
@@ -119,6 +121,20 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     return stories.find((s) => s.id === selectedStoryId) || stories[0];
   }, [stories, selectedStoryId]);
 
+  // WPM測定中かどうか（WPMモードがオン かつ まだ計測値が確定していない状態）
+  const isWpmMeasuring = Boolean(story?.wpmMode && !story?.measuredWpm);
+
+  // WPMストップウォッチ ＆ 確認問題ステート
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [isStopwatchPaused, setIsStopwatchPaused] = useState(false);
+  const [isGeneratingQuestions, setIsGeneratingQuestions] = useState(false);
+  const [showWpmResultPanel, setShowWpmResultPanel] = useState(false);
+  const [selectedAnswers, setSelectedAnswers] = useState<Record<number, number>>(
+    {}
+  );
+  const [quizSubmitted, setQuizSubmitted] = useState(false);
+  const prefetchedQuizStoryIdRef = useRef<string | null>(null);
+
   const comprehension = useMemo(() => {
     if (!story) return null;
     return calculateStoryComprehensionRate(story);
@@ -145,6 +161,71 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       });
     }
   }, [story, onStoryUpdated]);
+
+  // WPM測定対象ストーリーを開いたら、ストップウォッチ初期化＆読んでいる裏側で確認問題を生成
+  useEffect(() => {
+    if (!story) return;
+
+    if (!isWpmMeasuring) {
+      return;
+    }
+
+    setElapsedSeconds(0);
+    setIsStopwatchPaused(false);
+    setShowWpmResultPanel(false);
+    setSelectedAnswers({});
+    setQuizSubmitted(false);
+
+    if (
+      (!story.comprehensionQuestions ||
+        story.comprehensionQuestions.length === 0) &&
+      prefetchedQuizStoryIdRef.current !== story.id
+    ) {
+      prefetchedQuizStoryIdRef.current = story.id;
+      setIsGeneratingQuestions(true);
+
+      generateStoryComprehensionQuestions(
+        story.titleEn,
+        story.sentences,
+        story.model,
+        settings
+      )
+        .then((questions) => {
+          if (questions.length > 0) {
+            onStoryUpdated({
+              ...story,
+              comprehensionQuestions: questions,
+            });
+          }
+        })
+        .catch((err) => {
+          console.warn('確認問題の事前生成をスキップしました:', err);
+        })
+        .finally(() => {
+          setIsGeneratingQuestions(false);
+        });
+    }
+  }, [story?.id, isWpmMeasuring]);
+
+  // ストップウォッチのカウントアップ（AI辞書表示中・一時停止中・結果表示中は自動停止）
+  useEffect(() => {
+    if (
+      !isWpmMeasuring ||
+      isStopwatchPaused ||
+      Boolean(dictTarget) ||
+      showWpmResultPanel
+    ) {
+      return;
+    }
+
+    const timerId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setElapsedSeconds((prev) => prev + 1);
+      }
+    }, 1000);
+
+    return () => window.clearInterval(timerId);
+  }, [isWpmMeasuring, isStopwatchPaused, dictTarget, showWpmResultPanel]);
 
   // 初期状態はすべて false（＝読書のみモード）
   const [showTranslation, setShowTranslation] = useState(false);
@@ -358,6 +439,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     setShowAudioPlayer(false);
     setPlayerDragY(0);
     setIsPlayerClosing(false);
+    setShowWpmResultPanel(false);
   }, [story?.id, stopAllPlayback]);
 
   useEffect(() => {
@@ -373,6 +455,26 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   }, [activeWordIdx, isPlaying]);
+
+  // 読み終わり（WPM確定）ボタン押下時の処理
+  const handleFinishWpmReading = () => {
+    if (!story) return;
+    const safeSeconds = Math.max(1, elapsedSeconds);
+    const totalWords =
+      typeof story.totalWordCount === 'number' && story.totalWordCount > 0
+        ? story.totalWordCount
+        : countTotalWordsInSentences(story.sentences);
+
+    const calculatedWpm = Math.round((totalWords / safeSeconds) * 60);
+
+    setShowWpmResultPanel(true);
+    onStoryUpdated({
+      ...story,
+      totalWordCount: totalWords,
+      measuredWpm: calculatedWpm,
+      readingSeconds: safeSeconds,
+    });
+  };
 
   // 翻訳モード切り替え（初回オン時のみ都度APIコールし、結果をストーリーへ保存）
   const handleToggleTranslation = async () => {
@@ -489,7 +591,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const handleSheetPointerMove = (e: React.PointerEvent) => {
     if (!isPlayerDragging || playerDragStartYRef.current === null) return;
     const dy = e.clientY - playerDragStartYRef.current;
-    // 下方向のみ追従（上方向はわずかな抵抗のみ）
     setPlayerDragY(dy > 0 ? dy : dy * 0.15);
   };
 
@@ -593,7 +694,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     [story, showSvoc, tokensBySentence, wordTimeline, stopAllPlayback]
   );
 
-  // 音声の都度生成＆再生（未生成時のみ getOrUploadStoryAudio がAPIを叩いて保存）
+  // 音声の都度生成＆再生
   const loadAndPlayAudio = useCallback(
     async (startSec?: number, explicitSentenceIdx?: number) => {
       if (!story || showSvoc) return;
@@ -699,7 +800,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     await loadAndPlayAudio();
   };
 
-  // 倍速変更ハンドラ（web-speech再生中は新しい速度で現在の文から再適用）
+  // 倍速変更ハンドラ
   const handleChangePlaybackRate = (nextRate: number) => {
     setPlaybackRate(nextRate);
     playbackRateRef.current = nextRate;
@@ -852,7 +953,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     return tokens.map((token, idx) => {
       const isHighlighted =
         showAudioPlayer && token.globalWordIdx === activeWordIdx;
-      const isVocab = isTargetVocabWord(token.text);
+      // WPM測定中はターゲット単語の青下線を非表示にする
+      const showVocabUnderline = !isWpmMeasuring && isTargetVocabWord(token.text);
 
       return (
         <React.Fragment key={token.globalWordIdx}>
@@ -887,7 +989,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 ? 'bg-amber-200 text-slate-950'
                 : 'hover:bg-slate-200/70'
             } ${
-              isVocab
+              showVocabUnderline
                 ? 'underline decoration-blue-400/80 decoration-2 underline-offset-4 font-bold text-slate-950'
                 : ''
             }`}
@@ -941,7 +1043,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         if (/^\s+$/.test(seg) || seg === '') {
           return <React.Fragment key={segIdx}>{seg}</React.Fragment>;
         }
-        const isVocab = isTargetVocabWord(seg);
+        const isVocab = !isWpmMeasuring && isTargetVocabWord(seg);
         return (
           <span
             key={segIdx}
@@ -1014,265 +1116,302 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         className="pointer-events-none absolute top-0 left-0 right-0 h-24 bg-gradient-to-b from-white via-white/85 to-transparent z-20"
       />
 
-      {/* 上部オーバーレイコントロール（左：ストーリー選択 / 右：ツールメニューボタン） */}
+      {/* 上部オーバーレイコントロール */}
       <div className="absolute top-3.5 left-3.5 right-3.5 md:left-8 md:right-8 z-40 pointer-events-none flex items-center justify-between gap-2">
-        {/* 左側：サイドバー開閉 ＆ ストーリー選択ドロップダウン */}
-        <div className="pointer-events-auto flex items-center space-x-2 min-w-0 relative">
-          <button
-            type="button"
-            onClick={() => {
-              closeAllMenus();
-              onOpenSidebar();
-            }}
-            className="md:hidden w-10 h-10 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-sm flex items-center justify-center text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition active:scale-95 flex-shrink-0"
-            aria-label="サイドバーを開く"
-          >
-            <span className="flex flex-col space-y-1.5 w-4">
-              <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
-              <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setIsToolMenuOpen(false);
-              setIsRateMenuOpen(false);
-              setIsStoryMenuOpen((prev) => !prev);
-            }}
-            className={`h-10 flex items-center space-x-2 px-3.5 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-sm text-xs sm:text-sm font-extrabold transition-all active:scale-[0.98] min-w-0 ${
-              isStoryMenuOpen
-                ? 'bg-slate-100 text-slate-900'
-                : 'hover:bg-slate-50 text-slate-900'
-            }`}
-          >
-            <span className="truncate max-w-[140px] sm:max-w-[300px]">
-              {story ? story.titleEn : 'ストーリーを選択'}
-            </span>
-            {comprehension && (
+        {isWpmMeasuring ? (
+          /* WPM測定中：サイドバーボタン・ストーリー選択・ツールボタンをすべて隠し、ストップウォッチのみ表示 */
+          <div className="w-full flex justify-center pointer-events-auto">
+            <div className="h-10 flex items-center space-x-3 px-4 rounded-full bg-white/95 backdrop-blur-md border border-blue-200/90 shadow-sm">
               <span
-                title={`未知語 ${comprehension.unknownCount} / ${comprehension.totalUnique}語`}
-                className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full flex-shrink-0 ${
-                  comprehension.rate >= 95
-                    ? 'bg-emerald-50 text-emerald-700'
-                    : comprehension.rate >= 85
-                    ? 'bg-blue-50 text-blue-700'
-                    : 'bg-amber-50 text-amber-700'
+                className={`w-2 h-2 rounded-full ${
+                  isStopwatchPaused ? 'bg-amber-400' : 'bg-blue-600 animate-pulse'
+                }`}
+              />
+              <span className="text-sm font-mono font-black text-slate-900 tracking-wider">
+                {formatTime(elapsedSeconds)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsStopwatchPaused((prev) => !prev)}
+                className="text-[11px] font-bold text-blue-700 hover:bg-blue-100/80 px-2.5 py-0.5 rounded-full bg-blue-50 transition"
+              >
+                {isStopwatchPaused ? '再開' : '一時停止'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* 左側：サイドバー開閉 ＆ ストーリー選択ドロップダウン */}
+            <div className="pointer-events-auto flex items-center space-x-2 min-w-0 relative">
+              <button
+                type="button"
+                onClick={() => {
+                  closeAllMenus();
+                  onOpenSidebar();
+                }}
+                className="md:hidden w-10 h-10 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-sm flex items-center justify-center text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition active:scale-95 flex-shrink-0"
+                aria-label="サイドバーを開く"
+              >
+                <span className="flex flex-col space-y-1.5 w-4">
+                  <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
+                  <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsToolMenuOpen(false);
+                  setIsRateMenuOpen(false);
+                  setIsStoryMenuOpen((prev) => !prev);
+                }}
+                className={`h-10 flex items-center space-x-2 px-3.5 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/80 shadow-sm text-xs sm:text-sm font-extrabold transition-all active:scale-[0.98] min-w-0 ${
+                  isStoryMenuOpen
+                    ? 'bg-slate-100 text-slate-900'
+                    : 'hover:bg-slate-50 text-slate-900'
                 }`}
               >
-                {comprehension.rate}%
-              </span>
-            )}
-            <ChevronDown
-              className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
-                isStoryMenuOpen ? 'rotate-180 text-slate-700' : ''
-              }`}
-            />
-          </button>
+                <span className="truncate max-w-[140px] sm:max-w-[300px]">
+                  {story ? story.titleEn : 'ストーリーを選択'}
+                </span>
+                {story?.measuredWpm && (
+                  <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 flex-shrink-0">
+                    {story.measuredWpm} WPM
+                  </span>
+                )}
+                {comprehension && (
+                  <span
+                    title={`未知語 ${comprehension.unknownCount} / ${comprehension.totalUnique}語`}
+                    className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full flex-shrink-0 ${
+                      comprehension.rate >= 95
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : comprehension.rate >= 85
+                        ? 'bg-blue-50 text-blue-700'
+                        : 'bg-amber-50 text-amber-700'
+                    }`}
+                  >
+                    {comprehension.rate}%
+                  </span>
+                )}
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
+                    isStoryMenuOpen ? 'rotate-180 text-slate-700' : ''
+                  }`}
+                />
+              </button>
 
-          {isStoryMenuOpen && (
-            <div className="absolute left-0 top-full mt-2 w-[300px] sm:w-[360px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
-              {stories.length > 0 ? (
-                <>
-                  <div className="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    ストーリー
-                  </div>
-                  <div className="max-h-64 overflow-y-auto space-y-0.5">
-                    {stories.map((s) => {
-                      const isSelected = story?.id === s.id;
-                      const itemComp = calculateStoryComprehensionRate(s);
-                      return (
-                        <div
-                          key={s.id}
-                          className="flex items-center justify-between rounded-2xl hover:bg-slate-100/80 transition pr-1.5"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedStoryId(s.id);
-                              closeAllMenus();
-                            }}
-                            className="flex-1 flex items-start space-x-2.5 px-3 py-2.5 text-left min-w-0"
-                          >
-                            <span className="w-4 flex items-center justify-center pt-0.5 flex-shrink-0">
-                              {isSelected && (
-                                <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
-                              )}
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-[13px] font-bold text-slate-900 truncate">
-                                  {s.titleEn}
+              {isStoryMenuOpen && (
+                <div className="absolute left-0 top-full mt-2 w-[300px] sm:w-[360px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
+                  {stories.length > 0 ? (
+                    <>
+                      <div className="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                        ストーリー
+                      </div>
+                      <div className="max-h-64 overflow-y-auto space-y-0.5">
+                        {stories.map((s) => {
+                          const isSelected = story?.id === s.id;
+                          const itemComp = calculateStoryComprehensionRate(s);
+                          return (
+                            <div
+                              key={s.id}
+                              className="flex items-center justify-between rounded-2xl hover:bg-slate-100/80 transition pr-1.5"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedStoryId(s.id);
+                                  closeAllMenus();
+                                }}
+                                className="flex-1 flex items-start space-x-2.5 px-3 py-2.5 text-left min-w-0"
+                              >
+                                <span className="w-4 flex items-center justify-center pt-0.5 flex-shrink-0">
+                                  {isSelected && (
+                                    <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                                  )}
                                 </span>
-                                <span
-                                  className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full flex-shrink-0 ${
-                                    itemComp.rate >= 95
-                                      ? 'bg-emerald-50 text-emerald-700'
-                                      : itemComp.rate >= 85
-                                      ? 'bg-blue-50 text-blue-700'
-                                      : 'bg-amber-50 text-amber-700'
-                                  }`}
-                                >
-                                  {itemComp.rate}%
-                                </span>
-                              </div>
-                              {s.titleJa && (
-                                <div className="text-[11px] text-slate-500 truncate">
-                                  {s.titleJa}
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center justify-between gap-1.5">
+                                    <span className="text-[13px] font-bold text-slate-900 truncate">
+                                      {s.titleEn}
+                                    </span>
+                                    <div className="flex items-center space-x-1 flex-shrink-0">
+                                      {s.measuredWpm && (
+                                        <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                                          {s.measuredWpm}WPM
+                                        </span>
+                                      )}
+                                      <span
+                                        className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full ${
+                                          itemComp.rate >= 95
+                                            ? 'bg-emerald-50 text-emerald-700'
+                                            : itemComp.rate >= 85
+                                            ? 'bg-blue-50 text-blue-700'
+                                            : 'bg-amber-50 text-amber-700'
+                                        }`}
+                                      >
+                                        {itemComp.rate}%
+                                      </span>
+                                    </div>
+                                  </div>
+                                  {s.titleJa && (
+                                    <div className="text-[11px] text-slate-500 truncate">
+                                      {s.titleJa}
+                                    </div>
+                                  )}
                                 </div>
-                              )}
+                              </button>
                             </div>
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </>
-              ) : (
-                <div className="px-3 py-4 text-center text-xs text-slate-400">
-                  ストーリーがありません
+                          );
+                        })}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="px-3 py-4 text-center text-xs text-slate-400">
+                      ストーリーがありません
+                    </div>
+                  )}
                 </div>
               )}
             </div>
-          )}
-        </div>
 
-        {/* 右側：ツールアイコン ＆ 縦並びドロップダウンメニュー */}
-        {story && (
-          <div className="pointer-events-auto relative flex-shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setIsStoryMenuOpen(false);
-                setIsRateMenuOpen(false);
-                setIsToolMenuOpen((prev) => !prev);
-              }}
-              aria-label="学習ツールを開く"
-              aria-expanded={isToolMenuOpen}
-              className={`w-10 h-10 rounded-full backdrop-blur-md border shadow-sm flex items-center justify-center transition active:scale-95 ${
-                isToolMenuOpen
-                  ? 'bg-slate-200 text-slate-900 border-slate-300/80'
-                  : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50'
-              }`}
-            >
-              {isAnalyzingSvoc || isTranslating ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Wrench className="w-4 h-4" />
-              )}
-            </button>
-
-            {isToolMenuOpen && (
-              <div className="absolute right-0 top-full mt-2 w-56 bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-2 z-50 animate-fade-in space-y-0.5">
-                <div className="px-3 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                  ツール
-                </div>
-
-                {/* 1. 翻訳（オンデマンド生成） */}
+            {/* 右側：ツールアイコン ＆ 縦並びドロップダウンメニュー */}
+            {story && (
+              <div className="pointer-events-auto relative flex-shrink-0">
                 <button
                   type="button"
-                  disabled={isTranslating}
                   onClick={() => {
-                    handleToggleTranslation();
+                    setIsStoryMenuOpen(false);
+                    setIsRateMenuOpen(false);
+                    setIsToolMenuOpen((prev) => !prev);
                   }}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition disabled:opacity-50"
+                  aria-label="学習ツールを開く"
+                  aria-expanded={isToolMenuOpen}
+                  className={`w-10 h-10 rounded-full backdrop-blur-md border shadow-sm flex items-center justify-center transition active:scale-95 ${
+                    isToolMenuOpen
+                      ? 'bg-slate-200 text-slate-900 border-slate-300/80'
+                      : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50'
+                  }`}
                 >
-                  <div className="flex items-center space-x-3">
-                    {isTranslating ? (
-                      <Loader2 className="w-4 h-4 animate-spin text-slate-600 flex-shrink-0" />
-                    ) : (
-                      <Languages className="w-4 h-4 text-slate-600 flex-shrink-0" />
-                    )}
-                    <span className="text-[13px] font-bold text-slate-900">
-                      翻訳
-                    </span>
-                  </div>
-                  {showTranslation && (
-                    <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
+                  {isAnalyzingSvoc || isTranslating ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Wrench className="w-4 h-4" />
                   )}
                 </button>
 
-                {/* 2. SVOC（オンデマンド生成） */}
-                <button
-                  type="button"
-                  disabled={isAnalyzingSvoc}
-                  onClick={() => {
-                    handleToggleSvoc();
-                  }}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition disabled:opacity-50"
-                >
-                  <div className="flex items-center space-x-3">
-                    <span className="w-4 flex items-center justify-center flex-shrink-0">
-                      {isAnalyzingSvoc ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-600" />
-                      ) : (
-                        <span className="grid grid-cols-2 gap-0.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-                          <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                          <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
+                {isToolMenuOpen && (
+                  <div className="absolute right-0 top-full mt-2 w-56 bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-2 z-50 animate-fade-in space-y-0.5">
+                    <div className="px-3 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                      ツール
+                    </div>
+
+                    {/* 1. 翻訳（オンデマンド生成） */}
+                    <button
+                      type="button"
+                      disabled={isTranslating}
+                      onClick={() => {
+                        handleToggleTranslation();
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition disabled:opacity-50"
+                    >
+                      <div className="flex items-center space-x-3">
+                        {isTranslating ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-slate-600 flex-shrink-0" />
+                        ) : (
+                          <Languages className="w-4 h-4 text-slate-600 flex-shrink-0" />
+                        )}
+                        <span className="text-[13px] font-bold text-slate-900">
+                          翻訳
                         </span>
+                      </div>
+                      {showTranslation && (
+                        <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
                       )}
-                    </span>
-                    <span className="text-[13px] font-bold text-slate-900">
-                      SVOC
-                    </span>
-                  </div>
-                  {showSvoc && (
-                    <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
-                  )}
-                </button>
+                    </button>
 
-                {/* 3. リスニング（再生時に都度生成） */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleToggleAudioPlayer();
-                  }}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition"
-                >
-                  <div className="flex items-center space-x-3">
-                    <span className="w-4 flex items-center justify-center text-sm leading-none flex-shrink-0">
-                      🎧
-                    </span>
-                    <span className="text-[13px] font-bold text-slate-900">
-                      リスニング
-                    </span>
-                  </div>
-                  {showAudioPlayer && !isPlayerClosing && (
-                    <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
-                  )}
-                </button>
+                    {/* 2. SVOC（オンデマンド生成） */}
+                    <button
+                      type="button"
+                      disabled={isAnalyzingSvoc}
+                      onClick={() => {
+                        handleToggleSvoc();
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition disabled:opacity-50"
+                    >
+                      <div className="flex items-center space-x-3">
+                        <span className="w-4 flex items-center justify-center flex-shrink-0">
+                          {isAnalyzingSvoc ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-600" />
+                          ) : (
+                            <span className="grid grid-cols-2 gap-0.5">
+                              <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
+                              <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                              <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
+                            </span>
+                          )}
+                        </span>
+                        <span className="text-[13px] font-bold text-slate-900">
+                          SVOC
+                        </span>
+                      </div>
+                      {showSvoc && (
+                        <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
+                      )}
+                    </button>
 
-                {/* 4. ライティング */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    stopAllPlayback(false);
-                    closeAllMenus();
-                    setIsWritingSheetOpen(true);
-                  }}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-blue-50/80 active:bg-blue-50 transition"
-                >
-                  <div className="flex items-center space-x-3">
-                    <span className="w-4 flex items-center justify-center text-sm leading-none flex-shrink-0">
-                      ✏️
-                    </span>
-                    <span className="text-[13px] font-bold text-slate-900">
-                      ライティング
-                    </span>
+                    {/* 3. リスニング（再生時に都度生成） */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleToggleAudioPlayer();
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition"
+                    >
+                      <div className="flex items-center space-x-3">
+                        <span className="w-4 flex items-center justify-center text-sm leading-none flex-shrink-0">
+                          🎧
+                        </span>
+                        <span className="text-[13px] font-bold text-slate-900">
+                          リスニング
+                        </span>
+                      </div>
+                      {showAudioPlayer && !isPlayerClosing && (
+                        <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
+                      )}
+                    </button>
+
+                    {/* 4. ライティング */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopAllPlayback(false);
+                        closeAllMenus();
+                        setIsWritingSheetOpen(true);
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-blue-50/80 active:bg-blue-50 transition"
+                    >
+                      <div className="flex items-center space-x-3">
+                        <span className="w-4 flex items-center justify-center text-sm leading-none flex-shrink-0">
+                          ✏️
+                        </span>
+                        <span className="text-[13px] font-bold text-slate-900">
+                          ライティング
+                        </span>
+                      </div>
+                    </button>
                   </div>
-                </button>
+                )}
               </div>
             )}
-          </div>
+          </>
         )}
       </div>
 
       {/* メインスクロール領域 */}
       <main
         className={`flex-1 overflow-y-auto bg-white px-5 sm:px-10 pt-18 md:pt-20 ${
-          showAudioPlayer && !showSvoc ? 'pb-40' : 'pb-14'
+          showAudioPlayer && !showSvoc ? 'pb-40' : 'pb-16'
         }`}
       >
         <div className="w-full max-w-4xl mx-auto">
@@ -1370,13 +1509,164 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   </span>
                 </div>
               )}
+
+              {/* WPM測定中の記事末尾「読み終わり」ボタン */}
+              {isWpmMeasuring && (
+                <div className="pt-8 pb-4 flex flex-col items-center">
+                  <button
+                    type="button"
+                    onClick={handleFinishWpmReading}
+                    className="px-8 py-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-black text-sm shadow-lg shadow-blue-600/25 flex items-center space-x-2 transition active:scale-95"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>読み終わり（WPMを確定）</span>
+                  </button>
+                </div>
+              )}
+
+              {/* WPM測定完了直後の結果＆理解度確認問題 */}
+              {showWpmResultPanel && story.measuredWpm && (
+                <section className="mt-6 bg-slate-50 border border-blue-200/80 rounded-3xl p-5 sm:p-6 space-y-5 animate-fade-in">
+                  <div className="flex items-center justify-between border-b border-slate-200/80 pb-4">
+                    <div>
+                      <span className="text-[11px] font-bold text-blue-700 bg-blue-100/80 px-2.5 py-0.5 rounded-full">
+                        WPM 測定完了
+                      </span>
+                      <div className="flex items-baseline space-x-2 mt-1.5">
+                        <span className="text-3xl sm:text-4xl font-black font-mono text-slate-900">
+                          {story.measuredWpm}
+                        </span>
+                        <span className="text-sm font-bold text-slate-500">
+                          WPM
+                        </span>
+                        {story.readingSeconds && (
+                          <span className="text-xs font-mono text-slate-400 ml-1">
+                            ({formatTime(story.readingSeconds)})
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {comprehension && (
+                      <div className="text-right">
+                        <span className="text-[11px] font-bold text-slate-400 block">
+                          語彙カバー率（理解率）
+                        </span>
+                        <span
+                          className={`text-xl font-black font-mono ${
+                            comprehension.rate >= 96
+                              ? 'text-emerald-600'
+                              : comprehension.rate >= 95
+                              ? 'text-blue-600'
+                              : 'text-amber-600'
+                          }`}
+                        >
+                          {comprehension.rate}%
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {isGeneratingQuestions ? (
+                    <div className="py-4 flex items-center justify-center space-x-2 text-xs font-bold text-slate-500">
+                      <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                      <span>理解度チェック問題を準備しています...</span>
+                    </div>
+                  ) : (
+                    story.comprehensionQuestions &&
+                    story.comprehensionQuestions.length > 0 && (
+                      <div className="space-y-4">
+                        <h4 className="text-xs font-extrabold text-slate-800">
+                          内容理解チェック（全{story.comprehensionQuestions.length}問）
+                        </h4>
+
+                        {story.comprehensionQuestions.map((q, qIdx) => (
+                          <div
+                            key={qIdx}
+                            className="bg-white border border-slate-200/80 rounded-2xl p-4 space-y-2.5"
+                          >
+                            <p className="text-xs sm:text-sm font-bold text-slate-900">
+                              Q{qIdx + 1}. {q.questionJa}
+                            </p>
+                            <div className="space-y-1.5">
+                              {q.options.map((opt, optIdx) => {
+                                const isPicked = selectedAnswers[qIdx] === optIdx;
+                                const isCorrect = q.correctIndex === optIdx;
+
+                                let btnClass =
+                                  'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800';
+                                if (quizSubmitted) {
+                                  if (isCorrect) {
+                                    btnClass =
+                                      'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold';
+                                  } else if (isPicked) {
+                                    btnClass =
+                                      'bg-rose-50 border-rose-300 text-rose-800 line-through';
+                                  }
+                                } else if (isPicked) {
+                                  btnClass =
+                                    'bg-blue-50 border-blue-500 text-blue-900 font-bold';
+                                }
+
+                                return (
+                                  <button
+                                    key={optIdx}
+                                    type="button"
+                                    disabled={quizSubmitted}
+                                    onClick={() =>
+                                      setSelectedAnswers((prev) => ({
+                                        ...prev,
+                                        [qIdx]: optIdx,
+                                      }))
+                                    }
+                                    className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-xs transition ${btnClass}`}
+                                  >
+                                    {opt}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            {quizSubmitted && q.explanationJa && (
+                              <p className="text-[11px] text-slate-500 pt-1.5 border-t border-slate-100">
+                                {q.explanationJa}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+
+                        {!quizSubmitted ? (
+                          <button
+                            type="button"
+                            disabled={
+                              Object.keys(selectedAnswers).length <
+                              story.comprehensionQuestions.length
+                            }
+                            onClick={() => setQuizSubmitted(true)}
+                            className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold transition"
+                          >
+                            答え合わせをする
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setShowWpmResultPanel(false)}
+                            className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition"
+                          >
+                            閉じる（ツールメニューで精読する）
+                          </button>
+                        )}
+                      </div>
+                    )
+                  )}
+                </section>
+              )}
             </article>
           )}
         </div>
       </main>
 
       {/* ボトムシート型オーディオプレーヤー（下にスワイプでフェードアウト） */}
-      {story && showAudioPlayer && !showSvoc && (
+      {story && !isWpmMeasuring && showAudioPlayer && !showSvoc && (
         <div className="fixed bottom-0 left-0 right-0 md:left-80 z-35 pointer-events-none flex justify-center px-0 sm:px-6">
           <div
             onPointerDown={handleSheetPointerDown}
@@ -1498,7 +1788,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 </button>
               </div>
 
-              {/* 右端：洗練された倍速ポップオーバーメニュー */}
+              {/* 右端：倍速ポップオーバーメニュー */}
               <div
                 className="w-20 flex items-center justify-end relative"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -1572,7 +1862,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         </div>
       )}
 
-      {/* 単語長押し時のAI辞書ボトムシート */}
+      {/* Gemini独自AI辞書ボトムシート */}
       <DictionarySheet
         targetWord={dictTarget?.word ?? null}
         contextSentence={dictTarget?.sentence}
@@ -1583,7 +1873,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         onAddWordToDeck={onAddWordToDeck}
       />
 
-      {/* ライティング演習ボトムシート */}
+      {/* ライティング演習シート */}
       <WritingSheet
         isOpen={isWritingSheetOpen}
         story={story}
@@ -1597,3 +1887,4 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     </div>
   );
 };
+

@@ -102,6 +102,13 @@ export interface WordTiming {
   end: number;
 }
 
+export interface StoryComprehensionQuestion {
+  questionJa: string;
+  options: string[];
+  correctIndex: number;
+  explanationJa: string;
+}
+
 export interface GeneratedStory {
   id: string;
   titleEn: string;
@@ -117,6 +124,10 @@ export interface GeneratedStory {
   totalWordCount?: number;
   uniqueWordCount?: number;
   comprehensionRate?: number;
+  wpmMode?: boolean;
+  measuredWpm?: number;
+  readingSeconds?: number;
+  comprehensionQuestions?: StoryComprehensionQuestion[];
   createdAt: string;
 }
 

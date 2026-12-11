@@ -343,6 +343,12 @@ export function getStoredStories(): GeneratedStory[] {
       ...s,
       ttsProvider: sanitizeTTSProvider(s.ttsProvider, Boolean(s.audioUrl)),
       lookedUpWords: Array.isArray(s.lookedUpWords) ? s.lookedUpWords : [],
+      wpmMode: Boolean(s.wpmMode),
+      measuredWpm: typeof s.measuredWpm === 'number' ? s.measuredWpm : undefined,
+      readingSeconds: typeof s.readingSeconds === 'number' ? s.readingSeconds : undefined,
+      comprehensionQuestions: Array.isArray(s.comprehensionQuestions)
+        ? s.comprehensionQuestions
+        : undefined,
     }));
   } catch {
     return [];
@@ -380,6 +386,14 @@ export function mapDBToStory(row: any): GeneratedStory {
       typeof row.comprehension_rate === 'number'
         ? row.comprehension_rate
         : undefined,
+    wpmMode: Boolean(row.wpm_mode),
+    measuredWpm:
+      typeof row.measured_wpm === 'number' ? row.measured_wpm : undefined,
+    readingSeconds:
+      typeof row.reading_seconds === 'number' ? row.reading_seconds : undefined,
+    comprehensionQuestions: Array.isArray(row.comprehension_questions)
+      ? row.comprehension_questions
+      : undefined,
     createdAt: row.created_at,
   };
 }

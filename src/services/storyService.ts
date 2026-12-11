@@ -3,6 +3,7 @@ import type {
   Flashcard,
   GeneratedStory,
   StoryCefrLevelType,
+  StoryComprehensionQuestion,
   StoryLengthType,
   StoryModelType,
   StorySentence,
@@ -161,7 +162,8 @@ export async function generateStoryFromCards(
   cefrLevel: StoryCefrLevelType,
   syntax: StorySyntaxType,
   ttsProvider: StoryTTSProviderType,
-  settings: AppSettings
+  settings: AppSettings,
+  wpmMode = false
 ): Promise<GeneratedStory> {
   if (cards.length === 0) {
     throw new Error('単語が登録されていません。先に単語を追加してください。');
@@ -174,7 +176,7 @@ export async function generateStoryFromCards(
 
   const targetWords = Math.max(
     30,
-    Math.min(2000, Math.round(Number(length) || 150))
+    Math.min(4000, Math.round(Number(length) || 150))
   );
   const minWords = Math.round(targetWords * 0.9);
   const maxWords = Math.round(targetWords * 1.1);
@@ -265,7 +267,6 @@ Line 3+: <English passage paragraphs separated by blank lines>`;
     throw new Error('ストーリーの本文抽出に失敗しました。もう一度お試しください。');
   }
 
-  // 日本語訳（ja）は「翻訳」ボタン押下時にオンデマンド生成するため初期値は空文字
   const sentences: StorySentence[] = enSentences.map((en) => ({
     en,
     ja: '',
@@ -288,6 +289,7 @@ Line 3+: <English passage paragraphs separated by blank lines>`;
     totalWordCount,
     uniqueWordCount,
     comprehensionRate: 100,
+    wpmMode,
     createdAt: new Date().toISOString(),
   };
 }
@@ -491,6 +493,83 @@ Analyze the clause-level syntactic structure (S, V, O, C, M) of each given Engli
   return sentences.map((s, idx) => ({
     ...s,
     syntaxNodes: nodesByIdx.get(idx) ?? s.syntaxNodes,
+  }));
+}
+
+/**
+ * 4. WPM測定用：読んでいる最中にバックグラウンドで理解度確認問題（4択2問）を生成する
+ */
+export async function generateStoryComprehensionQuestions(
+  titleEn: string,
+  sentences: StorySentence[],
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<StoryComprehensionQuestion[]> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey || sentences.length === 0) return [];
+
+  const fullText = sentences.map((s) => s.en).join(' ');
+
+  const systemPrompt = `You are an English reading comprehension test creator.
+Create 2 multiple-choice comprehension questions in Japanese to verify that the reader truly understood the main ideas and key details of the given English passage (not just skimming without understanding).
+
+【Rules】
+1. Write "questionJa", "options" (4 choices), and "explanationJa" in natural Japanese.
+2. Focus on overall meaning, cause-and-effect, or key conclusions rather than trivial word-matching.
+3. "correctIndex" must be an integer from 0 to 3.
+4. Output strictly valid JSON matching this schema:
+{
+  "questions": [
+    {
+      "questionJa": "質問文（日本語）",
+      "options": ["選択肢1", "選択肢2", "選択肢3", "選択肢4"],
+      "correctIndex": 0,
+      "explanationJa": "簡潔な解説（日本語）"
+    }
+  ]
+}`;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: `Title: ${titleEn}\n\nPassage:\n${fullText}` }],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error('確認問題の生成に失敗しました');
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJson =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
+    '{}';
+  const parsed = JSON.parse(rawJson);
+
+  if (!Array.isArray(parsed.questions)) return [];
+
+  return parsed.questions.slice(0, 3).map((q: any) => ({
+    questionJa: String(q.questionJa || '').trim(),
+    options: Array.isArray(q.options)
+      ? q.options.slice(0, 4).map((o: any) => String(o).trim())
+      : [],
+    correctIndex: Math.max(0, Math.min(3, Number(q.correctIndex) || 0)),
+    explanationJa: String(q.explanationJa || '').trim(),
   }));
 }
 

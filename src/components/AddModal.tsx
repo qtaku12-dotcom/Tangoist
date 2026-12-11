@@ -15,6 +15,7 @@ import {
   Loader2,
   AlertCircle,
   Settings,
+  Timer,
 } from 'lucide-react';
 import type {
   Deck,
@@ -51,6 +52,7 @@ interface StoryGeneratorPrefs {
   cefrLevel: StoryCefrLevelType;
   syntax: StorySyntaxType;
   length: StoryLengthType;
+  wpmMode: boolean;
 }
 
 const STORY_GEN_PREFS_KEY = 'tangoist_story_gen_prefs';
@@ -64,6 +66,7 @@ const DEFAULT_STORY_PREFS: StoryGeneratorPrefs = {
   cefrLevel: 'B2',
   syntax: 'standard',
   length: 150,
+  wpmMode: false,
 };
 
 function loadStoryGenPrefs(): StoryGeneratorPrefs {
@@ -141,6 +144,7 @@ function loadStoryGenPrefs(): StoryGeneratorPrefs {
         ? parsed.syntax
         : DEFAULT_STORY_PREFS.syntax,
       length: resolvedLength,
+      wpmMode: Boolean(parsed.wpmMode),
     };
   } catch {
     return DEFAULT_STORY_PREFS;
@@ -243,6 +247,9 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [storyLength, setStoryLength] = useState<number>(
     initialStoryPrefs.length
   );
+  const [storyWpmMode, setStoryWpmMode] = useState<boolean>(
+    initialStoryPrefs.wpmMode
+  );
   const [isGeneratingStory, setIsGeneratingStory] = useState(false);
   const [storyErrorMsg, setStoryErrorMsg] = useState<string | null>(null);
 
@@ -270,6 +277,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         cefrLevel: storyCefrLevel,
         syntax: storySyntax,
         length: storyLength,
+        wpmMode: storyWpmMode,
       };
       localStorage.setItem(STORY_GEN_PREFS_KEY, JSON.stringify(prefs));
     } catch {
@@ -284,6 +292,7 @@ export const AddModal: React.FC<AddModalProps> = ({
     storyCefrLevel,
     storySyntax,
     storyLength,
+    storyWpmMode,
   ]);
 
   // --- フラッシュカード操作 ---
@@ -483,7 +492,8 @@ export const AddModal: React.FC<AddModalProps> = ({
         storyCefrLevel,
         storySyntax,
         storyTtsProvider,
-        settings
+        settings,
+        storyWpmMode
       );
 
       onStoryCreated(generated);
@@ -1073,6 +1083,29 @@ export const AddModal: React.FC<AddModalProps> = ({
                 <span>1000語</span>
               </div>
             </div>
+
+            {/* 9. WPM測定モード切り替えスイッチ */}
+            <label className="flex items-center justify-between bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3.5 cursor-pointer hover:bg-slate-100/70 transition">
+              <div className="flex items-start space-x-3 pr-3">
+                <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center flex-shrink-0 mt-0.5">
+                  <Timer className="w-4 h-4" />
+                </div>
+                <div>
+                  <span className="text-xs font-bold text-slate-900 block">
+                    WPM測定
+                  </span>
+                  <span className="text-[11px] text-slate-500 leading-snug block mt-0.5">
+                    ストップウォッチで読解速度と理解度テストを計測
+                  </span>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={storyWpmMode}
+                onChange={(e) => setStoryWpmMode(e.target.checked)}
+                className="w-4 h-4 rounded accent-blue-600 cursor-pointer flex-shrink-0"
+              />
+            </label>
           </div>
 
           {storyErrorMsg && (

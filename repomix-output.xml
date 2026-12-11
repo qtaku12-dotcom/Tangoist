@@ -7553,7 +7553,6 @@ interface StoryGeneratorPrefs {
   cefrLevel: StoryCefrLevelType;
   syntax: StorySyntaxType;
   length: StoryLengthType;
-  wordCount: number;
 }
 
 const STORY_GEN_PREFS_KEY = 'tangoist_story_gen_prefs';
@@ -7567,7 +7566,6 @@ const DEFAULT_STORY_PREFS: StoryGeneratorPrefs = {
   cefrLevel: 'B2',
   syntax: 'standard',
   length: 150,
-  wordCount: 4,
 };
 
 function loadStoryGenPrefs(): StoryGeneratorPrefs {
@@ -7624,11 +7622,6 @@ function loadStoryGenPrefs(): StoryGeneratorPrefs {
       resolvedLength = 250;
     }
 
-    const resolvedWordCount =
-      typeof parsed.wordCount === 'number' && parsed.wordCount > 0
-        ? Math.max(1, Math.min(30, Math.round(parsed.wordCount)))
-        : DEFAULT_STORY_PREFS.wordCount;
-
     return {
       deckId: typeof parsed.deckId === 'string' ? parsed.deckId : 'all',
       statusFilter: validStatuses.includes(parsed.statusFilter)
@@ -7650,7 +7643,6 @@ function loadStoryGenPrefs(): StoryGeneratorPrefs {
         ? parsed.syntax
         : DEFAULT_STORY_PREFS.syntax,
       length: resolvedLength,
-      wordCount: resolvedWordCount,
     };
   } catch {
     return DEFAULT_STORY_PREFS;
@@ -7669,6 +7661,13 @@ function matchesStatusFilter(
   }
   if (filter === 'review') return state === State.Review;
   return true;
+}
+
+/**
+ * 総語数の4%（25語に1語、最小1語）で挿入単語数を自動決定
+ */
+function calculateAutoTargetWordCount(totalLength: number): number {
+  return Math.max(1, Math.round(totalLength * 0.04));
 }
 
 interface AddModalProps {
@@ -7746,9 +7745,6 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [storyLength, setStoryLength] = useState<number>(
     initialStoryPrefs.length
   );
-  const [storyWordCount, setStoryWordCount] = useState<number>(
-    initialStoryPrefs.wordCount
-  );
   const [isGeneratingStory, setIsGeneratingStory] = useState(false);
   const [storyErrorMsg, setStoryErrorMsg] = useState<string | null>(null);
 
@@ -7776,7 +7772,6 @@ export const AddModal: React.FC<AddModalProps> = ({
         cefrLevel: storyCefrLevel,
         syntax: storySyntax,
         length: storyLength,
-        wordCount: storyWordCount,
       };
       localStorage.setItem(STORY_GEN_PREFS_KEY, JSON.stringify(prefs));
     } catch {
@@ -7791,7 +7786,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     storyCefrLevel,
     storySyntax,
     storyLength,
-    storyWordCount,
   ]);
 
   // --- フラッシュカード操作 ---
@@ -7959,8 +7953,12 @@ export const AddModal: React.FC<AddModalProps> = ({
     );
   }, [deckFilteredCards, storyStatusFilter]);
 
-  const maxPickableWords = Math.max(1, Math.min(25, targetStoryCards.length));
-  const clampedWordCount = Math.min(storyWordCount, maxPickableWords);
+  // 総語数の4%から自動決定されるターゲット単語数（対象単語の登録数が上限）
+  const idealAutoWordCount = calculateAutoTargetWordCount(storyLength);
+  const resolvedWordCount =
+    targetStoryCards.length === 0
+      ? 0
+      : Math.min(targetStoryCards.length, idealAutoWordCount);
 
   // 初回は本文と翻訳のみ生成（SVOC・音声はストーリー画面で都度生成）
   const handleGenerateStory = async () => {
@@ -7982,7 +7980,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         targetStoryCards,
         storyModel,
         storyLength,
-        clampedWordCount,
+        resolvedWordCount,
         storyTheme,
         storyCefrLevel,
         storySyntax,
@@ -8540,18 +8538,23 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             </div>
 
-            {/* 8. 長さ（直線インジケータ） */}
+            {/* 8. 総語数スライダー（挿入単語数は4%で自動決定） */}
             <div className="bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3.5 space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="story-length-slider"
                   className="text-xs font-bold text-slate-700"
                 >
-                  長さ
+                  総語数
                 </label>
-                <span className="text-xs font-mono font-extrabold text-slate-900">
-                  約 {storyLength} 語
-                </span>
+                <div className="flex items-center space-x-2">
+                  <span className="text-xs font-mono font-extrabold text-slate-900">
+                    約 {storyLength} 語
+                  </span>
+                  <span className="text-[11px] font-mono font-bold text-blue-700 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded-full">
+                    挿入単語 {resolvedWordCount}語 (自動)
+                  </span>
+                </div>
               </div>
               <input
                 id="story-length-slider"
@@ -8568,47 +8571,8 @@ export const AddModal: React.FC<AddModalProps> = ({
               />
               <div className="flex justify-between text-[10px] font-mono text-slate-400">
                 <span>50語</span>
-                <span>300語</span>
-                <span>600語</span>
-              </div>
-            </div>
-
-            {/* 9. 単語数（直線インジケータ） */}
-            <div className="bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3.5 space-y-2">
-              <div className="flex items-center justify-between">
-                <label
-                  htmlFor="story-word-count-slider"
-                  className="text-xs font-bold text-slate-700"
-                >
-                  単語数
-                </label>
-                <span className="text-xs font-mono font-extrabold text-slate-900">
-                  {targetStoryCards.length === 0 ? 0 : clampedWordCount} 語
-                  {targetStoryCards.length > 0 && (
-                    <span className="text-[11px] font-normal text-slate-400 ml-1">
-                      / {targetStoryCards.length}語中
-                    </span>
-                  )}
-                </span>
-              </div>
-              <input
-                id="story-word-count-slider"
-                type="range"
-                min={1}
-                max={maxPickableWords}
-                step={1}
-                disabled={targetStoryCards.length === 0}
-                value={clampedWordCount}
-                onChange={(e) => {
-                  setStoryErrorMsg(null);
-                  setStoryWordCount(Number(e.target.value));
-                }}
-                className="w-full accent-slate-900 cursor-pointer disabled:opacity-40"
-              />
-              <div className="flex justify-between text-[10px] font-mono text-slate-400">
-                <span>1語</span>
-                <span>{Math.ceil(maxPickableWords / 2)}語</span>
-                <span>{maxPickableWords}語</span>
+                <span>500語</span>
+                <span>1000語</span>
               </div>
             </div>
           </div>

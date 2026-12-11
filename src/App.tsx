@@ -135,6 +135,10 @@ async function upsertStoriesToSupabase(
       total_word_count: totalWords,
       unique_word_count: comp.totalUnique,
       comprehension_rate: comp.rate,
+      wpm_mode: Boolean(s.wpmMode),
+      measured_wpm: s.measuredWpm ?? null,
+      reading_seconds: s.readingSeconds ?? null,
+      comprehension_questions: s.comprehensionQuestions ?? null,
       created_at: s.createdAt,
     };
   });
@@ -152,6 +156,10 @@ async function upsertStoriesToSupabase(
       total_word_count,
       unique_word_count,
       comprehension_rate,
+      wpm_mode,
+      measured_wpm,
+      reading_seconds,
+      comprehension_questions,
       ...rest
     }) => rest
   );
