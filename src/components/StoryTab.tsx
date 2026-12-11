@@ -1759,7 +1759,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   />
                 </div>
                 <span className="w-11 text-right flex-shrink-0">
-                  -{formatTime(remainingTime)}
+                  {formatTime(remainingTime)}
                 </span>
               </div>
             )}
