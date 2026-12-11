@@ -1157,10 +1157,10 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         />
       )}
 
-      {/* 上部の霧（グラデーションフェード） */}
+    {/* 上部の霧（グラデーションフェード：少し上に上げてスッキリさせる） */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute top-0 left-0 right-0 h-24 bg-gradient-to-b from-white via-white/85 to-transparent z-20"
+        className="pointer-events-none absolute top-0 left-0 right-0 h-14 bg-gradient-to-b from-white via-white/80 to-transparent z-20"
       />
 
       {/* 上部オーバーレイコントロール（WPM測定中は上部のストップウォッチボタンも含め完全非表示） */}
@@ -1394,7 +1394,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
       {/* メインスクロール領域 */}
       <main
-        className={`flex-1 overflow-y-auto bg-white px-5 sm:px-10 pt-14 md:pt-20 ${
+        className={`flex-1 overflow-y-auto bg-white px-5 sm:px-10 pt-20 md:pt-20 ${
           isWpmMeasuring || (showAudioPlayer && !showSvoc) ? 'pb-40' : 'pb-16'
         }`}
       >
