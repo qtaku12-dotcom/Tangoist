@@ -196,14 +196,14 @@ export async function generateStoryFromCards(
   const themeInstruction = THEME_LABEL_MAP[theme] || THEME_LABEL_MAP.auto;
   const syntaxInstruction = SYNTAX_RULE_MAP[syntax] || SYNTAX_RULE_MAP.standard;
 
-  const systemPrompt = `You are an expert English material writer for academic and standardized test preparation.
+  const systemPrompt = `You are an expert English writer and language material creator.
 Write a coherent, well-developed English passage in PLAIN TEXT (NO JSON, NO Markdown formatting, NO Japanese).
 
 【Strict Constraints】
 1. WORD COUNT REQUIREMENT: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words). Develop ideas thoroughly across approximately ${recommendedParagraphs} paragraphs with concrete examples, explanations, and smooth transitions. Never write a short summary or stop early.
 2. Background vocabulary: Keep 95% or more of the non-target words strictly within CEFR ${cefrLevel}.
 3. Syntactic complexity: ${syntaxInstruction}.
-4. Target vocabulary integration: Naturally embed the given target words and surround each with clear semantic context clues (contrast, apposition, cause-and-effect, or examples). Skip a word only if forcing it harms natural flow.
+4. Target vocabulary integration: Naturally embed the given target words in authentic contexts with natural collocations. Skip a word only if forcing it harms natural flow.
 5. Theme & Register: ${themeInstruction}.
 
 【Output Format】
@@ -211,7 +211,7 @@ Line 1: TITLE: <Your English Title>
 Line 2: (blank line)
 Line 3+: <English passage paragraphs separated by blank lines>`;
 
-  const userPrompt = `Target words to include:\n${wordListStr}\n\nWrite the English passage now (${minWords}–${maxWords} words, about ${recommendedParagraphs} paragraphs). Output ONLY the TITLE line and the English passage.`;
+  const userPrompt = `Target words to include:\n${wordListStr}\n\nWrite the English passage now Output ONLY the TITLE line and the English passage.`;
 
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
