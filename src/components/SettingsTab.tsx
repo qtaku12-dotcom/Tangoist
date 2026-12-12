@@ -21,7 +21,7 @@ import {
   Bell,
   Plus,
 } from 'lucide-react';
-import type { AppSettings, Flashcard } from '../types';
+import type { AppSettings } from '../types';
 import { signInWithGoogle, signOut } from '../services/supabase';
 import {
   subscribePushNotification,

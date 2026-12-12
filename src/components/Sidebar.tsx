@@ -4,7 +4,6 @@ import { State } from 'ts-fsrs';
 import {
   Layers,
   BookOpen,
-  PenLine,
   Library,
   Plus,
   Search,

@@ -3,7 +3,6 @@ import { State } from 'ts-fsrs';
 import {
   Menu,
   Flame,
-  Award,
   Clock,
   TrendingUp,
   MousePointerClick,

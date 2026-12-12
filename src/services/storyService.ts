@@ -27,11 +27,11 @@ const THEME_LABEL_MAP: Record<StoryThemeType, string> = {
 
 const SYNTAX_RULE_MAP: Record<StorySyntaxType, string> = {
   simple:
-    'Simple syntax (10-15 words/sentence, clear SVO, minimal nested clauses or heavy noun phrases)',
+    'Use clear, straightforward sentences with simple clause structures.',
   standard:
-    'Standard syntax (15-22 words/sentence, moderate subordination with relative and adverbial clauses)',
+    'Use natural sentence variety with moderate subordinate clauses.',
   complex:
-    'Complex syntax (25-35 words/sentence, embedded subordinate clauses, nominalization, inanimate subjects, and compressed complex noun phrases)',
+    'Use sophisticated academic syntax with embedded clauses and complex noun phrases.',
 };
 
 const VALID_ROLES = new Set<SyntaxRole>(['S', 'V', 'O', 'C', 'M']);
@@ -180,7 +180,6 @@ export async function generateStoryFromCards(
   );
   const minWords = Math.round(targetWords * 0.9);
   const maxWords = Math.round(targetWords * 1.1);
-  const recommendedParagraphs = Math.max(1, Math.round(targetWords / 130));
 
   const targetPickCount = Math.max(
     1,
@@ -197,21 +196,21 @@ export async function generateStoryFromCards(
   const syntaxInstruction = SYNTAX_RULE_MAP[syntax] || SYNTAX_RULE_MAP.standard;
 
   const systemPrompt = `You are an expert English writer and language material creator.
-Write a coherent, well-developed English passage in PLAIN TEXT (NO JSON, NO Markdown formatting, NO Japanese).
+Write a coherent, engaging English passage in PLAIN TEXT (NO JSON, NO Markdown formatting, NO Japanese).
 
 【Strict Constraints】
-1. WORD COUNT REQUIREMENT: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words). Develop ideas thoroughly across approximately ${recommendedParagraphs} paragraphs with concrete examples, explanations, and smooth transitions. Never write a short summary or stop early.
-2. Background vocabulary: Keep 95% or more of the non-target words strictly within CEFR ${cefrLevel}.
-3. Syntactic complexity: ${syntaxInstruction}.
-4. Target vocabulary integration: Naturally embed the given target words in authentic contexts with natural collocations. Skip a word only if forcing it harms natural flow.
+1. Word count: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words).
+2. Vocabulary level: Write at a CEFR ${cefrLevel} reading level.
+3. Syntactic style: ${syntaxInstruction}.
+4. Target vocabulary: Naturally incorporate ALL of the given target words in authentic contexts with natural collocations.
 5. Theme & Register: ${themeInstruction}.
 
 【Output Format】
 Line 1: TITLE: <Your English Title>
 Line 2: (blank line)
-Line 3+: <English passage paragraphs separated by blank lines>`;
+Line 3+: <English passage>`;
 
-  const userPrompt = `Target words to include:\n${wordListStr}\n\nWrite the English passage now Output ONLY the TITLE line and the English passage.`;
+  const userPrompt = `Target words to include:\n${wordListStr}\n\nOutput ONLY the TITLE line and the English passage.`;
 
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
