@@ -190,6 +190,26 @@ function getTodayDateKey(): string {
   )}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function resolveUniqueStoryTitle(
+  baseTitle: string,
+  existingStories: GeneratedStory[]
+): string {
+  const cleanTitle = baseTitle.trim() || 'Untitled Story';
+  const existingSet = new Set(
+    existingStories.map((s) => s.titleEn.trim().toLowerCase())
+  );
+
+  if (!existingSet.has(cleanTitle.toLowerCase())) {
+    return cleanTitle;
+  }
+
+  let suffix = 2;
+  while (existingSet.has(`${cleanTitle} (${suffix})`.toLowerCase())) {
+    suffix++;
+  }
+  return `${cleanTitle} (${suffix})`;
+}
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [decks, setDecks] = useState<Deck[]>(() => getStoredDecks());
@@ -662,16 +682,22 @@ export default function App() {
     }
   };
 
-  // ストーリー新規作成・更新・削除
+  // ストーリー新規作成・更新・削除（タイトル重複時は自動連番）
   const handleStoryCreated = async (newStory: GeneratedStory) => {
-    const updated = [newStory, ...stories];
+    const uniqueTitleEn = resolveUniqueStoryTitle(newStory.titleEn, stories);
+    const finalizedStory: GeneratedStory =
+      uniqueTitleEn !== newStory.titleEn
+        ? { ...newStory, titleEn: uniqueTitleEn }
+        : newStory;
+
+    const updated = [finalizedStory, ...stories];
     setStories(updated);
     saveStories(updated);
-    setSelectedStoryId(newStory.id);
+    setSelectedStoryId(finalizedStory.id);
     setCurrentTab('story');
 
     if (user) {
-      await upsertStoriesToSupabase(user.id, [newStory]);
+      await upsertStoriesToSupabase(user.id, [finalizedStory]);
     }
   };
 
@@ -964,6 +990,7 @@ export default function App() {
                 <AddModal
                   decks={decks}
                   cards={cards}
+                  stories={stories}
                   settings={settings}
                   initialSubTab={addInitialSubTab}
                   onCreateSet={handleCreateSet}

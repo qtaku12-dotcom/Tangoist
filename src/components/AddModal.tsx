@@ -57,12 +57,29 @@ interface StoryGeneratorPrefs {
 
 const STORY_GEN_PREFS_KEY = 'tangoist_story_gen_prefs';
 
+const STORY_THEME_OPTIONS: { value: StoryThemeType; label: string }[] = [
+  { value: 'daily', label: '日常・エッセイ' },
+  { value: 'business', label: 'ビジネス・実務' },
+  { value: 'dialogue', label: '会話・ディスカッション' },
+  { value: 'mystery', label: 'ミステリー小説' },
+  { value: 'technology', label: 'テクノロジー・AI' },
+  { value: 'medicine', label: '医学・健康・脳科学' },
+  { value: 'biology', label: '生物学・生態学' },
+  { value: 'earth_space', label: '地質学・天文学・環境' },
+  { value: 'social_science', label: '心理学・社会学・経済' },
+  { value: 'humanities', label: '歴史・考古学・芸術' },
+  { value: 'law_politics', label: '法律・政治・国際関係' },
+  { value: 'news_opinion', label: 'ニュース・時事コラム' },
+  { value: 'culture_media', label: '映画・音楽・カルチャー' },
+  { value: 'urban_design', label: '都市・建築・ライフスタイル' },
+];
+
 const DEFAULT_STORY_PREFS: StoryGeneratorPrefs = {
   deckId: 'all',
   statusFilter: 'all',
   model: 'gemini-4-hydrogen',
   ttsProvider: 'web-speech',
-  theme: 'auto',
+  theme: 'daily',
   cefrLevel: 'B2',
   syntax: 'standard',
   length: 150,
@@ -93,15 +110,9 @@ function loadStoryGenPrefs(): StoryGeneratorPrefs {
       'learning',
       'review',
     ];
-    const validThemes: StoryThemeType[] = [
-      'auto',
-      'daily',
-      'business',
-      'biology',
-      'earth_space',
-      'social_science',
-      'humanities',
-    ];
+    const validThemes: StoryThemeType[] = STORY_THEME_OPTIONS.map(
+      (opt) => opt.value
+    );
     const validCefrLevels: StoryCefrLevelType[] = [
       'A1',
       'A2',
@@ -175,6 +186,7 @@ function calculateAutoTargetWordCount(totalLength: number): number {
 interface AddModalProps {
   decks: Deck[];
   cards: Flashcard[];
+  stories?: GeneratedStory[];
   settings: AppSettings;
   defaultDeckId?: string;
   initialSubTab?: CreateSubTab;
@@ -192,6 +204,7 @@ interface AddModalProps {
 export const AddModal: React.FC<AddModalProps> = ({
   decks,
   cards,
+  stories = [],
   settings,
   defaultDeckId,
   initialSubTab = 'flashcard',
@@ -467,7 +480,12 @@ export const AddModal: React.FC<AddModalProps> = ({
       ? 0
       : Math.min(targetStoryCards.length, idealAutoWordCount);
 
-  // 初回は本文と翻訳のみ生成（SVOC・音声はストーリー画面で都度生成）
+  const existingTitles = useMemo(
+    () => stories.map((s) => s.titleEn),
+    [stories]
+  );
+
+  // 初回は本文のみ生成（翻訳・SVOC・音声はストーリー画面で都度生成）
   const handleGenerateStory = async () => {
     setStoryErrorMsg(null);
 
@@ -493,7 +511,8 @@ export const AddModal: React.FC<AddModalProps> = ({
         storySyntax,
         storyTtsProvider,
         settings,
-        storyWpmMode
+        storyWpmMode,
+        existingTitles
       );
 
       onStoryCreated(generated);
@@ -912,7 +931,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               </select>
             </div>
 
-            {/* 3. CEFR ＆ 4. テーマ */}
+            {/* 3. CEFR ＆ 4. テーマ（定義済み14テーマから選択） */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -947,13 +966,11 @@ export const AddModal: React.FC<AddModalProps> = ({
                   }}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
                 >
-                  <option value="auto">自動（単語に合わせて最適化）</option>
-                  <option value="daily">日常・ストーリー</option>
-                  <option value="business">ビジネス・実務</option>
-                  <option value="biology">生物学・生態学</option>
-                  <option value="earth_space">地質学・天文学・環境</option>
-                  <option value="social_science">心理学・社会学・経済</option>
-                  <option value="humanities">歴史・考古学・芸術</option>
+                  {STORY_THEME_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>

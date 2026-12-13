@@ -63,13 +63,20 @@ export type StudyModeType = 'fsrs' | 'normal';
 
 export type StoryLengthType = number;
 export type StoryThemeType =
-  | 'auto'
   | 'daily'
   | 'business'
+  | 'dialogue'
+  | 'mystery'
+  | 'technology'
+  | 'medicine'
   | 'biology'
   | 'earth_space'
   | 'social_science'
-  | 'humanities';
+  | 'humanities'
+  | 'law_politics'
+  | 'news_opinion'
+  | 'culture_media'
+  | 'urban_design';
 export type StoryCefrLevelType = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
 export type StorySyntaxType = 'simple' | 'standard' | 'complex';
 

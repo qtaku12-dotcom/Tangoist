@@ -2248,6 +2248,880 @@ ${userText.trim()}`;
 }
 </file>
 
+<file path="src/components/CalendarTab.tsx">
+import React, { useMemo, useState, useEffect, useRef } from 'react';
+import { State } from 'ts-fsrs';
+import {
+  Menu,
+  Flame,
+  Clock,
+  TrendingUp,
+  MousePointerClick,
+  CheckCircle2,
+} from 'lucide-react';
+import type { Flashcard, ReviewHistory, DailyUsageStat } from '../types';
+import { getReviewLogs } from '../services/storageService';
+
+interface CalendarTabProps {
+  cards: Flashcard[];
+  reviewLogs?: ReviewHistory[];
+  usageStats?: Record<string, DailyUsageStat>;
+  onOpenSidebar: () => void;
+}
+
+function formatDateKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(
+    2,
+    '0'
+  )}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function formatDurationJa(totalSeconds: number): string {
+  const sec = Math.max(0, Math.floor(totalSeconds));
+  if (sec < 60) return `${sec}秒`;
+  const mins = Math.floor(sec / 60);
+  if (mins < 60) return `${mins}分`;
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `${hours}時間${remMins}分` : `${hours}時間`;
+}
+
+// 復習枚数に応じた青の5段階濃淡
+function getHeatmapColorClass(count: number): string {
+  if (count <= 0) return 'bg-slate-100 border-slate-200/70';
+  if (count <= 49) return 'bg-blue-200 border-blue-300/60';
+  if (count <= 74) return 'bg-blue-400 border-blue-500/60';
+  if (count <= 99) return 'bg-blue-600 border-blue-700/60';
+  return 'bg-blue-800 border-blue-900/60';
+}
+
+export const CalendarTab: React.FC<CalendarTabProps> = ({
+  cards,
+  reviewLogs,
+  usageStats = {},
+  onOpenSidebar,
+}) => {
+  const heatmapScrollRef = useRef<HTMLDivElement | null>(null);
+  const today = useMemo(() => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }, []);
+  const todayKey = useMemo(() => formatDateKey(today), [today]);
+
+  const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
+
+  // 日別の復習回数（カードスワイプ回数）を集計
+  const reviewCountByDate = useMemo(() => {
+    const counts: Record<string, number> = {};
+    try {
+      const logs = reviewLogs ?? getReviewLogs();
+      logs.forEach((log) => {
+        const key = formatDateKey(new Date(log.reviewedAt));
+        counts[key] = (counts[key] || 0) + 1;
+      });
+    } catch (e) {
+      console.error(e);
+    }
+    return counts;
+  }, [reviewLogs]);
+
+  // 初回表示時、ヒートマップの右端（最新日）へ自動スクロール
+  useEffect(() => {
+    if (heatmapScrollRef.current) {
+      heatmapScrollRef.current.scrollLeft = heatmapScrollRef.current.scrollWidth;
+    }
+  }, []);
+
+  // 過去53週間（約1年分）のGitHub風グリッドデータを生成（日曜始まり×週列）
+  const { weeks, monthLabels, yearTotalReviews } = useMemo(() => {
+    const totalWeeks = 53;
+    const endDay = new Date(today);
+    const dayOfWeek = endDay.getDay(); // 0: Sun ~ 6: Sat
+
+    // 今週の日曜日を算出してから 52週前 の日曜日を開始日にする
+    const currentWeekSunday = new Date(endDay);
+    currentWeekSunday.setDate(endDay.getDate() - dayOfWeek);
+
+    const startDate = new Date(currentWeekSunday);
+    startDate.setDate(currentWeekSunday.getDate() - (totalWeeks - 1) * 7);
+
+    const generatedWeeks: {
+      date: Date;
+      key: string;
+      count: number;
+      isFuture: boolean;
+    }[][] = [];
+
+    const labels: { weekIndex: number; label: string }[] = [];
+    let lastMonth = -1;
+    let totalInPeriod = 0;
+
+    const cursor = new Date(startDate);
+    for (let w = 0; w < totalWeeks; w++) {
+      const weekCol: {
+        date: Date;
+        key: string;
+        count: number;
+        isFuture: boolean;
+      }[] = [];
+
+      for (let d = 0; d < 7; d++) {
+        const cellDate = new Date(cursor);
+        const key = formatDateKey(cellDate);
+        const isFuture = cellDate.getTime() > today.getTime();
+        const count = isFuture ? 0 : reviewCountByDate[key] || 0;
+
+        if (!isFuture) {
+          totalInPeriod += count;
+        }
+
+        // 月の切り替わり（週の先頭付近）で月ラベルを記録
+        if (d === 0) {
+          const m = cellDate.getMonth();
+          if (m !== lastMonth) {
+            if (w === 0 || w - (labels[labels.length - 1]?.weekIndex ?? -10) >= 3) {
+              labels.push({ weekIndex: w, label: `${m + 1}月` });
+            }
+            lastMonth = m;
+          }
+        }
+
+        weekCol.push({ date: cellDate, key, count, isFuture });
+        cursor.setDate(cursor.getDate() + 1);
+      }
+      generatedWeeks.push(weekCol);
+    }
+
+    return {
+      weeks: generatedWeeks,
+      monthLabels: labels,
+      yearTotalReviews: totalInPeriod,
+    };
+  }, [today, reviewCountByDate]);
+
+  // 連続学習日数（現在ストリーク ＆ 最高連続日数）の計算
+  const { currentStreak, maxStreak } = useMemo(() => {
+    const activeKeys = Object.keys(reviewCountByDate)
+      .filter((k) => reviewCountByDate[k] > 0)
+      .sort();
+
+    if (activeKeys.length === 0) {
+      return { currentStreak: 0, maxStreak: 0 };
+    }
+
+    // 最高連続日数
+    let best = 1;
+    let temp = 1;
+    for (let i = 1; i < activeKeys.length; i++) {
+      const prev = new Date(activeKeys[i - 1] + 'T00:00:00');
+      const curr = new Date(activeKeys[i] + 'T00:00:00');
+      const diffDays = Math.round(
+        (curr.getTime() - prev.getTime()) / (1000 * 60 * 60 * 24)
+      );
+      if (diffDays === 1) {
+        temp++;
+        if (temp > best) best = temp;
+      } else if (diffDays > 1) {
+        temp = 1;
+      }
+    }
+
+    // 現在の連続日数（今日または昨日学習していれば継続中）
+    let current = 0;
+    const checkCursor = new Date(today);
+    if (!reviewCountByDate[formatDateKey(checkCursor)]) {
+      checkCursor.setDate(checkCursor.getDate() - 1);
+    }
+    while (reviewCountByDate[formatDateKey(checkCursor)] > 0) {
+      current++;
+      checkCursor.setDate(checkCursor.getDate() - 1);
+    }
+
+    return { currentStreak: current, maxStreak: best };
+  }, [reviewCountByDate, today]);
+
+  // 復習に回った（習得フェーズ State.Review に入った）単語数
+  const { reviewStateCount, learningStateCount } = useMemo(() => {
+    let reviewCnt = 0;
+    let learningCnt = 0;
+    cards.forEach((c) => {
+      if (c.fsrs.state === State.Review) {
+        reviewCnt++;
+      } else if (
+        c.fsrs.state === State.Learning ||
+        c.fsrs.state === State.Relearning
+      ) {
+        learningCnt++;
+      }
+    });
+    return { reviewStateCount: reviewCnt, learningStateCount: learningCnt };
+  }, [cards]);
+
+  // アプリ利用時間・起動回数・1日平均の計算
+  const { totalSeconds, avgSecondsPerDay, totalOpens } = useMemo(() => {
+    const entries = Object.entries(usageStats);
+    let secSum = 0;
+    let openSum = 0;
+
+    entries.forEach(([, stat]) => {
+      secSum += stat.seconds || 0;
+      openSum += stat.opens || 0;
+    });
+
+    // 計測開始日（または全利用日数）から今日までの経過日数で1日平均を算出
+    const allRecordedDates = [
+      ...Object.keys(usageStats),
+      ...Object.keys(reviewCountByDate),
+    ].sort();
+
+    let spanDays = 1;
+    if (allRecordedDates.length > 0) {
+      const firstDate = new Date(allRecordedDates[0] + 'T00:00:00');
+      const diff = Math.floor(
+        (today.getTime() - firstDate.getTime()) / (1000 * 60 * 60 * 24)
+      );
+      spanDays = Math.max(1, diff + 1);
+    }
+
+    // usageStats 記録開始後の日数ベース（まだ記録日が浅い場合に極端に薄まらないよう調整）
+    const usageRecordedDays = Math.max(1, entries.filter(([, s]) => s.seconds > 0 || s.opens > 0).length);
+    const divisor = Math.min(spanDays, Math.max(1, usageRecordedDays));
+
+    return {
+      totalSeconds: secSum,
+      avgSecondsPerDay: Math.round(secSum / divisor),
+      totalOpens: openSum,
+    };
+  }, [usageStats, reviewCountByDate, today]);
+
+  const selectedDayReviews = reviewCountByDate[selectedDateKey] || 0;
+  const selectedDayUsage = usageStats[selectedDateKey];
+
+  return (
+    <div className="flex-1 overflow-y-auto bg-slate-50 select-none pb-24">
+      {/* モバイル用ヘッダー */}
+      <header className="md:hidden sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md px-4 py-2.5 flex items-center space-x-2 border-b border-slate-200/60">
+        <button
+          type="button"
+          onClick={onOpenSidebar}
+          className="p-2 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
+          aria-label="サイドバーを開く"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+        <h1 className="text-base font-extrabold text-slate-900 tracking-tight">
+          アクティビティ
+        </h1>
+      </header>
+
+      <div className="max-w-3xl mx-auto px-4 pt-3 md:pt-7 space-y-5">
+        {/* PC用タイトル */}
+        <div className="hidden md:flex items-baseline justify-between px-1">
+          <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+            アクティビティ
+          </h2>
+          <span className="text-xs font-bold text-slate-400 font-mono">
+            過去1年間の復習: {yearTotalReviews.toLocaleString()} 回
+          </span>
+        </div>
+
+        {/* 1. GitHub風 草ヒートマップカード */}
+        <section className="bg-white border border-slate-200/80 rounded-3xl p-4 sm:p-6 shadow-2xs space-y-3.5">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900">
+                学習ヒートマップ
+              </h3>
+              <p className="text-[11px] text-slate-400 mt-0.5 md:hidden">
+                過去1年間の復習: {yearTotalReviews.toLocaleString()} 回
+              </p>
+            </div>
+
+            {/* 濃淡の凡例（Less -> More） */}
+            <div className="flex items-center space-x-1.5 text-[10px] font-bold text-slate-400">
+              <span>少</span>
+              <span className="w-3 h-3 rounded-[3px] bg-slate-100 border border-slate-200/70" />
+              <span className="w-3 h-3 rounded-[3px] bg-blue-200 border border-blue-300/60" />
+              <span className="w-3 h-3 rounded-[3px] bg-blue-400 border border-blue-500/60" />
+              <span className="w-3 h-3 rounded-[3px] bg-blue-600 border border-blue-700/60" />
+              <span className="w-3 h-3 rounded-[3px] bg-blue-800 border border-blue-900/60" />
+              <span>多</span>
+            </div>
+          </div>
+
+          {/* ヒートマップ横スクロール領域 */}
+          <div className="flex items-start">
+            {/* 左端の曜日ラベル */}
+            <div className="grid grid-rows-7 gap-[3px] pr-2 pt-5 text-[10px] font-bold text-slate-400 leading-[13px] flex-shrink-0">
+              <span className="h-[13px]" />
+              <span className="h-[13px] flex items-center">月</span>
+              <span className="h-[13px]" />
+              <span className="h-[13px] flex items-center">水</span>
+              <span className="h-[13px]" />
+              <span className="h-[13px] flex items-center">金</span>
+              <span className="h-[13px]" />
+            </div>
+
+            {/* 53週分のグリッド */}
+            <div
+              ref={heatmapScrollRef}
+              className="flex-1 overflow-x-auto pb-1.5"
+            >
+              <div className="inline-block min-w-max">
+                {/* 月ラベル行 */}
+                <div className="relative h-5 text-[10px] font-bold text-slate-400">
+                  {monthLabels.map((m) => (
+                    <span
+                      key={`${m.weekIndex}-${m.label}`}
+                      className="absolute top-0 whitespace-nowrap"
+                      style={{ left: `${m.weekIndex * 16}px` }}
+                    >
+                      {m.label}
+                    </span>
+                  ))}
+                </div>
+
+                {/* 正方形タイル群（週ごとの列 × 7曜日） */}
+                <div className="flex gap-[3px]">
+                  {weeks.map((week, wIdx) => (
+                    <div key={wIdx} className="grid grid-rows-7 gap-[3px]">
+                      {week.map((day) => {
+                        if (day.isFuture) {
+                          return (
+                            <div
+                              key={day.key}
+                              className="w-[13px] h-[13px] rounded-[3px] bg-transparent"
+                            />
+                          );
+                        }
+
+                        const isSelected = selectedDateKey === day.key;
+                        const colorClass = getHeatmapColorClass(day.count);
+
+                        return (
+                          <button
+                            key={day.key}
+                            type="button"
+                            onClick={() => setSelectedDateKey(day.key)}
+                            title={`${day.key}: ${day.count}回 復習`}
+                            aria-label={`${day.key} ${day.count}回復習`}
+                            className={`w-[13px] h-[13px] rounded-[3px] border transition-transform ${colorClass} ${
+                              isSelected
+                                ? 'ring-2 ring-slate-900 ring-offset-1 scale-110 z-10'
+                                : 'hover:scale-110'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 選択した日のサマリーバー */}
+          <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-mono font-bold text-slate-600">
+              {selectedDateKey.replace(/-/g, '/')}
+              {selectedDateKey === todayKey ? ' (今日)' : ''}
+            </span>
+            <div className="flex items-center space-x-3 text-slate-600">
+              <span>
+                復習:{' '}
+                <strong className="font-mono text-blue-600">
+                  {selectedDayReviews}
+                </strong>{' '}
+                枚
+              </span>
+              <span className="text-slate-300">•</span>
+              <span>
+                利用:{' '}
+                <strong className="font-mono text-slate-900">
+                  {formatDurationJa(selectedDayUsage?.seconds || 0)}
+                </strong>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* 2. 統計カードグリッド */}
+        <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          {/* 最高連続日数 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                最高連続日数
+              </span>
+              <Flame className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                {maxStreak}
+                <span className="text-xs font-bold text-slate-500 ml-1">日</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1 flex items-center space-x-1">
+                <span>現在 {currentStreak}日 連続</span>
+              </p>
+            </div>
+          </div>
+
+          {/* 習得した単語（復習フェーズ突入数） */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                習得した単語
+              </span>
+              <CheckCircle2 className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                {reviewStateCount}
+                <span className="text-xs font-bold text-slate-500 ml-1">語</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                全{cards.length}語中
+              </p>
+            </div>
+          </div>
+
+          {/* 総利用時間 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                総オープン時間
+              </span>
+              <Clock className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
+                {formatDurationJa(totalSeconds)}
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                累計アクティブ時間
+              </p>
+            </div>
+          </div>
+
+          {/* 1日平均時間 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                1日平均時間
+              </span>
+              <TrendingUp className="w-4 h-4 text-blue-600" />
+            </div>
+            <div>
+              <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
+                {formatDurationJa(avgSecondsPerDay)}
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">
+                今日: {formatDurationJa(usageStats[todayKey]?.seconds || 0)}
+              </p>
+            </div>
+          </div>
+
+          {/* アプリを開いた回数 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between col-span-2 sm:col-span-2">
+            <div className="flex items-center justify-between text-slate-400 mb-2">
+              <span className="text-xs font-bold text-slate-500">
+                アプリを開いた回数
+              </span>
+              <MousePointerClick className="w-4 h-4 text-blue-600" />
+            </div>
+            <div className="flex items-baseline justify-between">
+              <div>
+                <span className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                  {totalOpens.toLocaleString()}
+                </span>
+                <span className="text-xs font-bold text-slate-500 ml-1">回</span>
+              </div>
+              <span className="text-xs font-bold text-blue-600 bg-blue-50 px-2.5 py-1 rounded-full font-mono">
+                今日 {usageStats[todayKey]?.opens || 0} 回
+              </span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};
+</file>
+
+<file path="src/components/DictionarySheet.tsx">
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  X,
+  Volume2,
+  Loader2,
+  Plus,
+  Check,
+  Sparkles,
+  Database,
+  AlertCircle,
+  BookMarked,
+} from 'lucide-react';
+import type { AppSettings, Deck, DictionaryEntry, Flashcard } from '../types';
+import {
+  lookupWordWithGemini,
+  normalizeDictionaryWord,
+} from '../services/dictionaryService';
+import { playWebSpeech } from '../services/ttsService';
+
+interface DictionarySheetProps {
+  targetWord: string | null;
+  contextSentence?: string;
+  settings: AppSettings;
+  decks: Deck[];
+  cards: Flashcard[];
+  onClose: () => void;
+  onAddWordToDeck?: (term: string, definition: string, deckId?: string) => void;
+  zIndexClass?: string;
+}
+
+export const DictionarySheet: React.FC<DictionarySheetProps> = ({
+  targetWord,
+  contextSentence = '',
+  settings,
+  decks,
+  cards,
+  onClose,
+  onAddWordToDeck,
+  zIndexClass = 'z-50',
+}) => {
+  const [entry, setEntry] = useState<DictionaryEntry | null>(null);
+  const [fromCache, setFromCache] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [draftTerm, setDraftTerm] = useState('');
+  const [draftDefinition, setDraftDefinition] = useState('');
+  const [selectedDeckId, setSelectedDeckId] = useState<string>(
+    decks[0]?.id || ''
+  );
+  const [justAdded, setJustAdded] = useState(false);
+
+  useEffect(() => {
+    if (!targetWord) return;
+
+    const scrollY = window.scrollY;
+    const html = document.documentElement;
+    const body = document.body;
+
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevBodyPosition = body.style.position;
+    const prevBodyTop = body.style.top;
+    const prevBodyWidth = body.style.width;
+
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    body.style.position = 'fixed';
+    body.style.top = `-${scrollY}px`;
+    body.style.width = '100%';
+
+    const preventBgTouchMove = (e: TouchEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('[data-dict-sheet-content]')) {
+        e.preventDefault();
+      }
+    };
+
+    document.addEventListener('touchmove', preventBgTouchMove, {
+      passive: false,
+    });
+
+    return () => {
+      document.removeEventListener('touchmove', preventBgTouchMove);
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      body.style.position = prevBodyPosition;
+      body.style.top = prevBodyTop;
+      body.style.width = prevBodyWidth;
+      window.scrollTo(0, scrollY);
+    };
+  }, [targetWord]);
+
+  useEffect(() => {
+    if (!selectedDeckId && decks.length > 0) {
+      setSelectedDeckId(decks[0].id);
+    }
+  }, [decks, selectedDeckId]);
+
+  useEffect(() => {
+    if (!targetWord) {
+      setEntry(null);
+      setError(null);
+      setJustAdded(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoading(true);
+    setError(null);
+    setJustAdded(false);
+
+    lookupWordWithGemini(targetWord, contextSentence, settings)
+      .then((res) => {
+        if (cancelled) return;
+        setEntry(res.entry);
+        setFromCache(res.entry ? res.fromCache : false);
+        setDraftTerm(res.entry.displayWord);
+        setDraftDefinition(res.entry.meaningJa);
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        setError(err?.message || '辞書の取得に失敗しました');
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [targetWord, contextSentence, settings]);
+
+  const existingCardInfo = useMemo(() => {
+    if (!targetWord) return null;
+    const normTarget = normalizeDictionaryWord(entry?.displayWord || targetWord);
+    const normRaw = normalizeDictionaryWord(targetWord);
+
+    const found = cards.find((c) => {
+      const normCard = normalizeDictionaryWord(c.term);
+      return normCard === normTarget || normCard === normRaw;
+    });
+
+    if (!found) return null;
+    const deckName =
+      decks.find((d) => d.id === found.deckId)?.name || '単語帳';
+    return { card: found, deckName };
+  }, [targetWord, entry, cards, decks]);
+
+  if (!targetWord) return null;
+
+  const handleAddCard = () => {
+    if (!onAddWordToDeck || justAdded) return;
+    const term = draftTerm.trim();
+    const def = draftDefinition.trim();
+    if (!term || !def) return;
+
+    onAddWordToDeck(term, def, selectedDeckId || undefined);
+    setJustAdded(true);
+  };
+
+  return (
+    <div
+      className={`fixed inset-0 ${zIndexClass} flex items-end sm:items-center justify-center bg-slate-900/30 backdrop-blur-2xs p-0 sm:p-4 animate-fade-in overscroll-none touch-none`}
+      onClick={onClose}
+    >
+      <div
+        data-dict-sheet-content
+        className="w-full max-w-lg bg-slate-50 border border-slate-200 rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 overscroll-contain touch-auto max-h-[85dvh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 px-1">
+          <div className="min-w-0">
+            <div className="flex items-center space-x-2.5 flex-wrap gap-y-1">
+              <h3 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight truncate">
+                {entry?.displayWord || targetWord}
+              </h3>
+
+              <button
+                type="button"
+                onClick={() =>
+                  playWebSpeech(
+                    entry?.displayWord || targetWord,
+                    settings.speechRate
+                  )
+                }
+                className="p-2 rounded-full bg-white border border-slate-200/80 hover:bg-blue-50 text-slate-700 hover:text-blue-600 shadow-2xs transition flex-shrink-0"
+                aria-label="発音を再生"
+              >
+                <Volume2 className="w-4 h-4" />
+              </button>
+            </div>
+
+            {entry && (
+              <div className="flex items-center space-x-2 mt-1.5">
+                {entry.partOfSpeech && (
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white border border-slate-200/80 text-slate-600">
+                    {entry.partOfSpeech}
+                  </span>
+                )}
+                <span
+                  title={fromCache ? '保存済み辞書' : 'Gemini新規生成'}
+                  className="inline-flex items-center space-x-1 text-[11px] font-bold text-slate-400"
+                >
+                  {fromCache ? (
+                    <>
+                      <Database className="w-3 h-3 text-emerald-500" />
+                      <span>保存済み</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3 h-3 text-blue-500" />
+                      <span>AI生成</span>
+                    </>
+                  )}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-full bg-white border border-slate-200/80 text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition flex-shrink-0"
+            aria-label="閉じる"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {isLoading ? (
+          <div className="bg-white border border-slate-200/80 rounded-2xl py-10 flex flex-col items-center justify-center space-y-2.5 text-slate-500">
+            <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+            <span className="text-xs font-bold">辞書を引いています...</span>
+          </div>
+        ) : error ? (
+          <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-start space-x-2.5 text-xs text-rose-700">
+            <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+        ) : (
+          entry && (
+            <div className="space-y-3">
+              <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-1.5">
+                <div className="text-[11px] font-bold text-blue-600 tracking-wide">
+                  意味
+                </div>
+                <p className="text-base sm:text-lg font-extrabold text-slate-900 leading-snug">
+                  {entry.meaningJa}
+                </p>
+              </div>
+
+              {entry.nuanceJa && (
+                <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-1.5">
+                  <div className="text-[11px] font-bold text-slate-400 tracking-wide">
+                    ニュアンス
+                  </div>
+                  <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                    {entry.nuanceJa}
+                  </p>
+                </div>
+              )}
+
+              {onAddWordToDeck && (
+                <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-3">
+                  <div className="text-[11px] font-bold text-slate-400 tracking-wide">
+                    単語帳へ登録
+                  </div>
+
+                  {existingCardInfo && !justAdded ? (
+                    <div className="flex items-center justify-between bg-slate-100/80 rounded-xl px-3.5 py-3 text-xs">
+                      <div className="flex items-center space-x-2 text-slate-800 font-bold min-w-0">
+                        <BookMarked className="w-4 h-4 text-blue-600 flex-shrink-0" />
+                        <span className="truncate">
+                          「{existingCardInfo.deckName}」に登録済み
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-slate-500 truncate max-w-[40%] ml-2">
+                        {existingCardInfo.card.definition}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="space-y-1">
+                          <label className="block text-[10px] font-bold text-slate-500 px-1">
+                            表面
+                          </label>
+                          <input
+                            type="text"
+                            value={draftTerm}
+                            onChange={(e) => setDraftTerm(e.target.value)}
+                            disabled={justAdded}
+                            placeholder="表面（英単語）"
+                            className="w-full bg-slate-50 border border-slate-200 focus:bg-white disabled:opacity-70 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none focus:border-blue-600 transition"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="block text-[10px] font-bold text-slate-500 px-1">
+                            裏面
+                          </label>
+                          <input
+                            type="text"
+                            value={draftDefinition}
+                            onChange={(e) => setDraftDefinition(e.target.value)}
+                            disabled={justAdded}
+                            placeholder="裏面（意味）"
+                            className="w-full bg-slate-50 border border-slate-200 focus:bg-white disabled:opacity-70 rounded-xl px-3 py-2 text-xs font-medium text-slate-900 outline-none focus:border-blue-600 transition"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 pt-0.5">
+                        {decks.length > 0 ? (
+                          <select
+                            value={selectedDeckId}
+                            onChange={(e) => setSelectedDeckId(e.target.value)}
+                            disabled={justAdded}
+                            className="flex-1 min-w-0 bg-slate-50 border border-slate-200 disabled:opacity-70 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-800 outline-none focus:border-blue-600"
+                          >
+                            {decks.map((d) => (
+                              <option key={d.id} value={d.id}>
+                                {d.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="flex-1 text-xs text-slate-500 px-1 truncate">
+                            新規デッキ「AI辞書から追加」に保存
+                          </span>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={handleAddCard}
+                          disabled={
+                            justAdded ||
+                            !draftTerm.trim() ||
+                            !draftDefinition.trim()
+                          }
+                          className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition flex-shrink-0 ${
+                            justAdded
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white shadow-xs active:scale-95'
+                          }`}
+                        >
+                          {justAdded ? (
+                            <>
+                              <Check className="w-4 h-4" />
+                              <span>追加済み</span>
+                            </>
+                          ) : (
+                            <>
+                              <Plus className="w-4 h-4" />
+                              <span>追加する</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )
+        )}
+      </div>
+    </div>
+  );
+};
+</file>
+
 <file path="src/components/SettingsTab.tsx">
 import React, { useState } from 'react';
 import type { User } from '@supabase/supabase-js';
@@ -2272,7 +3146,7 @@ import {
   Bell,
   Plus,
 } from 'lucide-react';
-import type { AppSettings, Flashcard } from '../types';
+import type { AppSettings } from '../types';
 import { signInWithGoogle, signOut } from '../services/supabase';
 import {
   subscribePushNotification,
@@ -3251,881 +4125,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <span className="text-sm font-mono text-slate-500">v6.0</span>
           </div>
         </div>
-      </div>
-    </div>
-  );
-};
-</file>
-
-<file path="src/components/CalendarTab.tsx">
-import React, { useMemo, useState, useEffect, useRef } from 'react';
-import { State } from 'ts-fsrs';
-import {
-  Menu,
-  Flame,
-  Award,
-  Clock,
-  TrendingUp,
-  MousePointerClick,
-  CheckCircle2,
-} from 'lucide-react';
-import type { Flashcard, ReviewHistory, DailyUsageStat } from '../types';
-import { getReviewLogs } from '../services/storageService';
-
-interface CalendarTabProps {
-  cards: Flashcard[];
-  reviewLogs?: ReviewHistory[];
-  usageStats?: Record<string, DailyUsageStat>;
-  onOpenSidebar: () => void;
-}
-
-function formatDateKey(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(
-    2,
-    '0'
-  )}-${String(date.getDate()).padStart(2, '0')}`;
-}
-
-function formatDurationJa(totalSeconds: number): string {
-  const sec = Math.max(0, Math.floor(totalSeconds));
-  if (sec < 60) return `${sec}秒`;
-  const mins = Math.floor(sec / 60);
-  if (mins < 60) return `${mins}分`;
-  const hours = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  return remMins > 0 ? `${hours}時間${remMins}分` : `${hours}時間`;
-}
-
-// 復習枚数に応じた青の5段階濃淡
-function getHeatmapColorClass(count: number): string {
-  if (count <= 0) return 'bg-slate-100 border-slate-200/70';
-  if (count <= 49) return 'bg-blue-200 border-blue-300/60';
-  if (count <= 74) return 'bg-blue-400 border-blue-500/60';
-  if (count <= 99) return 'bg-blue-600 border-blue-700/60';
-  return 'bg-blue-800 border-blue-900/60';
-}
-
-export const CalendarTab: React.FC<CalendarTabProps> = ({
-  cards,
-  reviewLogs,
-  usageStats = {},
-  onOpenSidebar,
-}) => {
-  const heatmapScrollRef = useRef<HTMLDivElement | null>(null);
-  const today = useMemo(() => {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    return d;
-  }, []);
-  const todayKey = useMemo(() => formatDateKey(today), [today]);
-
-  const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
-
-  // 日別の復習回数（カードスワイプ回数）を集計
-  const reviewCountByDate = useMemo(() => {
-    const counts: Record<string, number> = {};
-    try {
-      const logs = reviewLogs ?? getReviewLogs();
-      logs.forEach((log) => {
-        const key = formatDateKey(new Date(log.reviewedAt));
-        counts[key] = (counts[key] || 0) + 1;
-      });
-    } catch (e) {
-      console.error(e);
-    }
-    return counts;
-  }, [reviewLogs]);
-
-  // 初回表示時、ヒートマップの右端（最新日）へ自動スクロール
-  useEffect(() => {
-    if (heatmapScrollRef.current) {
-      heatmapScrollRef.current.scrollLeft = heatmapScrollRef.current.scrollWidth;
-    }
-  }, []);
-
-  // 過去53週間（約1年分）のGitHub風グリッドデータを生成（日曜始まり×週列）
-  const { weeks, monthLabels, yearTotalReviews } = useMemo(() => {
-    const totalWeeks = 53;
-    const endDay = new Date(today);
-    const dayOfWeek = endDay.getDay(); // 0: Sun ~ 6: Sat
-
-    // 今週の日曜日を算出してから 52週前 の日曜日を開始日にする
-    const currentWeekSunday = new Date(endDay);
-    currentWeekSunday.setDate(endDay.getDate() - dayOfWeek);
-
-    const startDate = new Date(currentWeekSunday);
-    startDate.setDate(currentWeekSunday.getDate() - (totalWeeks - 1) * 7);
-
-    const generatedWeeks: {
-      date: Date;
-      key: string;
-      count: number;
-      isFuture: boolean;
-    }[][] = [];
-
-    const labels: { weekIndex: number; label: string }[] = [];
-    let lastMonth = -1;
-    let totalInPeriod = 0;
-
-    const cursor = new Date(startDate);
-    for (let w = 0; w < totalWeeks; w++) {
-      const weekCol: {
-        date: Date;
-        key: string;
-        count: number;
-        isFuture: boolean;
-      }[] = [];
-
-      for (let d = 0; d < 7; d++) {
-        const cellDate = new Date(cursor);
-        const key = formatDateKey(cellDate);
-        const isFuture = cellDate.getTime() > today.getTime();
-        const count = isFuture ? 0 : reviewCountByDate[key] || 0;
-
-        if (!isFuture) {
-          totalInPeriod += count;
-        }
-
-        // 月の切り替わり（週の先頭付近）で月ラベルを記録
-        if (d === 0) {
-          const m = cellDate.getMonth();
-          if (m !== lastMonth) {
-            if (w === 0 || w - (labels[labels.length - 1]?.weekIndex ?? -10) >= 3) {
-              labels.push({ weekIndex: w, label: `${m + 1}月` });
-            }
-            lastMonth = m;
-          }
-        }
-
-        weekCol.push({ date: cellDate, key, count, isFuture });
-        cursor.setDate(cursor.getDate() + 1);
-      }
-      generatedWeeks.push(weekCol);
-    }
-
-    return {
-      weeks: generatedWeeks,
-      monthLabels: labels,
-      yearTotalReviews: totalInPeriod,
-    };
-  }, [today, reviewCountByDate]);
-
-  // 連続学習日数（現在ストリーク ＆ 最高連続日数）の計算
-  const { currentStreak, maxStreak } = useMemo(() => {
-    const activeKeys = Object.keys(reviewCountByDate)
-      .filter((k) => reviewCountByDate[k] > 0)
-      .sort();
-
-    if (activeKeys.length === 0) {
-      return { currentStreak: 0, maxStreak: 0 };
-    }
-
-    // 最高連続日数
-    let best = 1;
-    let temp = 1;
-    for (let i = 1; i < activeKeys.length; i++) {
-      const prev = new Date(activeKeys[i - 1] + 'T00:00:00');
-      const curr = new Date(activeKeys[i] + 'T00:00:00');
-      const diffDays = Math.round(
-        (curr.getTime() - prev.getTime()) / (1000 * 60 * 60 * 24)
-      );
-      if (diffDays === 1) {
-        temp++;
-        if (temp > best) best = temp;
-      } else if (diffDays > 1) {
-        temp = 1;
-      }
-    }
-
-    // 現在の連続日数（今日または昨日学習していれば継続中）
-    let current = 0;
-    const checkCursor = new Date(today);
-    if (!reviewCountByDate[formatDateKey(checkCursor)]) {
-      checkCursor.setDate(checkCursor.getDate() - 1);
-    }
-    while (reviewCountByDate[formatDateKey(checkCursor)] > 0) {
-      current++;
-      checkCursor.setDate(checkCursor.getDate() - 1);
-    }
-
-    return { currentStreak: current, maxStreak: best };
-  }, [reviewCountByDate, today]);
-
-  // 復習に回った（習得フェーズ State.Review に入った）単語数
-  const { reviewStateCount, learningStateCount } = useMemo(() => {
-    let reviewCnt = 0;
-    let learningCnt = 0;
-    cards.forEach((c) => {
-      if (c.fsrs.state === State.Review) {
-        reviewCnt++;
-      } else if (
-        c.fsrs.state === State.Learning ||
-        c.fsrs.state === State.Relearning
-      ) {
-        learningCnt++;
-      }
-    });
-    return { reviewStateCount: reviewCnt, learningStateCount: learningCnt };
-  }, [cards]);
-
-  // アプリ利用時間・起動回数・1日平均の計算
-  const { totalSeconds, avgSecondsPerDay, totalOpens } = useMemo(() => {
-    const entries = Object.entries(usageStats);
-    let secSum = 0;
-    let openSum = 0;
-
-    entries.forEach(([, stat]) => {
-      secSum += stat.seconds || 0;
-      openSum += stat.opens || 0;
-    });
-
-    // 計測開始日（または全利用日数）から今日までの経過日数で1日平均を算出
-    const allRecordedDates = [
-      ...Object.keys(usageStats),
-      ...Object.keys(reviewCountByDate),
-    ].sort();
-
-    let spanDays = 1;
-    if (allRecordedDates.length > 0) {
-      const firstDate = new Date(allRecordedDates[0] + 'T00:00:00');
-      const diff = Math.floor(
-        (today.getTime() - firstDate.getTime()) / (1000 * 60 * 60 * 24)
-      );
-      spanDays = Math.max(1, diff + 1);
-    }
-
-    // usageStats 記録開始後の日数ベース（まだ記録日が浅い場合に極端に薄まらないよう調整）
-    const usageRecordedDays = Math.max(1, entries.filter(([, s]) => s.seconds > 0 || s.opens > 0).length);
-    const divisor = Math.min(spanDays, Math.max(1, usageRecordedDays));
-
-    return {
-      totalSeconds: secSum,
-      avgSecondsPerDay: Math.round(secSum / divisor),
-      totalOpens: openSum,
-    };
-  }, [usageStats, reviewCountByDate, today]);
-
-  const selectedDayReviews = reviewCountByDate[selectedDateKey] || 0;
-  const selectedDayUsage = usageStats[selectedDateKey];
-
-  return (
-    <div className="flex-1 overflow-y-auto bg-slate-50 select-none pb-24">
-      {/* モバイル用ヘッダー */}
-      <header className="md:hidden sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md px-4 py-2.5 flex items-center space-x-2 border-b border-slate-200/60">
-        <button
-          type="button"
-          onClick={onOpenSidebar}
-          className="p-2 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
-          aria-label="サイドバーを開く"
-        >
-          <Menu className="w-5 h-5" />
-        </button>
-        <h1 className="text-base font-extrabold text-slate-900 tracking-tight">
-          アクティビティ
-        </h1>
-      </header>
-
-      <div className="max-w-3xl mx-auto px-4 pt-3 md:pt-7 space-y-5">
-        {/* PC用タイトル */}
-        <div className="hidden md:flex items-baseline justify-between px-1">
-          <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-            アクティビティ
-          </h2>
-          <span className="text-xs font-bold text-slate-400 font-mono">
-            過去1年間の復習: {yearTotalReviews.toLocaleString()} 回
-          </span>
-        </div>
-
-        {/* 1. GitHub風 草ヒートマップカード */}
-        <section className="bg-white border border-slate-200/80 rounded-3xl p-4 sm:p-6 shadow-2xs space-y-3.5">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-extrabold text-slate-900">
-                学習ヒートマップ
-              </h3>
-              <p className="text-[11px] text-slate-400 mt-0.5 md:hidden">
-                過去1年間の復習: {yearTotalReviews.toLocaleString()} 回
-              </p>
-            </div>
-
-            {/* 濃淡の凡例（Less -> More） */}
-            <div className="flex items-center space-x-1.5 text-[10px] font-bold text-slate-400">
-              <span>少</span>
-              <span className="w-3 h-3 rounded-[3px] bg-slate-100 border border-slate-200/70" />
-              <span className="w-3 h-3 rounded-[3px] bg-blue-200 border border-blue-300/60" />
-              <span className="w-3 h-3 rounded-[3px] bg-blue-400 border border-blue-500/60" />
-              <span className="w-3 h-3 rounded-[3px] bg-blue-600 border border-blue-700/60" />
-              <span className="w-3 h-3 rounded-[3px] bg-blue-800 border border-blue-900/60" />
-              <span>多</span>
-            </div>
-          </div>
-
-          {/* ヒートマップ横スクロール領域 */}
-          <div className="flex items-start">
-            {/* 左端の曜日ラベル */}
-            <div className="grid grid-rows-7 gap-[3px] pr-2 pt-5 text-[10px] font-bold text-slate-400 leading-[13px] flex-shrink-0">
-              <span className="h-[13px]" />
-              <span className="h-[13px] flex items-center">月</span>
-              <span className="h-[13px]" />
-              <span className="h-[13px] flex items-center">水</span>
-              <span className="h-[13px]" />
-              <span className="h-[13px] flex items-center">金</span>
-              <span className="h-[13px]" />
-            </div>
-
-            {/* 53週分のグリッド */}
-            <div
-              ref={heatmapScrollRef}
-              className="flex-1 overflow-x-auto pb-1.5"
-            >
-              <div className="inline-block min-w-max">
-                {/* 月ラベル行 */}
-                <div className="relative h-5 text-[10px] font-bold text-slate-400">
-                  {monthLabels.map((m) => (
-                    <span
-                      key={`${m.weekIndex}-${m.label}`}
-                      className="absolute top-0 whitespace-nowrap"
-                      style={{ left: `${m.weekIndex * 16}px` }}
-                    >
-                      {m.label}
-                    </span>
-                  ))}
-                </div>
-
-                {/* 正方形タイル群（週ごとの列 × 7曜日） */}
-                <div className="flex gap-[3px]">
-                  {weeks.map((week, wIdx) => (
-                    <div key={wIdx} className="grid grid-rows-7 gap-[3px]">
-                      {week.map((day) => {
-                        if (day.isFuture) {
-                          return (
-                            <div
-                              key={day.key}
-                              className="w-[13px] h-[13px] rounded-[3px] bg-transparent"
-                            />
-                          );
-                        }
-
-                        const isSelected = selectedDateKey === day.key;
-                        const colorClass = getHeatmapColorClass(day.count);
-
-                        return (
-                          <button
-                            key={day.key}
-                            type="button"
-                            onClick={() => setSelectedDateKey(day.key)}
-                            title={`${day.key}: ${day.count}回 復習`}
-                            aria-label={`${day.key} ${day.count}回復習`}
-                            className={`w-[13px] h-[13px] rounded-[3px] border transition-transform ${colorClass} ${
-                              isSelected
-                                ? 'ring-2 ring-slate-900 ring-offset-1 scale-110 z-10'
-                                : 'hover:scale-110'
-                            }`}
-                          />
-                        );
-                      })}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* 選択した日のサマリーバー */}
-          <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-mono font-bold text-slate-600">
-              {selectedDateKey.replace(/-/g, '/')}
-              {selectedDateKey === todayKey ? ' (今日)' : ''}
-            </span>
-            <div className="flex items-center space-x-3 text-slate-600">
-              <span>
-                復習:{' '}
-                <strong className="font-mono text-blue-600">
-                  {selectedDayReviews}
-                </strong>{' '}
-                枚
-              </span>
-              <span className="text-slate-300">•</span>
-              <span>
-                利用:{' '}
-                <strong className="font-mono text-slate-900">
-                  {formatDurationJa(selectedDayUsage?.seconds || 0)}
-                </strong>
-              </span>
-            </div>
-          </div>
-        </section>
-
-        {/* 2. 統計カードグリッド */}
-        <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {/* 最高連続日数 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                最高連続日数
-              </span>
-              <Flame className="w-4 h-4 text-blue-600" />
-            </div>
-            <div>
-              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
-                {maxStreak}
-                <span className="text-xs font-bold text-slate-500 ml-1">日</span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1 flex items-center space-x-1">
-                <span>現在 {currentStreak}日 連続</span>
-              </p>
-            </div>
-          </div>
-
-          {/* 習得した単語（復習フェーズ突入数） */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                習得した単語
-              </span>
-              <CheckCircle2 className="w-4 h-4 text-blue-600" />
-            </div>
-            <div>
-              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
-                {reviewStateCount}
-                <span className="text-xs font-bold text-slate-500 ml-1">語</span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                全{cards.length}語中
-              </p>
-            </div>
-          </div>
-
-          {/* 総利用時間 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                総オープン時間
-              </span>
-              <Clock className="w-4 h-4 text-blue-600" />
-            </div>
-            <div>
-              <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
-                {formatDurationJa(totalSeconds)}
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                累計アクティブ時間
-              </p>
-            </div>
-          </div>
-
-          {/* 1日平均時間 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                1日平均時間
-              </span>
-              <TrendingUp className="w-4 h-4 text-blue-600" />
-            </div>
-            <div>
-              <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
-                {formatDurationJa(avgSecondsPerDay)}
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                今日: {formatDurationJa(usageStats[todayKey]?.seconds || 0)}
-              </p>
-            </div>
-          </div>
-
-          {/* アプリを開いた回数 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between col-span-2 sm:col-span-2">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                アプリを開いた回数
-              </span>
-              <MousePointerClick className="w-4 h-4 text-blue-600" />
-            </div>
-            <div className="flex items-baseline justify-between">
-              <div>
-                <span className="text-2xl font-black font-mono text-slate-900 tracking-tight">
-                  {totalOpens.toLocaleString()}
-                </span>
-                <span className="text-xs font-bold text-slate-500 ml-1">回</span>
-              </div>
-              <span className="text-xs font-bold text-blue-600 bg-blue-50 px-2.5 py-1 rounded-full font-mono">
-                今日 {usageStats[todayKey]?.opens || 0} 回
-              </span>
-            </div>
-          </div>
-        </section>
-      </div>
-    </div>
-  );
-};
-</file>
-
-<file path="src/components/DictionarySheet.tsx">
-import React, { useState, useEffect, useMemo } from 'react';
-import {
-  X,
-  Volume2,
-  Loader2,
-  Plus,
-  Check,
-  Sparkles,
-  Database,
-  AlertCircle,
-  BookMarked,
-} from 'lucide-react';
-import type { AppSettings, Deck, DictionaryEntry, Flashcard } from '../types';
-import {
-  lookupWordWithGemini,
-  normalizeDictionaryWord,
-} from '../services/dictionaryService';
-import { playWebSpeech } from '../services/ttsService';
-
-interface DictionarySheetProps {
-  targetWord: string | null;
-  contextSentence?: string;
-  settings: AppSettings;
-  decks: Deck[];
-  cards: Flashcard[];
-  onClose: () => void;
-  onAddWordToDeck?: (term: string, definition: string, deckId?: string) => void;
-  zIndexClass?: string;
-}
-
-export const DictionarySheet: React.FC<DictionarySheetProps> = ({
-  targetWord,
-  contextSentence = '',
-  settings,
-  decks,
-  cards,
-  onClose,
-  onAddWordToDeck,
-  zIndexClass = 'z-50',
-}) => {
-  const [entry, setEntry] = useState<DictionaryEntry | null>(null);
-  const [fromCache, setFromCache] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const [draftTerm, setDraftTerm] = useState('');
-  const [draftDefinition, setDraftDefinition] = useState('');
-  const [selectedDeckId, setSelectedDeckId] = useState<string>(
-    decks[0]?.id || ''
-  );
-  const [justAdded, setJustAdded] = useState(false);
-
-  useEffect(() => {
-    if (!targetWord) return;
-
-    const scrollY = window.scrollY;
-    const html = document.documentElement;
-    const body = document.body;
-
-    const prevHtmlOverflow = html.style.overflow;
-    const prevBodyOverflow = body.style.overflow;
-    const prevBodyPosition = body.style.position;
-    const prevBodyTop = body.style.top;
-    const prevBodyWidth = body.style.width;
-
-    html.style.overflow = 'hidden';
-    body.style.overflow = 'hidden';
-    body.style.position = 'fixed';
-    body.style.top = `-${scrollY}px`;
-    body.style.width = '100%';
-
-    const preventBgTouchMove = (e: TouchEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (!target?.closest('[data-dict-sheet-content]')) {
-        e.preventDefault();
-      }
-    };
-
-    document.addEventListener('touchmove', preventBgTouchMove, {
-      passive: false,
-    });
-
-    return () => {
-      document.removeEventListener('touchmove', preventBgTouchMove);
-      html.style.overflow = prevHtmlOverflow;
-      body.style.overflow = prevBodyOverflow;
-      body.style.position = prevBodyPosition;
-      body.style.top = prevBodyTop;
-      body.style.width = prevBodyWidth;
-      window.scrollTo(0, scrollY);
-    };
-  }, [targetWord]);
-
-  useEffect(() => {
-    if (!selectedDeckId && decks.length > 0) {
-      setSelectedDeckId(decks[0].id);
-    }
-  }, [decks, selectedDeckId]);
-
-  useEffect(() => {
-    if (!targetWord) {
-      setEntry(null);
-      setError(null);
-      setJustAdded(false);
-      return;
-    }
-
-    let cancelled = false;
-    setIsLoading(true);
-    setError(null);
-    setJustAdded(false);
-
-    lookupWordWithGemini(targetWord, contextSentence, settings)
-      .then((res) => {
-        if (cancelled) return;
-        setEntry(res.entry);
-        setFromCache(res.entry ? res.fromCache : false);
-        setDraftTerm(res.entry.displayWord);
-        setDraftDefinition(res.entry.meaningJa);
-      })
-      .catch((err: any) => {
-        if (cancelled) return;
-        setError(err?.message || '辞書の取得に失敗しました');
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [targetWord, contextSentence, settings]);
-
-  const existingCardInfo = useMemo(() => {
-    if (!targetWord) return null;
-    const normTarget = normalizeDictionaryWord(entry?.displayWord || targetWord);
-    const normRaw = normalizeDictionaryWord(targetWord);
-
-    const found = cards.find((c) => {
-      const normCard = normalizeDictionaryWord(c.term);
-      return normCard === normTarget || normCard === normRaw;
-    });
-
-    if (!found) return null;
-    const deckName =
-      decks.find((d) => d.id === found.deckId)?.name || '単語帳';
-    return { card: found, deckName };
-  }, [targetWord, entry, cards, decks]);
-
-  if (!targetWord) return null;
-
-  const handleAddCard = () => {
-    if (!onAddWordToDeck || justAdded) return;
-    const term = draftTerm.trim();
-    const def = draftDefinition.trim();
-    if (!term || !def) return;
-
-    onAddWordToDeck(term, def, selectedDeckId || undefined);
-    setJustAdded(true);
-  };
-
-  return (
-    <div
-      className={`fixed inset-0 ${zIndexClass} flex items-end sm:items-center justify-center bg-slate-900/30 backdrop-blur-2xs p-0 sm:p-4 animate-fade-in overscroll-none touch-none`}
-      onClick={onClose}
-    >
-      <div
-        data-dict-sheet-content
-        className="w-full max-w-lg bg-slate-50 border border-slate-200 rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 overscroll-contain touch-auto max-h-[85dvh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-3 px-1">
-          <div className="min-w-0">
-            <div className="flex items-center space-x-2.5 flex-wrap gap-y-1">
-              <h3 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight truncate">
-                {entry?.displayWord || targetWord}
-              </h3>
-
-              <button
-                type="button"
-                onClick={() =>
-                  playWebSpeech(
-                    entry?.displayWord || targetWord,
-                    settings.speechRate
-                  )
-                }
-                className="p-2 rounded-full bg-white border border-slate-200/80 hover:bg-blue-50 text-slate-700 hover:text-blue-600 shadow-2xs transition flex-shrink-0"
-                aria-label="発音を再生"
-              >
-                <Volume2 className="w-4 h-4" />
-              </button>
-            </div>
-
-            {entry && (
-              <div className="flex items-center space-x-2 mt-1.5">
-                {entry.partOfSpeech && (
-                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white border border-slate-200/80 text-slate-600">
-                    {entry.partOfSpeech}
-                  </span>
-                )}
-                <span
-                  title={fromCache ? '保存済み辞書' : 'Gemini新規生成'}
-                  className="inline-flex items-center space-x-1 text-[11px] font-bold text-slate-400"
-                >
-                  {fromCache ? (
-                    <>
-                      <Database className="w-3 h-3 text-emerald-500" />
-                      <span>保存済み</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-3 h-3 text-blue-500" />
-                      <span>AI生成</span>
-                    </>
-                  )}
-                </span>
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-full bg-white border border-slate-200/80 text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition flex-shrink-0"
-            aria-label="閉じる"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {isLoading ? (
-          <div className="bg-white border border-slate-200/80 rounded-2xl py-10 flex flex-col items-center justify-center space-y-2.5 text-slate-500">
-            <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
-            <span className="text-xs font-bold">辞書を引いています...</span>
-          </div>
-        ) : error ? (
-          <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-start space-x-2.5 text-xs text-rose-700">
-            <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-            <span>{error}</span>
-          </div>
-        ) : (
-          entry && (
-            <div className="space-y-3">
-              <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-1.5">
-                <div className="text-[11px] font-bold text-blue-600 tracking-wide">
-                  意味
-                </div>
-                <p className="text-base sm:text-lg font-extrabold text-slate-900 leading-snug">
-                  {entry.meaningJa}
-                </p>
-              </div>
-
-              {entry.nuanceJa && (
-                <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-1.5">
-                  <div className="text-[11px] font-bold text-slate-400 tracking-wide">
-                    ニュアンス
-                  </div>
-                  <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
-                    {entry.nuanceJa}
-                  </p>
-                </div>
-              )}
-
-              {onAddWordToDeck && (
-                <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-3">
-                  <div className="text-[11px] font-bold text-slate-400 tracking-wide">
-                    単語帳へ登録
-                  </div>
-
-                  {existingCardInfo && !justAdded ? (
-                    <div className="flex items-center justify-between bg-slate-100/80 rounded-xl px-3.5 py-3 text-xs">
-                      <div className="flex items-center space-x-2 text-slate-800 font-bold min-w-0">
-                        <BookMarked className="w-4 h-4 text-blue-600 flex-shrink-0" />
-                        <span className="truncate">
-                          「{existingCardInfo.deckName}」に登録済み
-                        </span>
-                      </div>
-                      <span className="text-[11px] text-slate-500 truncate max-w-[40%] ml-2">
-                        {existingCardInfo.card.definition}
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <div className="space-y-1">
-                          <label className="block text-[10px] font-bold text-slate-500 px-1">
-                            表面
-                          </label>
-                          <input
-                            type="text"
-                            value={draftTerm}
-                            onChange={(e) => setDraftTerm(e.target.value)}
-                            disabled={justAdded}
-                            placeholder="表面（英単語）"
-                            className="w-full bg-slate-50 border border-slate-200 focus:bg-white disabled:opacity-70 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 outline-none focus:border-blue-600 transition"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="block text-[10px] font-bold text-slate-500 px-1">
-                            裏面
-                          </label>
-                          <input
-                            type="text"
-                            value={draftDefinition}
-                            onChange={(e) => setDraftDefinition(e.target.value)}
-                            disabled={justAdded}
-                            placeholder="裏面（意味）"
-                            className="w-full bg-slate-50 border border-slate-200 focus:bg-white disabled:opacity-70 rounded-xl px-3 py-2 text-xs font-medium text-slate-900 outline-none focus:border-blue-600 transition"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 pt-0.5">
-                        {decks.length > 0 ? (
-                          <select
-                            value={selectedDeckId}
-                            onChange={(e) => setSelectedDeckId(e.target.value)}
-                            disabled={justAdded}
-                            className="flex-1 min-w-0 bg-slate-50 border border-slate-200 disabled:opacity-70 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-800 outline-none focus:border-blue-600"
-                          >
-                            {decks.map((d) => (
-                              <option key={d.id} value={d.id}>
-                                {d.name}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className="flex-1 text-xs text-slate-500 px-1 truncate">
-                            新規デッキ「AI辞書から追加」に保存
-                          </span>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={handleAddCard}
-                          disabled={
-                            justAdded ||
-                            !draftTerm.trim() ||
-                            !draftDefinition.trim()
-                          }
-                          className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition flex-shrink-0 ${
-                            justAdded
-                              ? 'bg-emerald-600 text-white'
-                              : 'bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white shadow-xs active:scale-95'
-                          }`}
-                        >
-                          {justAdded ? (
-                            <>
-                              <Check className="w-4 h-4" />
-                              <span>追加済み</span>
-                            </>
-                          ) : (
-                            <>
-                              <Plus className="w-4 h-4" />
-                              <span>追加する</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )
-        )}
       </div>
     </div>
   );
@@ -5253,7 +5252,6 @@ import { State } from 'ts-fsrs';
 import {
   Layers,
   BookOpen,
-  PenLine,
   Library,
   Plus,
   Search,
@@ -6154,625 +6152,6 @@ export function mapDBToStory(row: any): GeneratedStory {
       : undefined,
     createdAt: row.created_at,
   };
-}
-</file>
-
-<file path="src/services/storyService.ts">
-import type {
-  AppSettings,
-  Flashcard,
-  GeneratedStory,
-  StoryCefrLevelType,
-  StoryComprehensionQuestion,
-  StoryLengthType,
-  StoryModelType,
-  StorySentence,
-  StorySyntaxType,
-  StoryThemeType,
-  StoryTTSProviderType,
-  SyntaxNode,
-  SyntaxRole,
-} from '../types';
-import { normalizeDictionaryWord } from './dictionaryService';
-
-const THEME_LABEL_MAP: Record<StoryThemeType, string> = {
-  auto: 'Auto (choose the best-fitting theme and register for the given words)',
-  daily: 'Daily life / Short story or essay',
-  business: 'Business / Workplace communication (announcement, report, or article)',
-  biology: 'Biology / Ecology / Evolution (academic passage)',
-  earth_space: 'Geology / Astronomy / Environmental science (academic passage)',
-  social_science: 'Psychology / Sociology / Economics (academic passage)',
-  humanities: 'History / Archaeology / Art & Architecture (academic passage)',
-};
-
-const SYNTAX_RULE_MAP: Record<StorySyntaxType, string> = {
-  simple:
-    'Simple syntax (10-15 words/sentence, clear SVO, minimal nested clauses or heavy noun phrases)',
-  standard:
-    'Standard syntax (15-22 words/sentence, moderate subordination with relative and adverbial clauses)',
-  complex:
-    'Complex syntax (25-35 words/sentence, embedded subordinate clauses, nominalization, inanimate subjects, and compressed complex noun phrases)',
-};
-
-const VALID_ROLES = new Set<SyntaxRole>(['S', 'V', 'O', 'C', 'M']);
-
-function sanitizeSyntaxNodes(rawNodes: any): SyntaxNode[] {
-  if (!Array.isArray(rawNodes)) return [];
-  const result: SyntaxNode[] = [];
-
-  for (const item of rawNodes) {
-    if (!item || typeof item !== 'object') continue;
-    const role: SyntaxRole | undefined = VALID_ROLES.has(item.role)
-      ? item.role
-      : undefined;
-
-    if (Array.isArray(item.children) && item.children.length > 0) {
-      const cleanedChildren = sanitizeSyntaxNodes(item.children);
-      if (cleanedChildren.length > 0) {
-        result.push({ role, children: cleanedChildren });
-      }
-    } else if (typeof item.text === 'string' && item.text.length > 0) {
-      result.push({ role, text: item.text });
-    }
-  }
-  return result;
-}
-
-function getThinkingLevel(model: StoryModelType): 'minimal' | 'low' | 'medium' {
-  if (model === 'gemini-3.5-flash-lite') return 'minimal';
-  if (model === 'gemini-4-carbon') return 'medium';
-  return 'low';
-}
-
-/**
- * 英文テキストを1文ずつの配列に自動分割する
- */
-function splitEnglishIntoSentences(bodyText: string): string[] {
-  const normalized = bodyText.replace(/\s+/g, ' ').trim();
-  if (!normalized) return [];
-
-  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
-    const segmenter = new (Intl as any).Segmenter('en', {
-      granularity: 'sentence',
-    });
-    const segments = Array.from(segmenter.segment(normalized))
-      .map((seg: any) => String(seg.segment).trim())
-      .filter(Boolean);
-    if (segments.length > 0) {
-      return segments;
-    }
-  }
-
-  return normalized
-    .split(/(?<=[.!?]["']?)\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
-/**
- * 渡されたターゲット単語のうち、実際に本文中に使われた単語を自動検出する
- */
-function detectUsedTargetTerms(
-  pickedCards: Flashcard[],
-  fullBodyText: string
-): string[] {
-  const lowerBody = fullBodyText.toLowerCase();
-  const used: string[] = [];
-
-  for (const card of pickedCards) {
-    const rawTerm = card.term.trim();
-    if (!rawTerm) continue;
-    const lowerTerm = rawTerm.toLowerCase();
-
-    if (lowerTerm.includes(' ')) {
-      if (lowerBody.includes(lowerTerm)) {
-        used.push(rawTerm);
-      }
-    } else {
-      const escaped = lowerTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const stem =
-        lowerTerm.length > 4
-          ? escaped.slice(0, escaped.length - 1)
-          : escaped;
-      const regex = new RegExp(`\\b${stem}[a-z'-]*\\b`, 'i');
-      if (regex.test(fullBodyText)) {
-        used.push(rawTerm);
-      }
-    }
-  }
-
-  return used.length > 0 ? used : pickedCards.map((c) => c.term);
-}
-
-/**
- * 総語数（延べ語数）を数えるヘルパー
- */
-export function countTotalWordsInSentences(sentences: StorySentence[]): number {
-  return sentences
-    .map((s) => s.en)
-    .join(' ')
-    .split(/\s+/)
-    .filter(Boolean).length;
-}
-
-/**
- * ユニーク英単語数（異なり語数）を数えるヘルパー
- */
-export function countUniqueWordsInSentences(sentences: StorySentence[]): number {
-  const uniqueWords = new Set<string>();
-  for (const s of sentences) {
-    const tokens = s.en.split(/\s+/);
-    for (const token of tokens) {
-      const clean = normalizeDictionaryWord(token);
-      if (clean) uniqueWords.add(clean);
-    }
-  }
-  return uniqueWords.size;
-}
-
-/**
- * 1. プレーンテキストで英文ストーリーのみを生成（語数精度・自然さを最大化）
- */
-export async function generateStoryFromCards(
-  cards: Flashcard[],
-  model: StoryModelType,
-  length: StoryLengthType,
-  wordCount: number,
-  theme: StoryThemeType,
-  cefrLevel: StoryCefrLevelType,
-  syntax: StorySyntaxType,
-  ttsProvider: StoryTTSProviderType,
-  settings: AppSettings,
-  wpmMode = false
-): Promise<GeneratedStory> {
-  if (cards.length === 0) {
-    throw new Error('単語が登録されていません。先に単語を追加してください。');
-  }
-
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを設定してください。');
-  }
-
-  const targetWords = Math.max(
-    30,
-    Math.min(4000, Math.round(Number(length) || 150))
-  );
-  const minWords = Math.round(targetWords * 0.9);
-  const maxWords = Math.round(targetWords * 1.1);
-  const recommendedParagraphs = Math.max(1, Math.round(targetWords / 130));
-
-  const targetPickCount = Math.max(
-    1,
-    Math.min(cards.length, Math.round(Number(wordCount) || 4))
-  );
-
-  const shuffled = [...cards].sort(() => Math.random() - 0.5);
-  const pickedCards = shuffled.slice(0, targetPickCount);
-  const wordListStr = pickedCards
-    .map((c) => `- ${c.term} (${c.definition})`)
-    .join('\n');
-
-  const themeInstruction = THEME_LABEL_MAP[theme] || THEME_LABEL_MAP.auto;
-  const syntaxInstruction = SYNTAX_RULE_MAP[syntax] || SYNTAX_RULE_MAP.standard;
-
-  const systemPrompt = `You are an expert English material writer for academic and standardized test preparation.
-Write a coherent, well-developed English passage in PLAIN TEXT (NO JSON, NO Markdown formatting, NO Japanese).
-
-【Strict Constraints】
-1. WORD COUNT REQUIREMENT: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words). Develop ideas thoroughly across approximately ${recommendedParagraphs} paragraphs with concrete examples, explanations, and smooth transitions. Never write a short summary or stop early.
-2. Background vocabulary: Keep 95% or more of the non-target words strictly within CEFR ${cefrLevel}.
-3. Syntactic complexity: ${syntaxInstruction}.
-4. Target vocabulary integration: Naturally embed the given target words and surround each with clear semantic context clues (contrast, apposition, cause-and-effect, or examples). Skip a word only if forcing it harms natural flow.
-5. Theme & Register: ${themeInstruction}.
-
-【Output Format】
-Line 1: TITLE: <Your English Title>
-Line 2: (blank line)
-Line 3+: <English passage paragraphs separated by blank lines>`;
-
-  const userPrompt = `Target words to include:\n${wordListStr}\n\nWrite the English passage now (${minWords}–${maxWords} words, about ${recommendedParagraphs} paragraphs). Output ONLY the TITLE line and the English passage.`;
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          maxOutputTokens: 8192,
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawText =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '';
-
-  const lines = rawText
-    .split(/\r?\n/)
-    .map((l: string) => l.trim())
-    .filter(Boolean);
-
-  if (lines.length === 0) {
-    throw new Error('ストーリーの生成結果が空でした。もう一度お試しください。');
-  }
-
-  let titleEn = 'Untitled Story';
-  let bodyLines = lines;
-
-  if (/^TITLE\s*:/i.test(lines[0])) {
-    titleEn = lines[0].replace(/^TITLE\s*:/i, '').trim() || 'Untitled Story';
-    bodyLines = lines.slice(1);
-  } else if (lines.length > 1 && lines[0].split(/\s+/).length <= 12) {
-    titleEn = lines[0].replace(/^#+\s*/, '').trim();
-    bodyLines = lines.slice(1);
-  }
-
-  const fullBodyText = bodyLines.join(' ');
-  const enSentences = splitEnglishIntoSentences(fullBodyText);
-
-  if (enSentences.length === 0) {
-    throw new Error('ストーリーの本文抽出に失敗しました。もう一度お試しください。');
-  }
-
-  const sentences: StorySentence[] = enSentences.map((en) => ({
-    en,
-    ja: '',
-  }));
-
-  const usedTerms = detectUsedTargetTerms(pickedCards, fullBodyText);
-  const totalWordCount = countTotalWordsInSentences(sentences);
-  const uniqueWordCount = countUniqueWordsInSentences(sentences);
-
-  return {
-    id: `story-${Date.now()}`,
-    titleEn,
-    titleJa: '',
-    sentences,
-    usedTerms,
-    model,
-    length: targetWords,
-    ttsProvider,
-    lookedUpWords: [],
-    totalWordCount,
-    uniqueWordCount,
-    comprehensionRate: 100,
-    wpmMode,
-    createdAt: new Date().toISOString(),
-  };
-}
-
-/**
- * 2. オンデマンド翻訳：ユーザーが「翻訳」ボタンを押したときに1文ずつの日本語訳を生成
- */
-export async function translateStorySentences(
-  titleEn: string,
-  sentences: StorySentence[],
-  model: StoryModelType,
-  settings: AppSettings
-): Promise<{ titleJa: string; sentences: StorySentence[] }> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを登録してください。');
-  }
-  if (sentences.length === 0) {
-    return { titleJa: '', sentences };
-  }
-
-  const systemPrompt = `You are a professional English-to-Japanese translator for language learners.
-Translate the given English title and numbered English sentences into natural, accurate Japanese.
-
-【Rules】
-1. Translate every numbered sentence 1-to-1 while preserving natural context flow across sentences.
-2. Output strictly valid JSON matching this schema:
-{
-  "titleJa": "タイトルの自然な日本語訳",
-  "translations": [
-    { "idx": 0, "ja": "0番目の文の日本語訳" }
-  ]
-}`;
-
-  const numberedText = sentences
-    .map((s, idx) => `[${idx}] ${s.en}`)
-    .join('\n');
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: `Title: ${titleEn}\n\nSentences:\n${numberedText}`,
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`翻訳 API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJsonText =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
-
-  const parsed = JSON.parse(rawJsonText);
-  const transList: any[] = Array.isArray(parsed.translations)
-    ? parsed.translations
-    : [];
-
-  const jaByIdx = new Map<number, string>();
-  transList.forEach((item, fallbackIdx) => {
-    const idx = typeof item?.idx === 'number' ? item.idx : fallbackIdx;
-    if (typeof item?.ja === 'string' && item.ja.trim()) {
-      jaByIdx.set(idx, item.ja.trim());
-    }
-  });
-
-  const updatedSentences = sentences.map((s, idx) => ({
-    ...s,
-    ja: jaByIdx.get(idx) || s.ja || '',
-  }));
-
-  return {
-    titleJa: String(parsed.titleJa || '').trim(),
-    sentences: updatedSentences,
-  };
-}
-
-/**
- * 3. オンデマンドSVOC解析：全文章の多重構造（入れ子）SVOC解析を行う
- */
-export async function analyzeStorySyntax(
-  sentences: StorySentence[],
-  model: StoryModelType,
-  settings: AppSettings
-): Promise<StorySentence[]> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey || sentences.length === 0) {
-    return sentences;
-  }
-
-  const systemPrompt = `You are an expert English syntax analyzer for Japanese learners.
-Analyze the clause-level syntactic structure (S, V, O, C, M) of each given English sentence, supporting nested (embedded) clauses such as relative clauses, noun clauses, adverbial clauses, and participial phrases.
-
-【Rules】
-1. Preserve the EXACT original text, spacing, and punctuation of every sentence. Concatenating all leaf "text" values in "nodes" must reproduce the exact input sentence.
-2. "role" must be one of "S" (Subject), "V" (Verb), "O" (Object), "C" (Complement), or "M" (Modifier / Conjunction / Prepositional phrase / Adverbial clause).
-3. Support nesting up to 2 levels: if a Subject ("S"), Object ("O"), Complement ("C"), or Modifier ("M") contains an embedded clause, nest its inner "S", "V", "O", "C", "M" inside "children".
-4. Keep plain connectors/punctuation without a syntactic role as leaf nodes \`{ "text": "..." }\` (omit "role").
-5. Output strictly valid JSON matching this schema:
-{
-  "results": [
-    {
-      "sentenceIdx": 0,
-      "nodes": [
-        {
-          "role": "S",
-          "children": [
-            { "text": "The book " },
-            {
-              "role": "M",
-              "children": [
-                { "text": "that " },
-                { "role": "S", "text": "they " },
-                { "role": "V", "text": "found " },
-                { "role": "M", "text": "yesterday" }
-              ]
-            }
-          ]
-        },
-        { "text": " " },
-        { "role": "V", "text": "was" },
-        { "text": " " },
-        { "role": "C", "text": "very interesting." }
-      ]
-    }
-  ]
-}`;
-
-  const numberedSentences = sentences
-    .map((s, idx) => `[${idx}] ${s.en}`)
-    .join('\n');
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: `Sentences:\n${numberedSentences}` }],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`SVOC解析 API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJsonText =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
-
-  const parsed = JSON.parse(rawJsonText);
-  const resultsList: any[] = Array.isArray(parsed.results)
-    ? parsed.results
-    : [];
-
-  const nodesByIdx = new Map<number, SyntaxNode[]>();
-  resultsList.forEach((item, fallbackIdx) => {
-    const idx =
-      typeof item?.sentenceIdx === 'number' ? item.sentenceIdx : fallbackIdx;
-    const cleaned = sanitizeSyntaxNodes(item?.nodes);
-    if (cleaned.length > 0) {
-      nodesByIdx.set(idx, cleaned);
-    }
-  });
-
-  return sentences.map((s, idx) => ({
-    ...s,
-    syntaxNodes: nodesByIdx.get(idx) ?? s.syntaxNodes,
-  }));
-}
-
-/**
- * 4. WPM測定用：読んでいる最中にバックグラウンドで理解度確認問題（4択2問）を生成する
- */
-export async function generateStoryComprehensionQuestions(
-  titleEn: string,
-  sentences: StorySentence[],
-  model: StoryModelType,
-  settings: AppSettings
-): Promise<StoryComprehensionQuestion[]> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey || sentences.length === 0) return [];
-
-  const fullText = sentences.map((s) => s.en).join(' ');
-
-  const systemPrompt = `You are an English reading comprehension test creator.
-Create 2 multiple-choice comprehension questions in Japanese to verify that the reader truly understood the main ideas and key details of the given English passage (not just skimming without understanding).
-
-【Rules】
-1. Write "questionJa", "options" (4 choices), and "explanationJa" in natural Japanese.
-2. Focus on overall meaning, cause-and-effect, or key conclusions rather than trivial word-matching.
-3. "correctIndex" must be an integer from 0 to 3.
-4. Output strictly valid JSON matching this schema:
-{
-  "questions": [
-    {
-      "questionJa": "質問文（日本語）",
-      "options": ["選択肢1", "選択肢2", "選択肢3", "選択肢4"],
-      "correctIndex": 0,
-      "explanationJa": "簡潔な解説（日本語）"
-    }
-  ]
-}`;
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: `Title: ${titleEn}\n\nPassage:\n${fullText}` }],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    throw new Error('確認問題の生成に失敗しました');
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
-  const parsed = JSON.parse(rawJson);
-
-  if (!Array.isArray(parsed.questions)) return [];
-
-  return parsed.questions.slice(0, 3).map((q: any) => ({
-    questionJa: String(q.questionJa || '').trim(),
-    options: Array.isArray(q.options)
-      ? q.options.slice(0, 4).map((o: any) => String(o).trim())
-      : [],
-    correctIndex: Math.max(0, Math.min(3, Number(q.correctIndex) || 0)),
-    explanationJa: String(q.explanationJa || '').trim(),
-  }));
-}
-
-/**
- * ストーリー内のユニーク英単語数と、一度でも辞書を引いたユニーク単語数から理解率(%)を算出
- */
-export function calculateStoryComprehensionRate(story: GeneratedStory): {
-  rate: number;
-  unknownCount: number;
-  totalUnique: number;
-} {
-  const uniqueWordsInStory = new Set<string>();
-  for (const s of story.sentences) {
-    const tokens = s.en.split(/\s+/);
-    for (const token of tokens) {
-      const clean = normalizeDictionaryWord(token);
-      if (clean) uniqueWordsInStory.add(clean);
-    }
-  }
-
-  const totalUnique =
-    uniqueWordsInStory.size > 0
-      ? uniqueWordsInStory.size
-      : typeof story.uniqueWordCount === 'number'
-      ? story.uniqueWordCount
-      : 0;
-
-  if (totalUnique === 0) {
-    return { rate: 100, unknownCount: 0, totalUnique: 0 };
-  }
-
-  const lookedUpSet = new Set(story.lookedUpWords || []);
-  let unknownCount = 0;
-  for (const word of lookedUpSet) {
-    if (uniqueWordsInStory.size === 0 || uniqueWordsInStory.has(word)) {
-      unknownCount++;
-    }
-  }
-
-  const rawRate = ((totalUnique - unknownCount) / totalUnique) * 100;
-  const rate = Math.max(0, Math.round(rawRate * 10) / 10);
-
-  return { rate, unknownCount, totalUnique };
 }
 </file>
 
@@ -8228,6 +7607,624 @@ export async function getOrUploadStoryAudio(
   const localBlobUrl = URL.createObjectURL(blob);
   onStoryUpdated?.({ ...story, audioUrl: localBlobUrl, wordTimings });
   return { audioUrl: localBlobUrl, wordTimings };
+}
+</file>
+
+<file path="src/services/storyService.ts">
+import type {
+  AppSettings,
+  Flashcard,
+  GeneratedStory,
+  StoryCefrLevelType,
+  StoryComprehensionQuestion,
+  StoryLengthType,
+  StoryModelType,
+  StorySentence,
+  StorySyntaxType,
+  StoryThemeType,
+  StoryTTSProviderType,
+  SyntaxNode,
+  SyntaxRole,
+} from '../types';
+import { normalizeDictionaryWord } from './dictionaryService';
+
+const THEME_LABEL_MAP: Record<StoryThemeType, string> = {
+  auto: 'Auto (choose the best-fitting theme and register for the given words)',
+  daily: 'Daily life / Short story or essay',
+  business: 'Business / Workplace communication (announcement, report, or article)',
+  biology: 'Biology / Ecology / Evolution (academic passage)',
+  earth_space: 'Geology / Astronomy / Environmental science (academic passage)',
+  social_science: 'Psychology / Sociology / Economics (academic passage)',
+  humanities: 'History / Archaeology / Art & Architecture (academic passage)',
+};
+
+const SYNTAX_RULE_MAP: Record<StorySyntaxType, string> = {
+  simple:
+    'Use clear, straightforward sentences with simple clause structures.',
+  standard:
+    'Use natural sentence variety with moderate subordinate clauses.',
+  complex:
+    'Use sophisticated academic syntax with embedded clauses and complex noun phrases.',
+};
+
+const VALID_ROLES = new Set<SyntaxRole>(['S', 'V', 'O', 'C', 'M']);
+
+function sanitizeSyntaxNodes(rawNodes: any): SyntaxNode[] {
+  if (!Array.isArray(rawNodes)) return [];
+  const result: SyntaxNode[] = [];
+
+  for (const item of rawNodes) {
+    if (!item || typeof item !== 'object') continue;
+    const role: SyntaxRole | undefined = VALID_ROLES.has(item.role)
+      ? item.role
+      : undefined;
+
+    if (Array.isArray(item.children) && item.children.length > 0) {
+      const cleanedChildren = sanitizeSyntaxNodes(item.children);
+      if (cleanedChildren.length > 0) {
+        result.push({ role, children: cleanedChildren });
+      }
+    } else if (typeof item.text === 'string' && item.text.length > 0) {
+      result.push({ role, text: item.text });
+    }
+  }
+  return result;
+}
+
+function getThinkingLevel(model: StoryModelType): 'minimal' | 'low' | 'medium' {
+  if (model === 'gemini-3.5-flash-lite') return 'minimal';
+  if (model === 'gemini-4-carbon') return 'medium';
+  return 'low';
+}
+
+/**
+ * 英文テキストを1文ずつの配列に自動分割する
+ */
+function splitEnglishIntoSentences(bodyText: string): string[] {
+  const normalized = bodyText.replace(/\s+/g, ' ').trim();
+  if (!normalized) return [];
+
+  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+    const segmenter = new (Intl as any).Segmenter('en', {
+      granularity: 'sentence',
+    });
+    const segments = Array.from(segmenter.segment(normalized))
+      .map((seg: any) => String(seg.segment).trim())
+      .filter(Boolean);
+    if (segments.length > 0) {
+      return segments;
+    }
+  }
+
+  return normalized
+    .split(/(?<=[.!?]["']?)\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * 渡されたターゲット単語のうち、実際に本文中に使われた単語を自動検出する
+ */
+function detectUsedTargetTerms(
+  pickedCards: Flashcard[],
+  fullBodyText: string
+): string[] {
+  const lowerBody = fullBodyText.toLowerCase();
+  const used: string[] = [];
+
+  for (const card of pickedCards) {
+    const rawTerm = card.term.trim();
+    if (!rawTerm) continue;
+    const lowerTerm = rawTerm.toLowerCase();
+
+    if (lowerTerm.includes(' ')) {
+      if (lowerBody.includes(lowerTerm)) {
+        used.push(rawTerm);
+      }
+    } else {
+      const escaped = lowerTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const stem =
+        lowerTerm.length > 4
+          ? escaped.slice(0, escaped.length - 1)
+          : escaped;
+      const regex = new RegExp(`\\b${stem}[a-z'-]*\\b`, 'i');
+      if (regex.test(fullBodyText)) {
+        used.push(rawTerm);
+      }
+    }
+  }
+
+  return used.length > 0 ? used : pickedCards.map((c) => c.term);
+}
+
+/**
+ * 総語数（延べ語数）を数えるヘルパー
+ */
+export function countTotalWordsInSentences(sentences: StorySentence[]): number {
+  return sentences
+    .map((s) => s.en)
+    .join(' ')
+    .split(/\s+/)
+    .filter(Boolean).length;
+}
+
+/**
+ * ユニーク英単語数（異なり語数）を数えるヘルパー
+ */
+export function countUniqueWordsInSentences(sentences: StorySentence[]): number {
+  const uniqueWords = new Set<string>();
+  for (const s of sentences) {
+    const tokens = s.en.split(/\s+/);
+    for (const token of tokens) {
+      const clean = normalizeDictionaryWord(token);
+      if (clean) uniqueWords.add(clean);
+    }
+  }
+  return uniqueWords.size;
+}
+
+/**
+ * 1. プレーンテキストで英文ストーリーのみを生成（語数精度・自然さを最大化）
+ */
+export async function generateStoryFromCards(
+  cards: Flashcard[],
+  model: StoryModelType,
+  length: StoryLengthType,
+  wordCount: number,
+  theme: StoryThemeType,
+  cefrLevel: StoryCefrLevelType,
+  syntax: StorySyntaxType,
+  ttsProvider: StoryTTSProviderType,
+  settings: AppSettings,
+  wpmMode = false
+): Promise<GeneratedStory> {
+  if (cards.length === 0) {
+    throw new Error('単語が登録されていません。先に単語を追加してください。');
+  }
+
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを設定してください。');
+  }
+
+  const targetWords = Math.max(
+    30,
+    Math.min(4000, Math.round(Number(length) || 150))
+  );
+  const minWords = Math.round(targetWords * 0.9);
+  const maxWords = Math.round(targetWords * 1.1);
+
+  const targetPickCount = Math.max(
+    1,
+    Math.min(cards.length, Math.round(Number(wordCount) || 4))
+  );
+
+  const shuffled = [...cards].sort(() => Math.random() - 0.5);
+  const pickedCards = shuffled.slice(0, targetPickCount);
+  const wordListStr = pickedCards
+    .map((c) => `- ${c.term} (${c.definition})`)
+    .join('\n');
+
+  const themeInstruction = THEME_LABEL_MAP[theme] || THEME_LABEL_MAP.auto;
+  const syntaxInstruction = SYNTAX_RULE_MAP[syntax] || SYNTAX_RULE_MAP.standard;
+
+  const systemPrompt = `You are an expert English writer and language material creator.
+Write a coherent, engaging English passage in PLAIN TEXT (NO JSON, NO Markdown formatting, NO Japanese).
+
+【Strict Constraints】
+1. Word count: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words).
+2. Vocabulary level: Write at a CEFR ${cefrLevel} reading level.
+3. Syntactic style: ${syntaxInstruction}.
+4. Target vocabulary: Naturally incorporate ALL of the given target words in authentic contexts with natural collocations.
+5. Theme & Register: ${themeInstruction}.
+
+【Output Format】
+Line 1: TITLE: <Your English Title>
+Line 2: (blank line)
+Line 3+: <English passage>`;
+
+  const userPrompt = `Target words to include:\n${wordListStr}\n\nOutput ONLY the TITLE line and the English passage.`;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          maxOutputTokens: 8192,
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini API エラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawText =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
+    '';
+
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l: string) => l.trim())
+    .filter(Boolean);
+
+  if (lines.length === 0) {
+    throw new Error('ストーリーの生成結果が空でした。もう一度お試しください。');
+  }
+
+  let titleEn = 'Untitled Story';
+  let bodyLines = lines;
+
+  if (/^TITLE\s*:/i.test(lines[0])) {
+    titleEn = lines[0].replace(/^TITLE\s*:/i, '').trim() || 'Untitled Story';
+    bodyLines = lines.slice(1);
+  } else if (lines.length > 1 && lines[0].split(/\s+/).length <= 12) {
+    titleEn = lines[0].replace(/^#+\s*/, '').trim();
+    bodyLines = lines.slice(1);
+  }
+
+  const fullBodyText = bodyLines.join(' ');
+  const enSentences = splitEnglishIntoSentences(fullBodyText);
+
+  if (enSentences.length === 0) {
+    throw new Error('ストーリーの本文抽出に失敗しました。もう一度お試しください。');
+  }
+
+  const sentences: StorySentence[] = enSentences.map((en) => ({
+    en,
+    ja: '',
+  }));
+
+  const usedTerms = detectUsedTargetTerms(pickedCards, fullBodyText);
+  const totalWordCount = countTotalWordsInSentences(sentences);
+  const uniqueWordCount = countUniqueWordsInSentences(sentences);
+
+  return {
+    id: `story-${Date.now()}`,
+    titleEn,
+    titleJa: '',
+    sentences,
+    usedTerms,
+    model,
+    length: targetWords,
+    ttsProvider,
+    lookedUpWords: [],
+    totalWordCount,
+    uniqueWordCount,
+    comprehensionRate: 100,
+    wpmMode,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * 2. オンデマンド翻訳：ユーザーが「翻訳」ボタンを押したときに1文ずつの日本語訳を生成
+ */
+export async function translateStorySentences(
+  titleEn: string,
+  sentences: StorySentence[],
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<{ titleJa: string; sentences: StorySentence[] }> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを登録してください。');
+  }
+  if (sentences.length === 0) {
+    return { titleJa: '', sentences };
+  }
+
+  const systemPrompt = `You are a professional English-to-Japanese translator for language learners.
+Translate the given English title and numbered English sentences into natural, accurate Japanese.
+
+【Rules】
+1. Translate every numbered sentence 1-to-1 while preserving natural context flow across sentences.
+2. Output strictly valid JSON matching this schema:
+{
+  "titleJa": "タイトルの自然な日本語訳",
+  "translations": [
+    { "idx": 0, "ja": "0番目の文の日本語訳" }
+  ]
+}`;
+
+  const numberedText = sentences
+    .map((s, idx) => `[${idx}] ${s.en}`)
+    .join('\n');
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `Title: ${titleEn}\n\nSentences:\n${numberedText}`,
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`翻訳 API エラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJsonText =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
+    '{}';
+
+  const parsed = JSON.parse(rawJsonText);
+  const transList: any[] = Array.isArray(parsed.translations)
+    ? parsed.translations
+    : [];
+
+  const jaByIdx = new Map<number, string>();
+  transList.forEach((item, fallbackIdx) => {
+    const idx = typeof item?.idx === 'number' ? item.idx : fallbackIdx;
+    if (typeof item?.ja === 'string' && item.ja.trim()) {
+      jaByIdx.set(idx, item.ja.trim());
+    }
+  });
+
+  const updatedSentences = sentences.map((s, idx) => ({
+    ...s,
+    ja: jaByIdx.get(idx) || s.ja || '',
+  }));
+
+  return {
+    titleJa: String(parsed.titleJa || '').trim(),
+    sentences: updatedSentences,
+  };
+}
+
+/**
+ * 3. オンデマンドSVOC解析：全文章の多重構造（入れ子）SVOC解析を行う
+ */
+export async function analyzeStorySyntax(
+  sentences: StorySentence[],
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<StorySentence[]> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey || sentences.length === 0) {
+    return sentences;
+  }
+
+  const systemPrompt = `You are an expert English syntax analyzer for Japanese learners.
+Analyze the clause-level syntactic structure (S, V, O, C, M) of each given English sentence, supporting nested (embedded) clauses such as relative clauses, noun clauses, adverbial clauses, and participial phrases.
+
+【Rules】
+1. Preserve the EXACT original text, spacing, and punctuation of every sentence. Concatenating all leaf "text" values in "nodes" must reproduce the exact input sentence.
+2. "role" must be one of "S" (Subject), "V" (Verb), "O" (Object), "C" (Complement), or "M" (Modifier / Conjunction / Prepositional phrase / Adverbial clause).
+3. Support nesting up to 2 levels: if a Subject ("S"), Object ("O"), Complement ("C"), or Modifier ("M") contains an embedded clause, nest its inner "S", "V", "O", "C", "M" inside "children".
+4. Keep plain connectors/punctuation without a syntactic role as leaf nodes \`{ "text": "..." }\` (omit "role").
+5. Output strictly valid JSON matching this schema:
+{
+  "results": [
+    {
+      "sentenceIdx": 0,
+      "nodes": [
+        {
+          "role": "S",
+          "children": [
+            { "text": "The book " },
+            {
+              "role": "M",
+              "children": [
+                { "text": "that " },
+                { "role": "S", "text": "they " },
+                { "role": "V", "text": "found " },
+                { "role": "M", "text": "yesterday" }
+              ]
+            }
+          ]
+        },
+        { "text": " " },
+        { "role": "V", "text": "was" },
+        { "text": " " },
+        { "role": "C", "text": "very interesting." }
+      ]
+    }
+  ]
+}`;
+
+  const numberedSentences = sentences
+    .map((s, idx) => `[${idx}] ${s.en}`)
+    .join('\n');
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: `Sentences:\n${numberedSentences}` }],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`SVOC解析 API エラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJsonText =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
+    '{}';
+
+  const parsed = JSON.parse(rawJsonText);
+  const resultsList: any[] = Array.isArray(parsed.results)
+    ? parsed.results
+    : [];
+
+  const nodesByIdx = new Map<number, SyntaxNode[]>();
+  resultsList.forEach((item, fallbackIdx) => {
+    const idx =
+      typeof item?.sentenceIdx === 'number' ? item.sentenceIdx : fallbackIdx;
+    const cleaned = sanitizeSyntaxNodes(item?.nodes);
+    if (cleaned.length > 0) {
+      nodesByIdx.set(idx, cleaned);
+    }
+  });
+
+  return sentences.map((s, idx) => ({
+    ...s,
+    syntaxNodes: nodesByIdx.get(idx) ?? s.syntaxNodes,
+  }));
+}
+
+/**
+ * 4. WPM測定用：読んでいる最中にバックグラウンドで理解度確認問題（4択2問）を生成する
+ */
+export async function generateStoryComprehensionQuestions(
+  titleEn: string,
+  sentences: StorySentence[],
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<StoryComprehensionQuestion[]> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey || sentences.length === 0) return [];
+
+  const fullText = sentences.map((s) => s.en).join(' ');
+
+  const systemPrompt = `You are an English reading comprehension test creator.
+Create 2 multiple-choice comprehension questions in Japanese to verify that the reader truly understood the main ideas and key details of the given English passage (not just skimming without understanding).
+
+【Rules】
+1. Write "questionJa", "options" (4 choices), and "explanationJa" in natural Japanese.
+2. Focus on overall meaning, cause-and-effect, or key conclusions rather than trivial word-matching.
+3. "correctIndex" must be an integer from 0 to 3.
+4. Output strictly valid JSON matching this schema:
+{
+  "questions": [
+    {
+      "questionJa": "質問文（日本語）",
+      "options": ["選択肢1", "選択肢2", "選択肢3", "選択肢4"],
+      "correctIndex": 0,
+      "explanationJa": "簡潔な解説（日本語）"
+    }
+  ]
+}`;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: `Title: ${titleEn}\n\nPassage:\n${fullText}` }],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error('確認問題の生成に失敗しました');
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJson =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
+    '{}';
+  const parsed = JSON.parse(rawJson);
+
+  if (!Array.isArray(parsed.questions)) return [];
+
+  return parsed.questions.slice(0, 3).map((q: any) => ({
+    questionJa: String(q.questionJa || '').trim(),
+    options: Array.isArray(q.options)
+      ? q.options.slice(0, 4).map((o: any) => String(o).trim())
+      : [],
+    correctIndex: Math.max(0, Math.min(3, Number(q.correctIndex) || 0)),
+    explanationJa: String(q.explanationJa || '').trim(),
+  }));
+}
+
+/**
+ * ストーリー内のユニーク英単語数と、一度でも辞書を引いたユニーク単語数から理解率(%)を算出
+ */
+export function calculateStoryComprehensionRate(story: GeneratedStory): {
+  rate: number;
+  unknownCount: number;
+  totalUnique: number;
+} {
+  const uniqueWordsInStory = new Set<string>();
+  for (const s of story.sentences) {
+    const tokens = s.en.split(/\s+/);
+    for (const token of tokens) {
+      const clean = normalizeDictionaryWord(token);
+      if (clean) uniqueWordsInStory.add(clean);
+    }
+  }
+
+  const totalUnique =
+    uniqueWordsInStory.size > 0
+      ? uniqueWordsInStory.size
+      : typeof story.uniqueWordCount === 'number'
+      ? story.uniqueWordCount
+      : 0;
+
+  if (totalUnique === 0) {
+    return { rate: 100, unknownCount: 0, totalUnique: 0 };
+  }
+
+  const lookedUpSet = new Set(story.lookedUpWords || []);
+  let unknownCount = 0;
+  for (const word of lookedUpSet) {
+    if (uniqueWordsInStory.size === 0 || uniqueWordsInStory.has(word)) {
+      unknownCount++;
+    }
+  }
+
+  const rawRate = ((totalUnique - unknownCount) / totalUnique) * 100;
+  const rate = Math.max(0, Math.round(rawRate * 10) / 10);
+
+  return { rate, unknownCount, totalUnique };
 }
 </file>
 

@@ -16,14 +16,25 @@ import type {
 import { normalizeDictionaryWord } from './dictionaryService';
 
 const THEME_LABEL_MAP: Record<StoryThemeType, string> = {
-  auto: 'Auto (choose the best-fitting theme and register for the given words)',
-  daily: 'Daily life / Short story or essay',
-  business: 'Business / Workplace communication (announcement, report, or article)',
+  daily: 'Daily life / Realistic slice-of-life short story or personal essay',
+  business: 'Business / Workplace communication (announcement, memo, report, or case article)',
+  dialogue: 'Realistic two-person conversation or podcast discussion (natural spoken English)',
+  mystery: 'Mystery fiction / Detective & suspense short story with clues, investigation, and a clever twist',
+  technology: 'Technology / AI / Digital innovation (tech news or analytical article)',
+  medicine: 'Medicine / Public health / Neuroscience (science report or health article)',
   biology: 'Biology / Ecology / Evolution (academic passage)',
   earth_space: 'Geology / Astronomy / Environmental science (academic passage)',
   social_science: 'Psychology / Sociology / Economics (academic passage)',
   humanities: 'History / Archaeology / Art & Architecture (academic passage)',
+  law_politics: 'Law / Public policy / International relations (editorial or analytical report)',
+  news_opinion: 'Current affairs / Newspaper op-ed or investigative journalism article',
+  culture_media: 'Film / Music / Literature & Pop culture (critical review or feature essay)',
+  urban_design: 'Urban planning / Architecture / Modern lifestyle (design magazine article)',
 };
+
+const VALID_THEMES = new Set<StoryThemeType>(
+  Object.keys(THEME_LABEL_MAP) as StoryThemeType[]
+);
 
 const SYNTAX_RULE_MAP: Record<StorySyntaxType, string> = {
   simple:
@@ -151,7 +162,7 @@ export function countUniqueWordsInSentences(sentences: StorySentence[]): number 
 }
 
 /**
- * 1. プレーンテキストで英文ストーリーのみを生成（語数精度・自然さを最大化）
+ * 1. プレーンテキストで英文ストーリーのみを生成（定義済みテーマのみ許可＆タイトル重複防止）
  */
 export async function generateStoryFromCards(
   cards: Flashcard[],
@@ -163,7 +174,8 @@ export async function generateStoryFromCards(
   syntax: StorySyntaxType,
   ttsProvider: StoryTTSProviderType,
   settings: AppSettings,
-  wpmMode = false
+  wpmMode = false,
+  existingTitles: string[] = []
 ): Promise<GeneratedStory> {
   if (cards.length === 0) {
     throw new Error('単語が登録されていません。先に単語を追加してください。');
@@ -172,6 +184,10 @@ export async function generateStoryFromCards(
   const apiKey = settings.geminiApiKey?.trim();
   if (!apiKey) {
     throw new Error('設定画面で Gemini APIキーを設定してください。');
+  }
+
+  if (!VALID_THEMES.has(theme)) {
+    throw new Error('有効なテーマを選択してください。');
   }
 
   const targetWords = Math.max(
@@ -192,8 +208,20 @@ export async function generateStoryFromCards(
     .map((c) => `- ${c.term} (${c.definition})`)
     .join('\n');
 
-  const themeInstruction = THEME_LABEL_MAP[theme] || THEME_LABEL_MAP.auto;
+  const themeInstruction = THEME_LABEL_MAP[theme];
   const syntaxInstruction = SYNTAX_RULE_MAP[syntax] || SYNTAX_RULE_MAP.standard;
+
+  const cleanExistingTitles = existingTitles
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .slice(0, 25);
+
+  const duplicateTitleRule =
+    cleanExistingTitles.length > 0
+      ? `\n7. NEVER reuse, slightly modify, or closely imitate any of these already-used titles: ${cleanExistingTitles
+          .map((t) => `"${t}"`)
+          .join(', ')}.`
+      : '';
 
   const systemPrompt = `You are an expert English writer and language material creator.
 Write a coherent, engaging English passage in PLAIN TEXT (NO JSON, NO Markdown formatting, NO Japanese).
@@ -203,14 +231,15 @@ Write a coherent, engaging English passage in PLAIN TEXT (NO JSON, NO Markdown f
 2. Vocabulary level: Write at a CEFR ${cefrLevel} reading level.
 3. Syntactic style: ${syntaxInstruction}.
 4. Target vocabulary: Naturally incorporate ALL of the given target words in authentic contexts with natural collocations.
-5. Theme & Register: ${themeInstruction}.
+5. Theme & Register: Strictly write within this chosen theme and format ONLY: ${themeInstruction}. Do NOT drift into unrelated genres or generic "journey of discovery" / travelogue clichés.
+6. Title: Create a specific, concrete, memorable title directly reflecting the unique topic, event, or plot of this passage. NEVER use generic cliché titles such as "The Journey of Discovery", "A Journey of Discovery", or "The Power of ...".${duplicateTitleRule}
 
 【Output Format】
-Line 1: TITLE: <Your English Title>
+Line 1: TITLE: <Your Specific English Title>
 Line 2: (blank line)
 Line 3+: <English passage>`;
 
-  const userPrompt = `Target words to include:\n${wordListStr}\n\nOutput ONLY the TITLE line and the English passage.`;
+  const userPrompt = `Chosen theme: ${themeInstruction}\n\nTarget words to include:\n${wordListStr}\n\nOutput ONLY the TITLE line and the English passage.`;
 
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
@@ -221,6 +250,7 @@ Line 3+: <English passage>`;
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
         generationConfig: {
+          temperature: 1.0,
           maxOutputTokens: 8192,
           thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
         },
