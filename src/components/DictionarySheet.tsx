@@ -91,8 +91,16 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
     };
   }, [targetWord]);
 
+  // decksの同期完了・削除・追加時に、selectedDeckIdが常に有効なデッキを指すよう同期
   useEffect(() => {
-    if (!selectedDeckId && decks.length > 0) {
+    if (decks.length === 0) {
+      if (selectedDeckId !== '') {
+        setSelectedDeckId('');
+      }
+      return;
+    }
+    const isValid = decks.some((d) => d.id === selectedDeckId);
+    if (!isValid) {
       setSelectedDeckId(decks[0].id);
     }
   }, [decks, selectedDeckId]);
@@ -155,7 +163,11 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
     const def = draftDefinition.trim();
     if (!term || !def) return;
 
-    onAddWordToDeck(term, def, selectedDeckId || undefined);
+    const validDeckId = decks.some((d) => d.id === selectedDeckId)
+      ? selectedDeckId
+      : decks[0]?.id;
+
+    onAddWordToDeck(term, def, validDeckId);
     setJustAdded(true);
   };
 
@@ -368,3 +380,4 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
     </div>
   );
 };
+
