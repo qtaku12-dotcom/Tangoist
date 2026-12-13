@@ -106,6 +106,44 @@ async function fetchAllReviewLogs() {
   return allRows;
 }
 
+/**
+ * カードのクラウド保存（カラム未作成環境でも400エラーで落ちないフォールバック付き）
+ */
+async function upsertCardsToSupabase(
+  userId: string,
+  cardList: Flashcard[]
+) {
+  if (cardList.length === 0) return;
+
+  const fullPayload = cardList.map((c) => ({
+    id: c.id,
+    user_id: userId,
+    deck_id: c.deckId,
+    term: c.term,
+    definition: c.definition,
+    tts_provider: c.ttsProvider,
+    front_audio_url: c.frontAudioUrl ?? null,
+    back_audio_url: c.backAudioUrl ?? null,
+    fsrs: c.fsrs,
+    created_at: c.createdAt,
+  }));
+
+  const { error } = await supabase.from('cards').upsert(fullPayload);
+  if (!error) return;
+
+  console.warn('cards初回保存リトライ（拡張カラム除外）:', error.message);
+
+  // tts_provider / front_audio_url / back_audio_url がDBに無い場合のフォールバック
+  const minimalPayload = fullPayload.map(
+    ({ tts_provider, front_audio_url, back_audio_url, ...rest }) => rest
+  );
+
+  const { error: retryErr } = await supabase.from('cards').upsert(minimalPayload);
+  if (retryErr) {
+    console.error('カード保存エラー:', retryErr);
+  }
+}
+
 async function upsertStoriesToSupabase(
   userId: string,
   storyList: GeneratedStory[]
@@ -148,7 +186,6 @@ async function upsertStoriesToSupabase(
 
   console.warn('stories初回保存リトライ（拡張カラム除外）:', error.message);
 
-  // 追加カラムがDBに未作成の場合のフォールバック
   const withoutOptional = fullPayload.map(
     ({
       word_timings,
@@ -335,7 +372,7 @@ export default function App() {
     };
   }, []);
 
-  // クラウドデータ同期（ローカルの未同期ストーリー・ストリークを保護してマージ）
+  // クラウドデータ同期（すべてのテーブルでIDマージを行い、ローカルの未同期データを保護）
   const syncFromCloud = useCallback(async (currentUser: User) => {
     try {
       const [decksRes, allCardsRows, allLogsRows, settingsRes, storiesRes] =
@@ -375,41 +412,43 @@ export default function App() {
       const localLogs = getReviewLogs();
       const localStories = getStoredStories();
 
-      if (cloudDecks.length === 0 && cloudCards.length === 0) {
-        if (localDecks.length > 0) {
-          await supabase.from('decks').upsert(
-            localDecks.map((d) => ({
-              id: d.id,
-              user_id: currentUser.id,
-              name: d.name,
-              description: d.description,
-              color: d.color,
-              icon: d.icon,
-              created_at: d.createdAt,
-            }))
-          );
+      // デッキをIDでマージ
+      const cloudDeckIds = new Set(cloudDecks.map((d) => d.id));
+      const unsyncedDecks = localDecks.filter((d) => !cloudDeckIds.has(d.id));
+      const mergedDecks = [...cloudDecks, ...unsyncedDecks].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      setDecks(mergedDecks);
+      saveDecks(mergedDecks);
+
+      if (unsyncedDecks.length > 0) {
+        const { error: deckSyncErr } = await supabase.from('decks').upsert(
+          unsyncedDecks.map((d) => ({
+            id: d.id,
+            user_id: currentUser.id,
+            name: d.name,
+            description: d.description,
+            color: d.color,
+            icon: d.icon,
+            created_at: d.createdAt,
+          }))
+        );
+        if (deckSyncErr) {
+          console.error('デッキの補完同期エラー:', deckSyncErr);
         }
-        if (localCards.length > 0) {
-          await supabase.from('cards').upsert(
-            localCards.map((c) => ({
-              id: c.id,
-              user_id: currentUser.id,
-              deck_id: c.deckId,
-              term: c.term,
-              definition: c.definition,
-              tts_provider: c.ttsProvider,
-              front_audio_url: c.frontAudioUrl ?? null,
-              back_audio_url: c.backAudioUrl ?? null,
-              fsrs: c.fsrs,
-              created_at: c.createdAt,
-            }))
-          );
-        }
-      } else {
-        setDecks(cloudDecks);
-        saveDecks(cloudDecks);
-        setCards(cloudCards);
-        saveCards(cloudCards);
+      }
+
+      // カードをIDでマージ（クラウド側の件数が少なくてもローカルの未同期カードを消さない）
+      const cloudCardIds = new Set(cloudCards.map((c) => c.id));
+      const unsyncedCards = localCards.filter((c) => !cloudCardIds.has(c.id));
+      const mergedCards = [...cloudCards, ...unsyncedCards].sort(
+        (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+      );
+      setCards(mergedCards);
+      saveCards(mergedCards);
+
+      if (unsyncedCards.length > 0) {
+        await upsertCardsToSupabase(currentUser.id, unsyncedCards);
       }
 
       // 復習ログ（ストリーク）をIDでマージし、未同期分はクラウドへ補完
@@ -591,19 +630,7 @@ export default function App() {
     saveCards(updatedCards);
 
     if (user) {
-      const { error } = await supabase.from('cards').insert(
-        createdCards.map((c) => ({
-          id: c.id,
-          user_id: user.id,
-          deck_id: c.deckId,
-          term: c.term,
-          definition: c.definition,
-          tts_provider: c.ttsProvider,
-          fsrs: c.fsrs,
-          created_at: c.createdAt,
-        }))
-      );
-      if (error) console.error('カード一括保存エラー:', error);
+      await upsertCardsToSupabase(user.id, createdCards);
     }
 
     if (autoStudy && targetDeckId) {
@@ -668,17 +695,7 @@ export default function App() {
     saveCards(updatedCards);
 
     if (user) {
-      const { error } = await supabase.from('cards').insert({
-        id: newCard.id,
-        user_id: user.id,
-        deck_id: newCard.deckId,
-        term: newCard.term,
-        definition: newCard.definition,
-        tts_provider: newCard.ttsProvider,
-        fsrs: newCard.fsrs,
-        created_at: newCard.createdAt,
-      });
-      if (error) console.error('辞書カードの保存エラー:', error);
+      await upsertCardsToSupabase(user.id, [newCard]);
     }
   };
 
@@ -818,7 +835,17 @@ export default function App() {
         })
         .eq('id', cardId)
         .eq('user_id', user.id);
-      if (error) console.error('カード編集保存エラー:', error);
+
+      if (error) {
+        await supabase
+          .from('cards')
+          .update({
+            term: updatedCard.term,
+            definition: updatedCard.definition,
+          })
+          .eq('id', cardId)
+          .eq('user_id', user.id);
+      }
     }
   };
 
