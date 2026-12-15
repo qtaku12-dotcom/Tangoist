@@ -490,7 +490,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           <section className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-2xs space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-slate-900">
-                ターゲット単語
+                ターゲット
               </h3>
               <span className="text-xs font-mono font-bold text-slate-500">
                 {selectedStory.usedTerms.length} 語
