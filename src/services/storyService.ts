@@ -295,13 +295,13 @@ export async function generateStoryFromCards(
       ? `\nCRITICAL: Your previous attempt was far too short. Fully develop every paragraph with concrete explanations and examples so the body text reaches AT LEAST ${minWords} words (${approxTotalSentences} full sentences).`
       : '';
 
-  const systemPrompt = `You are an expert English writer and TOEFL reading material designer.
+const systemPrompt = `You are an expert English writer and TOEFL reading material designer.
 Write a cohesive, informative, and genuinely engaging English passage in PLAIN TEXT (NO JSON, NO Markdown, NO bolding/asterisks, NO Japanese).
 
 【Strict Constraints】
 1. Length & Structure: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words). Structure it into ${approxParagraphs} well-developed paragraph(s) of roughly ${sentencesPerParagraph} full sentences each (around ${approxTotalSentences} sentences in total). Distribute the target vocabulary evenly from the first paragraph to the last—do NOT wrap up prematurely once you use the target words.${retryLengthEmphasis}
-2. Vocabulary Floor & Context Clues (CEFR B1+ Only): Strictly enforce a minimum lexical and prose floor of CEFR B1+ (targeting CEFR B2–C1 university-level TOEFL discourse, scaling up to C2 when advanced target words are present). Beyond essential grammatical function words, NEVER use elementary A1–A2 vocabulary or simplistic phrasing. Rely exclusively on educated CEFR B1–C2 academic and analytical vocabulary, while framing each target word with clear contextual clues (appositives, contrast, or cause-and-effect) so its meaning can be inferred naturally.
-3. Syntactic Complexity: Autonomously calibrate syntactic structures to match the academic register of the selected target words. Employ mature, varied university-level syntax—including relative clauses, participial phrases, nominalizations, and logical discourse markers (e.g., however, consequently, in contrast)—avoiding choppy A1–A2 simple sentences.
+2. Dynamic CEFR Calibration (Floor B1+, Ceiling = Target Words' CEFR): First, assess the CEFR difficulty band of the provided candidate target words (e.g., B1, B2, C1, or C2) and lock that exact CEFR band as BOTH the baseline and the strict upper ceiling for all surrounding non-target vocabulary. Never drop below CEFR B1 into childish A1–A2 phrasing, AND never insert obscure C1–C2 words into the surrounding prose if the target words are at the B1 or B2 level—keep 96%+ of the surrounding text comfortably within the target words' own CEFR level so the reader does not need a dictionary for non-target words. Frame each target word with clear contextual clues (appositives, contrast, or cause-and-effect).
+3. Syntactic Complexity: Match the syntactic complexity to the assessed CEFR level of the target words (clear, well-connected multi-clause sentences with standard academic transitions for B1–B2 target words; denser nominalizations and embedded clauses for C1–C2 target words), avoiding monotonous A1–A2 simple sentences.
 4. Target Vocabulary: ${vocabRequirementRule}
 5. Domain & Craft: ${themeAndCraftRule}
 6. Anti-Cliché Rule: Ban generic AI throat-clearing openings ("In today's fast-paced world...", "Throughout human history...", "Have you ever wondered...", "In a bustling city...") and ban preachy summary endings ("Ultimately, this reminds us that...", "In conclusion, it is clear that...").
@@ -313,6 +313,7 @@ Write a cohesive, informative, and genuinely engaging English passage in PLAIN T
 <Paragraph 2+ of English passage if multi-paragraph>
 
 TITLE: <Your Specific English Title>`;
+
 
   const userPrompt = `Target word count: ${targetWords} words (${minWords}–${maxWords} words, ~${approxTotalSentences} sentences across ${approxParagraphs} paragraph(s))
 
