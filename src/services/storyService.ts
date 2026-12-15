@@ -36,6 +36,12 @@ const VALID_THEMES = new Set<StoryThemeType>(
   Object.keys(THEME_LABEL_MAP) as StoryThemeType[]
 );
 
+const NARRATIVE_THEMES = new Set<StoryThemeType>([
+  'daily',
+  'dialogue',
+  'mystery',
+]);
+
 const SYNTAX_RULE_MAP: Record<StorySyntaxType, string> = {
   simple:
     'Use clear, straightforward sentences with simple clause structures.',
@@ -46,6 +52,30 @@ const SYNTAX_RULE_MAP: Record<StorySyntaxType, string> = {
 };
 
 const VALID_ROLES = new Set<SyntaxRole>(['S', 'V', 'O', 'C', 'M']);
+
+/**
+ * 偏りのないランダムシャッフル（Fisher-Yates）
+ */
+function shuffleArray<T>(items: readonly T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+/**
+ * Gemini API レスポンスから thought パートを除外し、分割されたすべてのテキストパートを結合して取得する
+ */
+function extractNonThoughtText(data: any): string {
+  const parts = data?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  return parts
+    .filter((p: any) => !p?.thought && typeof p?.text === 'string')
+    .map((p: any) => p.text)
+    .join('');
+}
 
 function sanitizeSyntaxNodes(rawNodes: any): SyntaxNode[] {
   if (!Array.isArray(rawNodes)) return [];
@@ -69,7 +99,17 @@ function sanitizeSyntaxNodes(rawNodes: any): SyntaxNode[] {
   return result;
 }
 
-function getThinkingLevel(model: StoryModelType): 'minimal' | 'low' | 'medium' {
+/**
+ * タスクに応じた思考レベルを返す（ストーリー生成時は構成・語数計画のため一段階引き上げ）
+ */
+function getThinkingLevel(
+  model: StoryModelType,
+  forStoryGeneration = false
+): 'minimal' | 'low' | 'medium' {
+  if (forStoryGeneration) {
+    if (model === 'gemini-3.5-flash-lite') return 'low';
+    return 'medium';
+  }
   if (model === 'gemini-3.5-flash-lite') return 'minimal';
   if (model === 'gemini-4-carbon') return 'medium';
   return 'low';
@@ -104,13 +144,14 @@ function splitEnglishIntoSentences(bodyText: string): string[] {
  * 渡されたターゲット単語のうち、実際に本文中に使われた単語を自動検出する
  */
 function detectUsedTargetTerms(
-  pickedCards: Flashcard[],
-  fullBodyText: string
+  candidateCards: Flashcard[],
+  fullBodyText: string,
+  fallbackCards: Flashcard[]
 ): string[] {
   const lowerBody = fullBodyText.toLowerCase();
   const used: string[] = [];
 
-  for (const card of pickedCards) {
+  for (const card of candidateCards) {
     const rawTerm = card.term.trim();
     if (!rawTerm) continue;
     const lowerTerm = rawTerm.toLowerCase();
@@ -121,10 +162,14 @@ function detectUsedTargetTerms(
       }
     } else {
       const escaped = lowerTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const stem =
-        lowerTerm.length > 4
-          ? escaped.slice(0, escaped.length - 1)
-          : escaped;
+      let stem = escaped;
+      if (lowerTerm.endsWith('y') && lowerTerm.length >= 3) {
+        // try -> tried/tries, study -> studied に対応
+        stem = escaped.slice(0, -1);
+      } else if (lowerTerm.length > 4) {
+        // -e 脱落 (create -> creating) 等に対応
+        stem = escaped.slice(0, -1);
+      }
       const regex = new RegExp(`\\b${stem}[a-z'-]*\\b`, 'i');
       if (regex.test(fullBodyText)) {
         used.push(rawTerm);
@@ -132,7 +177,7 @@ function detectUsedTargetTerms(
     }
   }
 
-  return used.length > 0 ? used : pickedCards.map((c) => c.term);
+  return used.length > 0 ? used : fallbackCards.map((c) => c.term);
 }
 
 /**
@@ -162,7 +207,8 @@ export function countUniqueWordsInSentences(sentences: StorySentence[]): number 
 }
 
 /**
- * 1. プレーンテキストで英文ストーリーのみを生成（定義済みテーマのみ許可＆タイトル重複防止）
+ * 1. プレーンテキストで英文ストーリーのみを生成
+ * （末尾タイトル生成・段落/文数ガイド・候補単語のゆとり抽出・極端な短文時の自動リトライ対応）
  */
 export async function generateStoryFromCards(
   cards: Flashcard[],
@@ -175,7 +221,8 @@ export async function generateStoryFromCards(
   ttsProvider: StoryTTSProviderType,
   settings: AppSettings,
   wpmMode = false,
-  existingTitles: string[] = []
+  existingTitles: string[] = [],
+  retryCount = 0
 ): Promise<GeneratedStory> {
   if (cards.length === 0) {
     throw new Error('単語が登録されていません。先に単語を追加してください。');
@@ -195,21 +242,60 @@ export async function generateStoryFromCards(
     Math.min(4000, Math.round(Number(length) || 150))
   );
   const minWords = Math.round(targetWords * 0.9);
-  const maxWords = Math.round(targetWords * 1.1);
+  const maxWords = Math.round(targetWords * 1.15);
 
-  const targetPickCount = Math.max(
-    1,
-    Math.min(cards.length, Math.round(Number(wordCount) || 4))
+  // 短文に難単語が過剰に詰め込まれて破綻するのを防ぐ上限調整（約25語につき最大1語目安、最低1語）
+  const maxReasonableWordsForLength = Math.max(1, Math.floor(targetWords / 25));
+  const requestedCount = Math.max(1, Math.round(Number(wordCount) || 4));
+  const targetPickCount = Math.min(
+    cards.length,
+    requestedCount,
+    Math.max(requestedCount <= 3 ? requestedCount : 3, maxReasonableWordsForLength)
   );
 
-  const shuffled = [...cards].sort(() => Math.random() - 0.5);
-  const pickedCards = shuffled.slice(0, targetPickCount);
-  const wordListStr = pickedCards
+  // テーマと相性の悪い単語による「こじつけ」を防ぐため、少し多めに候補を渡して自然なものを厳選させる
+  const extraBuffer = cards.length > targetPickCount ? Math.min(3, cards.length - targetPickCount) : 0;
+  const shuffled = shuffleArray(cards);
+  const candidateCards = shuffled.slice(0, targetPickCount + extraBuffer);
+  const primaryPickedCards = candidateCards.slice(0, targetPickCount);
+
+  const wordListStr = candidateCards
     .map((c) => `- ${c.term} (${c.definition})`)
     .join('\n');
 
+  const vocabRequirementRule =
+    extraBuffer > 0
+      ? `Select AT LEAST ${targetPickCount} words from the candidate list that fit the topic most organically, and weave them naturally into the passage with authentic collocations. Never force an incompatible word awkwardly.`
+      : `Naturally incorporate ALL ${targetPickCount} target words in authentic contexts with natural collocations.`;
+
+  // シンタックス難易度に応じた1文あたりの平均語数から、具体的な段落数・文数の目安を算出
+  const avgWordsPerSentence =
+    syntax === 'simple' ? 12 : syntax === 'complex' ? 21 : 16;
+  const approxTotalSentences = Math.max(
+    3,
+    Math.round(targetWords / avgWordsPerSentence)
+  );
+  const approxParagraphs =
+    targetWords < 110
+      ? 1
+      : targetWords < 260
+      ? 2
+      : targetWords < 480
+      ? 3
+      : Math.min(8, Math.round(targetWords / 140));
+  const sentencesPerParagraph = Math.max(
+    2,
+    Math.round(approxTotalSentences / approxParagraphs)
+  );
+
   const themeInstruction = THEME_LABEL_MAP[theme];
   const syntaxInstruction = SYNTAX_RULE_MAP[syntax] || SYNTAX_RULE_MAP.standard;
+
+  const genreStyleGuide = NARRATIVE_THEMES.has(theme)
+    ? theme === 'dialogue'
+      ? 'Write natural, dynamic spoken English with realistic back-and-forth exchanges, subtle subtext, and distinct speaker voices. Avoid stiff textbook greetings.'
+      : 'Start in media res (jump directly into a concrete scene, action, or tension). Use "show, don\'t tell" with vivid sensory details and believable human behavior. End with a resonant moment or clever turn—NEVER a preachy moral lesson.'
+    : 'Write like a high-caliber feature or analytical piece from The Economist, Scientific American, or Harvard Business Review. Ground abstract ideas in a concrete scenario, specific mechanism, case example, or contrasting perspective.';
 
   const cleanExistingTitles = existingTitles
     .map((t) => t.trim())
@@ -218,28 +304,43 @@ export async function generateStoryFromCards(
 
   const duplicateTitleRule =
     cleanExistingTitles.length > 0
-      ? `\n7. NEVER reuse, slightly modify, or closely imitate any of these already-used titles: ${cleanExistingTitles
+      ? `\n8. NEVER reuse, slightly modify, or closely imitate any of these already-used titles: ${cleanExistingTitles
           .map((t) => `"${t}"`)
           .join(', ')}.`
       : '';
 
-  const systemPrompt = `You are an expert English writer and language material creator.
-Write a coherent, engaging English passage in PLAIN TEXT (NO JSON, NO Markdown formatting, NO Japanese).
+  // リトライ時は分量厳守の指示をさらに強調する
+  const retryLengthEmphasis =
+    retryCount > 0
+      ? `\nCRITICAL: Your previous attempt was far too short. Fully develop every paragraph with concrete details so the body text reaches AT LEAST ${minWords} words (${approxTotalSentences} full sentences).`
+      : '';
+
+  const systemPrompt = `You are an acclaimed English writer and language material specialist.
+Write a cohesive, genuinely engaging English passage in PLAIN TEXT (NO JSON, NO Markdown, NO bolding/asterisks, NO Japanese).
 
 【Strict Constraints】
-1. Word count: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words).
-2. Vocabulary level: Write at a CEFR ${cefrLevel} reading level.
-3. Syntactic style: ${syntaxInstruction}.
-4. Target vocabulary: Naturally incorporate ALL of the given target words in authentic contexts with natural collocations.
-5. Theme & Register: Strictly write within this chosen theme and format ONLY: ${themeInstruction}. Do NOT drift into unrelated genres or generic "journey of discovery" / travelogue clichés.
-6. Title: Create a specific, concrete, memorable title directly reflecting the unique topic, event, or plot of this passage. NEVER use generic cliché titles such as "The Journey of Discovery", "A Journey of Discovery", or "The Power of ...".${duplicateTitleRule}
+1. Length & Structure: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words). Structure it into ${approxParagraphs} paragraph(s) of roughly ${sentencesPerParagraph} full sentences each (around ${approxTotalSentences} sentences in total). Do NOT wrap up prematurely once you use the target words.${retryLengthEmphasis}
+2. Reading Level & Context Clues: Keep the surrounding prose and non-target vocabulary strictly at CEFR ${cefrLevel}. Frame each used target word with clear contextual clues so a learner at CEFR ${cefrLevel} can infer its meaning naturally.
+3. Syntactic Style: ${syntaxInstruction}
+4. Target Vocabulary: ${vocabRequirementRule}
+5. Theme & Craft: Strictly write within this theme and register: ${themeInstruction}. ${genreStyleGuide}
+6. Anti-Cliché Rule: Ban generic AI openings ("In a bustling city...", "It was a bright sunny morning...", "In today's fast-paced world...", "Have you ever wondered...") and ban preachy summary endings ("Ultimately, this reminds us that...", "In the end, she realized the true power of...").
+7. Title Last: AFTER finishing the entire passage, write a sharp, concrete, memorable title on the very last line reflecting a specific detail, hook, or central tension from the passage you just wrote. NEVER use generic titles like "The Journey of Discovery" or "The Power of ...".${duplicateTitleRule}
 
 【Output Format】
-Line 1: TITLE: <Your Specific English Title>
-Line 2: (blank line)
-Line 3+: <English passage>`;
+<Paragraph 1 of English passage>
 
-  const userPrompt = `Chosen theme: ${themeInstruction}\n\nTarget words to include:\n${wordListStr}\n\nOutput ONLY the TITLE line and the English passage.`;
+<Paragraph 2+ of English passage if multi-paragraph>
+
+TITLE: <Your Specific English Title>`;
+
+  const userPrompt = `Chosen theme: ${themeInstruction}
+Target word count: ${targetWords} words (${minWords}–${maxWords} words, ~${approxTotalSentences} sentences across ${approxParagraphs} paragraph(s))
+
+Candidate target words:
+${wordListStr}
+
+Write the English passage first, followed by the "TITLE: ..." line at the very end.`;
 
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
@@ -250,9 +351,9 @@ Line 3+: <English passage>`;
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
         generationConfig: {
-          temperature: 1.0,
+          temperature: 0.8,
           maxOutputTokens: 8192,
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model, true) },
         },
       }),
     }
@@ -264,14 +365,11 @@ Line 3+: <English passage>`;
   }
 
   const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawText =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '';
+  const rawText = extractNonThoughtText(data);
 
   const lines = rawText
     .split(/\r?\n/)
-    .map((l: string) => l.trim())
+    .map((l: string) => l.replace(/^\*\*|\*\*$/g, '').trim())
     .filter(Boolean);
 
   if (lines.length === 0) {
@@ -279,15 +377,34 @@ Line 3+: <English passage>`;
   }
 
   let titleEn = 'Untitled Story';
-  let bodyLines = lines;
+  let bodyLines = [...lines];
 
-  if (/^TITLE\s*:/i.test(lines[0])) {
-    titleEn = lines[0].replace(/^TITLE\s*:/i, '').trim() || 'Untitled Story';
-    bodyLines = lines.slice(1);
-  } else if (lines.length > 1 && lines[0].split(/\s+/).length <= 12) {
-    titleEn = lines[0].replace(/^#+\s*/, '').trim();
-    bodyLines = lines.slice(1);
+  // 1. 末尾付近にある TITLE: 行を優先的に探す（推奨フォーマット）
+  let titleLineIdx = -1;
+  for (let i = bodyLines.length - 1; i >= 0; i--) {
+    if (/^TITLE\s*:/i.test(bodyLines[i])) {
+      titleLineIdx = i;
+      break;
+    }
   }
+
+  if (titleLineIdx !== -1) {
+    titleEn =
+      bodyLines[titleLineIdx].replace(/^TITLE\s*:/i, '').trim() ||
+      'Untitled Story';
+    bodyLines.splice(titleLineIdx, 1);
+  } else if (
+    // 2. フォールバック: 先頭行が見出しっぽい短い行（ピリオド等で終わらない12語以下）だった場合
+    bodyLines.length > 1 &&
+    bodyLines[0].split(/\s+/).length <= 12 &&
+    !/[.!?]["']?$/.test(bodyLines[0])
+  ) {
+    titleEn = bodyLines[0].replace(/^#+\s*/, '').trim() || 'Untitled Story';
+    bodyLines = bodyLines.slice(1);
+  }
+
+  // マークダウン記号が混入した場合の軽いクリーニング
+  titleEn = titleEn.replace(/^["'#*\s]+|["'*\s]+$/g, '').trim() || 'Untitled Story';
 
   const fullBodyText = bodyLines.join(' ');
   const enSentences = splitEnglishIntoSentences(fullBodyText);
@@ -301,8 +418,31 @@ Line 3+: <English passage>`;
     ja: '',
   }));
 
-  const usedTerms = detectUsedTargetTerms(pickedCards, fullBodyText);
   const totalWordCount = countTotalWordsInSentences(sentences);
+
+  // 極端に短い出力（目標語数の60%未満）が返ってきた場合、1回だけ自動リトライする
+  if (totalWordCount < Math.round(targetWords * 0.6) && retryCount < 1) {
+    return generateStoryFromCards(
+      cards,
+      model,
+      length,
+      wordCount,
+      theme,
+      cefrLevel,
+      syntax,
+      ttsProvider,
+      settings,
+      wpmMode,
+      existingTitles,
+      retryCount + 1
+    );
+  }
+
+  const usedTerms = detectUsedTargetTerms(
+    candidateCards,
+    fullBodyText,
+    primaryPickedCards
+  );
   const uniqueWordCount = countUniqueWordsInSentences(sentences);
 
   return {
@@ -341,10 +481,10 @@ export async function translateStorySentences(
   }
 
   const systemPrompt = `You are a professional English-to-Japanese translator for language learners.
-Translate the given English title and numbered English sentences into natural, accurate Japanese.
+Translate the given English title and numbered English sentences into natural, accurate, readable Japanese that matches the tone and register of the passage.
 
 【Rules】
-1. Translate every numbered sentence 1-to-1 while preserving natural context flow across sentences.
+1. Translate every numbered sentence 1-to-1 while preserving natural context flow and consistent style (e.g., だ・である調 for articles/fiction, natural spoken style for dialogue) across sentences.
 2. Output strictly valid JSON matching this schema:
 {
   "titleJa": "タイトルの自然な日本語訳",
@@ -388,10 +528,7 @@ Translate the given English title and numbered English sentences into natural, a
   }
 
   const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJsonText =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
+  const rawJsonText = extractNonThoughtText(data) || '{}';
 
   const parsed = JSON.parse(rawJsonText);
   const transList: any[] = Array.isArray(parsed.translations)
@@ -499,10 +636,7 @@ Analyze the clause-level syntactic structure (S, V, O, C, M) of each given Engli
   }
 
   const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJsonText =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
+  const rawJsonText = extractNonThoughtText(data) || '{}';
 
   const parsed = JSON.parse(rawJsonText);
   const resultsList: any[] = Array.isArray(parsed.results)
@@ -543,7 +677,7 @@ export async function generateStoryComprehensionQuestions(
 Create 2 multiple-choice comprehension questions in Japanese to verify that the reader truly understood the main ideas and key details of the given English passage (not just skimming without understanding).
 
 【Rules】
-1. Write "questionJa", "options" (4 choices), and "explanationJa" in natural Japanese.
+1. Write "questionJa", "options" (4 plausible choices of similar length), and "explanationJa" in natural Japanese.
 2. Focus on overall meaning, cause-and-effect, or key conclusions rather than trivial word-matching.
 3. "correctIndex" must be an integer from 0 to 3.
 4. Output strictly valid JSON matching this schema:
@@ -584,22 +718,44 @@ Create 2 multiple-choice comprehension questions in Japanese to verify that the 
   }
 
   const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
+  const rawJson = extractNonThoughtText(data) || '{}';
   const parsed = JSON.parse(rawJson);
 
   if (!Array.isArray(parsed.questions)) return [];
 
-  return parsed.questions.slice(0, 3).map((q: any) => ({
-    questionJa: String(q.questionJa || '').trim(),
-    options: Array.isArray(q.options)
+  return parsed.questions.slice(0, 3).map((q: any) => {
+    const rawOptions: string[] = Array.isArray(q.options)
       ? q.options.slice(0, 4).map((o: any) => String(o).trim())
-      : [],
-    correctIndex: Math.max(0, Math.min(3, Number(q.correctIndex) || 0)),
-    explanationJa: String(q.explanationJa || '').trim(),
-  }));
+      : [];
+    const origCorrectIdx = Math.max(
+      0,
+      Math.min(Math.max(0, rawOptions.length - 1), Number(q.correctIndex) || 0)
+    );
+
+    // LLMが0番目や1番目に正解を偏らせるのを防ぐため選択肢をランダムに並べ替える
+    if (rawOptions.length === 4) {
+      const indexedOptions = rawOptions.map((text, idx) => ({
+        text,
+        isCorrect: idx === origCorrectIdx,
+      }));
+      const shuffledOptions = shuffleArray(indexedOptions);
+      const newCorrectIdx = shuffledOptions.findIndex((item) => item.isCorrect);
+
+      return {
+        questionJa: String(q.questionJa || '').trim(),
+        options: shuffledOptions.map((item) => item.text),
+        correctIndex: newCorrectIdx >= 0 ? newCorrectIdx : 0,
+        explanationJa: String(q.explanationJa || '').trim(),
+      };
+    }
+
+    return {
+      questionJa: String(q.questionJa || '').trim(),
+      options: rawOptions,
+      correctIndex: origCorrectIdx,
+      explanationJa: String(q.explanationJa || '').trim(),
+    };
+  });
 }
 
 /**
