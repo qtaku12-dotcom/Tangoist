@@ -16,7 +16,7 @@ import type {
 import { normalizeDictionaryWord } from './dictionaryService';
 
 const THEME_LABEL_MAP: Record<string, string> = {
-  auto: 'TOEFL-style academic or authentic real-world passage autonomously tailored to fit the target vocabulary',
+  auto: 'TOEFL-style academic passage (biology, astronomy, geology, psychology, sociology, economics, archaeology, art history, technology, public health) or authentic university campus/research communication autonomously tailored to fit the target vocabulary',
   daily: 'Daily life / Realistic slice-of-life short story or personal essay',
   business: 'Business / Workplace communication (announcement, memo, report, or case article)',
   dialogue: 'Realistic two-person conversation or podcast discussion (natural spoken English)',
@@ -34,15 +34,6 @@ const THEME_LABEL_MAP: Record<string, string> = {
 };
 
 const NARRATIVE_THEMES = new Set<string>(['daily', 'dialogue', 'mystery']);
-
-const SYNTAX_RULE_MAP: Record<StorySyntaxType, string> = {
-  simple:
-    'Use clear, straightforward sentences with simple clause structures.',
-  standard:
-    'Use natural sentence variety with moderate subordinate clauses.',
-  complex:
-    'Use sophisticated academic syntax with embedded clauses and complex noun phrases.',
-};
 
 const VALID_ROLES = new Set<SyntaxRole>(['S', 'V', 'O', 'C', 'M']);
 
@@ -199,7 +190,7 @@ export function countUniqueWordsInSentences(sentences: StorySentence[]): number 
 
 /**
  * 1. プレーンテキストで英文ストーリーのみを生成
- * （TOEFL領域からの自動テーマ選定・末尾タイトル生成・段落/文数ガイド・自動リトライ対応）
+ * （TOEFL領域からの自動テーマ選定・CEFR B1+語彙フロア・自律文構造・末尾タイトル生成・自動リトライ対応）
  */
 export async function generateStoryFromCards(
   cards: Flashcard[],
@@ -207,8 +198,8 @@ export async function generateStoryFromCards(
   length: StoryLengthType,
   wordCount: number,
   theme: StoryThemeType,
-  cefrLevel: StoryCefrLevelType,
-  syntax: StorySyntaxType,
+  _cefrLevel: StoryCefrLevelType,
+  _syntax: StorySyntaxType,
   ttsProvider: StoryTTSProviderType,
   settings: AppSettings,
   wpmMode = false,
@@ -226,7 +217,7 @@ export async function generateStoryFromCards(
 
   const targetWords = Math.max(
     30,
-    Math.min(4000, Math.round(Number(length) || 150))
+    Math.min(4000, Math.round(Number(length) || 200))
   );
   const minWords = Math.round(targetWords * 0.9);
   const maxWords = Math.round(targetWords * 1.15);
@@ -237,7 +228,7 @@ export async function generateStoryFromCards(
     Math.min(cards.length, Math.round(Number(wordCount) || 4))
   );
 
-  // 母集団が十分ある場合は約2倍（最大90語）を候補プールとして渡し、テーマに自然に馴染む語を厳選させる
+  // 母集団が十分ある場合は約1.8倍（最大90語）を候補プールとして渡し、テーマに自然に馴染む語を厳選させる
   const candidatePoolSize = Math.min(
     cards.length,
     Math.max(targetPickCount, Math.min(90, Math.round(targetPickCount * 1.8)))
@@ -256,9 +247,8 @@ export async function generateStoryFromCards(
       ? `From the ${candidatePoolSize} candidate words below, select the ${targetPickCount} words that fit together most naturally within your chosen topic, and weave ALL ${targetPickCount} selected words evenly across the paragraphs with authentic collocations. Never force incompatible words awkwardly.`
       : `Naturally incorporate ALL ${targetPickCount} target words evenly across the paragraphs in authentic contexts with natural collocations.`;
 
-  // シンタックス難易度に応じた1文あたりの平均語数から、具体的な段落数・文数の目安を算出
-  const avgWordsPerSentence =
-    syntax === 'simple' ? 12 : syntax === 'complex' ? 21 : 16;
+  // TOEFL大学教養レベルの平均17語/文から具体的な段落数・文数の目安を算出
+  const avgWordsPerSentence = 17;
   const approxTotalSentences = Math.max(
     3,
     Math.round(targetWords / avgWordsPerSentence)
@@ -281,14 +271,12 @@ export async function generateStoryFromCards(
     resolvedThemeKey === 'auto' || !(resolvedThemeKey in THEME_LABEL_MAP);
 
   const themeAndCraftRule = isAutoToeflTheme
-    ? `Analyze the provided vocabulary first, then autonomously choose the single most fitting TOEFL iBT-style topic and domain (such as biology, ecology, astronomy, geology, psychology, sociology, economics, archaeology, art history, technology, public health, or an authentic university/workplace scenario) where these words naturally belong. Write an objective, intellectually engaging passage modeled on high-quality TOEFL reading passages or university-level analytical articles—grounding concepts in concrete mechanisms, empirical observations, historical examples, or contrasting viewpoints.`
+    ? `Analyze the provided vocabulary first, then autonomously choose the single most fitting TOEFL iBT-style topic and domain (such as biology, ecology, astronomy, geology, psychology, sociology, economics, archaeology, art history, technology, public health, or an authentic university campus/research context) where these words naturally belong. Write an objective, intellectually engaging passage modeled on official TOEFL reading passages or university-level analytical articles—grounding concepts in concrete mechanisms, empirical observations, historical examples, or contrasting viewpoints.`
     : NARRATIVE_THEMES.has(resolvedThemeKey)
     ? resolvedThemeKey === 'dialogue'
       ? `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Write natural, dynamic spoken English with realistic back-and-forth exchanges and distinct speaker voices.`
       : `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Start in media res (jump directly into a concrete scene, action, or tension). Use "show, don't tell" with vivid sensory details and believable human behavior. End with a resonant moment—NEVER a preachy moral lesson.`
     : `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Write like a high-caliber feature or analytical piece from The Economist, Scientific American, or a TOEFL academic reading passage, grounding ideas in concrete scenarios, mechanisms, or contrasting perspectives.`;
-
-  const syntaxInstruction = SYNTAX_RULE_MAP[syntax] || SYNTAX_RULE_MAP.standard;
 
   const cleanExistingTitles = existingTitles
     .map((t) => t.trim())
@@ -312,8 +300,8 @@ Write a cohesive, informative, and genuinely engaging English passage in PLAIN T
 
 【Strict Constraints】
 1. Length & Structure: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words). Structure it into ${approxParagraphs} well-developed paragraph(s) of roughly ${sentencesPerParagraph} full sentences each (around ${approxTotalSentences} sentences in total). Distribute the target vocabulary evenly from the first paragraph to the last—do NOT wrap up prematurely once you use the target words.${retryLengthEmphasis}
-2. Reading Level & Context Clues: Keep the surrounding prose and non-target vocabulary strictly at CEFR ${cefrLevel}. Frame each used target word with clear contextual clues so a learner at CEFR ${cefrLevel} can infer its meaning naturally.
-3. Syntactic Style: ${syntaxInstruction}
+2. Vocabulary Floor & Context Clues (CEFR B1+ Only): Strictly enforce a minimum lexical and prose floor of CEFR B1+ (targeting CEFR B2–C1 university-level TOEFL discourse, scaling up to C2 when advanced target words are present). Beyond essential grammatical function words, NEVER use elementary A1–A2 vocabulary or simplistic phrasing. Rely exclusively on educated CEFR B1–C2 academic and analytical vocabulary, while framing each target word with clear contextual clues (appositives, contrast, or cause-and-effect) so its meaning can be inferred naturally.
+3. Syntactic Complexity: Autonomously calibrate syntactic structures to match the academic register of the selected target words. Employ mature, varied university-level syntax—including relative clauses, participial phrases, nominalizations, and logical discourse markers (e.g., however, consequently, in contrast)—avoiding choppy A1–A2 simple sentences.
 4. Target Vocabulary: ${vocabRequirementRule}
 5. Domain & Craft: ${themeAndCraftRule}
 6. Anti-Cliché Rule: Ban generic AI throat-clearing openings ("In today's fast-paced world...", "Throughout human history...", "Have you ever wondered...", "In a bustling city...") and ban preachy summary endings ("Ultimately, this reminds us that...", "In conclusion, it is clear that...").
@@ -331,7 +319,7 @@ TITLE: <Your Specific English Title>`;
 Candidate target words:
 ${wordListStr}
 
-Select the best-fitting TOEFL-appropriate topic for these words, write the English passage first, and put the "TITLE: ..." line at the very end.`;
+Select the best-fitting TOEFL-appropriate topic for these words, write the English passage at CEFR B1+ academic register first, and put the "TITLE: ..." line at the very end.`;
 
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
@@ -419,8 +407,8 @@ Select the best-fitting TOEFL-appropriate topic for these words, write the Engli
       length,
       wordCount,
       theme,
-      cefrLevel,
-      syntax,
+      _cefrLevel,
+      _syntax,
       ttsProvider,
       settings,
       wpmMode,
