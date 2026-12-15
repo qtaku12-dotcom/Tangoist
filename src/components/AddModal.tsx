@@ -48,7 +48,6 @@ interface StoryGeneratorPrefs {
   statusFilter: StoryCardStatusFilter;
   model: StoryModelType;
   ttsProvider: TTSProvider;
-  theme: StoryThemeType;
   cefrLevel: StoryCefrLevelType;
   syntax: StorySyntaxType;
   length: StoryLengthType;
@@ -57,29 +56,14 @@ interface StoryGeneratorPrefs {
 
 const STORY_GEN_PREFS_KEY = 'tangoist_story_gen_prefs';
 
-const STORY_THEME_OPTIONS: { value: StoryThemeType; label: string }[] = [
-  { value: 'daily', label: '日常・エッセイ' },
-  { value: 'business', label: 'ビジネス・実務' },
-  { value: 'dialogue', label: '会話・ディスカッション' },
-  { value: 'mystery', label: 'ミステリー小説' },
-  { value: 'technology', label: 'テクノロジー・AI' },
-  { value: 'medicine', label: '医学・健康・脳科学' },
-  { value: 'biology', label: '生物学・生態学' },
-  { value: 'earth_space', label: '地質学・天文学・環境' },
-  { value: 'social_science', label: '心理学・社会学・経済' },
-  { value: 'humanities', label: '歴史・考古学・芸術' },
-  { value: 'law_politics', label: '法律・政治・国際関係' },
-  { value: 'news_opinion', label: 'ニュース・時事コラム' },
-  { value: 'culture_media', label: '映画・音楽・カルチャー' },
-  { value: 'urban_design', label: '都市・建築・ライフスタイル' },
-];
+// ユーザーには見せず内部で常にTOEFL自動テーマ選定（auto）を使用する
+const INTERNAL_TOEFL_AUTO_THEME = 'auto' as StoryThemeType;
 
 const DEFAULT_STORY_PREFS: StoryGeneratorPrefs = {
   deckId: 'all',
   statusFilter: 'all',
   model: 'gemini-4-hydrogen',
   ttsProvider: 'web-speech',
-  theme: 'daily',
   cefrLevel: 'B2',
   syntax: 'standard',
   length: 150,
@@ -110,9 +94,6 @@ function loadStoryGenPrefs(): StoryGeneratorPrefs {
       'learning',
       'review',
     ];
-    const validThemes: StoryThemeType[] = STORY_THEME_OPTIONS.map(
-      (opt) => opt.value
-    );
     const validCefrLevels: StoryCefrLevelType[] = [
       'A1',
       'A2',
@@ -145,9 +126,6 @@ function loadStoryGenPrefs(): StoryGeneratorPrefs {
       ttsProvider: validProviders.includes(parsed.ttsProvider)
         ? parsed.ttsProvider
         : DEFAULT_STORY_PREFS.ttsProvider,
-      theme: validThemes.includes(parsed.theme)
-        ? parsed.theme
-        : DEFAULT_STORY_PREFS.theme,
       cefrLevel: validCefrLevels.includes(parsed.cefrLevel)
         ? parsed.cefrLevel
         : DEFAULT_STORY_PREFS.cefrLevel,
@@ -246,9 +224,6 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [storyCefrLevel, setStoryCefrLevel] = useState<StoryCefrLevelType>(
     initialStoryPrefs.cefrLevel
   );
-  const [storyTheme, setStoryTheme] = useState<StoryThemeType>(
-    initialStoryPrefs.theme
-  );
   const [storySyntax, setStorySyntax] = useState<StorySyntaxType>(
     initialStoryPrefs.syntax
   );
@@ -286,7 +261,6 @@ export const AddModal: React.FC<AddModalProps> = ({
         statusFilter: storyStatusFilter,
         model: storyModel,
         ttsProvider: storyTtsProvider,
-        theme: storyTheme,
         cefrLevel: storyCefrLevel,
         syntax: storySyntax,
         length: storyLength,
@@ -301,7 +275,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     storyStatusFilter,
     storyModel,
     storyTtsProvider,
-    storyTheme,
     storyCefrLevel,
     storySyntax,
     storyLength,
@@ -506,7 +479,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         storyModel,
         storyLength,
         resolvedWordCount,
-        storyTheme,
+        INTERNAL_TOEFL_AUTO_THEME,
         storyCefrLevel,
         storySyntax,
         storyTtsProvider,
@@ -931,51 +904,29 @@ export const AddModal: React.FC<AddModalProps> = ({
               </select>
             </div>
 
-            {/* 3. CEFR ＆ 4. テーマ（定義済み14テーマから選択） */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  CEFR
-                </label>
-                <select
-                  value={storyCefrLevel}
-                  onChange={(e) => {
-                    setStoryErrorMsg(null);
-                    setStoryCefrLevel(e.target.value as StoryCefrLevelType);
-                  }}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
-                >
-                  <option value="A1">A1（英検3〜5級目安）</option>
-                  <option value="A2">A2（英検準2級目安）</option>
-                  <option value="B1">B1（英検2級 / TOEFL 42〜71）</option>
-                  <option value="B2">B2（英検準1級 / TOEFL 72〜94）</option>
-                  <option value="C1">C1（英検1級 / TOEFL 95〜113）</option>
-                  <option value="C2">C2（TOEFL 114〜120目安）</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  テーマ
-                </label>
-                <select
-                  value={storyTheme}
-                  onChange={(e) => {
-                    setStoryErrorMsg(null);
-                    setStoryTheme(e.target.value as StoryThemeType);
-                  }}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
-                >
-                  {STORY_THEME_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            {/* 3. CEFR（テーマは選択単語に応じてTOEFL領域から自動選定） */}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                CEFR
+              </label>
+              <select
+                value={storyCefrLevel}
+                onChange={(e) => {
+                  setStoryErrorMsg(null);
+                  setStoryCefrLevel(e.target.value as StoryCefrLevelType);
+                }}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
+              >
+                <option value="A1">A1（英検3〜5級目安）</option>
+                <option value="A2">A2（英検準2級目安）</option>
+                <option value="B1">B1（英検2級 / TOEFL 42〜71）</option>
+                <option value="B2">B2（英検準1級 / TOEFL 72〜94）</option>
+                <option value="C1">C1（英検1級 / TOEFL 95〜113）</option>
+                <option value="C2">C2（TOEFL 114〜120目安）</option>
+              </select>
             </div>
 
-            {/* 5. 文構造（統語指標） */}
+            {/* 4. 文構造（統語指標） */}
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
                 文構造
@@ -1007,7 +958,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             </div>
 
-            {/* 6. 単語帳 ＆ 7. 単語ステータス */}
+            {/* 5. 単語帳 ＆ 6. 単語ステータス */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -1063,7 +1014,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             </div>
 
-            {/* 8. 総語数スライダー（挿入単語数は4%で自動決定） */}
+            {/* 7. 総語数スライダー（挿入単語数は4%で自動決定） */}
             <div className="bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label
@@ -1101,7 +1052,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             </div>
 
-            {/* 9. WPM測定モード切り替えスイッチ */}
+            {/* 8. WPM測定モード切り替えスイッチ */}
             <label className="flex items-center justify-between bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3.5 cursor-pointer hover:bg-slate-100/70 transition">
               <div className="flex items-start space-x-3 pr-3">
                 <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center flex-shrink-0 mt-0.5">

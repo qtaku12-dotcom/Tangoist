@@ -15,7 +15,8 @@ import type {
 } from '../types';
 import { normalizeDictionaryWord } from './dictionaryService';
 
-const THEME_LABEL_MAP: Record<StoryThemeType, string> = {
+const THEME_LABEL_MAP: Record<string, string> = {
+  auto: 'TOEFL-style academic or authentic real-world passage autonomously tailored to fit the target vocabulary',
   daily: 'Daily life / Realistic slice-of-life short story or personal essay',
   business: 'Business / Workplace communication (announcement, memo, report, or case article)',
   dialogue: 'Realistic two-person conversation or podcast discussion (natural spoken English)',
@@ -32,15 +33,7 @@ const THEME_LABEL_MAP: Record<StoryThemeType, string> = {
   urban_design: 'Urban planning / Architecture / Modern lifestyle (design magazine article)',
 };
 
-const VALID_THEMES = new Set<StoryThemeType>(
-  Object.keys(THEME_LABEL_MAP) as StoryThemeType[]
-);
-
-const NARRATIVE_THEMES = new Set<StoryThemeType>([
-  'daily',
-  'dialogue',
-  'mystery',
-]);
+const NARRATIVE_THEMES = new Set<string>(['daily', 'dialogue', 'mystery']);
 
 const SYNTAX_RULE_MAP: Record<StorySyntaxType, string> = {
   simple:
@@ -164,10 +157,8 @@ function detectUsedTargetTerms(
       const escaped = lowerTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       let stem = escaped;
       if (lowerTerm.endsWith('y') && lowerTerm.length >= 3) {
-        // try -> tried/tries, study -> studied に対応
         stem = escaped.slice(0, -1);
       } else if (lowerTerm.length > 4) {
-        // -e 脱落 (create -> creating) 等に対応
         stem = escaped.slice(0, -1);
       }
       const regex = new RegExp(`\\b${stem}[a-z'-]*\\b`, 'i');
@@ -208,7 +199,7 @@ export function countUniqueWordsInSentences(sentences: StorySentence[]): number 
 
 /**
  * 1. プレーンテキストで英文ストーリーのみを生成
- * （末尾タイトル生成・段落/文数ガイド・候補単語のゆとり抽出・極端な短文時の自動リトライ対応）
+ * （TOEFL領域からの自動テーマ選定・末尾タイトル生成・段落/文数ガイド・自動リトライ対応）
  */
 export async function generateStoryFromCards(
   cards: Flashcard[],
@@ -233,10 +224,6 @@ export async function generateStoryFromCards(
     throw new Error('設定画面で Gemini APIキーを設定してください。');
   }
 
-  if (!VALID_THEMES.has(theme)) {
-    throw new Error('有効なテーマを選択してください。');
-  }
-
   const targetWords = Math.max(
     30,
     Math.min(4000, Math.round(Number(length) || 150))
@@ -244,29 +231,30 @@ export async function generateStoryFromCards(
   const minWords = Math.round(targetWords * 0.9);
   const maxWords = Math.round(targetWords * 1.15);
 
-  // 短文に難単語が過剰に詰め込まれて破綻するのを防ぐ上限調整（約25語につき最大1語目安、最低1語）
-  const maxReasonableWordsForLength = Math.max(1, Math.floor(targetWords / 25));
-  const requestedCount = Math.max(1, Math.round(Number(wordCount) || 4));
-  const targetPickCount = Math.min(
-    cards.length,
-    requestedCount,
-    Math.max(requestedCount <= 3 ? requestedCount : 3, maxReasonableWordsForLength)
+  // 4%設定などで指定された wordCount をそのまま尊重
+  const targetPickCount = Math.max(
+    1,
+    Math.min(cards.length, Math.round(Number(wordCount) || 4))
   );
 
-  // テーマと相性の悪い単語による「こじつけ」を防ぐため、少し多めに候補を渡して自然なものを厳選させる
-  const extraBuffer = cards.length > targetPickCount ? Math.min(3, cards.length - targetPickCount) : 0;
+  // 母集団が十分ある場合は約2倍（最大90語）を候補プールとして渡し、テーマに自然に馴染む語を厳選させる
+  const candidatePoolSize = Math.min(
+    cards.length,
+    Math.max(targetPickCount, Math.min(90, Math.round(targetPickCount * 1.8)))
+  );
+
   const shuffled = shuffleArray(cards);
-  const candidateCards = shuffled.slice(0, targetPickCount + extraBuffer);
-  const primaryPickedCards = candidateCards.slice(0, targetPickCount);
+  const candidateCards = shuffled.slice(0, candidatePoolSize);
+  const fallbackCards = candidateCards.slice(0, targetPickCount);
 
   const wordListStr = candidateCards
     .map((c) => `- ${c.term} (${c.definition})`)
     .join('\n');
 
   const vocabRequirementRule =
-    extraBuffer > 0
-      ? `Select AT LEAST ${targetPickCount} words from the candidate list that fit the topic most organically, and weave them naturally into the passage with authentic collocations. Never force an incompatible word awkwardly.`
-      : `Naturally incorporate ALL ${targetPickCount} target words in authentic contexts with natural collocations.`;
+    candidatePoolSize > targetPickCount
+      ? `From the ${candidatePoolSize} candidate words below, select the ${targetPickCount} words that fit together most naturally within your chosen topic, and weave ALL ${targetPickCount} selected words evenly across the paragraphs with authentic collocations. Never force incompatible words awkwardly.`
+      : `Naturally incorporate ALL ${targetPickCount} target words evenly across the paragraphs in authentic contexts with natural collocations.`;
 
   // シンタックス難易度に応じた1文あたりの平均語数から、具体的な段落数・文数の目安を算出
   const avgWordsPerSentence =
@@ -288,14 +276,19 @@ export async function generateStoryFromCards(
     Math.round(approxTotalSentences / approxParagraphs)
   );
 
-  const themeInstruction = THEME_LABEL_MAP[theme];
-  const syntaxInstruction = SYNTAX_RULE_MAP[syntax] || SYNTAX_RULE_MAP.standard;
+  const resolvedThemeKey = String(theme || 'auto');
+  const isAutoToeflTheme =
+    resolvedThemeKey === 'auto' || !(resolvedThemeKey in THEME_LABEL_MAP);
 
-  const genreStyleGuide = NARRATIVE_THEMES.has(theme)
-    ? theme === 'dialogue'
-      ? 'Write natural, dynamic spoken English with realistic back-and-forth exchanges, subtle subtext, and distinct speaker voices. Avoid stiff textbook greetings.'
-      : 'Start in media res (jump directly into a concrete scene, action, or tension). Use "show, don\'t tell" with vivid sensory details and believable human behavior. End with a resonant moment or clever turn—NEVER a preachy moral lesson.'
-    : 'Write like a high-caliber feature or analytical piece from The Economist, Scientific American, or Harvard Business Review. Ground abstract ideas in a concrete scenario, specific mechanism, case example, or contrasting perspective.';
+  const themeAndCraftRule = isAutoToeflTheme
+    ? `Analyze the provided vocabulary first, then autonomously choose the single most fitting TOEFL iBT-style topic and domain (such as biology, ecology, astronomy, geology, psychology, sociology, economics, archaeology, art history, technology, public health, or an authentic university/workplace scenario) where these words naturally belong. Write an objective, intellectually engaging passage modeled on high-quality TOEFL reading passages or university-level analytical articles—grounding concepts in concrete mechanisms, empirical observations, historical examples, or contrasting viewpoints.`
+    : NARRATIVE_THEMES.has(resolvedThemeKey)
+    ? resolvedThemeKey === 'dialogue'
+      ? `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Write natural, dynamic spoken English with realistic back-and-forth exchanges and distinct speaker voices.`
+      : `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Start in media res (jump directly into a concrete scene, action, or tension). Use "show, don't tell" with vivid sensory details and believable human behavior. End with a resonant moment—NEVER a preachy moral lesson.`
+    : `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Write like a high-caliber feature or analytical piece from The Economist, Scientific American, or a TOEFL academic reading passage, grounding ideas in concrete scenarios, mechanisms, or contrasting perspectives.`;
+
+  const syntaxInstruction = SYNTAX_RULE_MAP[syntax] || SYNTAX_RULE_MAP.standard;
 
   const cleanExistingTitles = existingTitles
     .map((t) => t.trim())
@@ -309,23 +302,22 @@ export async function generateStoryFromCards(
           .join(', ')}.`
       : '';
 
-  // リトライ時は分量厳守の指示をさらに強調する
   const retryLengthEmphasis =
     retryCount > 0
-      ? `\nCRITICAL: Your previous attempt was far too short. Fully develop every paragraph with concrete details so the body text reaches AT LEAST ${minWords} words (${approxTotalSentences} full sentences).`
+      ? `\nCRITICAL: Your previous attempt was far too short. Fully develop every paragraph with concrete explanations and examples so the body text reaches AT LEAST ${minWords} words (${approxTotalSentences} full sentences).`
       : '';
 
-  const systemPrompt = `You are an acclaimed English writer and language material specialist.
-Write a cohesive, genuinely engaging English passage in PLAIN TEXT (NO JSON, NO Markdown, NO bolding/asterisks, NO Japanese).
+  const systemPrompt = `You are an expert English writer and TOEFL reading material designer.
+Write a cohesive, informative, and genuinely engaging English passage in PLAIN TEXT (NO JSON, NO Markdown, NO bolding/asterisks, NO Japanese).
 
 【Strict Constraints】
-1. Length & Structure: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words). Structure it into ${approxParagraphs} paragraph(s) of roughly ${sentencesPerParagraph} full sentences each (around ${approxTotalSentences} sentences in total). Do NOT wrap up prematurely once you use the target words.${retryLengthEmphasis}
+1. Length & Structure: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words). Structure it into ${approxParagraphs} well-developed paragraph(s) of roughly ${sentencesPerParagraph} full sentences each (around ${approxTotalSentences} sentences in total). Distribute the target vocabulary evenly from the first paragraph to the last—do NOT wrap up prematurely once you use the target words.${retryLengthEmphasis}
 2. Reading Level & Context Clues: Keep the surrounding prose and non-target vocabulary strictly at CEFR ${cefrLevel}. Frame each used target word with clear contextual clues so a learner at CEFR ${cefrLevel} can infer its meaning naturally.
 3. Syntactic Style: ${syntaxInstruction}
 4. Target Vocabulary: ${vocabRequirementRule}
-5. Theme & Craft: Strictly write within this theme and register: ${themeInstruction}. ${genreStyleGuide}
-6. Anti-Cliché Rule: Ban generic AI openings ("In a bustling city...", "It was a bright sunny morning...", "In today's fast-paced world...", "Have you ever wondered...") and ban preachy summary endings ("Ultimately, this reminds us that...", "In the end, she realized the true power of...").
-7. Title Last: AFTER finishing the entire passage, write a sharp, concrete, memorable title on the very last line reflecting a specific detail, hook, or central tension from the passage you just wrote. NEVER use generic titles like "The Journey of Discovery" or "The Power of ...".${duplicateTitleRule}
+5. Domain & Craft: ${themeAndCraftRule}
+6. Anti-Cliché Rule: Ban generic AI throat-clearing openings ("In today's fast-paced world...", "Throughout human history...", "Have you ever wondered...", "In a bustling city...") and ban preachy summary endings ("Ultimately, this reminds us that...", "In conclusion, it is clear that...").
+7. Title Last: AFTER finishing the entire passage, write a sharp, specific, academic or concrete title on the very last line reflecting the exact subject, mechanism, or central focus of the passage you just wrote. NEVER use generic titles like "The Journey of Discovery" or "The Power of ...".${duplicateTitleRule}
 
 【Output Format】
 <Paragraph 1 of English passage>
@@ -334,13 +326,12 @@ Write a cohesive, genuinely engaging English passage in PLAIN TEXT (NO JSON, NO 
 
 TITLE: <Your Specific English Title>`;
 
-  const userPrompt = `Chosen theme: ${themeInstruction}
-Target word count: ${targetWords} words (${minWords}–${maxWords} words, ~${approxTotalSentences} sentences across ${approxParagraphs} paragraph(s))
+  const userPrompt = `Target word count: ${targetWords} words (${minWords}–${maxWords} words, ~${approxTotalSentences} sentences across ${approxParagraphs} paragraph(s))
 
 Candidate target words:
 ${wordListStr}
 
-Write the English passage first, followed by the "TITLE: ..." line at the very end.`;
+Select the best-fitting TOEFL-appropriate topic for these words, write the English passage first, and put the "TITLE: ..." line at the very end.`;
 
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
@@ -379,7 +370,7 @@ Write the English passage first, followed by the "TITLE: ..." line at the very e
   let titleEn = 'Untitled Story';
   let bodyLines = [...lines];
 
-  // 1. 末尾付近にある TITLE: 行を優先的に探す（推奨フォーマット）
+  // 1. 末尾付近にある TITLE: 行を優先的に探す
   let titleLineIdx = -1;
   for (let i = bodyLines.length - 1; i >= 0; i--) {
     if (/^TITLE\s*:/i.test(bodyLines[i])) {
@@ -394,7 +385,7 @@ Write the English passage first, followed by the "TITLE: ..." line at the very e
       'Untitled Story';
     bodyLines.splice(titleLineIdx, 1);
   } else if (
-    // 2. フォールバック: 先頭行が見出しっぽい短い行（ピリオド等で終わらない12語以下）だった場合
+    // 2. フォールバック: 先頭行が見出しっぽい短い行だった場合
     bodyLines.length > 1 &&
     bodyLines[0].split(/\s+/).length <= 12 &&
     !/[.!?]["']?$/.test(bodyLines[0])
@@ -403,8 +394,8 @@ Write the English passage first, followed by the "TITLE: ..." line at the very e
     bodyLines = bodyLines.slice(1);
   }
 
-  // マークダウン記号が混入した場合の軽いクリーニング
-  titleEn = titleEn.replace(/^["'#*\s]+|["'*\s]+$/g, '').trim() || 'Untitled Story';
+  titleEn =
+    titleEn.replace(/^["'#*\s]+|["'*\s]+$/g, '').trim() || 'Untitled Story';
 
   const fullBodyText = bodyLines.join(' ');
   const enSentences = splitEnglishIntoSentences(fullBodyText);
@@ -441,7 +432,7 @@ Write the English passage first, followed by the "TITLE: ..." line at the very e
   const usedTerms = detectUsedTargetTerms(
     candidateCards,
     fullBodyText,
-    primaryPickedCards
+    fallbackCards
   );
   const uniqueWordCount = countUniqueWordsInSentences(sentences);
 
@@ -484,7 +475,7 @@ export async function translateStorySentences(
 Translate the given English title and numbered English sentences into natural, accurate, readable Japanese that matches the tone and register of the passage.
 
 【Rules】
-1. Translate every numbered sentence 1-to-1 while preserving natural context flow and consistent style (e.g., だ・である調 for articles/fiction, natural spoken style for dialogue) across sentences.
+1. Translate every numbered sentence 1-to-1 while preserving natural context flow and consistent style (e.g., だ・である調 for academic/expository passages, natural spoken style for dialogue) across sentences.
 2. Output strictly valid JSON matching this schema:
 {
   "titleJa": "タイトルの自然な日本語訳",
@@ -732,7 +723,6 @@ Create 2 multiple-choice comprehension questions in Japanese to verify that the 
       Math.min(Math.max(0, rawOptions.length - 1), Number(q.correctIndex) || 0)
     );
 
-    // LLMが0番目や1番目に正解を偏らせるのを防ぐため選択肢をランダムに並べ替える
     if (rawOptions.length === 4) {
       const indexedOptions = rawOptions.map((text, idx) => ({
         text,
