@@ -458,7 +458,8 @@ export const AddModal: React.FC<AddModalProps> = ({
         storyTtsProvider,
         settings,
         storyWpmMode,
-        existingTitles
+        existingTitles,
+        stories
       );
 
       onStoryCreated(generated);

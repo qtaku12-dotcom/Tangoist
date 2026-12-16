@@ -19,6 +19,15 @@ const STORIES_KEY = 'tangoist_stories';
 const DEFAULT_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL';
 const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
 
+const VALID_CEFR_LEVELS = new Set(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']);
+
+function sanitizeCefrLevel(raw: any): GeneratedStory['cefrLevel'] {
+  if (typeof raw === 'string' && VALID_CEFR_LEVELS.has(raw.toUpperCase())) {
+    return raw.toUpperCase() as GeneratedStory['cefrLevel'];
+  }
+  return undefined;
+}
+
 export const DEFAULT_SETTINGS: AppSettings = {
   elevenlabsApiKey: '',
   elevenlabsVoiceId: DEFAULT_ELEVENLABS_VOICE_ID,
@@ -341,6 +350,7 @@ export function getStoredStories(): GeneratedStory[] {
     const parsed = JSON.parse(raw);
     return parsed.map((s: any) => ({
       ...s,
+      cefrLevel: sanitizeCefrLevel(s.cefrLevel),
       ttsProvider: sanitizeTTSProvider(s.ttsProvider, Boolean(s.audioUrl)),
       lookedUpWords: Array.isArray(s.lookedUpWords) ? s.lookedUpWords : [],
       wpmMode: Boolean(s.wpmMode),
@@ -370,6 +380,7 @@ export function mapDBToStory(row: any): GeneratedStory {
     usedTerms: Array.isArray(row.used_terms) ? row.used_terms : [],
     model: row.model,
     length: row.length,
+    cefrLevel: sanitizeCefrLevel(row.cefr_level),
     ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
     audioUrl: row.audio_url ?? undefined,
     wordTimings: Array.isArray(row.word_timings) ? row.word_timings : undefined,

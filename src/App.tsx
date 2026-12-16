@@ -166,6 +166,7 @@ async function upsertStoriesToSupabase(
       used_terms: s.usedTerms,
       model: s.model,
       length: s.length,
+      cefr_level: s.cefrLevel ?? null,
       tts_provider: s.ttsProvider,
       audio_url: s.audioUrl ?? null,
       word_timings: s.wordTimings ?? null,
@@ -188,6 +189,7 @@ async function upsertStoriesToSupabase(
 
   const withoutOptional = fullPayload.map(
     ({
+      cefr_level,
       word_timings,
       looked_up_words,
       total_word_count,
@@ -1057,7 +1059,6 @@ export default function App() {
                   settings={settings}
                   user={user}
                   onUpdateSettings={handleUpdateSettings}
-                  onBack={() => setCurrentTab('study')}
                 />
               )}
             </main>

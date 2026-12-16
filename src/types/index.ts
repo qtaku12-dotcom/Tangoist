@@ -124,6 +124,7 @@ export interface GeneratedStory {
   usedTerms: string[];
   model: StoryModelType;
   length: StoryLengthType;
+  cefrLevel?: StoryCefrLevelType;
   ttsProvider: StoryTTSProviderType;
   audioUrl?: string;
   wordTimings?: WordTiming[];
