@@ -16,6 +16,7 @@ import {
   FileText,
   Sparkles,
   Search,
+  Award,
 } from 'lucide-react';
 import type {
   Deck,
@@ -59,6 +60,15 @@ interface LibraryTabProps {
   onOpenStory: (storyId: string) => void;
   onDeleteStory: (storyId: string) => void;
 }
+
+const CEFR_SUB_LABEL: Record<string, string> = {
+  A1: '初級レベル',
+  A2: '初中級レベル',
+  B1: 'TOEFL基礎レベル',
+  B2: 'TOEFL標準レベル',
+  C1: 'TOEFL上級レベル',
+  C2: '最上級・学術レベル',
+};
 
 function formatDateTime(isoString: string): string {
   const d = new Date(isoString);
@@ -334,118 +344,159 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           </button>
         </div>
 
-        {/* メタデータ統計グリッド */}
-        <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {/* WPM */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">WPM</span>
-              <Timer className="w-4 h-4 text-blue-600" />
-            </div>
-            <div>
-              {typeof selectedStory.measuredWpm === 'number' &&
-              selectedStory.measuredWpm > 0 ? (
-                <>
-                  <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
-                    {selectedStory.measuredWpm}
-                    <span className="text-xs font-bold text-slate-500 ml-1">
-                      WPM
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    読解スピード
-                  </p>
-                </>
-              ) : (
-                <>
-                  <div className="text-lg font-black text-slate-400">未計測</div>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    WPM測定なし
-                  </p>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* 読んだ時間 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                読んだ時間
-              </span>
-              <Clock className="w-4 h-4 text-blue-600" />
-            </div>
-            <div>
-              <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
-                {formatReadingDuration(selectedStory.readingSeconds)}
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                辞書参照時間を除く
-              </p>
-            </div>
-          </div>
-
-          {/* 理解率（語彙カバー率） */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">語彙カバー率</span>
-              <CheckCircle2 className="w-4 h-4 text-blue-600" />
-            </div>
-            <div>
-              <div
-                className={`text-2xl font-black font-mono tracking-tight ${
-                  comp.rate >= 96
-                    ? 'text-emerald-600'
-                    : comp.rate >= 95
-                    ? 'text-blue-600'
-                    : 'text-amber-600'
-                }`}
-              >
-                {comp.rate}%
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                未知語: {comp.unknownCount}語
-              </p>
-            </div>
-          </div>
-
-          {/* 総合単語数 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                総合単語数
-              </span>
-              <FileText className="w-4 h-4 text-blue-600" />
-            </div>
-            <div>
-              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
-                {totalWords.toLocaleString()}
-                <span className="text-xs font-bold text-slate-500 ml-1">語</span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                設定単語数: 約{selectedStory.length}語
-              </p>
-            </div>
-          </div>
-
-          {/* ユニーク単語数 & TTR */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between col-span-2 sm:col-span-2">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                単語の種類
-              </span>
-              <Sparkles className="w-4 h-4 text-blue-600" />
-            </div>
-            <div className="flex items-baseline justify-between">
-              <div>
-                <span className="text-2xl font-black font-mono text-slate-900 tracking-tight">
-                  {uniqueWords.toLocaleString()}
+        {/* メタデータ統計グリッド（上段：語彙カバー率・CEFR / 下段：総合単語数・単語の種類・WPM・読んだ時間） */}
+        <section className="space-y-3">
+          {/* 上段：語彙カバー率 ＆ CEFR */}
+          <div className="grid grid-cols-2 gap-3">
+            {/* 1. 語彙カバー率 */}
+            <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+              <div className="flex items-center justify-between text-slate-400 mb-2">
+                <span className="text-xs font-bold text-slate-500">
+                  語彙カバー率
                 </span>
-                <span className="text-xs font-bold text-slate-500 ml-1">語</span>
+                <CheckCircle2 className="w-4 h-4 text-blue-600" />
               </div>
-              <span className="text-xs font-bold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-full font-mono">
-                TTR {ttrPercent}%
-              </span>
+              <div>
+                <div
+                  className={`text-2xl font-black font-mono tracking-tight ${
+                    comp.rate >= 96
+                      ? 'text-emerald-600'
+                      : comp.rate >= 95
+                      ? 'text-blue-600'
+                      : 'text-amber-600'
+                  }`}
+                >
+                  {comp.rate}%
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  未知語: {comp.unknownCount}語
+                </p>
+              </div>
+            </div>
+
+            {/* 2. CEFR */}
+            <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+              <div className="flex items-center justify-between text-slate-400 mb-2">
+                <span className="text-xs font-bold text-slate-500">CEFR</span>
+                <Award className="w-4 h-4 text-blue-600" />
+              </div>
+              <div>
+                {selectedStory.cefrLevel ? (
+                  <>
+                    <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                      {selectedStory.cefrLevel}
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      {CEFR_SUB_LABEL[selectedStory.cefrLevel] || '推定レベル'}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-lg font-black text-slate-400">
+                      未判定
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      判定データなし
+                    </p>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* 下段：総合単語数 ＆ 単語の種類 ＆ WPM ＆ 読んだ時間 */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {/* 3. 総合単語数 */}
+            <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+              <div className="flex items-center justify-between text-slate-400 mb-2">
+                <span className="text-xs font-bold text-slate-500">
+                  総合単語数
+                </span>
+                <FileText className="w-4 h-4 text-blue-600" />
+              </div>
+              <div>
+                <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
+                  {totalWords.toLocaleString()}
+                  <span className="text-xs font-bold text-slate-500 ml-1">
+                    語
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  設定: 約{selectedStory.length}語
+                </p>
+              </div>
+            </div>
+
+            {/* 4. 単語の種類 */}
+            <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+              <div className="flex items-center justify-between text-slate-400 mb-2">
+                <span className="text-xs font-bold text-slate-500">
+                  単語の種類
+                </span>
+                <Sparkles className="w-4 h-4 text-blue-600" />
+              </div>
+              <div>
+                <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
+                  {uniqueWords.toLocaleString()}
+                  <span className="text-xs font-bold text-slate-500 ml-1">
+                    語
+                  </span>
+                </div>
+                <p className="text-[11px] font-mono text-slate-400 mt-1">
+                  TTR {ttrPercent}%
+                </p>
+              </div>
+            </div>
+
+            {/* 5. WPM */}
+            <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+              <div className="flex items-center justify-between text-slate-400 mb-2">
+                <span className="text-xs font-bold text-slate-500">WPM</span>
+                <Timer className="w-4 h-4 text-blue-600" />
+              </div>
+              <div>
+                {typeof selectedStory.measuredWpm === 'number' &&
+                selectedStory.measuredWpm > 0 ? (
+                  <>
+                    <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
+                      {selectedStory.measuredWpm}
+                      <span className="text-xs font-bold text-slate-500 ml-1">
+                        WPM
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      読解スピード
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-lg font-black text-slate-400">
+                      未計測
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      WPM測定なし
+                    </p>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* 6. 読んだ時間 */}
+            <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+              <div className="flex items-center justify-between text-slate-400 mb-2">
+                <span className="text-xs font-bold text-slate-500">
+                  読んだ時間
+                </span>
+                <Clock className="w-4 h-4 text-blue-600" />
+              </div>
+              <div>
+                <div className="text-lg sm:text-xl font-black font-mono text-slate-900 tracking-tight">
+                  {formatReadingDuration(selectedStory.readingSeconds)}
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  辞書参照を除く
+                </p>
+              </div>
             </div>
           </div>
         </section>
@@ -1069,6 +1120,14 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                         >
                           理解率 {rate}%
                         </span>
+                        {story.cefrLevel && (
+                          <>
+                            <span>•</span>
+                            <span className="font-mono font-bold text-slate-600">
+                              {story.cefrLevel}
+                            </span>
+                          </>
+                        )}
                         {typeof story.measuredWpm === 'number' &&
                           story.measuredWpm > 0 && (
                             <>
