@@ -48,6 +48,16 @@ interface FlashcardStudyProps {
 const SHUFFLE_PREF_KEY = 'tangoist_shuffle_enabled';
 const DIRECTION_PREF_KEY = 'tangoist_study_direction';
 
+function triggerHaptic(pattern: number | number[]) {
+  if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+    try {
+      navigator.vibrate(pattern);
+    } catch {
+      // 非対応ブラウザやサイレントエラーを無視
+    }
+  }
+}
+
 function shuffleCards(list: Flashcard[]): Flashcard[] {
   const arr = [...list];
   for (let i = arr.length - 1; i > 0; i--) {
@@ -109,6 +119,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const lastHapticRatingRef = useRef<ReviewRating | null>(null);
+  const lastCompleteHapticReadyRef = useRef(false);
 
   const [isExiting, setIsExiting] = useState(false);
   const [exitRating, setExitRating] = useState<ReviewRating | null>(null);
@@ -202,7 +215,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     lastAutoPlayedKeyRef.current = null;
   }, [isNormalMode, studyDirection]);
 
-    // 音声再生（visualSide: 画面上の表面/裏面。日→英モード時は元のデータ側を反転して渡す）
+  // 音声再生（visualSide: 画面上の表面/裏面。日→英モード時は元のデータ側を反転して渡す）
   const handlePlayAudio = useCallback(
     async (cardToPlay: Flashcard, visualSide: 'front' | 'back') => {
       const actualDataSide: 'front' | 'back' = isReverseDirection
@@ -222,7 +235,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     },
     [settings, isReverseDirection]
   );
-
 
   // カードが切り替わったら再生済み記録をリセット
   useEffect(() => {
@@ -389,6 +401,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const handlePointerDown = (e: React.PointerEvent) => {
     if (isExiting || isModeMenuOpen) return;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
+    lastHapticRatingRef.current = null;
     setIsDragging(true);
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
   };
@@ -398,6 +411,15 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     const dx = e.clientX - dragStartRef.current.x;
     const dy = e.clientY - dragStartRef.current.y;
     setDragOffset({ x: dx, y: dy * 0.35 });
+
+    // しきい値をまたいだ瞬間だけ軽く振動
+    const currentRating = getSwipeRating(dx);
+    if (currentRating !== lastHapticRatingRef.current) {
+      lastHapticRatingRef.current = currentRating;
+      if (currentRating !== null) {
+        triggerHaptic(10);
+      }
+    }
   };
 
   const handlePointerUp = () => {
@@ -409,6 +431,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     const rating = getSwipeRating(dx);
 
     if (rating !== null) {
+      triggerHaptic(20); // 確定時の振動
       setIsExiting(true);
       setExitRating(rating);
 
@@ -431,12 +454,14 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       setDragOffset({ x: 0, y: 0 });
     }
 
+    lastHapticRatingRef.current = null;
     dragStartRef.current = null;
   };
 
   const handleCompletePointerDown = (e: React.PointerEvent) => {
     if (isExiting || isModeMenuOpen) return;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
+    lastCompleteHapticReadyRef.current = false;
     setIsDragging(true);
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
   };
@@ -446,6 +471,14 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     const dx = e.clientX - dragStartRef.current.x;
     const dy = e.clientY - dragStartRef.current.y;
     setDragOffset({ x: dx, y: dy });
+
+    const isReady = Math.hypot(dx, dy) >= 80;
+    if (isReady !== lastCompleteHapticReadyRef.current) {
+      lastCompleteHapticReadyRef.current = isReady;
+      if (isReady) {
+        triggerHaptic(10);
+      }
+    }
   };
 
   const handleCompletePointerUp = () => {
@@ -457,6 +490,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     const distance = Math.hypot(dx, dy);
 
     if (distance >= 80) {
+      triggerHaptic(20);
       setIsExiting(true);
       const exitDistance =
         typeof window !== 'undefined'
@@ -474,6 +508,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       setDragOffset({ x: 0, y: 0 });
     }
 
+    lastCompleteHapticReadyRef.current = false;
     dragStartRef.current = null;
   };
 
@@ -845,7 +880,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             )}
           </div>
         )}
-
       </div>
 
       <div className="flex-1 flex items-center justify-center px-4 pb-6 pt-2 max-w-xl mx-auto w-full relative touch-none overflow-hidden">
@@ -1103,4 +1137,3 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     </div>
   );
 };
-
