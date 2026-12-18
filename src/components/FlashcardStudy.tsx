@@ -399,6 +399,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     : null;
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      const ok = navigator.vibrate(100);
+      console.log('vibrate result:', ok);
+    }
     if (isExiting || isModeMenuOpen) return;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
     lastHapticRatingRef.current = null;
