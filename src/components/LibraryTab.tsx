@@ -14,8 +14,7 @@ import {
   Clock,
   CheckCircle2,
   FileText,
-  Sparkles,
-  Search,
+  Shapes,
   Award,
 } from 'lucide-react';
 import type {
@@ -433,7 +432,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                 <span className="text-xs font-bold text-slate-500">
                   単語の種類
                 </span>
-                <Sparkles className="w-4 h-4 text-blue-600" />
+                <Shapes className="w-4 h-4 text-blue-600" />
               </div>
               <div>
                 <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
