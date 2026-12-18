@@ -826,7 +826,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           )}
         </div>
 
-        {/* カウンター表示（通常モード時は進捗バーなし・数字中央配置 / FSRS時は進捗バー付き） */}
+        {/* カウンター表示（通常モード時は進捗バーなし・数字中央配置 / FSRS時は進捗バーのみ） */}
         {studyQueue.length > 0 && (
           <div className="mt-8 max-w-xl mx-auto w-full">
             {isNormalMode ? (
@@ -836,22 +836,16 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 </span>
               </div>
             ) : (
-              <>
-                <div className="flex justify-end items-center mb-1.5 px-0.5">
-                  <span className="text-xs font-bold text-slate-500 font-mono">
-                    {Math.min(currentIndex, studyQueue.length)} / {studyQueue.length}枚
-                  </span>
-                </div>
-                <div className="w-full bg-slate-200/80 h-3.5 sm:h-3 rounded-full overflow-hidden">
-                  <div
-                    className="bg-blue-600 h-full rounded-full transition-all duration-300"
-                    style={{ width: `${progressPercent}%` }}
-                  />
-                </div>
-              </>
+              <div className="w-full bg-slate-200/80 h-3.5 sm:h-3 rounded-full overflow-hidden">
+                <div
+                  className="bg-blue-600 h-full rounded-full transition-all duration-300"
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
             )}
           </div>
         )}
+
       </div>
 
       <div className="flex-1 flex items-center justify-center px-4 pb-6 pt-2 max-w-xl mx-auto w-full relative touch-none overflow-hidden">
