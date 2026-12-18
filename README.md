@@ -1,6 +1,6 @@
-# Tangoist (単語イスト)
+# Tangoist
 
-**SLA（第二言語習得論）の知見**をアルゴリズムとUI設計に落とし込んだ、次世代クロスプラットフォーム英単語・英語学習PWAアプリです。
+**SLA（第二言語習得論）の知見**をアルゴリズムとUI設計に落とし込んだ、英語学習PWAアプリです。
 
 <p align="left">
   <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white" />
@@ -11,7 +11,7 @@
 </p>
 
 ## 🚀 公開URL / デモ
-- **アプリURL**: `https://your-app-url.vercel.app` （※デプロイ先のURLに差し替えてください）
+- **アプリURL**: `https://your-app-url.vercel.app`
 
 ---
 
@@ -28,7 +28,6 @@
 | :--- | :--- |
 | **分散学習 / テスト効果**<br>(Spaced Repetition & Retrieval Practice) | **ts-fsrs** を採用し、目標記憶定着率（80〜95%）に基づき忘却曲線上で最適な復習タイミングを自動算出[span_0](start_span)[span_0](end_span)。 |
 | **インプット仮説 ($i+1$)**<br>＆ **語彙カバー率（95〜98%）** | 総語数の **4%（約25語に1語）** をターゲット語彙として自動計算して本文に挿入[span_1](start_span)[span_1](end_span)。さらに**直近30日間の読解実績（180語以上・理解率96%以上・基準WPM達成）**からユーザーの確定CEFRレベルを自動判定し、周辺語彙の難易度を `B1–B2` / `B2–C1` / `C1–C2` のグラデーション帯域に動的キャリブレーション[span_2](start_span)[span_2](end_span)。 |
-| **偶発的語彙学習 & 文脈手がかり**<br>(Contextual Clues) | AIストーリー生成時に、ターゲット語彙の周囲へ同格・対比・因果関係などの文脈手がかり（Contextual Clues）を配置するようプロンプトを設計[span_3](start_span)[span_3](end_span)。 |
 | **気づき仮説 / 意識化**<br>(Noticing Hypothesis) | 英文中の**ターゲット語彙のハイライト表示**、オンデマンドでの**入れ子構造対応SVOC構文解析**、ElevenLabsのタイムスタンプAPIを活用した**単語単位の音声同期ハイライト**により、言語形式への「気づき」を促すUIを実装[span_4](start_span)[span_4](end_span)。 |
 | **アウトプット仮説**<br>(Pushed Output) | 読んだストーリー内の必須単語を強制的に使用させる**ライティング演習**を実装[span_5](start_span)[span_5](end_span)。語数制限とAI添削（文法・語法・コロケーション・自然な表現）により、学習者の「言いたいことと実際に書けることのギャップ」を可視化[span_6](start_span)[span_6](end_span)。 |
 | **多読 / 流暢さの向上**<br>(Reading Fluency / WPM) | **WPM（1分あたりの読解語数）測定モード**を搭載[span_7](start_span)[span_7](end_span)。ストップウォッチで計測した速度と**理解度確認クイズ（4択）**の結果をDBに保存し、流し読みを防ぎながら読解スピードをトラッキング[span_8](start_span)[span_8](end_span)。 |
@@ -44,7 +43,7 @@
 
 ### 2. AIストーリー生成・読解・音声同期ハイライト
 - 単語帳とステータス（新規 / 学習中 / 復習）で絞り込み、TOEFL形式の英文パッセージを自動生成[span_13](start_span)[span_13](end_span)。
-- オンデマンド生成（本文のみ先に生成し、必要に応じて1文対訳・SVOC解析・理解度テストを生成）により待ち時間とAPIコストを最適化[span_14](start_span)[span_14](end_span)。
+- オンデマンド生成（本文のみ先に生成し、必要に応じてターゲット単語のハイライト・対訳・SVOC解析・リスニング音声・理解度テストを生成）により待ち時間とAPIコストを最適化[span_14](start_span)[span_14](end_span)。
 
 ### 3. AIライティング演習 ＆ 添削レポート
 - ターゲット単語の活用・コロケーションを厳密に評価し、スコア・修正箇所・模範解答を提示[span_15](start_span)[span_15](end_span)。
