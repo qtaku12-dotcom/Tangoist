@@ -1,60 +1,102 @@
-# Tangoist (単語イスト) 🚀
+# Tangoist (単語イスト)
 
-> **AnkiのFSRSアルゴリズム** × **Quizlet風の立体カード反転・スワイプUI** × **AIストーリー生成＆チャット形式トーク学習** × **高音質TTS（Gemini TTS / ElevenLabs / 端末標準音声）対応**の次世代クロスプラットフォーム英単語学習アプリ
+**SLA（第二言語習得論）の知見**をアルゴリズムとUI設計に落とし込んだ、次世代クロスプラットフォーム英単語・英語学習PWAアプリです。
 
-MacBook（PC）でもスマートフォン（iOS / Android）でも、ブラウザまたはPWA（ホーム画面追加）経由でシームレスに動作します[span_1](start_span)[span_1](end_span)。
+<p align="left">
+  <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white" />
+  <img src="https://img.shields.io/badge/TypeScript-7.0-3178C6?logo=typescript&logoColor=white" />
+  <img src="https://img.shields.io/badge/Vite-8.3-646CFF?logo=vite&logoColor=white" />
+  <img src="https://img.shields.io/badge/TailwindCSS-4.3-06B6D4?logo=tailwindcss&logoColor=white" />
+  <img src="https://img.shields.io/badge/Supabase-Auth%20%2F%20DB%20%2F%20Edge%20Functions-3ECF8E?logo=supabase&logoColor=white" />
+</p>
 
----
-
-## 🌟 主な特徴
-
-### 1. FSRS
-- 従来型SM-2よりも復習回数を約20〜30%削減しながら、目標記憶定着率（初期値90%、80〜95%で調整可能）を高精度に維持[span_2](start_span)[span_2](end_span)。
-- 4段階評価（**もう一度 / 難しい / 正解 / 簡単**）のスワイプ操作時に、次回復習までの間隔（「1分」「10分」「1日」「4日」など）をリアルタイム計算して表示[span_3](start_span)[span_3](end_span)。
-- カードの安定度（Stability）、難易度（Difficulty）、復習回数を自動管理し、**FSRSモード**と**通常モード**をワンタップで切り替え可能[span_4](start_span)[span_4](end_span)。
-
-### 2. 立体反転カード & スワイプ操作
-- **立体の3D反転カード**（CSS 3D Transform：タップ・クリックまたは `Space` キーで表面と裏面が180度滑らかに回転）[span_5](start_span)[span_5](end_span)。
-- **物理感覚の4方向スワイプジェスチャー**（FSRSモード時）[span_6](start_span)[span_6](end_span)：
-  - 👉 **右スワイプ**: 「正解 (Good)」 / 大きく右スワイプで「簡単 (Easy)」[span_7](start_span)[span_7](end_span)
-  - 👈 **左スワイプ**: 「もう一度 (Again)」 / 浅く左スワイプで「難しい (Hard)」[span_8](start_span)[span_8](end_span)
-  - ※ 通常モード時は左右スワイプで「分かる / 分からない」の2択仕分けに対応[span_9](start_span)[span_9](end_span)。
-- **PC向けキーボードショートカット**[span_10](start_span)[span_10](end_span)：
-  - `Space`: カード反転[span_11](start_span)[span_11](end_span)
-  - `1`: もう一度 (Again) / 分からない[span_12](start_span)[span_12](end_span)
-  - `2`: 難しい (Hard) ※FSRSモード時[span_13](start_span)[span_13](end_span)
-  - `3`: 正解 (Good) / 分かる[span_14](start_span)[span_14](end_span)
-  - `4`: 簡単 (Easy) ※FSRSモード時[span_15](start_span)[span_15](end_span)
-  - `R`: 発音音声を再再生[span_16](start_span)[span_16](end_span)
-
-### 3. AIストーリー生成 ＆ 単語ハイライト付き音声プレイヤー
-- 登録した単語帳（または全単語）から、Gemini API を用いて自然な英語ストーリー／コラムを自動生成（長さ3段階：短め・標準・長め）[span_17](start_span)[span_17](end_span)。
-- **単語単位のリアルタイム同期ハイライト**：音声再生に合わせて読み上げ中の単語が自動でハイライトされ、任意の単語をタップするとその箇所から即座に再生[span_18](start_span)[span_18](end_span)。
-- ワンタップでの**日本語訳（1文ごとの対訳）表示切り替え**や、±10秒シーク操作に対応[span_19](start_span)[span_19](end_span)。
-
-### 5. 端末標準音声（無料）＆ クラウド高音質TTS（BYOK）両対応
-- **端末標準音声 (Web Speech API)**：APIキー不要・完全無料・オフラインで即座に英語発音を再生[span_22](start_span)[span_22](end_span)。
-- **Gemini TTS (`gemini-3.8-flash-lite-tts`)**：Google AI Studio の Gemini APIキーで自然なAI音声を生成[span_23](start_span)[span_23](end_span)。
-- **ElevenLabs (`eleven_flash_v2_5`)**：ElevenLabs APIキーで超高品質ボイスおよび単語単位タイムスタンプ付き音声を生成[span_24](start_span)[span_24](end_span)。
-- 生成された音声はクラウドストレージにキャッシュされ、2回目以降はAPI消費なしで高速再生[span_25](start_span)[span_25](end_span)。
-
-- **クラウド同期 ＆ Web Push通知**：Googleアカウントでログインすると、デッキ・カード・学習履歴・ストーリー・トーク履歴を Supabase に自動同期[span_27](start_span)[span_27](end_span)。復習待ち枚数や指定時刻に応じたスマホへのプッシュ通知・アプリアイコンバッジ表示にも対応[span_28](start_span)[span_28](end_span)。
+## 🚀 公開URL / デモ
+- **アプリURL**: `https://your-app-url.vercel.app` （※デプロイ先のURLに差し替えてください）
 
 ---
 
-## 🧭 アプリ画面構成（サイドバーナビゲーション）
-1. 🗂️ **フラッシュカード**：FSRSモード／通常モード切替、対象フォルダ選択、シャッフル再生、スワイプ学習[span_29](start_span)[span_29](end_span)
-2. 📖 **ストーリー**：AIが生成した英語長文のリスニング・リーディング・対訳確認[span_30](start_span)[span_30](end_span)
-3. 📚 **ライブラリ**：デッキ（フォルダ）一覧、カードの検索・編集・削除・進捗リセット、生成済みストーリー一覧[span_32](start_span)[span_32](end_span)
-4. 📅 **スケジュール**：日別の学習実績と今後の復習予定数のカレンダー表示[span_33](start_span)[span_33](end_span)
-5. ➕ **新規作成**：フラッシュカード作成（テキスト一括インポート対応）および AIストーリー生成[span_34](start_span)[span_34](end_span)
-6. ⚙️ **設定**：Googleアカウント同期、Gemini / ElevenLabs APIキー設定、1日の新規カード上限、FSRS目標定着率、リマインド通知設定[span_35](start_span)[span_35](end_span)
+## 💡 開発の背景・解決した課題
+既存の英語学習アプリは「単語暗記（Anki等）」「多読・リスニング」「英作文」が分断されており、**「覚えた単語を実際の文脈で理解し、自分で使えるようにする（自動化）」**までの導線が欠けていました。
+
+そこで、**SLA（第二言語習得論）の理論をプロダクトの仕様・ロジックとして実装**し、スキマ時間のインプットからアウトプットまでを一気通貫で回せる学習環境を個人開発しました。
 
 ---
 
-## 🚀 起動方法
+## 📚 SLA（第二言語習得論）の理論と実装の対応
 
-### 開発サーバーの起動
-```bash
-npm install
-npm run dev
+| SLAの理論・概念 | アプリ内での具体的な実装・数値設計 |
+| :--- | :--- |
+| **分散学習 / テスト効果**<br>(Spaced Repetition & Retrieval Practice) | **ts-fsrs** を採用し、目標記憶定着率（80〜95%）に基づき忘却曲線上で最適な復習タイミングを自動算出[span_0](start_span)[span_0](end_span)。 |
+| **インプット仮説 ($i+1$)**<br>＆ **語彙カバー率（95〜98%）** | 総語数の **4%（約25語に1語）** をターゲット語彙として自動計算して本文に挿入[span_1](start_span)[span_1](end_span)。さらに**直近30日間の読解実績（180語以上・理解率96%以上・基準WPM達成）**からユーザーの確定CEFRレベルを自動判定し、周辺語彙の難易度を `B1–B2` / `B2–C1` / `C1–C2` のグラデーション帯域に動的キャリブレーション[span_2](start_span)[span_2](end_span)。 |
+| **偶発的語彙学習 & 文脈手がかり**<br>(Contextual Clues) | AIストーリー生成時に、ターゲット語彙の周囲へ同格・対比・因果関係などの文脈手がかり（Contextual Clues）を配置するようプロンプトを設計[span_3](start_span)[span_3](end_span)。 |
+| **気づき仮説 / 意識化**<br>(Noticing Hypothesis) | 英文中の**ターゲット語彙のハイライト表示**、オンデマンドでの**入れ子構造対応SVOC構文解析**、ElevenLabsのタイムスタンプAPIを活用した**単語単位の音声同期ハイライト**により、言語形式への「気づき」を促すUIを実装[span_4](start_span)[span_4](end_span)。 |
+| **アウトプット仮説**<br>(Pushed Output) | 読んだストーリー内の必須単語を強制的に使用させる**ライティング演習**を実装[span_5](start_span)[span_5](end_span)。語数制限とAI添削（文法・語法・コロケーション・自然な表現）により、学習者の「言いたいことと実際に書けることのギャップ」を可視化[span_6](start_span)[span_6](end_span)。 |
+| **多読 / 流暢さの向上**<br>(Reading Fluency / WPM) | **WPM（1分あたりの読解語数）測定モード**を搭載[span_7](start_span)[span_7](end_span)。ストップウォッチで計測した速度と**理解度確認クイズ（4択）**の結果をDBに保存し、流し読みを防ぎながら読解スピードをトラッキング[span_8](start_span)[span_8](end_span)。 |
+| **学習の継続・習慣化**<br>(Motivation & Habit Loop) | GitHub風の**年間学習ヒートマップ**・連続学習日数（ストリーク）・アクティブ利用時間の可視化[span_9](start_span)[span_9](end_span)。さらに **Web Push通知** で通知を増やさず `tag` 上書きで復習枚数だけを静かに更新し、認知負荷を抑えつつ学習トリガーを設計[span_10](start_span)[span_10](end_span)。 |
+
+---
+
+## ✨ 主な機能
+
+### 1. FSRS × 3D反転スワイプカード
+- 4段階評価（もう一度 / 難しい / 正解 / 簡単）と次回間隔のリアルタイム表示[span_11](start_span)[span_11](end_span)。
+- PC向けキーボードショートカット（`Space`, `1`〜`4`, `R`）および通常モードでのシャッフル・出題方向切替（英→日 / 日→英）[span_12](start_span)[span_12](end_span)。
+
+### 2. AIストーリー生成・読解・音声同期ハイライト
+- 単語帳とステータス（新規 / 学習中 / 復習）で絞り込み、TOEFL形式の英文パッセージを自動生成[span_13](start_span)[span_13](end_span)。
+- オンデマンド生成（本文のみ先に生成し、必要に応じて1文対訳・SVOC解析・理解度テストを生成）により待ち時間とAPIコストを最適化[span_14](start_span)[span_14](end_span)。
+
+### 3. AIライティング演習 ＆ 添削レポート
+- ターゲット単語の活用・コロケーションを厳密に評価し、スコア・修正箇所・模範解答を提示[span_15](start_span)[span_15](end_span)。
+
+### 4. 長押しAI辞書（2層キャッシュ構造）
+- ストーリー・ライティング内の単語を長押しで文脈に応じた意味・品詞・ニュアンスを即座に表示し、そのまま単語帳へ登録可能[span_16](start_span)[span_16](end_span)。
+- **LocalStorage → Supabase DB → Gemini API** の2層キャッシュで高速化とAPI節約を両立[span_17](start_span)[span_17](end_span)。
+
+### 5. アクティビティ可視化 ＆ PWA / Web Push通知
+- Service Worker + Supabase Edge Functions (Deno) によるバックグラウンドPush通知とアプリアイコンバッジ同期[span_18](start_span)[span_18](end_span)。
+
+---
+
+## 🛠 技術スタック
+
+| カテゴリ | 使用技術 |
+| :--- | :--- |
+| **フロントエンド** | React 19, TypeScript, Vite, Tailwind CSS v4, Lucide React[span_19](start_span)[span_19](end_span) |
+| **学習アルゴリズム** | ts-fsrs[span_20](start_span)[span_20](end_span) |
+| **BaaS / 認証 / DB** | Supabase (Auth / PostgreSQL / Storage / Edge Functions / Deno)[span_21](start_span)[span_21](end_span) |
+| **AI / TTS API (BYOK)** | Google Gemini API, ElevenLabs API, Web Speech API[span_22](start_span)[span_22](end_span) |
+| **PWA / 通知** | Service Worker, Web Push API (`web-push`), App Badging API[span_23](start_span)[span_23](end_span) |
+| **ホスティング** | Vercel[span_24](start_span)[span_24](end_span) |
+
+---
+
+## 🧠 設計・実装で工夫したポイント
+
+1. **SLAの指標をコードで定量管理**
+   - 「なんとなく難しい/易しい」ではなく、`totalWordCount >= 180`、`comprehensionRate >= 96`、`measuredWpm >= 基準値`、`直近30日以内で2本以上` といった明確なゲート条件を TypeScript（`storyService.ts`）で実装し、CEFR帯域を自動キャリブレーションしています[span_25](start_span)[span_25](end_span)。
+2. **オフラインファースト＆安全なクラウド同期（IDマージ戦略）**
+   - LocalStorageで即座に読み書きしつつSupabaseと非同期同期。単純な上書きではなく **ID単位でマージ** し、未同期データを自動補完する設計です[span_26](start_span)[span_26](end_span)。1,000件超のデータもページネーション（`range`）で全件取得します[span_27](start_span)[span_27](end_span)。
+3. **BYOK（Bring Your Own Key）によるセキュリティとコスト設計**
+   - Gemini / ElevenLabs のAPIキーはクラウド保存対象から除外し、端末内（LocalStorage）にのみ保持することで漏洩リスクを低減しています[span_28](start_span)[span_28](end_span)。
+4. **モバイルPWAでのUX最適化**
+   - `visualViewport` API を用いたソフトキーボード表示時のレイアウト崩れ防止、ボトムシート表示中の背景スクロールロック、通知の重複防止（`tag` 上書き＆`renotify` 制御）など、毎日スマホで使うことを前提に作り込みました[span_29](start_span)[span_29](end_span)。
+
+---
+
+## 📁 ディレクトリ構成
+
+```text
+├── public/
+│   ├── manifest.json       # PWAマニフェスト
+│   └── sw.js               # Service Worker (Web Push / 通知消去 / バッジ制御)
+├── src/
+│   ├── components/         # UIコンポーネント (FlashcardStudy, StoryTab, WritingSheet, DictionarySheet 等)
+│   ├── services/           # ビジネスロジック・API連携 (fsrsService, storyService, writingService, pushService 等)
+│   ├── types/              # TypeScript型定義
+│   ├── App.tsx             # 状態管理・Supabase同期・ルーティング
+│   └── main.tsx            # エントリポイント・SW登録
+└── supabase/
+    └── functions/
+        └── send-fsrs-push/ # 定期実行用 Web Push 配信 Edge Function (Deno)
+
