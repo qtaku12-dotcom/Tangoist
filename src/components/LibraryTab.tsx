@@ -64,10 +64,10 @@ interface LibraryTabProps {
 const CEFR_SUB_LABEL: Record<string, string> = {
   A1: '初級レベル',
   A2: '初中級レベル',
-  B1: 'TOEFL基礎レベル',
-  B2: 'TOEFL標準レベル',
-  C1: 'TOEFL上級レベル',
-  C2: '最上級・学術レベル',
+  B1: 'TOEFL 42〜71点',
+  B2: 'TOEFL 72〜94点',
+  C1: 'TOEFL 95〜113点',
+  C2: 'TOEFL 114〜120点',
 };
 
 function formatDateTime(isoString: string): string {
@@ -439,7 +439,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                 <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
                   {uniqueWords.toLocaleString()}
                   <span className="text-xs font-bold text-slate-500 ml-1">
-                    語
+                    種類
                   </span>
                 </div>
                 <p className="text-[11px] font-mono text-slate-400 mt-1">
@@ -505,7 +505,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
         <section className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-2xs space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center space-x-2">
-              <Search className="w-4 h-4 text-blue-600" />
               <h3 className="text-sm font-extrabold text-slate-900">
                 辞書を引いた単語
               </h3>
@@ -517,7 +516,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
           {lookedUpWords.length === 0 ? (
             <p className="text-xs text-slate-400 py-4 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200">
-              辞書を引いた単語はありません（カバー率 100%）
+              辞書を引いた単語はありません
             </p>
           ) : (
             <div className="flex flex-wrap gap-2 pt-1">
@@ -541,9 +540,9 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           <section className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-2xs space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-slate-900">
-                ターゲット
+                ターゲット単語
               </h3>
-              <span className="text-xs font-mono font-bold text-slate-500">
+              <span className="text-xs font-mono font-bold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full">
                 {selectedStory.usedTerms.length} 語
               </span>
             </div>
