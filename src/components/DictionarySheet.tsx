@@ -99,21 +99,14 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
       return;
     }
 
-    const scrollY = window.scrollY;
     const html = document.documentElement;
     const body = document.body;
 
     const prevHtmlOverflow = html.style.overflow;
     const prevBodyOverflow = body.style.overflow;
-    const prevBodyPosition = body.style.position;
-    const prevBodyTop = body.style.top;
-    const prevBodyWidth = body.style.width;
 
     html.style.overflow = 'hidden';
     body.style.overflow = 'hidden';
-    body.style.position = 'fixed';
-    body.style.top = `-${scrollY}px`;
-    body.style.width = '100%';
 
     const preventBgTouchMove = (e: TouchEvent) => {
       const target = e.target as HTMLElement | null;
@@ -130,11 +123,8 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
       document.removeEventListener('touchmove', preventBgTouchMove);
       html.style.overflow = prevHtmlOverflow;
       body.style.overflow = prevBodyOverflow;
-      body.style.position = prevBodyPosition;
-      body.style.top = prevBodyTop;
-      body.style.width = prevBodyWidth;
-      window.scrollTo(0, scrollY);
     };
+
   }, [targetWord]);
 
   // decksの同期完了・削除・追加時に、selectedDeckIdが常に有効なデッキを指すよう同期
