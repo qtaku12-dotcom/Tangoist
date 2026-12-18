@@ -840,6 +840,13 @@ Deno.serve(async (req) => {
 });
 </file>
 
+<file path=".gitignore">
+node_modules
+dist
+/.env
+supabase/.temp
+</file>
+
 <file path="index.html">
 <!DOCTYPE html>
 <html lang="ja" class="h-full">
@@ -1720,13 +1727,6 @@ export const WritingSheet: React.FC<WritingSheetProps> = ({
     </>
   );
 };
-</file>
-
-<file path=".gitignore">
-node_modules
-dist
-/.env
-supabase/.temp
 </file>
 
 <file path="package.json">
@@ -3358,6 +3358,514 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         )}
       </div>
     </div>
+  );
+};
+</file>
+
+<file path="src/components/Sidebar.tsx">
+import React, { useState, useMemo, useRef, useEffect } from 'react';
+import type { User } from '@supabase/supabase-js';
+import { State } from 'ts-fsrs';
+import {
+  Layers,
+  BookOpen,
+  Library,
+  Plus,
+  Search,
+  X,
+  User as UserIcon,
+  Activity,
+  ListFilter,
+  Check,
+} from 'lucide-react';
+import type { TabType, Flashcard, Deck } from '../types';
+import { FlashcardIcon } from './icons/FlashcardIcon';
+
+interface SidebarProps {
+  isOpen: boolean;
+  onClose: () => void;
+  currentTab: TabType;
+  onTabChange: (tab: TabType) => void;
+  dueCount: number;
+  totalDecks: number;
+  cards: Flashcard[];
+  decks: Deck[];
+  onSelectHistoryCard?: (card: Flashcard) => void;
+  user?: User | null;
+}
+
+const STATE_FILTER_OPTIONS: { value: State; label: string }[] = [
+  { value: State.New, label: '新規' },
+  { value: State.Learning, label: '学習中' },
+  { value: State.Review, label: '復習' },
+  { value: State.Relearning, label: '再学習' },
+];
+
+function formatRelativeDate(isoString: string): string {
+  const date = new Date(isoString);
+  if (isNaN(date.getTime())) return '';
+
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.floor((startOfToday - startOfTarget) / (1000 * 60 * 60 * 24));
+
+  if (diffDays <= 0) return '今日';
+  if (diffDays === 1) return '昨日';
+  if (diffDays < 7) return `${diffDays}日前`;
+  if (date.getFullYear() === now.getFullYear()) {
+    return `${date.getMonth() + 1}月${date.getDate()}日`;
+  }
+  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+export const Sidebar: React.FC<SidebarProps> = ({
+  isOpen,
+  onClose,
+  currentTab,
+  onTabChange,
+  dueCount,
+  cards,
+  onSelectHistoryCard,
+  user,
+}) => {
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterState, setFilterState] = useState<State | null>(null);
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [viewportStyle, setViewportStyle] = useState<{
+    height: number;
+    offsetTop: number;
+  } | null>(null);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isSearching) {
+      const timer = setTimeout(() => {
+        searchInputRef.current?.focus();
+      }, 50);
+      return () => clearTimeout(timer);
+    }
+  }, [isSearching]);
+
+  useEffect(() => {
+    if (!isOpen || !isSearching) {
+      setViewportStyle(null);
+      return;
+    }
+
+    const updateViewport = () => {
+      const vv = window.visualViewport;
+      if (vv) {
+        setViewportStyle({
+          height: vv.height,
+          offsetTop: vv.offsetTop,
+        });
+      }
+      if (window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+    };
+
+    updateViewport();
+    window.visualViewport?.addEventListener('resize', updateViewport);
+    window.visualViewport?.addEventListener('scroll', updateViewport);
+    return () => {
+      window.visualViewport?.removeEventListener('resize', updateViewport);
+      window.visualViewport?.removeEventListener('scroll', updateViewport);
+    };
+  }, [isOpen, isSearching]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setIsFilterOpen(false);
+      setIsSearching(false);
+      setSearchQuery('');
+    }
+  }, [isOpen]);
+
+  const handleSelectTab = (tab: TabType) => {
+    onTabChange(tab);
+    onClose();
+  };
+
+  const handleCloseSearch = () => {
+    setIsSearching(false);
+    setSearchQuery('');
+  };
+
+  const historyCards = useMemo(() => {
+    return [...cards]
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      )
+      .filter((card) => {
+        if (filterState === null) return true;
+        const currentState = card.fsrs?.state ?? State.New;
+        return currentState === filterState;
+      });
+  }, [cards, filterState]);
+
+  const searchResultCards = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return [...cards]
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      )
+      .filter((card) => {
+        if (!query) return true;
+        return (
+          card.term.toLowerCase().includes(query) ||
+          card.definition.toLowerCase().includes(query)
+        );
+      });
+  }, [cards, searchQuery]);
+
+  const selectedStateLabel = useMemo(() => {
+    if (filterState === null) return 'すべて';
+    return (
+      STATE_FILTER_OPTIONS.find((opt) => opt.value === filterState)?.label ??
+      'すべて'
+    );
+  }, [filterState]);
+
+  const avatarUrl = user?.user_metadata?.avatar_url;
+  const initial = user?.email?.charAt(0).toUpperCase();
+
+  const navItems: {
+    id: TabType;
+    label: string;
+    icon: React.ReactNode;
+    badge?: string | number;
+    badgeHighlight?: boolean;
+  }[] = [
+    {
+      id: 'study',
+      label: 'フラッシュカード',
+      icon: <FlashcardIcon size={18} />,
+      badge: dueCount > 0 ? (dueCount > 99 ? '99+' : dueCount) : undefined,
+      badgeHighlight: true,
+    },
+    {
+      id: 'story',
+      label: 'ストーリー',
+      icon: <BookOpen className="w-4 h-4" />,
+    },
+    {
+      id: 'library',
+      label: 'ライブラリ',
+      icon: <Library className="w-4 h-4" />,
+    },
+    {
+      id: 'calendar',
+      label: 'アクティビティ',
+      icon: <Activity className="w-4 h-4" />,
+    },
+  ];
+
+  const searchViewContent = (
+    <div className="relative flex flex-col h-full bg-slate-50 border-r border-slate-200/80 w-screen md:w-80 select-none overflow-hidden">
+      <div className="px-5 pt-4 pb-2 bg-slate-50/90 backdrop-blur-xs flex-shrink-0 z-10">
+        <span className="text-xs font-bold text-slate-500">
+          {searchQuery.trim() ? '検索結果' : '最近'}
+        </span>
+      </div>
+
+      <div className="flex-1 overflow-y-auto overscroll-contain px-2.5 pb-24 space-y-0.5">
+        {searchResultCards.length === 0 ? (
+          <div className="px-4 py-12 text-center text-xs text-slate-400">
+            一致する単語が見つかりません
+          </div>
+        ) : (
+          searchResultCards.map((card) => (
+            <button
+              key={card.id}
+              type="button"
+              onClick={() => {
+                onSelectHistoryCard?.(card);
+                handleCloseSearch();
+                onClose();
+              }}
+              className="w-full flex items-center justify-between px-3 py-3.5 rounded-2xl text-left hover:bg-slate-200/60 active:bg-slate-200/80 transition"
+            >
+              <div className="flex items-center space-x-3.5 min-w-0 pr-3">
+                <Layers className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                <div className="min-w-0 flex items-baseline space-x-2">
+                  <span className="text-[14px] text-slate-800 font-normal truncate">
+                    {card.term}
+                  </span>
+                  <span className="text-xs text-slate-400 truncate">
+                    {card.definition}
+                  </span>
+                </div>
+              </div>
+
+              <span className="text-xs text-slate-400 flex-shrink-0">
+                {formatRelativeDate(card.createdAt)}
+              </span>
+            </button>
+          ))
+        )}
+      </div>
+
+      <div className="absolute bottom-0 left-0 right-0 z-20 px-3 pt-6 pb-3 bg-gradient-to-t from-slate-50 via-slate-50/85 to-transparent pointer-events-none flex items-center space-x-2.5">
+        <div className="pointer-events-auto flex-1 flex items-center bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg shadow-slate-900/5 rounded-full px-4 py-2.5">
+          <Search className="w-5 h-5 text-slate-500 mr-3 flex-shrink-0" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="検索"
+            className="w-full bg-transparent text-[16px] md:text-sm text-slate-900 placeholder-slate-400 outline-none select-text"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={handleCloseSearch}
+          className="pointer-events-auto w-11 h-11 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg shadow-slate-900/5 hover:bg-slate-100 active:scale-95 flex items-center justify-center text-slate-700 transition flex-shrink-0"
+          aria-label="検索を閉じる"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+    </div>
+  );
+
+  const defaultSidebarContent = (
+    <div className="flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-80 select-none">
+      <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
+        <button
+          type="button"
+          onClick={() => handleSelectTab('study')}
+          className="text-left group px-1"
+        >
+          <span className="text-lg font-extrabold tracking-tight text-slate-900">
+            Tangoist
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setIsSearching(true)}
+          className="p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95"
+          aria-label="単語を検索"
+          title="単語を検索"
+        >
+          <Search className="w-5 h-5" />
+        </button>
+      </div>
+
+      <div className="px-3 py-1 space-y-0.5 flex-shrink-0">
+        {navItems.map((item) => {
+          const isActive = currentTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleSelectTab(item.id)}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-all ${
+                isActive
+                  ? 'bg-slate-200/80 text-slate-900 font-bold'
+                  : 'text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 font-medium'
+              }`}
+            >
+              <div className="flex items-center space-x-3">
+                <span className={isActive ? 'text-slate-900' : 'text-slate-400'}>
+                  {item.icon}
+                </span>
+                <span>{item.label}</span>
+              </div>
+
+              {item.badge !== undefined && (
+                <span
+                  className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full ${
+                    item.badgeHighlight
+                      ? 'bg-blue-600 text-white shadow-2xs'
+                      : 'bg-slate-200/80 text-slate-600'
+                  }`}
+                >
+                  {item.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex-1 flex flex-col min-h-0 mt-3 pt-3 border-t border-slate-200/70 relative">
+        <div className="flex items-center justify-between px-5 pb-1.5 flex-shrink-0 relative">
+          <span className="text-xs font-bold text-slate-500 truncate pr-2">
+            {selectedStateLabel}
+          </span>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setIsFilterOpen((prev) => !prev)}
+              className={`p-1.5 rounded-lg transition ${
+                filterState !== null
+                  ? 'text-slate-900 bg-slate-200/80'
+                  : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/60'
+              }`}
+              title="ステータスで絞り込み"
+              aria-label="ステータスで絞り込み"
+            >
+              <ListFilter className="w-4 h-4" />
+            </button>
+
+            {isFilterOpen && (
+              <div className="absolute right-0 top-full mt-1 w-44 bg-white border border-slate-200 rounded-2xl shadow-lg p-1 z-30">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterState(null);
+                    setIsFilterOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
+                    filterState === null
+                      ? 'bg-slate-200/80 text-slate-900 font-bold'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <span>すべて</span>
+                  {filterState === null && <Check className="w-3.5 h-3.5" />}
+                </button>
+                {STATE_FILTER_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => {
+                      setFilterState(opt.value);
+                      setIsFilterOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
+                      filterState === opt.value
+                        ? 'bg-slate-200/80 text-slate-900 font-bold'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>{opt.label}</span>
+                    {filterState === opt.value && (
+                      <Check className="w-3.5 h-3.5 flex-shrink-0" />
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-3 pb-6 space-y-0.5">
+          {historyCards.length === 0 ? (
+            <div className="px-3 py-6 text-center text-xs text-slate-400">
+              {filterState === null
+                ? '追加した単語がここに表示されます'
+                : '該当する単語がありません'}
+            </div>
+          ) : (
+            historyCards.map((card) => (
+              <button
+                key={card.id}
+                type="button"
+                onClick={() => {
+                  onSelectHistoryCard?.(card);
+                  onClose();
+                }}
+                className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-left text-slate-700 hover:bg-slate-200/70 active:bg-slate-200 transition group"
+              >
+                <span className="text-[13px] font-medium text-slate-800 truncate pr-2">
+                  {card.term}
+                </span>
+                <span className="text-[11px] text-slate-400 truncate max-w-[45%] flex-shrink-0 group-hover:text-slate-600">
+                  {card.definition}
+                </span>
+              </button>
+            ))
+          )}
+        </div>
+
+        <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-6 bg-gradient-to-t from-slate-50 to-transparent" />
+      </div>
+
+      {/* 最下部フッター（左下：アカウント/設定アバター、右下：ピル型「+ 新規作成」ボタン） */}
+      <div className="px-4 py-3.5 flex items-center justify-between gap-3 flex-shrink-0 bg-slate-50/95">
+        <button
+          type="button"
+          onClick={() => handleSelectTab('settings')}
+          title="設定・アカウント"
+          aria-label="設定・アカウント"
+          className={`relative rounded-full transition active:scale-95 flex-shrink-0 ${
+            currentTab === 'settings'
+              ? 'ring-2 ring-blue-600 ring-offset-2'
+              : 'hover:opacity-85'
+          }`}
+        >
+          {user ? (
+            avatarUrl ? (
+              <img
+                src={avatarUrl}
+                alt="Avatar"
+                className="w-10 h-10 rounded-full object-cover border border-slate-200"
+              />
+            ) : (
+              <div className="w-10 h-10 rounded-full bg-orange-600 text-white flex items-center justify-center text-sm font-bold shadow-xs">
+                {initial || 'U'}
+              </div>
+            )
+          ) : (
+            <div className="w-10 h-10 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center">
+              <UserIcon className="w-5 h-5" />
+            </div>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleSelectTab('add')}
+          className={`flex items-center justify-center space-x-1.5 px-5 py-2.5 rounded-full text-sm font-bold shadow-md transition-all active:scale-95 ${
+            currentTab === 'add'
+              ? 'bg-blue-700 text-white ring-2 ring-blue-600/25 shadow-blue-600/20'
+              : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/20'
+          }`}
+        >
+          <Plus className="w-4 h-4 stroke-[2.5]" />
+          <span>新規作成</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  const activeContent = isSearching ? searchViewContent : defaultSidebarContent;
+
+  return (
+    <>
+      <aside className="hidden md:block h-screen sticky top-0 flex-shrink-0 z-30">
+        {activeContent}
+      </aside>
+
+      {isOpen && (
+        <div
+          className="fixed left-0 right-0 z-50 md:hidden flex overflow-hidden"
+          style={{
+            top: viewportStyle ? `${viewportStyle.offsetTop}px` : '0px',
+            height: viewportStyle ? `${viewportStyle.height}px` : '100dvh',
+          }}
+        >
+          <div
+            className="fixed inset-0 bg-slate-900/30 backdrop-blur-xs transition-opacity"
+            onClick={onClose}
+          />
+          <div className="relative z-10 h-full animate-fade-in">
+            {activeContent}
+          </div>
+        </div>
+      )}
+    </>
   );
 };
 </file>
@@ -5257,514 +5765,6 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
 };
 </file>
 
-<file path="src/components/Sidebar.tsx">
-import React, { useState, useMemo, useRef, useEffect } from 'react';
-import type { User } from '@supabase/supabase-js';
-import { State } from 'ts-fsrs';
-import {
-  Layers,
-  BookOpen,
-  Library,
-  Plus,
-  Search,
-  X,
-  User as UserIcon,
-  Activity,
-  ListFilter,
-  Check,
-} from 'lucide-react';
-import type { TabType, Flashcard, Deck } from '../types';
-import { FlashcardIcon } from './icons/FlashcardIcon';
-
-interface SidebarProps {
-  isOpen: boolean;
-  onClose: () => void;
-  currentTab: TabType;
-  onTabChange: (tab: TabType) => void;
-  dueCount: number;
-  totalDecks: number;
-  cards: Flashcard[];
-  decks: Deck[];
-  onSelectHistoryCard?: (card: Flashcard) => void;
-  user?: User | null;
-}
-
-const STATE_FILTER_OPTIONS: { value: State; label: string }[] = [
-  { value: State.New, label: '新規' },
-  { value: State.Learning, label: '学習中' },
-  { value: State.Review, label: '復習' },
-  { value: State.Relearning, label: '再学習' },
-];
-
-function formatRelativeDate(isoString: string): string {
-  const date = new Date(isoString);
-  if (isNaN(date.getTime())) return '';
-
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-  const diffDays = Math.floor((startOfToday - startOfTarget) / (1000 * 60 * 60 * 24));
-
-  if (diffDays <= 0) return '今日';
-  if (diffDays === 1) return '昨日';
-  if (diffDays < 7) return `${diffDays}日前`;
-  if (date.getFullYear() === now.getFullYear()) {
-    return `${date.getMonth() + 1}月${date.getDate()}日`;
-  }
-  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
-}
-
-export const Sidebar: React.FC<SidebarProps> = ({
-  isOpen,
-  onClose,
-  currentTab,
-  onTabChange,
-  dueCount,
-  cards,
-  onSelectHistoryCard,
-  user,
-}) => {
-  const [isSearching, setIsSearching] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [filterState, setFilterState] = useState<State | null>(null);
-  const [isFilterOpen, setIsFilterOpen] = useState(false);
-  const [viewportStyle, setViewportStyle] = useState<{
-    height: number;
-    offsetTop: number;
-  } | null>(null);
-
-  const searchInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (isSearching) {
-      const timer = setTimeout(() => {
-        searchInputRef.current?.focus();
-      }, 50);
-      return () => clearTimeout(timer);
-    }
-  }, [isSearching]);
-
-  useEffect(() => {
-    if (!isOpen || !isSearching) {
-      setViewportStyle(null);
-      return;
-    }
-
-    const updateViewport = () => {
-      const vv = window.visualViewport;
-      if (vv) {
-        setViewportStyle({
-          height: vv.height,
-          offsetTop: vv.offsetTop,
-        });
-      }
-      if (window.scrollY !== 0) {
-        window.scrollTo(0, 0);
-      }
-    };
-
-    updateViewport();
-    window.visualViewport?.addEventListener('resize', updateViewport);
-    window.visualViewport?.addEventListener('scroll', updateViewport);
-    return () => {
-      window.visualViewport?.removeEventListener('resize', updateViewport);
-      window.visualViewport?.removeEventListener('scroll', updateViewport);
-    };
-  }, [isOpen, isSearching]);
-
-  useEffect(() => {
-    if (!isOpen) {
-      setIsFilterOpen(false);
-      setIsSearching(false);
-      setSearchQuery('');
-    }
-  }, [isOpen]);
-
-  const handleSelectTab = (tab: TabType) => {
-    onTabChange(tab);
-    onClose();
-  };
-
-  const handleCloseSearch = () => {
-    setIsSearching(false);
-    setSearchQuery('');
-  };
-
-  const historyCards = useMemo(() => {
-    return [...cards]
-      .sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      )
-      .filter((card) => {
-        if (filterState === null) return true;
-        const currentState = card.fsrs?.state ?? State.New;
-        return currentState === filterState;
-      });
-  }, [cards, filterState]);
-
-  const searchResultCards = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    return [...cards]
-      .sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      )
-      .filter((card) => {
-        if (!query) return true;
-        return (
-          card.term.toLowerCase().includes(query) ||
-          card.definition.toLowerCase().includes(query)
-        );
-      });
-  }, [cards, searchQuery]);
-
-  const selectedStateLabel = useMemo(() => {
-    if (filterState === null) return 'すべて';
-    return (
-      STATE_FILTER_OPTIONS.find((opt) => opt.value === filterState)?.label ??
-      'すべて'
-    );
-  }, [filterState]);
-
-  const avatarUrl = user?.user_metadata?.avatar_url;
-  const initial = user?.email?.charAt(0).toUpperCase();
-
-  const navItems: {
-    id: TabType;
-    label: string;
-    icon: React.ReactNode;
-    badge?: string | number;
-    badgeHighlight?: boolean;
-  }[] = [
-    {
-      id: 'study',
-      label: 'フラッシュカード',
-      icon: <FlashcardIcon size={18} />,
-      badge: dueCount > 0 ? (dueCount > 99 ? '99+' : dueCount) : undefined,
-      badgeHighlight: true,
-    },
-    {
-      id: 'story',
-      label: 'ストーリー',
-      icon: <BookOpen className="w-4 h-4" />,
-    },
-    {
-      id: 'library',
-      label: 'ライブラリ',
-      icon: <Library className="w-4 h-4" />,
-    },
-    {
-      id: 'calendar',
-      label: 'アクティビティ',
-      icon: <Activity className="w-4 h-4" />,
-    },
-  ];
-
-  const searchViewContent = (
-    <div className="relative flex flex-col h-full bg-slate-50 border-r border-slate-200/80 w-screen md:w-80 select-none overflow-hidden">
-      <div className="px-5 pt-4 pb-2 bg-slate-50/90 backdrop-blur-xs flex-shrink-0 z-10">
-        <span className="text-xs font-bold text-slate-500">
-          {searchQuery.trim() ? '検索結果' : '最近'}
-        </span>
-      </div>
-
-      <div className="flex-1 overflow-y-auto overscroll-contain px-2.5 pb-24 space-y-0.5">
-        {searchResultCards.length === 0 ? (
-          <div className="px-4 py-12 text-center text-xs text-slate-400">
-            一致する単語が見つかりません
-          </div>
-        ) : (
-          searchResultCards.map((card) => (
-            <button
-              key={card.id}
-              type="button"
-              onClick={() => {
-                onSelectHistoryCard?.(card);
-                handleCloseSearch();
-                onClose();
-              }}
-              className="w-full flex items-center justify-between px-3 py-3.5 rounded-2xl text-left hover:bg-slate-200/60 active:bg-slate-200/80 transition"
-            >
-              <div className="flex items-center space-x-3.5 min-w-0 pr-3">
-                <Layers className="w-4 h-4 text-slate-400 flex-shrink-0" />
-                <div className="min-w-0 flex items-baseline space-x-2">
-                  <span className="text-[14px] text-slate-800 font-normal truncate">
-                    {card.term}
-                  </span>
-                  <span className="text-xs text-slate-400 truncate">
-                    {card.definition}
-                  </span>
-                </div>
-              </div>
-
-              <span className="text-xs text-slate-400 flex-shrink-0">
-                {formatRelativeDate(card.createdAt)}
-              </span>
-            </button>
-          ))
-        )}
-      </div>
-
-      <div className="absolute bottom-0 left-0 right-0 z-20 px-3 pt-6 pb-3 bg-gradient-to-t from-slate-50 via-slate-50/85 to-transparent pointer-events-none flex items-center space-x-2.5">
-        <div className="pointer-events-auto flex-1 flex items-center bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg shadow-slate-900/5 rounded-full px-4 py-2.5">
-          <Search className="w-5 h-5 text-slate-500 mr-3 flex-shrink-0" />
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="検索"
-            className="w-full bg-transparent text-[16px] md:text-sm text-slate-900 placeholder-slate-400 outline-none select-text"
-          />
-        </div>
-
-        <button
-          type="button"
-          onClick={handleCloseSearch}
-          className="pointer-events-auto w-11 h-11 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg shadow-slate-900/5 hover:bg-slate-100 active:scale-95 flex items-center justify-center text-slate-700 transition flex-shrink-0"
-          aria-label="検索を閉じる"
-        >
-          <X className="w-5 h-5" />
-        </button>
-      </div>
-    </div>
-  );
-
-  const defaultSidebarContent = (
-    <div className="flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-80 select-none">
-      <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
-        <button
-          type="button"
-          onClick={() => handleSelectTab('study')}
-          className="text-left group px-1"
-        >
-          <span className="text-lg font-extrabold tracking-tight text-slate-900">
-            Tangoist
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setIsSearching(true)}
-          className="p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95"
-          aria-label="単語を検索"
-          title="単語を検索"
-        >
-          <Search className="w-5 h-5" />
-        </button>
-      </div>
-
-      <div className="px-3 py-1 space-y-0.5 flex-shrink-0">
-        {navItems.map((item) => {
-          const isActive = currentTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleSelectTab(item.id)}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-all ${
-                isActive
-                  ? 'bg-slate-200/80 text-slate-900 font-bold'
-                  : 'text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 font-medium'
-              }`}
-            >
-              <div className="flex items-center space-x-3">
-                <span className={isActive ? 'text-slate-900' : 'text-slate-400'}>
-                  {item.icon}
-                </span>
-                <span>{item.label}</span>
-              </div>
-
-              {item.badge !== undefined && (
-                <span
-                  className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full ${
-                    item.badgeHighlight
-                      ? 'bg-blue-600 text-white shadow-2xs'
-                      : 'bg-slate-200/80 text-slate-600'
-                  }`}
-                >
-                  {item.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="flex-1 flex flex-col min-h-0 mt-3 pt-3 border-t border-slate-200/70 relative">
-        <div className="flex items-center justify-between px-5 pb-1.5 flex-shrink-0 relative">
-          <span className="text-xs font-bold text-slate-500 truncate pr-2">
-            {selectedStateLabel}
-          </span>
-
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setIsFilterOpen((prev) => !prev)}
-              className={`p-1.5 rounded-lg transition ${
-                filterState !== null
-                  ? 'text-slate-900 bg-slate-200/80'
-                  : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/60'
-              }`}
-              title="ステータスで絞り込み"
-              aria-label="ステータスで絞り込み"
-            >
-              <ListFilter className="w-4 h-4" />
-            </button>
-
-            {isFilterOpen && (
-              <div className="absolute right-0 top-full mt-1 w-44 bg-white border border-slate-200 rounded-2xl shadow-lg p-1 z-30">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFilterState(null);
-                    setIsFilterOpen(false);
-                  }}
-                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
-                    filterState === null
-                      ? 'bg-slate-200/80 text-slate-900 font-bold'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <span>すべて</span>
-                  {filterState === null && <Check className="w-3.5 h-3.5" />}
-                </button>
-                {STATE_FILTER_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => {
-                      setFilterState(opt.value);
-                      setIsFilterOpen(false);
-                    }}
-                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
-                      filterState === opt.value
-                        ? 'bg-slate-200/80 text-slate-900 font-bold'
-                        : 'text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <span>{opt.label}</span>
-                    {filterState === opt.value && (
-                      <Check className="w-3.5 h-3.5 flex-shrink-0" />
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-3 pb-6 space-y-0.5">
-          {historyCards.length === 0 ? (
-            <div className="px-3 py-6 text-center text-xs text-slate-400">
-              {filterState === null
-                ? '追加した単語がここに表示されます'
-                : '該当する単語がありません'}
-            </div>
-          ) : (
-            historyCards.map((card) => (
-              <button
-                key={card.id}
-                type="button"
-                onClick={() => {
-                  onSelectHistoryCard?.(card);
-                  onClose();
-                }}
-                className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-left text-slate-700 hover:bg-slate-200/70 active:bg-slate-200 transition group"
-              >
-                <span className="text-[13px] font-medium text-slate-800 truncate pr-2">
-                  {card.term}
-                </span>
-                <span className="text-[11px] text-slate-400 truncate max-w-[45%] flex-shrink-0 group-hover:text-slate-600">
-                  {card.definition}
-                </span>
-              </button>
-            ))
-          )}
-        </div>
-
-        <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-6 bg-gradient-to-t from-slate-50 to-transparent" />
-      </div>
-
-      {/* 最下部フッター（左下：アカウント/設定アバター、右下：ピル型「+ 新規作成」ボタン） */}
-      <div className="px-4 py-3.5 flex items-center justify-between gap-3 flex-shrink-0 bg-slate-50/95">
-        <button
-          type="button"
-          onClick={() => handleSelectTab('settings')}
-          title="設定・アカウント"
-          aria-label="設定・アカウント"
-          className={`relative rounded-full transition active:scale-95 flex-shrink-0 ${
-            currentTab === 'settings'
-              ? 'ring-2 ring-blue-600 ring-offset-2'
-              : 'hover:opacity-85'
-          }`}
-        >
-          {user ? (
-            avatarUrl ? (
-              <img
-                src={avatarUrl}
-                alt="Avatar"
-                className="w-10 h-10 rounded-full object-cover border border-slate-200"
-              />
-            ) : (
-              <div className="w-10 h-10 rounded-full bg-orange-600 text-white flex items-center justify-center text-sm font-bold shadow-xs">
-                {initial || 'U'}
-              </div>
-            )
-          ) : (
-            <div className="w-10 h-10 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center">
-              <UserIcon className="w-5 h-5" />
-            </div>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => handleSelectTab('add')}
-          className={`flex items-center justify-center space-x-1.5 px-5 py-2.5 rounded-full text-sm font-bold shadow-md transition-all active:scale-95 ${
-            currentTab === 'add'
-              ? 'bg-blue-700 text-white ring-2 ring-blue-600/25 shadow-blue-600/20'
-              : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/20'
-          }`}
-        >
-          <Plus className="w-4 h-4 stroke-[2.5]" />
-          <span>新規作成</span>
-        </button>
-      </div>
-    </div>
-  );
-
-  const activeContent = isSearching ? searchViewContent : defaultSidebarContent;
-
-  return (
-    <>
-      <aside className="hidden md:block h-screen sticky top-0 flex-shrink-0 z-30">
-        {activeContent}
-      </aside>
-
-      {isOpen && (
-        <div
-          className="fixed left-0 right-0 z-50 md:hidden flex overflow-hidden"
-          style={{
-            top: viewportStyle ? `${viewportStyle.offsetTop}px` : '0px',
-            height: viewportStyle ? `${viewportStyle.height}px` : '100dvh',
-          }}
-        >
-          <div
-            className="fixed inset-0 bg-slate-900/30 backdrop-blur-xs transition-opacity"
-            onClick={onClose}
-          />
-          <div className="relative z-10 h-full animate-fade-in">
-            {activeContent}
-          </div>
-        </div>
-      )}
-    </>
-  );
-};
-</file>
-
 <file path="src/services/storageService.ts">
 import type {
   Deck,
@@ -5786,6 +5786,15 @@ const STORIES_KEY = 'tangoist_stories';
 
 const DEFAULT_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL';
 const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
+
+const VALID_CEFR_LEVELS = new Set(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']);
+
+function sanitizeCefrLevel(raw: any): GeneratedStory['cefrLevel'] {
+  if (typeof raw === 'string' && VALID_CEFR_LEVELS.has(raw.toUpperCase())) {
+    return raw.toUpperCase() as GeneratedStory['cefrLevel'];
+  }
+  return undefined;
+}
 
 export const DEFAULT_SETTINGS: AppSettings = {
   elevenlabsApiKey: '',
@@ -6109,6 +6118,7 @@ export function getStoredStories(): GeneratedStory[] {
     const parsed = JSON.parse(raw);
     return parsed.map((s: any) => ({
       ...s,
+      cefrLevel: sanitizeCefrLevel(s.cefrLevel),
       ttsProvider: sanitizeTTSProvider(s.ttsProvider, Boolean(s.audioUrl)),
       lookedUpWords: Array.isArray(s.lookedUpWords) ? s.lookedUpWords : [],
       wpmMode: Boolean(s.wpmMode),
@@ -6138,6 +6148,7 @@ export function mapDBToStory(row: any): GeneratedStory {
     usedTerms: Array.isArray(row.used_terms) ? row.used_terms : [],
     model: row.model,
     length: row.length,
+    cefrLevel: sanitizeCefrLevel(row.cefr_level),
     ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
     audioUrl: row.audio_url ?? undefined,
     wordTimings: Array.isArray(row.word_timings) ? row.word_timings : undefined,
@@ -6530,6 +6541,7 @@ import {
   FileText,
   Sparkles,
   Search,
+  Award,
 } from 'lucide-react';
 import type {
   Deck,
@@ -6573,6 +6585,15 @@ interface LibraryTabProps {
   onOpenStory: (storyId: string) => void;
   onDeleteStory: (storyId: string) => void;
 }
+
+const CEFR_SUB_LABEL: Record<string, string> = {
+  A1: '初級レベル',
+  A2: '初中級レベル',
+  B1: 'TOEFL基礎レベル',
+  B2: 'TOEFL標準レベル',
+  C1: 'TOEFL上級レベル',
+  C2: '最上級・学術レベル',
+};
 
 function formatDateTime(isoString: string): string {
   const d = new Date(isoString);
@@ -6848,118 +6869,159 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           </button>
         </div>
 
-        {/* メタデータ統計グリッド */}
-        <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {/* WPM */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">WPM</span>
-              <Timer className="w-4 h-4 text-blue-600" />
-            </div>
-            <div>
-              {typeof selectedStory.measuredWpm === 'number' &&
-              selectedStory.measuredWpm > 0 ? (
-                <>
-                  <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
-                    {selectedStory.measuredWpm}
-                    <span className="text-xs font-bold text-slate-500 ml-1">
-                      WPM
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    読解スピード
-                  </p>
-                </>
-              ) : (
-                <>
-                  <div className="text-lg font-black text-slate-400">未計測</div>
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    WPM測定なし
-                  </p>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* 読んだ時間 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                読んだ時間
-              </span>
-              <Clock className="w-4 h-4 text-blue-600" />
-            </div>
-            <div>
-              <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
-                {formatReadingDuration(selectedStory.readingSeconds)}
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                辞書参照時間を除く
-              </p>
-            </div>
-          </div>
-
-          {/* 理解率（語彙カバー率） */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">語彙カバー率</span>
-              <CheckCircle2 className="w-4 h-4 text-blue-600" />
-            </div>
-            <div>
-              <div
-                className={`text-2xl font-black font-mono tracking-tight ${
-                  comp.rate >= 96
-                    ? 'text-emerald-600'
-                    : comp.rate >= 95
-                    ? 'text-blue-600'
-                    : 'text-amber-600'
-                }`}
-              >
-                {comp.rate}%
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                未知語: {comp.unknownCount}語
-              </p>
-            </div>
-          </div>
-
-          {/* 総合単語数 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                総合単語数
-              </span>
-              <FileText className="w-4 h-4 text-blue-600" />
-            </div>
-            <div>
-              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
-                {totalWords.toLocaleString()}
-                <span className="text-xs font-bold text-slate-500 ml-1">語</span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                設定単語数: 約{selectedStory.length}語
-              </p>
-            </div>
-          </div>
-
-          {/* ユニーク単語数 & TTR */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between col-span-2 sm:col-span-2">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                単語の種類
-              </span>
-              <Sparkles className="w-4 h-4 text-blue-600" />
-            </div>
-            <div className="flex items-baseline justify-between">
-              <div>
-                <span className="text-2xl font-black font-mono text-slate-900 tracking-tight">
-                  {uniqueWords.toLocaleString()}
+        {/* メタデータ統計グリッド（上段：語彙カバー率・CEFR / 下段：総合単語数・単語の種類・WPM・読んだ時間） */}
+        <section className="space-y-3">
+          {/* 上段：語彙カバー率 ＆ CEFR */}
+          <div className="grid grid-cols-2 gap-3">
+            {/* 1. 語彙カバー率 */}
+            <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+              <div className="flex items-center justify-between text-slate-400 mb-2">
+                <span className="text-xs font-bold text-slate-500">
+                  語彙カバー率
                 </span>
-                <span className="text-xs font-bold text-slate-500 ml-1">語</span>
+                <CheckCircle2 className="w-4 h-4 text-blue-600" />
               </div>
-              <span className="text-xs font-bold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-full font-mono">
-                TTR {ttrPercent}%
-              </span>
+              <div>
+                <div
+                  className={`text-2xl font-black font-mono tracking-tight ${
+                    comp.rate >= 96
+                      ? 'text-emerald-600'
+                      : comp.rate >= 95
+                      ? 'text-blue-600'
+                      : 'text-amber-600'
+                  }`}
+                >
+                  {comp.rate}%
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  未知語: {comp.unknownCount}語
+                </p>
+              </div>
+            </div>
+
+            {/* 2. CEFR */}
+            <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+              <div className="flex items-center justify-between text-slate-400 mb-2">
+                <span className="text-xs font-bold text-slate-500">CEFR</span>
+                <Award className="w-4 h-4 text-blue-600" />
+              </div>
+              <div>
+                {selectedStory.cefrLevel ? (
+                  <>
+                    <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                      {selectedStory.cefrLevel}
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      {CEFR_SUB_LABEL[selectedStory.cefrLevel] || '推定レベル'}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-lg font-black text-slate-400">
+                      未判定
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      判定データなし
+                    </p>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* 下段：総合単語数 ＆ 単語の種類 ＆ WPM ＆ 読んだ時間 */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {/* 3. 総合単語数 */}
+            <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+              <div className="flex items-center justify-between text-slate-400 mb-2">
+                <span className="text-xs font-bold text-slate-500">
+                  総合単語数
+                </span>
+                <FileText className="w-4 h-4 text-blue-600" />
+              </div>
+              <div>
+                <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
+                  {totalWords.toLocaleString()}
+                  <span className="text-xs font-bold text-slate-500 ml-1">
+                    語
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  設定: 約{selectedStory.length}語
+                </p>
+              </div>
+            </div>
+
+            {/* 4. 単語の種類 */}
+            <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+              <div className="flex items-center justify-between text-slate-400 mb-2">
+                <span className="text-xs font-bold text-slate-500">
+                  単語の種類
+                </span>
+                <Sparkles className="w-4 h-4 text-blue-600" />
+              </div>
+              <div>
+                <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
+                  {uniqueWords.toLocaleString()}
+                  <span className="text-xs font-bold text-slate-500 ml-1">
+                    語
+                  </span>
+                </div>
+                <p className="text-[11px] font-mono text-slate-400 mt-1">
+                  TTR {ttrPercent}%
+                </p>
+              </div>
+            </div>
+
+            {/* 5. WPM */}
+            <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+              <div className="flex items-center justify-between text-slate-400 mb-2">
+                <span className="text-xs font-bold text-slate-500">WPM</span>
+                <Timer className="w-4 h-4 text-blue-600" />
+              </div>
+              <div>
+                {typeof selectedStory.measuredWpm === 'number' &&
+                selectedStory.measuredWpm > 0 ? (
+                  <>
+                    <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
+                      {selectedStory.measuredWpm}
+                      <span className="text-xs font-bold text-slate-500 ml-1">
+                        WPM
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      読解スピード
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-lg font-black text-slate-400">
+                      未計測
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      WPM測定なし
+                    </p>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* 6. 読んだ時間 */}
+            <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+              <div className="flex items-center justify-between text-slate-400 mb-2">
+                <span className="text-xs font-bold text-slate-500">
+                  読んだ時間
+                </span>
+                <Clock className="w-4 h-4 text-blue-600" />
+              </div>
+              <div>
+                <div className="text-lg sm:text-xl font-black font-mono text-slate-900 tracking-tight">
+                  {formatReadingDuration(selectedStory.readingSeconds)}
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  辞書参照を除く
+                </p>
+              </div>
             </div>
           </div>
         </section>
@@ -7583,6 +7645,14 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                         >
                           理解率 {rate}%
                         </span>
+                        {story.cefrLevel && (
+                          <>
+                            <span>•</span>
+                            <span className="font-mono font-bold text-slate-600">
+                              {story.cefrLevel}
+                            </span>
+                          </>
+                        )}
                         {typeof story.measuredWpm === 'number' &&
                           story.measuredWpm > 0 && (
                             <>
@@ -7673,25 +7743,23 @@ interface StoryGeneratorPrefs {
   statusFilter: StoryCardStatusFilter;
   model: StoryModelType;
   ttsProvider: TTSProvider;
-  cefrLevel: StoryCefrLevelType;
-  syntax: StorySyntaxType;
   length: StoryLengthType;
   wpmMode: boolean;
 }
 
 const STORY_GEN_PREFS_KEY = 'tangoist_story_gen_prefs';
 
-// ユーザーには見せず内部で常にTOEFL自動テーマ選定（auto）を使用する
+// ユーザーには見せず内部でTOEFL自動選定・B1+学術基準を使用する
 const INTERNAL_TOEFL_AUTO_THEME = 'auto' as StoryThemeType;
+const INTERNAL_DEFAULT_CEFR: StoryCefrLevelType = 'B2';
+const INTERNAL_DEFAULT_SYNTAX: StorySyntaxType = 'standard';
 
 const DEFAULT_STORY_PREFS: StoryGeneratorPrefs = {
   deckId: 'all',
   statusFilter: 'all',
   model: 'gemini-4-hydrogen',
   ttsProvider: 'web-speech',
-  cefrLevel: 'B2',
-  syntax: 'standard',
-  length: 150,
+  length: 200,
   wpmMode: false,
 };
 
@@ -7719,15 +7787,6 @@ function loadStoryGenPrefs(): StoryGeneratorPrefs {
       'learning',
       'review',
     ];
-    const validCefrLevels: StoryCefrLevelType[] = [
-      'A1',
-      'A2',
-      'B1',
-      'B2',
-      'C1',
-      'C2',
-    ];
-    const validSyntax: StorySyntaxType[] = ['simple', 'standard', 'complex'];
 
     let resolvedLength = DEFAULT_STORY_PREFS.length;
     if (typeof parsed.length === 'number' && parsed.length > 0) {
@@ -7735,9 +7794,9 @@ function loadStoryGenPrefs(): StoryGeneratorPrefs {
     } else if (parsed.length === 'short') {
       resolvedLength = 80;
     } else if (parsed.length === 'medium') {
-      resolvedLength = 150;
+      resolvedLength = 200;
     } else if (parsed.length === 'long') {
-      resolvedLength = 250;
+      resolvedLength = 300;
     }
 
     return {
@@ -7751,12 +7810,6 @@ function loadStoryGenPrefs(): StoryGeneratorPrefs {
       ttsProvider: validProviders.includes(parsed.ttsProvider)
         ? parsed.ttsProvider
         : DEFAULT_STORY_PREFS.ttsProvider,
-      cefrLevel: validCefrLevels.includes(parsed.cefrLevel)
-        ? parsed.cefrLevel
-        : DEFAULT_STORY_PREFS.cefrLevel,
-      syntax: validSyntax.includes(parsed.syntax)
-        ? parsed.syntax
-        : DEFAULT_STORY_PREFS.syntax,
       length: resolvedLength,
       wpmMode: Boolean(parsed.wpmMode),
     };
@@ -7846,12 +7899,6 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [storyTtsProvider, setStoryTtsProvider] = useState<TTSProvider>(
     initialStoryPrefs.ttsProvider
   );
-  const [storyCefrLevel, setStoryCefrLevel] = useState<StoryCefrLevelType>(
-    initialStoryPrefs.cefrLevel
-  );
-  const [storySyntax, setStorySyntax] = useState<StorySyntaxType>(
-    initialStoryPrefs.syntax
-  );
   const [storyDeckId, setStoryDeckId] = useState<string>(
     initialStoryPrefs.deckId
   );
@@ -7886,8 +7933,6 @@ export const AddModal: React.FC<AddModalProps> = ({
         statusFilter: storyStatusFilter,
         model: storyModel,
         ttsProvider: storyTtsProvider,
-        cefrLevel: storyCefrLevel,
-        syntax: storySyntax,
         length: storyLength,
         wpmMode: storyWpmMode,
       };
@@ -7900,8 +7945,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     storyStatusFilter,
     storyModel,
     storyTtsProvider,
-    storyCefrLevel,
-    storySyntax,
     storyLength,
     storyWpmMode,
   ]);
@@ -8105,12 +8148,13 @@ export const AddModal: React.FC<AddModalProps> = ({
         storyLength,
         resolvedWordCount,
         INTERNAL_TOEFL_AUTO_THEME,
-        storyCefrLevel,
-        storySyntax,
+        INTERNAL_DEFAULT_CEFR,
+        INTERNAL_DEFAULT_SYNTAX,
         storyTtsProvider,
         settings,
         storyWpmMode,
-        existingTitles
+        existingTitles,
+        stories
       );
 
       onStoryCreated(generated);
@@ -8529,61 +8573,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               </select>
             </div>
 
-            {/* 3. CEFR（テーマは選択単語に応じてTOEFL領域から自動選定） */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                CEFR
-              </label>
-              <select
-                value={storyCefrLevel}
-                onChange={(e) => {
-                  setStoryErrorMsg(null);
-                  setStoryCefrLevel(e.target.value as StoryCefrLevelType);
-                }}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
-              >
-                <option value="A1">A1（英検3〜5級目安）</option>
-                <option value="A2">A2（英検準2級目安）</option>
-                <option value="B1">B1（英検2級 / TOEFL 42〜71）</option>
-                <option value="B2">B2（英検準1級 / TOEFL 72〜94）</option>
-                <option value="C1">C1（英検1級 / TOEFL 95〜113）</option>
-                <option value="C2">C2（TOEFL 114〜120目安）</option>
-              </select>
-            </div>
-
-            {/* 4. 文構造（統語指標） */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                文構造
-              </label>
-              <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
-                {(
-                  [
-                    { key: 'simple', label: 'シンプル' },
-                    { key: 'standard', label: '標準' },
-                    { key: 'complex', label: '複雑' },
-                  ] as { key: StorySyntaxType; label: string }[]
-                ).map((opt) => (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    onClick={() => {
-                      setStoryErrorMsg(null);
-                      setStorySyntax(opt.key);
-                    }}
-                    className={`py-2 rounded-lg text-xs transition-all ${
-                      storySyntax === opt.key
-                        ? 'bg-white text-slate-900 font-extrabold shadow-2xs'
-                        : 'text-slate-600 font-semibold hover:text-slate-900'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* 5. 単語帳 ＆ 6. 単語ステータス */}
+            {/* 3. 単語帳 ＆ 4. 単語ステータス */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -8639,7 +8629,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             </div>
 
-            {/* 7. 総語数スライダー（挿入単語数は4%で自動決定） */}
+            {/* 5. 総語数スライダー（挿入単語数は4%で自動決定） */}
             <div className="bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label
@@ -8677,7 +8667,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             </div>
 
-            {/* 8. WPM測定モード切り替えスイッチ */}
+            {/* 6. WPM測定モード切り替えスイッチ */}
             <label className="flex items-center justify-between bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3.5 cursor-pointer hover:bg-slate-100/70 transition">
               <div className="flex items-start space-x-3 pr-3">
                 <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center flex-shrink-0 mt-0.5">
@@ -8774,7 +8764,7 @@ import type {
 import { normalizeDictionaryWord } from './dictionaryService';
 
 const THEME_LABEL_MAP: Record<string, string> = {
-  auto: 'TOEFL-style academic or authentic real-world passage autonomously tailored to fit the target vocabulary',
+  auto: 'TOEFL-style academic passage (biology, astronomy, geology, psychology, sociology, economics, archaeology, art history, technology, public health) or authentic university campus/research communication autonomously tailored to fit the target vocabulary',
   daily: 'Daily life / Realistic slice-of-life short story or personal essay',
   business: 'Business / Workplace communication (announcement, memo, report, or case article)',
   dialogue: 'Realistic two-person conversation or podcast discussion (natural spoken English)',
@@ -8793,16 +8783,116 @@ const THEME_LABEL_MAP: Record<string, string> = {
 
 const NARRATIVE_THEMES = new Set<string>(['daily', 'dialogue', 'mystery']);
 
-const SYNTAX_RULE_MAP: Record<StorySyntaxType, string> = {
-  simple:
-    'Use clear, straightforward sentences with simple clause structures.',
-  standard:
-    'Use natural sentence variety with moderate subordinate clauses.',
-  complex:
-    'Use sophisticated academic syntax with embedded clauses and complex noun phrases.',
+const VALID_ROLES = new Set<SyntaxRole>(['S', 'V', 'O', 'C', 'M']);
+
+const CEFR_RANK_MAP: Record<StoryCefrLevelType, number> = {
+  A1: 1,
+  A2: 2,
+  B1: 3,
+  B2: 4,
+  C1: 5,
+  C2: 6,
 };
 
-const VALID_ROLES = new Set<SyntaxRole>(['S', 'V', 'O', 'C', 'M']);
+const WPM_THRESHOLD_BY_CEFR: Record<StoryCefrLevelType, number> = {
+  A1: 80,
+  A2: 95,
+  B1: 110,
+  B2: 140,
+  C1: 170,
+  C2: 190,
+};
+
+export interface ConfirmedUserCefrProfile {
+  confirmedLevel: StoryCefrLevelType | null;
+  gradientBand: string | null;
+  qualifiedCount: number;
+}
+
+/**
+ * 直近30日間の読解履歴からユーザーの確定CEFRと次回生成用グラデーション帯域を算出する
+ * 条件:
+ * 1. 直近30日以内のストーリー
+ * 2. 総語数 180語以上（短文ノイズを除外）
+ * 3. 語彙カバー率（理解率）96%以上
+ * 4. WPM計測済みの場合はそのCEFRの基準WPM以上
+ * 5. 2本以上達成した最高CEFRを確定レベルとし、1段階上のグラデーション帯域（B1-B2 / B2-C1 / C1-C2）を返す
+ */
+export function determineUserCefrProfile(
+  stories: GeneratedStory[],
+  nowMs = Date.now()
+): ConfirmedUserCefrProfile {
+  const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+  const cutoffMs = nowMs - thirtyDaysMs;
+
+  const qualifiedCountByLevel: Record<StoryCefrLevelType, number> = {
+    A1: 0,
+    A2: 0,
+    B1: 0,
+    B2: 0,
+    C1: 0,
+    C2: 0,
+  };
+
+  for (const story of stories) {
+    if (!story.cefrLevel) continue;
+
+    const createdMs = new Date(story.createdAt).getTime();
+    if (isNaN(createdMs) || createdMs < cutoffMs) continue;
+
+    // 1. 分量ゲート：180語未満の短文は除外
+    const totalWords =
+      typeof story.totalWordCount === 'number' && story.totalWordCount > 0
+        ? story.totalWordCount
+        : countTotalWordsInSentences(story.sentences);
+    if (totalWords < 180) continue;
+
+    // 2. 語彙カバー率ゲート：96%以上
+    const { rate } = calculateStoryComprehensionRate(story);
+    if (rate < 96) continue;
+
+    // 3. WPMゲート（計測されている場合のみ基準速度を要求）
+    if (typeof story.measuredWpm === 'number' && story.measuredWpm > 0) {
+      const minWpm = WPM_THRESHOLD_BY_CEFR[story.cefrLevel] ?? 110;
+      if (story.measuredWpm < minWpm) continue;
+    }
+
+    qualifiedCountByLevel[story.cefrLevel] += 1;
+  }
+
+  // B1以上のレベルで、2本以上条件を満たした最高レベルを抽出
+  const candidateLevels: StoryCefrLevelType[] = ['B1', 'B2', 'C1', 'C2'];
+  let bestLevel: StoryCefrLevelType | null = null;
+  let bestCount = 0;
+
+  for (const lvl of candidateLevels) {
+    if (qualifiedCountByLevel[lvl] >= 2) {
+      bestLevel = lvl;
+      bestCount = qualifiedCountByLevel[lvl];
+    }
+  }
+
+  if (!bestLevel) {
+    return {
+      confirmedLevel: null,
+      gradientBand: null,
+      qualifiedCount: 0,
+    };
+  }
+
+  const gradientBand =
+    bestLevel === 'B1'
+      ? 'B1–B2'
+      : bestLevel === 'B2'
+      ? 'B2–C1'
+      : 'C1–C2';
+
+  return {
+    confirmedLevel: bestLevel,
+    gradientBand,
+    qualifiedCount: bestCount,
+  };
+}
 
 /**
  * 偏りのないランダムシャッフル（Fisher-Yates）
@@ -8955,9 +9045,27 @@ export function countUniqueWordsInSentences(sentences: StorySentence[]): number 
   return uniqueWords.size;
 }
 
+function parseCefrTag(rawTag: string): StoryCefrLevelType {
+  const upper = rawTag.toUpperCase();
+  const matches = upper.match(/\b(B1|B2|C1|C2)\b/g);
+  if (matches && matches.length > 0) {
+    // 範囲表記（例: B2-C1）が返った場合は高い方を主軸として記録
+    let highest = matches[0] as StoryCefrLevelType;
+    for (const m of matches) {
+      const candidate = m as StoryCefrLevelType;
+      if (CEFR_RANK_MAP[candidate] > CEFR_RANK_MAP[highest]) {
+        highest = candidate;
+      }
+    }
+    return highest;
+  }
+  if (/\bA2\b/.test(upper)) return 'B1';
+  return 'B2';
+}
+
 /**
  * 1. プレーンテキストで英文ストーリーのみを生成
- * （TOEFL領域からの自動テーマ選定・末尾タイトル生成・段落/文数ガイド・自動リトライ対応）
+ * （直近1ヶ月の96%以上達成実績からユーザーのCEFR帯域を反映 + CEFRメタデータ自動記録）
  */
 export async function generateStoryFromCards(
   cards: Flashcard[],
@@ -8965,12 +9073,13 @@ export async function generateStoryFromCards(
   length: StoryLengthType,
   wordCount: number,
   theme: StoryThemeType,
-  cefrLevel: StoryCefrLevelType,
-  syntax: StorySyntaxType,
+  _cefrLevel: StoryCefrLevelType,
+  _syntax: StorySyntaxType,
   ttsProvider: StoryTTSProviderType,
   settings: AppSettings,
   wpmMode = false,
   existingTitles: string[] = [],
+  existingStories: GeneratedStory[] = [],
   retryCount = 0
 ): Promise<GeneratedStory> {
   if (cards.length === 0) {
@@ -8984,18 +9093,16 @@ export async function generateStoryFromCards(
 
   const targetWords = Math.max(
     30,
-    Math.min(4000, Math.round(Number(length) || 150))
+    Math.min(4000, Math.round(Number(length) || 200))
   );
   const minWords = Math.round(targetWords * 0.9);
   const maxWords = Math.round(targetWords * 1.15);
 
-  // 4%設定などで指定された wordCount をそのまま尊重
   const targetPickCount = Math.max(
     1,
     Math.min(cards.length, Math.round(Number(wordCount) || 4))
   );
 
-  // 母集団が十分ある場合は約2倍（最大90語）を候補プールとして渡し、テーマに自然に馴染む語を厳選させる
   const candidatePoolSize = Math.min(
     cards.length,
     Math.max(targetPickCount, Math.min(90, Math.round(targetPickCount * 1.8)))
@@ -9014,9 +9121,7 @@ export async function generateStoryFromCards(
       ? `From the ${candidatePoolSize} candidate words below, select the ${targetPickCount} words that fit together most naturally within your chosen topic, and weave ALL ${targetPickCount} selected words evenly across the paragraphs with authentic collocations. Never force incompatible words awkwardly.`
       : `Naturally incorporate ALL ${targetPickCount} target words evenly across the paragraphs in authentic contexts with natural collocations.`;
 
-  // シンタックス難易度に応じた1文あたりの平均語数から、具体的な段落数・文数の目安を算出
-  const avgWordsPerSentence =
-    syntax === 'simple' ? 12 : syntax === 'complex' ? 21 : 16;
+  const avgWordsPerSentence = 17;
   const approxTotalSentences = Math.max(
     3,
     Math.round(targetWords / avgWordsPerSentence)
@@ -9039,14 +9144,19 @@ export async function generateStoryFromCards(
     resolvedThemeKey === 'auto' || !(resolvedThemeKey in THEME_LABEL_MAP);
 
   const themeAndCraftRule = isAutoToeflTheme
-    ? `Analyze the provided vocabulary first, then autonomously choose the single most fitting TOEFL iBT-style topic and domain (such as biology, ecology, astronomy, geology, psychology, sociology, economics, archaeology, art history, technology, public health, or an authentic university/workplace scenario) where these words naturally belong. Write an objective, intellectually engaging passage modeled on high-quality TOEFL reading passages or university-level analytical articles—grounding concepts in concrete mechanisms, empirical observations, historical examples, or contrasting viewpoints.`
+    ? `Analyze the provided vocabulary first, then autonomously choose the single most fitting TOEFL iBT-style topic and domain (such as biology, ecology, astronomy, geology, psychology, sociology, economics, archaeology, art history, technology, public health, or an authentic university campus/research context) where these words naturally belong. Write an objective, intellectually engaging passage modeled on official TOEFL reading passages or university-level analytical articles—grounding concepts in concrete mechanisms, empirical observations, historical examples, or contrasting viewpoints.`
     : NARRATIVE_THEMES.has(resolvedThemeKey)
     ? resolvedThemeKey === 'dialogue'
       ? `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Write natural, dynamic spoken English with realistic back-and-forth exchanges and distinct speaker voices.`
       : `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Start in media res (jump directly into a concrete scene, action, or tension). Use "show, don't tell" with vivid sensory details and believable human behavior. End with a resonant moment—NEVER a preachy moral lesson.`
     : `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Write like a high-caliber feature or analytical piece from The Economist, Scientific American, or a TOEFL academic reading passage, grounding ideas in concrete scenarios, mechanisms, or contrasting perspectives.`;
 
-  const syntaxInstruction = SYNTAX_RULE_MAP[syntax] || SYNTAX_RULE_MAP.standard;
+  // 直近30日間の読解実績からユーザーの確定CEFR帯域を算出
+  const userCefrProfile = determineUserCefrProfile(existingStories);
+
+  const cefrCalibrationInstruction = userCefrProfile.gradientBand
+    ? `Dynamic CEFR Gradient Calibration (Confirmed Reader Band: CEFR ${userCefrProfile.gradientBand}): Based on the reader's recent 30-day reading performance (96%+ lexical coverage on full-length passages), lock the surrounding non-target prose strictly within the gradient band of CEFR ${userCefrProfile.gradientBand} (minimum floor CEFR B1+). Keep 96%+ of the surrounding vocabulary comfortably within CEFR ${userCefrProfile.gradientBand} without dropping into elementary A1–A2 phrasing or exceeding the upper bound of ${userCefrProfile.gradientBand} with obscure outside words. Frame each target word with clear contextual clues (appositives, contrast, or cause-and-effect).`
+    : `Dynamic CEFR Gradient Calibration (Floor B1+, Ceiling = Target Words' CEFR Band): First, assess the CEFR difficulty band of the provided candidate target words (e.g., B1, B2, C1, or C2) and lock an adjacent two-step gradient band around that level (e.g., B1–B2, B2–C1, or C1–C2) as BOTH the baseline and the strict upper ceiling for all surrounding non-target vocabulary. Never drop below CEFR B1 into childish A1–A2 phrasing, AND never insert obscure C1–C2 words into the surrounding prose if the target words are at the B1 or B2 level—keep 96%+ of the surrounding text comfortably within the target words' own CEFR gradient band so the reader does not need a dictionary for non-target words. Frame each target word with clear contextual clues (appositives, contrast, or cause-and-effect).`;
 
   const cleanExistingTitles = existingTitles
     .map((t) => t.trim())
@@ -9070,18 +9180,21 @@ Write a cohesive, informative, and genuinely engaging English passage in PLAIN T
 
 【Strict Constraints】
 1. Length & Structure: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words). Structure it into ${approxParagraphs} well-developed paragraph(s) of roughly ${sentencesPerParagraph} full sentences each (around ${approxTotalSentences} sentences in total). Distribute the target vocabulary evenly from the first paragraph to the last—do NOT wrap up prematurely once you use the target words.${retryLengthEmphasis}
-2. Reading Level & Context Clues: Keep the surrounding prose and non-target vocabulary strictly at CEFR ${cefrLevel}. Frame each used target word with clear contextual clues so a learner at CEFR ${cefrLevel} can infer its meaning naturally.
-3. Syntactic Style: ${syntaxInstruction}
+2. ${cefrCalibrationInstruction}
+3. Syntactic Complexity: Autonomously calibrate syntactic structures to match the assessed CEFR gradient band (clear, well-connected multi-clause sentences with standard academic transitions for B1–B2; denser nominalizations and embedded clauses for C1–C2), avoiding choppy A1–A2 simple sentences.
 4. Target Vocabulary: ${vocabRequirementRule}
 5. Domain & Craft: ${themeAndCraftRule}
 6. Anti-Cliché Rule: Ban generic AI throat-clearing openings ("In today's fast-paced world...", "Throughout human history...", "Have you ever wondered...", "In a bustling city...") and ban preachy summary endings ("Ultimately, this reminds us that...", "In conclusion, it is clear that...").
-7. Title Last: AFTER finishing the entire passage, write a sharp, specific, academic or concrete title on the very last line reflecting the exact subject, mechanism, or central focus of the passage you just wrote. NEVER use generic titles like "The Journey of Discovery" or "The Power of ...".${duplicateTitleRule}
+7. Metadata Last: AFTER finishing the entire passage, output two metadata lines at the very end:
+   - \`CEFR: <single primary CEFR level of the written passage: B1, B2, C1, or C2>\`
+   - \`TITLE: <Your Specific English Title reflecting the exact subject or mechanism>\`${duplicateTitleRule}
 
 【Output Format】
 <Paragraph 1 of English passage>
 
 <Paragraph 2+ of English passage if multi-paragraph>
 
+CEFR: <B1 | B2 | C1 | C2>
 TITLE: <Your Specific English Title>`;
 
   const userPrompt = `Target word count: ${targetWords} words (${minWords}–${maxWords} words, ~${approxTotalSentences} sentences across ${approxParagraphs} paragraph(s))
@@ -9089,7 +9202,7 @@ TITLE: <Your Specific English Title>`;
 Candidate target words:
 ${wordListStr}
 
-Select the best-fitting TOEFL-appropriate topic for these words, write the English passage first, and put the "TITLE: ..." line at the very end.`;
+Select the best-fitting TOEFL-appropriate topic for these words, write the English passage first, and put the "CEFR: ..." and "TITLE: ..." lines at the very end.`;
 
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
@@ -9126,9 +9239,25 @@ Select the best-fitting TOEFL-appropriate topic for these words, write the Engli
   }
 
   let titleEn = 'Untitled Story';
+  let detectedCefr: StoryCefrLevelType =
+    userCefrProfile.confirmedLevel ?? 'B2';
   let bodyLines = [...lines];
 
-  // 1. 末尾付近にある TITLE: 行を優先的に探す
+  // 1. 末尾付近にある CEFR: 行を探してパース
+  let cefrLineIdx = -1;
+  for (let i = bodyLines.length - 1; i >= 0; i--) {
+    if (/^CEFR\s*:/i.test(bodyLines[i])) {
+      cefrLineIdx = i;
+      break;
+    }
+  }
+  if (cefrLineIdx !== -1) {
+    const rawCefr = bodyLines[cefrLineIdx].replace(/^CEFR\s*:/i, '').trim();
+    detectedCefr = parseCefrTag(rawCefr);
+    bodyLines.splice(cefrLineIdx, 1);
+  }
+
+  // 2. 末尾付近にある TITLE: 行を優先的に探す
   let titleLineIdx = -1;
   for (let i = bodyLines.length - 1; i >= 0; i--) {
     if (/^TITLE\s*:/i.test(bodyLines[i])) {
@@ -9143,7 +9272,6 @@ Select the best-fitting TOEFL-appropriate topic for these words, write the Engli
       'Untitled Story';
     bodyLines.splice(titleLineIdx, 1);
   } else if (
-    // 2. フォールバック: 先頭行が見出しっぽい短い行だった場合
     bodyLines.length > 1 &&
     bodyLines[0].split(/\s+/).length <= 12 &&
     !/[.!?]["']?$/.test(bodyLines[0])
@@ -9177,12 +9305,13 @@ Select the best-fitting TOEFL-appropriate topic for these words, write the Engli
       length,
       wordCount,
       theme,
-      cefrLevel,
-      syntax,
+      _cefrLevel,
+      _syntax,
       ttsProvider,
       settings,
       wpmMode,
       existingTitles,
+      existingStories,
       retryCount + 1
     );
   }
@@ -9202,6 +9331,7 @@ Select the best-fitting TOEFL-appropriate topic for these words, write the Engli
     usedTerms,
     model,
     length: targetWords,
+    cefrLevel: detectedCefr,
     ttsProvider,
     lookedUpWords: [],
     totalWordCount,
@@ -9676,6 +9806,7 @@ export interface GeneratedStory {
   usedTerms: string[];
   model: StoryModelType;
   length: StoryLengthType;
+  cefrLevel?: StoryCefrLevelType;
   ttsProvider: StoryTTSProviderType;
   audioUrl?: string;
   wordTimings?: WordTiming[];
@@ -9906,6 +10037,7 @@ async function upsertStoriesToSupabase(
       used_terms: s.usedTerms,
       model: s.model,
       length: s.length,
+      cefr_level: s.cefrLevel ?? null,
       tts_provider: s.ttsProvider,
       audio_url: s.audioUrl ?? null,
       word_timings: s.wordTimings ?? null,
@@ -9928,6 +10060,7 @@ async function upsertStoriesToSupabase(
 
   const withoutOptional = fullPayload.map(
     ({
+      cefr_level,
       word_timings,
       looked_up_words,
       total_word_count,
@@ -10797,7 +10930,6 @@ export default function App() {
                   settings={settings}
                   user={user}
                   onUpdateSettings={handleUpdateSettings}
-                  onBack={() => setCurrentTab('study')}
                 />
               )}
             </main>
