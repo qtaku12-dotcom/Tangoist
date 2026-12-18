@@ -435,7 +435,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     const rating = getSwipeRating(dx);
 
     if (rating !== null) {
-      triggerHaptic(20); // 確定時の振動
       setIsExiting(true);
       setExitRating(rating);
 
@@ -494,7 +493,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     const distance = Math.hypot(dx, dy);
 
     if (distance >= 80) {
-      triggerHaptic(20);
       setIsExiting(true);
       const exitDistance =
         typeof window !== 'undefined'
