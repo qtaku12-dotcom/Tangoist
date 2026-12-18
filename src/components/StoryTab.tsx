@@ -626,7 +626,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const handleSheetPointerMove = (e: React.PointerEvent) => {
     if (!isPlayerDragging || playerDragStartYRef.current === null) return;
     const dy = e.clientY - playerDragStartYRef.current;
-    setPlayerDragY(dy > 0 ? dy : dy * 0.15);
+    setPlayerDragY(Math.max(0, dy));
   };
 
   const handleSheetPointerUp = () => {

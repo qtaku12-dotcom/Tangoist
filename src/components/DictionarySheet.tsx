@@ -76,7 +76,7 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
   const handleSheetPointerMove = (e: React.PointerEvent) => {
     if (!isDragging || dragStartYRef.current === null) return;
     const dy = e.clientY - dragStartYRef.current;
-    setDragY(dy > 0 ? dy : dy * 0.15);
+    setDragY(Math.max(0, dy));
   };
 
   const handleSheetPointerUp = () => {
