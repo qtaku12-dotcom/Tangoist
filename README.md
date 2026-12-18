@@ -11,7 +11,7 @@
 </p>
 
 ## 🚀 公開URL / デモ
-- **アプリURL**: `https://your-app-url.vercel.app`
+- **アプリURL**: `[https://your-app-url.vercel.app](https://tangoist2-pzmt.vercel.app/)`
 
 ---
 
