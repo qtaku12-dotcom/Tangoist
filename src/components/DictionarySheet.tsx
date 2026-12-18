@@ -1,6 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
-  X,
   Volume2,
   Loader2,
   Plus,
@@ -50,8 +49,55 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
   );
   const [justAdded, setJustAdded] = useState(false);
 
+  // ドラッグ・フェードアウト用ステート
+  const [dragY, setDragY] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const [isClosing, setIsClosing] = useState(false);
+  const dragStartYRef = useRef<number | null>(null);
+
+  const dismissWithFade = useCallback(() => {
+    if (isClosing) return;
+    setIsClosing(true);
+    setDragY(220);
+    window.setTimeout(() => {
+      setIsClosing(false);
+      setDragY(0);
+      onClose();
+    }, 200);
+  }, [isClosing, onClose]);
+
+  const handleSheetPointerDown = (e: React.PointerEvent) => {
+    if (isClosing) return;
+    dragStartYRef.current = e.clientY;
+    setIsDragging(true);
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+  };
+
+  const handleSheetPointerMove = (e: React.PointerEvent) => {
+    if (!isDragging || dragStartYRef.current === null) return;
+    const dy = e.clientY - dragStartYRef.current;
+    setDragY(dy > 0 ? dy : dy * 0.15);
+  };
+
+  const handleSheetPointerUp = () => {
+    if (!isDragging) return;
+    setIsDragging(false);
+    dragStartYRef.current = null;
+
+    if (dragY > 65) {
+      dismissWithFade();
+    } else {
+      setDragY(0);
+    }
+  };
+
   useEffect(() => {
-    if (!targetWord) return;
+    if (!targetWord) {
+      setDragY(0);
+      setIsDragging(false);
+      setIsClosing(false);
+      return;
+    }
 
     const scrollY = window.scrollY;
     const html = document.documentElement;
@@ -174,13 +220,32 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
   return (
     <div
       className={`fixed inset-0 ${zIndexClass} flex items-end sm:items-center justify-center bg-slate-900/30 backdrop-blur-2xs p-0 sm:p-4 animate-fade-in overscroll-none touch-none`}
-      onClick={onClose}
+      onClick={dismissWithFade}
     >
       <div
         data-dict-sheet-content
-        className="w-full max-w-lg bg-slate-50 border border-slate-200 rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 overscroll-contain touch-auto max-h-[85dvh] overflow-y-auto"
+        style={{
+          transform: `translate3d(0, ${dragY}px, 0)`,
+          opacity: isClosing ? 0 : 1,
+          transition: isDragging
+            ? 'none'
+            : 'transform 0.2s cubic-bezier(0.2, 0.85, 0.35, 1), opacity 0.2s ease-out',
+        }}
+        className="w-full max-w-lg bg-slate-50 border border-slate-200 rounded-t-3xl sm:rounded-3xl px-5 sm:px-6 pt-2.5 pb-5 sm:pb-6 shadow-2xl space-y-4 overscroll-contain touch-auto max-h-[85dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* 上部ドラッグハンドル（グレー） */}
+        <div
+          onPointerDown={handleSheetPointerDown}
+          onPointerMove={handleSheetPointerMove}
+          onPointerUp={handleSheetPointerUp}
+          onPointerCancel={handleSheetPointerUp}
+          title="下にスワイプして閉じる"
+          className="flex justify-center pt-0.5 pb-1 cursor-grab active:cursor-grabbing touch-none"
+        >
+          <div className="w-10 h-1 rounded-full bg-slate-300" />
+        </div>
+
         <div className="flex items-start justify-between gap-3 px-1">
           <div className="min-w-0">
             <div className="flex items-center space-x-2.5 flex-wrap gap-y-1">
@@ -229,15 +294,6 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
               </div>
             )}
           </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-full bg-white border border-slate-200/80 text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition flex-shrink-0"
-            aria-label="閉じる"
-          >
-            <X className="w-5 h-5" />
-          </button>
         </div>
 
         {isLoading ? (

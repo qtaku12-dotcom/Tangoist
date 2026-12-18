@@ -1736,12 +1736,12 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             }}
             className="pointer-events-auto w-full max-w-2xl bg-white/95 backdrop-blur-md border-t border-x border-slate-200/90 rounded-t-3xl shadow-[0_-10px_30px_-10px_rgba(15,23,42,0.12)] px-5 pt-2.5 pb-5 sm:pb-6 space-y-3 touch-none animate-fade-in"
           >
-            {/* ボトムシート上部ドラッグハンドル（黒） */}
+            {/* ボトムシート上部ドラッグハンドル */}
             <div
               className="flex justify-center pt-0.5 pb-1 cursor-grab active:cursor-grabbing"
               title="下にスワイプして閉じる"
             >
-              <div className="w-10 h-1 rounded-full bg-slate-900" />
+              <div className="w-10 h-1 rounded-full bg-slate-300" />
             </div>
 
             {/* 進捗バー（左の経過時間は非表示・右に残り時間を表示） */}
