@@ -46,10 +46,6 @@ export function reviewCard(
   };
 }
 
-/**
- * Pre-calculates the next due dates and intervals for all 4 ratings (Again, Hard, Good, Easy)
- * to display live badges on buttons (e.g., "1m", "10m", "1d", "4d")
- */
 export function getNextIntervalPreviews(
   card: FSRSCard,
   reviewTime = new Date(),
@@ -62,18 +58,27 @@ export function getNextIntervalPreviews(
     const diffMs = due.getTime() - reviewTime.getTime();
     const diffMins = Math.round(diffMs / (1000 * 60));
     if (diffMins < 60) {
-      return `${Math.max(1, diffMins)}分`;
+      const m = Math.max(1, diffMins);
+      return `${m} ${m === 1 ? 'min' : 'mins'}`;
     }
     const diffHours = Math.round(diffMins / 60);
     if (diffHours < 24) {
-      return `${diffHours}時間`;
+      return `${diffHours} ${diffHours === 1 ? 'hour' : 'hours'}`;
     }
     const diffDays = Math.round(diffHours / 24);
+    if (diffDays < 7) {
+      return `${diffDays} ${diffDays === 1 ? 'day' : 'days'}`;
+    }
     if (diffDays < 30) {
-      return `${diffDays}日`;
+      const diffWeeks = Math.round(diffDays / 7);
+      return `${diffWeeks} ${diffWeeks === 1 ? 'week' : 'weeks'}`;
     }
     const diffMonths = Math.round(diffDays / 30);
-    return `${diffMonths}ヶ月`;
+    if (diffMonths < 12) {
+      return `${diffMonths} ${diffMonths === 1 ? 'month' : 'months'}`;
+    }
+    const diffYears = Math.round(diffDays / 365);
+    return `${diffYears} ${diffYears === 1 ? 'year' : 'years'}`;
   };
 
   return {
@@ -96,9 +101,6 @@ export function getNextIntervalPreviews(
   };
 }
 
-/**
- * Filter cards that are due for review today or are completely new
- */
 export function isCardDue(card: Flashcard, now = new Date()): boolean {
   if (card.fsrs.state === State.New) {
     return true;
@@ -107,9 +109,6 @@ export function isCardDue(card: Flashcard, now = new Date()): boolean {
   return dueDate.getTime() <= now.getTime();
 }
 
-/**
- * Formats a state into Japanese readable text
- */
 export function getStateBadge(state: State): { label: string; color: string } {
   switch (state) {
     case State.New:
@@ -125,9 +124,6 @@ export function getStateBadge(state: State): { label: string; color: string } {
   }
 }
 
-/**
- * FSRS学習用：期日の復習カード + 上限枠内の新規カードを抽出
- */
 export function getFSRSDueCards(
   cards: Flashcard[],
   newCardsPerDay: number,

@@ -399,10 +399,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     : null;
 
   const handlePointerDown = (e: React.PointerEvent) => {
-    if (typeof navigator !== 'undefined' && navigator.vibrate) {
-      const ok = navigator.vibrate(100);
-      console.log('vibrate result:', ok);
-    }
     if (isExiting || isModeMenuOpen) return;
     dragStartRef.current = { x: e.clientX, y: e.clientY };
     lastHapticRatingRef.current = null;
@@ -531,20 +527,20 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       switch (rating) {
         case Rating.Again:
           return {
-            bg: 'bg-rose-50 border-rose-200',
+            bg: 'bg-rose-50 border-rose-400',
             text: 'text-rose-600',
             subText: 'text-rose-400',
-            badge: 'bg-white text-rose-700 border-rose-200',
-            label: '分からない',
+            badge: 'bg-white text-rose-700 border-rose-300',
+            label: 'No',
             interval: '',
           };
         case Rating.Good:
           return {
-            bg: 'bg-blue-50 border-blue-200',
+            bg: 'bg-blue-50 border-blue-400',
             text: 'text-blue-700',
             subText: 'text-blue-500',
-            badge: 'bg-white text-blue-800 border-blue-200',
-            label: '分かる',
+            badge: 'bg-white text-blue-800 border-blue-300',
+            label: 'Ok',
             interval: '',
           };
         default:
@@ -554,42 +550,42 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     switch (rating) {
       case Rating.Again:
         return {
-          bg: 'bg-rose-50 border-rose-200',
+          bg: 'bg-rose-50 border-rose-400',
           text: 'text-rose-600',
           subText: 'text-rose-400',
-          badge: 'bg-white text-rose-700 border-rose-200',
-          label: 'もう一度',
-          subLabel: 'Again',
+          badge: 'bg-white text-rose-700 border-rose-300',
+          label: 'Again',
+          subLabel: '',
           interval: intervals ? intervals[Rating.Again].intervalStr : '1分',
         };
       case Rating.Hard:
         return {
-          bg: 'bg-amber-50 border-amber-200',
+          bg: 'bg-amber-50 border-amber-400',
           text: 'text-amber-700',
           subText: 'text-amber-500',
-          badge: 'bg-white text-amber-800 border-amber-200',
-          label: '難しい',
-          subLabel: 'Hard',
+          badge: 'bg-white text-amber-800 border-amber-300',
+          label: 'Hard',
+          subLabel: '',
           interval: intervals ? intervals[Rating.Hard].intervalStr : '10分',
         };
       case Rating.Good:
         return {
-          bg: 'bg-blue-50 border-blue-200',
+          bg: 'bg-blue-50 border-blue-400',
           text: 'text-blue-700',
           subText: 'text-blue-500',
-          badge: 'bg-white text-blue-800 border-blue-200',
-          label: '正解',
-          subLabel: 'Good',
+          badge: 'bg-white text-blue-800 border-blue-300',
+          label: 'Good',
+          subLabel: '',
           interval: intervals ? intervals[Rating.Good].intervalStr : '1日',
         };
       case Rating.Easy:
         return {
-          bg: 'bg-emerald-50 border-emerald-200',
+          bg: 'bg-emerald-50 border-emerald-400',
           text: 'text-emerald-700',
           subText: 'text-emerald-500',
-          badge: 'bg-white text-emerald-800 border-emerald-200',
-          label: '簡単',
-          subLabel: 'Easy',
+          badge: 'bg-white text-emerald-800 border-emerald-300',
+          label: 'Easy',
+          subLabel: '',
           interval: intervals ? intervals[Rating.Easy].intervalStr : '4日',
         };
       default:
@@ -884,9 +880,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         )}
       </div>
 
-      <div className="flex-1 flex items-center justify-center px-4 pb-6 pt-2 max-w-xl mx-auto w-full relative touch-none overflow-hidden">
+      <div className="flex-1 flex items-center justify-center px-4 pb-4 pt-2 max-w-xl mx-auto w-full relative touch-none overflow-hidden">
         {isFsrsCompletedCard ? (
-          <div className="w-full h-full max-h-[640px] relative">
+          <div className="w-full h-full max-h-[720px] relative">
             <div
               className="w-full h-full cursor-grab active:cursor-grabbing relative z-10"
               onPointerDown={handleCompletePointerDown}
@@ -906,9 +902,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
               }}
             >
               <div
-                className={`w-full h-full border rounded-3xl p-8 flex flex-col justify-center items-center text-center transition-colors duration-150 ${
+                className={`w-full h-full border-2 rounded-3xl p-8 flex flex-col justify-center items-center text-center transition-colors duration-150 ${
                   isCompleteSwipeReady
-                    ? 'bg-blue-50 border-blue-200 shadow-md'
+                    ? 'bg-blue-50 border-blue-400 shadow-md'
                     : 'bg-white border-slate-200 shadow-sm'
                 }`}
               >
@@ -987,7 +983,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </div>
           </div>
         ) : (
-          <div className="w-full h-full max-h-[640px] relative">
+          <div className="w-full h-full max-h-[720px] relative">
             <div
               key={`${currentCard.id}-${currentIndex}`}
               className="w-full h-full perspective-1000 cursor-pointer relative z-10"
@@ -1014,7 +1010,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
               >
                 {/* 表面 */}
                 <div
-                  className={`absolute inset-0 backface-hidden border rounded-3xl p-6 sm:p-8 flex flex-col justify-center items-center transition-colors duration-150 ${cardContainerStyle}`}
+                  className={`absolute inset-0 backface-hidden border-2 rounded-3xl p-6 sm:p-8 flex flex-col justify-center items-center transition-colors duration-150 ${cardContainerStyle}`}
                 >
                   {ratingConfig ? (
                     <div className="flex flex-col items-center justify-center text-center my-auto w-full select-none">
@@ -1032,7 +1028,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         <div
                           className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}
                         >
-                          次回: {ratingConfig.interval}
+                          Next: {ratingConfig.interval}
                         </div>
                       )}
                     </div>
@@ -1074,7 +1070,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
                 {/* 裏面 */}
                 <div
-                  className={`absolute inset-0 backface-hidden rotate-y-180 border rounded-3xl p-6 sm:p-8 flex flex-col justify-center items-center transition-colors duration-150 ${cardContainerStyle}`}
+                  className={`absolute inset-0 backface-hidden rotate-y-180 border-2 rounded-3xl p-6 sm:p-8 flex flex-col justify-center items-center transition-colors duration-150 ${cardContainerStyle}`}
                 >
                   {ratingConfig ? (
                     <div className="flex flex-col items-center justify-center text-center my-auto w-full select-none">
@@ -1092,7 +1088,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         <div
                           className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}
                         >
-                          次回: {ratingConfig.interval}
+                          Next: {ratingConfig.interval}
                         </div>
                       )}
                     </div>
