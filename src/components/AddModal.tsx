@@ -16,6 +16,7 @@ import {
   AlertCircle,
   Settings,
   Timer,
+  Layers,
 } from 'lucide-react';
 import type {
   Deck,
@@ -148,6 +149,10 @@ export const AddModal: React.FC<AddModalProps> = ({
   );
   const [isGeneratingStory, setIsGeneratingStory] = useState(false);
   const [storyErrorMsg, setStoryErrorMsg] = useState<string | null>(null);
+
+  // 二段ドロップダウン開閉用ステート
+  const [isTargetMenuOpen, setIsTargetMenuOpen] = useState(false);
+  const [isTargetFolderListOpen, setIsTargetFolderListOpen] = useState(false);
 
   // 保存されていたデッキが削除済みの場合は 'all' に戻す
   useEffect(() => {
@@ -351,6 +356,24 @@ export const AddModal: React.FC<AddModalProps> = ({
       matchesStatusFilter(c, storyStatusFilter)
     );
   }, [deckFilteredCards, storyStatusFilter]);
+
+  const selectedDeckName = useMemo(() => {
+    if (storyDeckId === 'all') return 'すべての単語帳';
+    return decks.find((d) => d.id === storyDeckId)?.name || 'すべての単語帳';
+  }, [decks, storyDeckId]);
+
+  const selectedStatusLabel = useMemo(() => {
+    switch (storyStatusFilter) {
+      case 'new':
+        return '新規';
+      case 'learning':
+        return '学習中';
+      case 'review':
+        return '復習';
+      default:
+        return 'すべて';
+    }
+  }, [storyStatusFilter]);
 
   // 総語数の4%から自動決定されるターゲット単語数（対象単語の登録数が上限）
   const idealAutoWordCount = calculateAutoTargetWordCount(storyLength);
@@ -811,63 +834,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               </select>
             </div>
 
-            {/* 3. 単語帳 ＆ 4. 単語ステータス */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  単語帳
-                </label>
-                <select
-                  value={storyDeckId}
-                  onChange={(e) => {
-                    setStoryErrorMsg(null);
-                    setStoryDeckId(e.target.value);
-                  }}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
-                >
-                  <option value="all">すべての単語帳 ({cards.length}語)</option>
-                  {decks.map((d) => {
-                    const count = cards.filter((c) => c.deckId === d.id).length;
-                    return (
-                      <option key={d.id} value={d.id}>
-                        {d.name} ({count}語)
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  単語ステータス
-                </label>
-                <select
-                  value={storyStatusFilter}
-                  onChange={(e) => {
-                    setStoryErrorMsg(null);
-                    setStoryStatusFilter(
-                      e.target.value as StoryCardStatusFilter
-                    );
-                  }}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
-                >
-                  <option value="all">
-                    すべて ({statusCountsInDeck.all}語)
-                  </option>
-                  <option value="new">
-                    新規 ({statusCountsInDeck.new}語)
-                  </option>
-                  <option value="learning">
-                    学習中 ({statusCountsInDeck.learning}語)
-                  </option>
-                  <option value="review">
-                    復習 ({statusCountsInDeck.review}語)
-                  </option>
-                </select>
-              </div>
-            </div>
-
-            {/* 5. 周辺語彙レベル (CEFR) 手動選択 */}
+            {/* 3. 周辺語彙レベル (CEFR) 手動選択 */}
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
                 周辺語彙レベル (CEFR)
@@ -880,16 +847,218 @@ export const AddModal: React.FC<AddModalProps> = ({
                 }}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
               >
-                <option value="A1">A1（超初級）</option>
-                <option value="A2">A2（初級）</option>
-                <option value="B1">B1（基礎）</option>
-                <option value="B2">B2（標準）</option>
-                <option value="C1">C1（上級）</option>
-                <option value="C2">C2（最上級）</option>
+                <option value="A1">A1（TOEFL 1.0–1.5 / 0–23点）</option>
+                <option value="A2">A2（TOEFL 2.0–2.5 / 24–43点）</option>
+                <option value="B1">B1（TOEFL 3.0–3.5 / 44–71点）</option>
+                <option value="B2">B2（TOEFL 4.0–4.5 / 72–94点）</option>
+                <option value="C1">C1（TOEFL 5.0–5.5 / 95–113点）</option>
+                <option value="C2">C2（TOEFL 6.0 / 114–120点）</option>
               </select>
             </div>
 
-            {/* 6. 総語数スライダー（挿入単語数は4%で自動決定） */}
+            {/* 4. 単語帳・ステータス統合二段ドロップダウン */}
+            <div className="relative">
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                出題ターゲット
+              </label>
+
+              {isTargetMenuOpen && (
+                <div
+                  className="fixed inset-0 z-30"
+                  onClick={() => {
+                    setIsTargetMenuOpen(false);
+                    setIsTargetFolderListOpen(false);
+                  }}
+                />
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsTargetMenuOpen((prev) => !prev);
+                  if (isTargetMenuOpen) setIsTargetFolderListOpen(false);
+                }}
+                className={`w-full flex items-center justify-between bg-slate-50 border rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 transition ${
+                  isTargetMenuOpen
+                    ? 'border-slate-800 bg-white'
+                    : 'border-slate-200 hover:bg-slate-100/70'
+                }`}
+              >
+                <div className="flex items-center space-x-2 min-w-0 pr-2">
+                  <span className="truncate">{selectedDeckName}</span>
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-200/80 text-slate-700 flex-shrink-0">
+                    {selectedStatusLabel}
+                  </span>
+                  <span className="text-xs font-mono font-semibold text-slate-400 flex-shrink-0">
+                    ({targetStoryCards.length}語)
+                  </span>
+                </div>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
+                    isTargetMenuOpen ? 'rotate-180 text-slate-800' : ''
+                  }`}
+                />
+              </button>
+
+              {isTargetMenuOpen && (
+                <div className="absolute left-0 right-0 top-full mt-2 bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-40 animate-fade-in">
+                  {/* 上段：単語ステータス選択 */}
+                  <div className="space-y-1">
+                    {(
+                      [
+                        {
+                          value: 'all',
+                          label: 'すべて',
+                          desc: 'すべてのステータスの単語から出題',
+                          count: statusCountsInDeck.all,
+                        },
+                        {
+                          value: 'new',
+                          label: '新規',
+                          desc: 'まだ一度も学習していない単語',
+                          count: statusCountsInDeck.new,
+                        },
+                        {
+                          value: 'learning',
+                          label: '学習中',
+                          desc: '学習中・再学習の単語',
+                          count: statusCountsInDeck.learning,
+                        },
+                        {
+                          value: 'review',
+                          label: '復習',
+                          desc: '復習フェーズに入っている単語',
+                          count: statusCountsInDeck.review,
+                        },
+                      ] as {
+                        value: StoryCardStatusFilter;
+                        label: string;
+                        desc: string;
+                        count: number;
+                      }[]
+                    ).map((item) => {
+                      const isSelected = storyStatusFilter === item.value;
+                      return (
+                        <button
+                          key={item.value}
+                          type="button"
+                          onClick={() => {
+                            setStoryErrorMsg(null);
+                            setStoryStatusFilter(item.value);
+                            setIsTargetMenuOpen(false);
+                            setIsTargetFolderListOpen(false);
+                          }}
+                          className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
+                        >
+                          <div className="flex items-start space-x-3 min-w-0 pr-2">
+                            <span className="w-5 flex items-center justify-center pt-0.5 flex-shrink-0">
+                              {isSelected && (
+                                <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                              )}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-[14px] font-bold text-slate-900 leading-snug">
+                                {item.label}
+                              </div>
+                              <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                                {item.desc}
+                              </div>
+                            </div>
+                          </div>
+                          <span className="text-xs font-mono text-slate-400 flex-shrink-0">
+                            {item.count}語
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="my-2 border-t border-slate-100" />
+
+                  {/* 下段：対象フォルダ（折りたたみアコーディオン） */}
+                  <button
+                    type="button"
+                    onClick={() => setIsTargetFolderListOpen((prev) => !prev)}
+                    className="w-full flex items-center justify-between px-4 py-2.5 rounded-2xl text-sm font-bold text-slate-800 hover:bg-slate-100/70 active:bg-slate-100 transition"
+                  >
+                    <div className="flex items-center space-x-2 min-w-0 pr-2">
+                      <span className="flex-shrink-0">対象フォルダ</span>
+                      <span className="text-xs font-normal text-slate-400 truncate">
+                        ({selectedDeckName})
+                      </span>
+                    </div>
+                    <ChevronDown
+                      className={`w-4 h-4 text-slate-500 flex-shrink-0 transition-transform duration-200 ${
+                        isTargetFolderListOpen ? 'rotate-180 text-slate-800' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {isTargetFolderListOpen && (
+                    <div className="mt-1 pt-1.5 border-t border-slate-100 max-h-56 overflow-y-auto space-y-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStoryErrorMsg(null);
+                          setStoryDeckId('all');
+                          setIsTargetFolderListOpen(false);
+                        }}
+                        className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
+                      >
+                        <div className="flex items-center space-x-3 min-w-0 pr-2">
+                          <span className="w-5 flex items-center justify-center flex-shrink-0">
+                            {storyDeckId === 'all' && (
+                              <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                            )}
+                          </span>
+                          <Layers className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                          <span className="text-[13px] font-medium text-slate-800 truncate">
+                            すべての単語帳
+                          </span>
+                        </div>
+                        <span className="text-xs font-mono text-slate-400 flex-shrink-0">
+                          {cards.length}語
+                        </span>
+                      </button>
+
+                      {decks.map((d) => {
+                        const count = cards.filter((c) => c.deckId === d.id).length;
+                        const isSelected = storyDeckId === d.id;
+                        return (
+                          <button
+                            key={d.id}
+                            type="button"
+                            onClick={() => {
+                              setStoryErrorMsg(null);
+                              setStoryDeckId(d.id);
+                              setIsTargetFolderListOpen(false);
+                            }}
+                            className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
+                          >
+                            <div className="flex items-center space-x-3 min-w-0 pr-2">
+                              <span className="w-5 flex items-center justify-center flex-shrink-0">
+                                {isSelected && (
+                                  <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                                )}
+                              </span>
+                              <BookOpen className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                              <span className="text-[13px] font-medium text-slate-800 truncate">
+                                {d.name}
+                              </span>
+                            </div>
+                            <span className="text-xs font-mono text-slate-400 flex-shrink-0">
+                              {count}語
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* 5. 総語数スライダー（挿入単語数は4%で自動決定） */}
             <div className="bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label
@@ -927,7 +1096,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             </div>
 
-            {/* 7. WPM測定モード切り替えスイッチ */}
+            {/* 6. WPM測定モード切り替えスイッチ */}
             <label className="flex items-center justify-between bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3.5 cursor-pointer hover:bg-slate-100/70 transition">
               <div className="flex items-start space-x-3 pr-3">
                 <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center flex-shrink-0 mt-0.5">
@@ -945,7 +1114,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               <input
                 type="checkbox"
                 checked={storyWpmMode}
-                onChange={(e) => setStoryWpmMode(e.target.value ? e.target.checked : e.target.checked)}
+                onChange={(e) => setStoryWpmMode(e.target.checked)}
                 className="w-4 h-4 rounded accent-blue-600 cursor-pointer flex-shrink-0"
               />
             </label>
@@ -1003,4 +1172,3 @@ export const AddModal: React.FC<AddModalProps> = ({
     </div>
   );
 };
-
