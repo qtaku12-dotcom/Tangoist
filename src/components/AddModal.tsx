@@ -837,7 +837,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             {/* 3. 周辺語彙レベル (CEFR) 手動選択 */}
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                周辺語彙レベル (CEFR)
+                CEFR
               </label>
               <select
                 value={storyCefrLevel}
@@ -859,7 +859,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             {/* 4. 単語帳・ステータス統合二段ドロップダウン */}
             <div className="relative">
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                出題ターゲット
+                ターゲット単語
               </label>
 
               {isTargetMenuOpen && (
