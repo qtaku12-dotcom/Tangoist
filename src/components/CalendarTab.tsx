@@ -3,18 +3,17 @@ import { State } from 'ts-fsrs';
 import {
   Menu,
   Flame,
-  Clock,
-  TrendingUp,
-  MousePointerClick,
+  BookOpen,
   CheckCircle2,
 } from 'lucide-react';
-import type { Flashcard, ReviewHistory, DailyUsageStat } from '../types';
+import type { Flashcard, ReviewHistory, GeneratedStory } from '../types';
 import { getReviewLogs } from '../services/storageService';
+import { countTotalWordsInSentences } from '../services/storyService';
 
 interface CalendarTabProps {
   cards: Flashcard[];
   reviewLogs?: ReviewHistory[];
-  usageStats?: Record<string, DailyUsageStat>;
+  stories?: GeneratedStory[];
   onOpenSidebar: () => void;
 }
 
@@ -23,16 +22,6 @@ function formatDateKey(date: Date): string {
     2,
     '0'
   )}-${String(date.getDate()).padStart(2, '0')}`;
-}
-
-function formatDurationJa(totalSeconds: number): string {
-  const sec = Math.max(0, Math.floor(totalSeconds));
-  if (sec < 60) return `${sec}秒`;
-  const mins = Math.floor(sec / 60);
-  if (mins < 60) return `${mins}分`;
-  const hours = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  return remMins > 0 ? `${hours}時間${remMins}分` : `${hours}時間`;
 }
 
 // 復習枚数に応じた青の5段階濃淡
@@ -47,7 +36,7 @@ function getHeatmapColorClass(count: number): string {
 export const CalendarTab: React.FC<CalendarTabProps> = ({
   cards,
   reviewLogs,
-  usageStats = {},
+  stories = [],
   onOpenSidebar,
 }) => {
   const heatmapScrollRef = useRef<HTMLDivElement | null>(null);
@@ -75,6 +64,32 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
     return counts;
   }, [reviewLogs]);
 
+  // 日別のストーリー読解語数・本数と、累計読解語数を集計
+  const { wordsByDate, storiesCountByDate, totalStoryWords } = useMemo(() => {
+    const wMap: Record<string, number> = {};
+    const sMap: Record<string, number> = {};
+    let total = 0;
+
+    stories.forEach((story) => {
+      const wordCount =
+        typeof story.totalWordCount === 'number' && story.totalWordCount > 0
+          ? story.totalWordCount
+          : countTotalWordsInSentences(story.sentences);
+
+      total += wordCount;
+
+      const key = formatDateKey(new Date(story.createdAt));
+      wMap[key] = (wMap[key] || 0) + wordCount;
+      sMap[key] = (sMap[key] || 0) + 1;
+    });
+
+    return {
+      wordsByDate: wMap,
+      storiesCountByDate: sMap,
+      totalStoryWords: total,
+    };
+  }, [stories]);
+
   // 初回表示時、ヒートマップの右端（最新日）へ自動スクロール
   useEffect(() => {
     if (heatmapScrollRef.current) {
@@ -88,7 +103,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
     const endDay = new Date(today);
     const dayOfWeek = endDay.getDay(); // 0: Sun ~ 6: Sat
 
-    // 今週の日曜日を算出してから 52週前 の日曜日を開始日にする
     const currentWeekSunday = new Date(endDay);
     currentWeekSunday.setDate(endDay.getDate() - dayOfWeek);
 
@@ -125,7 +139,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
           totalInPeriod += count;
         }
 
-        // 月の切り替わり（週の先頭付近）で月ラベルを記録
         if (d === 0) {
           const m = cellDate.getMonth();
           if (m !== lastMonth) {
@@ -149,11 +162,17 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
     };
   }, [today, reviewCountByDate]);
 
-  // 連続学習日数（現在ストリーク ＆ 最高連続日数）の計算
+  // 連続学習日数（現在ストリーク ＆ 最高連続日数）の計算（復習 or ストーリー読解のどちらかで継続）
   const { currentStreak, maxStreak } = useMemo(() => {
-    const activeKeys = Object.keys(reviewCountByDate)
-      .filter((k) => reviewCountByDate[k] > 0)
-      .sort();
+    const activeKeySet = new Set<string>();
+    Object.keys(reviewCountByDate).forEach((k) => {
+      if (reviewCountByDate[k] > 0) activeKeySet.add(k);
+    });
+    Object.keys(storiesCountByDate).forEach((k) => {
+      if (storiesCountByDate[k] > 0) activeKeySet.add(k);
+    });
+
+    const activeKeys = Array.from(activeKeySet).sort();
 
     if (activeKeys.length === 0) {
       return { currentStreak: 0, maxStreak: 0 };
@@ -179,73 +198,30 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
     // 現在の連続日数（今日または昨日学習していれば継続中）
     let current = 0;
     const checkCursor = new Date(today);
-    if (!reviewCountByDate[formatDateKey(checkCursor)]) {
+    if (!activeKeySet.has(formatDateKey(checkCursor))) {
       checkCursor.setDate(checkCursor.getDate() - 1);
     }
-    while (reviewCountByDate[formatDateKey(checkCursor)] > 0) {
+    while (activeKeySet.has(formatDateKey(checkCursor))) {
       current++;
       checkCursor.setDate(checkCursor.getDate() - 1);
     }
 
     return { currentStreak: current, maxStreak: best };
-  }, [reviewCountByDate, today]);
+  }, [reviewCountByDate, storiesCountByDate, today]);
 
   // 復習に回った（習得フェーズ State.Review に入った）単語数
-  const { reviewStateCount, learningStateCount } = useMemo(() => {
+  const reviewStateCount = useMemo(() => {
     let reviewCnt = 0;
-    let learningCnt = 0;
     cards.forEach((c) => {
       if (c.fsrs.state === State.Review) {
         reviewCnt++;
-      } else if (
-        c.fsrs.state === State.Learning ||
-        c.fsrs.state === State.Relearning
-      ) {
-        learningCnt++;
       }
     });
-    return { reviewStateCount: reviewCnt, learningStateCount: learningCnt };
+    return reviewCnt;
   }, [cards]);
 
-  // アプリ利用時間・起動回数・1日平均の計算
-  const { totalSeconds, avgSecondsPerDay, totalOpens } = useMemo(() => {
-    const entries = Object.entries(usageStats);
-    let secSum = 0;
-    let openSum = 0;
-
-    entries.forEach(([, stat]) => {
-      secSum += stat.seconds || 0;
-      openSum += stat.opens || 0;
-    });
-
-    // 計測開始日（または全利用日数）から今日までの経過日数で1日平均を算出
-    const allRecordedDates = [
-      ...Object.keys(usageStats),
-      ...Object.keys(reviewCountByDate),
-    ].sort();
-
-    let spanDays = 1;
-    if (allRecordedDates.length > 0) {
-      const firstDate = new Date(allRecordedDates[0] + 'T00:00:00');
-      const diff = Math.floor(
-        (today.getTime() - firstDate.getTime()) / (1000 * 60 * 60 * 24)
-      );
-      spanDays = Math.max(1, diff + 1);
-    }
-
-    // usageStats 記録開始後の日数ベース（まだ記録日が浅い場合に極端に薄まらないよう調整）
-    const usageRecordedDays = Math.max(1, entries.filter(([, s]) => s.seconds > 0 || s.opens > 0).length);
-    const divisor = Math.min(spanDays, Math.max(1, usageRecordedDays));
-
-    return {
-      totalSeconds: secSum,
-      avgSecondsPerDay: Math.round(secSum / divisor),
-      totalOpens: openSum,
-    };
-  }, [usageStats, reviewCountByDate, today]);
-
   const selectedDayReviews = reviewCountByDate[selectedDateKey] || 0;
-  const selectedDayUsage = usageStats[selectedDateKey];
+  const selectedDayWords = wordsByDate[selectedDateKey] || 0;
 
   return (
     <div className="flex-1 overflow-y-auto bg-slate-50 select-none pb-24">
@@ -301,7 +277,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
 
           {/* ヒートマップ横スクロール領域 */}
           <div className="flex items-start">
-            {/* 左端の曜日ラベル */}
             <div className="grid grid-rows-7 gap-[3px] pr-2 pt-5 text-[10px] font-bold text-slate-400 leading-[13px] flex-shrink-0">
               <span className="h-[13px]" />
               <span className="h-[13px] flex items-center">月</span>
@@ -312,13 +287,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
               <span className="h-[13px]" />
             </div>
 
-            {/* 53週分のグリッド */}
             <div
               ref={heatmapScrollRef}
               className="flex-1 overflow-x-auto pb-1.5"
             >
               <div className="inline-block min-w-max">
-                {/* 月ラベル行 */}
                 <div className="relative h-5 text-[10px] font-bold text-slate-400">
                   {monthLabels.map((m) => (
                     <span
@@ -331,7 +304,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
                   ))}
                 </div>
 
-                {/* 正方形タイル群（週ごとの列 × 7曜日） */}
                 <div className="flex gap-[3px]">
                   {weeks.map((week, wIdx) => (
                     <div key={wIdx} className="grid grid-rows-7 gap-[3px]">
@@ -386,32 +358,33 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
               </span>
               <span className="text-slate-300">•</span>
               <span>
-                利用:{' '}
+                読解:{' '}
                 <strong className="font-mono text-slate-900">
-                  {formatDurationJa(selectedDayUsage?.seconds || 0)}
-                </strong>
+                  {selectedDayWords.toLocaleString()}
+                </strong>{' '}
+                語
               </span>
             </div>
           </div>
         </section>
 
-        {/* 2. 統計カードグリッド */}
+        {/* 2. 統計カードグリッド（現在の連続日数 / 習得した単語 / 累計読解語数） */}
         <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {/* 最高連続日数 */}
+          {/* 現在の連続日数（最高連続記録をサブ表示） */}
           <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
             <div className="flex items-center justify-between text-slate-400 mb-2">
               <span className="text-xs font-bold text-slate-500">
-                最高連続日数
+                現在の連続日数
               </span>
               <Flame className="w-4 h-4 text-blue-600" />
             </div>
             <div>
               <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
-                {maxStreak}
+                {currentStreak}
                 <span className="text-xs font-bold text-slate-500 ml-1">日</span>
               </div>
-              <p className="text-[11px] text-slate-400 mt-1 flex items-center space-x-1">
-                <span>現在 {currentStreak}日 連続</span>
+              <p className="text-[11px] text-slate-400 mt-1">
+                最高 {maxStreak}日 連続
               </p>
             </div>
           </div>
@@ -435,60 +408,22 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
             </div>
           </div>
 
-          {/* 総利用時間 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
+          {/* ストーリー累計読解語数 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between col-span-2 sm:col-span-1">
             <div className="flex items-center justify-between text-slate-400 mb-2">
               <span className="text-xs font-bold text-slate-500">
-                総オープン時間
+                累計読解語数
               </span>
-              <Clock className="w-4 h-4 text-blue-600" />
+              <BookOpen className="w-4 h-4 text-blue-600" />
             </div>
             <div>
-              <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
-                {formatDurationJa(totalSeconds)}
+              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                {totalStoryWords.toLocaleString()}
+                <span className="text-xs font-bold text-slate-500 ml-1">語</span>
               </div>
               <p className="text-[11px] text-slate-400 mt-1">
-                累計アクティブ時間
+                全{stories.length}本のストーリー
               </p>
-            </div>
-          </div>
-
-          {/* 1日平均時間 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                1日平均時間
-              </span>
-              <TrendingUp className="w-4 h-4 text-blue-600" />
-            </div>
-            <div>
-              <div className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-tight">
-                {formatDurationJa(avgSecondsPerDay)}
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                今日: {formatDurationJa(usageStats[todayKey]?.seconds || 0)}
-              </p>
-            </div>
-          </div>
-
-          {/* アプリを開いた回数 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between col-span-2 sm:col-span-2">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                アプリを開いた回数
-              </span>
-              <MousePointerClick className="w-4 h-4 text-blue-600" />
-            </div>
-            <div className="flex items-baseline justify-between">
-              <div>
-                <span className="text-2xl font-black font-mono text-slate-900 tracking-tight">
-                  {totalOpens.toLocaleString()}
-                </span>
-                <span className="text-xs font-bold text-slate-500 ml-1">回</span>
-              </div>
-              <span className="text-xs font-bold text-blue-600 bg-blue-50 px-2.5 py-1 rounded-full font-mono">
-                今日 {usageStats[todayKey]?.opens || 0} 回
-              </span>
             </div>
           </div>
         </section>
@@ -496,6 +431,3 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
     </div>
   );
 };
-
-
-

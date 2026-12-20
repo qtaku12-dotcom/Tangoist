@@ -1057,10 +1057,11 @@ export default function App() {
           <CalendarTab
             cards={cards}
             reviewLogs={reviewLogs}
-            usageStats={settings.usageStats}
+            stories={stories}
             onOpenSidebar={() => setIsSidebarOpen(true)}
           />
         ) : (
+
           <>
             <header className="md:hidden sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md px-4 py-2.5 flex items-center space-x-2 border-b border-slate-200/60">
               <button
