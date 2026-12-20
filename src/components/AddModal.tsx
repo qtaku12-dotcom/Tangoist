@@ -23,14 +23,19 @@ import type {
   AppSettings,
   TTSProvider,
   GeneratedStory,
-  StoryLengthType,
   StoryModelType,
   StoryThemeType,
   StoryCefrLevelType,
   StorySyntaxType,
 } from '../types';
 import { playWebSpeech } from '../services/ttsService';
-import { generateStoryFromCards } from '../services/storyService';
+import {
+  generateStoryFromCards,
+  loadStoryGenPrefs,
+  STORY_GEN_PREFS_KEY,
+  type StoryCardStatusFilter,
+  type StoryGeneratorPrefs,
+} from '../services/storyService';
 import { FlashcardIcon } from './icons/FlashcardIcon';
 
 export interface CardRow {
@@ -41,87 +46,10 @@ export interface CardRow {
 
 type TTSMode = 'front' | 'back' | 'both' | 'none';
 type CreateSubTab = 'flashcard' | 'story';
-type StoryCardStatusFilter = 'all' | 'new' | 'learning' | 'review';
 
-interface StoryGeneratorPrefs {
-  deckId: string;
-  statusFilter: StoryCardStatusFilter;
-  model: StoryModelType;
-  ttsProvider: TTSProvider;
-  length: StoryLengthType;
-  wpmMode: boolean;
-}
-
-const STORY_GEN_PREFS_KEY = 'tangoist_story_gen_prefs';
-
-// ユーザーには見せず内部でTOEFL自動選定・B1+学術基準を使用する
+// ユーザーには見せず内部でTOEFL自動選定を使用する
 const INTERNAL_TOEFL_AUTO_THEME = 'auto' as StoryThemeType;
-const INTERNAL_DEFAULT_CEFR: StoryCefrLevelType = 'B2';
 const INTERNAL_DEFAULT_SYNTAX: StorySyntaxType = 'standard';
-
-const DEFAULT_STORY_PREFS: StoryGeneratorPrefs = {
-  deckId: 'all',
-  statusFilter: 'all',
-  model: 'gemini-4-hydrogen',
-  ttsProvider: 'web-speech',
-  length: 200,
-  wpmMode: false,
-};
-
-function loadStoryGenPrefs(): StoryGeneratorPrefs {
-  if (typeof window === 'undefined') return DEFAULT_STORY_PREFS;
-  try {
-    const raw = localStorage.getItem(STORY_GEN_PREFS_KEY);
-    if (!raw) return DEFAULT_STORY_PREFS;
-    const parsed = JSON.parse(raw);
-
-    const validModels: StoryModelType[] = [
-      'gemini-3.5-flash-lite',
-      'gemini-4-hydrogen',
-      'gemini-4-neon',
-      'gemini-4-carbon',
-    ];
-    const validProviders: TTSProvider[] = [
-      'web-speech',
-      'gemini-tts',
-      'elevenlabs',
-    ];
-    const validStatuses: StoryCardStatusFilter[] = [
-      'all',
-      'new',
-      'learning',
-      'review',
-    ];
-
-    let resolvedLength = DEFAULT_STORY_PREFS.length;
-    if (typeof parsed.length === 'number' && parsed.length > 0) {
-      resolvedLength = Math.max(30, Math.min(1000, Math.round(parsed.length)));
-    } else if (parsed.length === 'short') {
-      resolvedLength = 80;
-    } else if (parsed.length === 'medium') {
-      resolvedLength = 200;
-    } else if (parsed.length === 'long') {
-      resolvedLength = 300;
-    }
-
-    return {
-      deckId: typeof parsed.deckId === 'string' ? parsed.deckId : 'all',
-      statusFilter: validStatuses.includes(parsed.statusFilter)
-        ? parsed.statusFilter
-        : 'all',
-      model: validModels.includes(parsed.model)
-        ? parsed.model
-        : DEFAULT_STORY_PREFS.model,
-      ttsProvider: validProviders.includes(parsed.ttsProvider)
-        ? parsed.ttsProvider
-        : DEFAULT_STORY_PREFS.ttsProvider,
-      length: resolvedLength,
-      wpmMode: Boolean(parsed.wpmMode),
-    };
-  } catch {
-    return DEFAULT_STORY_PREFS;
-  }
-}
 
 function matchesStatusFilter(
   card: Flashcard,
@@ -209,6 +137,9 @@ export const AddModal: React.FC<AddModalProps> = ({
   );
   const [storyStatusFilter, setStoryStatusFilter] =
     useState<StoryCardStatusFilter>(initialStoryPrefs.statusFilter);
+  const [storyCefrLevel, setStoryCefrLevel] = useState<StoryCefrLevelType>(
+    initialStoryPrefs.cefrLevel
+  );
   const [storyLength, setStoryLength] = useState<number>(
     initialStoryPrefs.length
   );
@@ -239,6 +170,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         model: storyModel,
         ttsProvider: storyTtsProvider,
         length: storyLength,
+        cefrLevel: storyCefrLevel,
         wpmMode: storyWpmMode,
       };
       localStorage.setItem(STORY_GEN_PREFS_KEY, JSON.stringify(prefs));
@@ -251,6 +183,7 @@ export const AddModal: React.FC<AddModalProps> = ({
     storyModel,
     storyTtsProvider,
     storyLength,
+    storyCefrLevel,
     storyWpmMode,
   ]);
 
@@ -453,7 +386,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         storyLength,
         resolvedWordCount,
         INTERNAL_TOEFL_AUTO_THEME,
-        INTERNAL_DEFAULT_CEFR,
+        storyCefrLevel,
         INTERNAL_DEFAULT_SYNTAX,
         storyTtsProvider,
         settings,
@@ -934,7 +867,29 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             </div>
 
-            {/* 5. 総語数スライダー（挿入単語数は4%で自動決定） */}
+            {/* 5. 周辺語彙レベル (CEFR) 手動選択 */}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                周辺語彙レベル (CEFR)
+              </label>
+              <select
+                value={storyCefrLevel}
+                onChange={(e) => {
+                  setStoryErrorMsg(null);
+                  setStoryCefrLevel(e.target.value as StoryCefrLevelType);
+                }}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
+              >
+                <option value="A1">A1（超初級）</option>
+                <option value="A2">A2（初級）</option>
+                <option value="B1">B1（基礎）</option>
+                <option value="B2">B2（標準）</option>
+                <option value="C1">C1（上級）</option>
+                <option value="C2">C2（最上級）</option>
+              </select>
+            </div>
+
+            {/* 6. 総語数スライダー（挿入単語数は4%で自動決定） */}
             <div className="bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label
@@ -972,7 +927,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             </div>
 
-            {/* 6. WPM測定モード切り替えスイッチ */}
+            {/* 7. WPM測定モード切り替えスイッチ */}
             <label className="flex items-center justify-between bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3.5 cursor-pointer hover:bg-slate-100/70 transition">
               <div className="flex items-start space-x-3 pr-3">
                 <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center flex-shrink-0 mt-0.5">
@@ -990,7 +945,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               <input
                 type="checkbox"
                 checked={storyWpmMode}
-                onChange={(e) => setStoryWpmMode(e.target.checked)}
+                onChange={(e) => setStoryWpmMode(e.target.value ? e.target.checked : e.target.checked)}
                 className="w-4 h-4 rounded accent-blue-600 cursor-pointer flex-shrink-0"
               />
             </label>

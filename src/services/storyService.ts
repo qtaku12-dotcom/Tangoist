@@ -15,58 +15,15 @@ import type {
 } from '../types';
 import { normalizeDictionaryWord } from './dictionaryService';
 
-const THEME_LABEL_MAP: Record<string, string> = {
-  auto: 'TOEFL-style academic passage (biology, astronomy, geology, psychology, sociology, economics, archaeology, art history, technology, public health) or authentic university campus/research communication autonomously tailored to fit the target vocabulary',
-  daily: 'Daily life / Realistic slice-of-life short story or personal essay',
-  business: 'Business / Workplace communication (announcement, memo, report, or case article)',
-  dialogue: 'Realistic two-person conversation or podcast discussion (natural spoken English)',
-  mystery: 'Mystery fiction / Detective & suspense short story with clues, investigation, and a clever twist',
-  technology: 'Technology / AI / Digital innovation (tech news or analytical article)',
-  medicine: 'Medicine / Public health / Neuroscience (science report or health article)',
-  biology: 'Biology / Ecology / Evolution (academic passage)',
-  earth_space: 'Geology / Astronomy / Environmental science (academic passage)',
-  social_science: 'Psychology / Sociology / Economics (academic passage)',
-  humanities: 'History / Archaeology / Art & Architecture (academic passage)',
-  law_politics: 'Law / Public policy / International relations (editorial or analytical report)',
-  news_opinion: 'Current affairs / Newspaper op-ed or investigative journalism article',
-  culture_media: 'Film / Music / Literature & Pop culture (critical review or feature essay)',
-  urban_design: 'Urban planning / Architecture / Modern lifestyle (design magazine article)',
-};
-
-const NARRATIVE_THEMES = new Set<string>(['daily', 'dialogue', 'mystery']);
-
-const VALID_ROLES = new Set<SyntaxRole>(['S', 'V', 'O', 'C', 'M']);
-
-const CEFR_RANK_MAP: Record<StoryCefrLevelType, number> = {
-  A1: 1,
-  A2: 2,
-  B1: 3,
-  B2: 4,
-  C1: 5,
-  C2: 6,
-};
-
-const WPM_THRESHOLD_BY_CEFR: Record<StoryCefrLevelType, number> = {
-  A1: 80,
-  A2: 95,
-  B1: 110,
-  B2: 140,
-  C1: 170,
-  C2: 190,
-};
-
-export interface ConfirmedUserCefrProfile {
-  confirmedLevel: StoryCefrLevelType | null;
-  gradientBand: string | null;
-  qualifiedCount: number;
-}
+export type StoryCardStatusFilter = 'all' | 'new' | 'learning' | 'review';
 
 export interface StoryGeneratorPrefs {
   deckId: string;
-  statusFilter: 'all' | 'new' | 'learning' | 'review';
+  statusFilter: StoryCardStatusFilter;
   model: StoryModelType;
   ttsProvider: StoryTTSProviderType;
   length: StoryLengthType;
+  cefrLevel: StoryCefrLevelType;
   wpmMode: boolean;
 }
 
@@ -78,6 +35,7 @@ const DEFAULT_STORY_PREFS: StoryGeneratorPrefs = {
   model: 'gemini-4-hydrogen',
   ttsProvider: 'web-speech',
   length: 200,
+  cefrLevel: 'B2',
   wpmMode: false,
 };
 
@@ -99,15 +57,35 @@ export function loadStoryGenPrefs(): StoryGeneratorPrefs {
       'gemini-tts',
       'elevenlabs',
     ];
+    const validStatuses: StoryCardStatusFilter[] = [
+      'all',
+      'new',
+      'learning',
+      'review',
+    ];
+    const validCefrLevels: StoryCefrLevelType[] = [
+      'A1',
+      'A2',
+      'B1',
+      'B2',
+      'C1',
+      'C2',
+    ];
 
-    const resolvedLength =
-      typeof parsed.length === 'number' && parsed.length > 0
-        ? Math.max(30, Math.min(1000, Math.round(parsed.length)))
-        : DEFAULT_STORY_PREFS.length;
+    let resolvedLength = DEFAULT_STORY_PREFS.length;
+    if (typeof parsed.length === 'number' && parsed.length > 0) {
+      resolvedLength = Math.max(30, Math.min(1000, Math.round(parsed.length)));
+    } else if (parsed.length === 'short') {
+      resolvedLength = 80;
+    } else if (parsed.length === 'medium') {
+      resolvedLength = 200;
+    } else if (parsed.length === 'long') {
+      resolvedLength = 300;
+    }
 
     return {
       deckId: typeof parsed.deckId === 'string' ? parsed.deckId : 'all',
-      statusFilter: ['all', 'new', 'learning', 'review'].includes(parsed.statusFilter)
+      statusFilter: validStatuses.includes(parsed.statusFilter)
         ? parsed.statusFilter
         : 'all',
       model: validModels.includes(parsed.model)
@@ -117,6 +95,9 @@ export function loadStoryGenPrefs(): StoryGeneratorPrefs {
         ? parsed.ttsProvider
         : DEFAULT_STORY_PREFS.ttsProvider,
       length: resolvedLength,
+      cefrLevel: validCefrLevels.includes(parsed.cefrLevel)
+        ? parsed.cefrLevel
+        : DEFAULT_STORY_PREFS.cefrLevel,
       wpmMode: Boolean(parsed.wpmMode),
     };
   } catch {
@@ -124,90 +105,27 @@ export function loadStoryGenPrefs(): StoryGeneratorPrefs {
   }
 }
 
-/**
- * 直近30日間の読解履歴からユーザーの確定CEFRと次回生成用グラデーション帯域を算出する
- * 条件:
- * 1. 直近30日以内のストーリー
- * 2. 総語数 180語以上（短文ノイズを除外）
- * 3. 語彙カバー率（理解率）96%以上
- * 4. WPM計測済みの場合はそのCEFRの基準WPM以上
- * 5. 2本以上達成した最高CEFRを確定レベルとし、1段階上のグラデーション帯域（B1-B2 / B2-C1 / C1-C2）を返す
- */
-export function determineUserCefrProfile(
-  stories: GeneratedStory[],
-  nowMs = Date.now()
-): ConfirmedUserCefrProfile {
-  const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
-  const cutoffMs = nowMs - thirtyDaysMs;
+const THEME_LABEL_MAP: Record<string, string> = {
+  auto: 'TOEFL-style academic passage (biology, astronomy, geology, psychology, sociology, economics, archaeology, art history, technology, public health) or authentic university campus/research communication autonomously tailored to fit the target vocabulary',
+  daily: 'Daily life / Realistic slice-of-life short story or personal essay',
+  business: 'Business / Workplace communication (announcement, memo, report, or case article)',
+  dialogue: 'Realistic two-person conversation or podcast discussion (natural spoken English)',
+  mystery: 'Mystery fiction / Detective & suspense short story with clues, investigation, and a clever twist',
+  technology: 'Technology / AI / Digital innovation (tech news or analytical article)',
+  medicine: 'Medicine / Public health / Neuroscience (science report or health article)',
+  biology: 'Biology / Ecology / Evolution (academic passage)',
+  earth_space: 'Geology / Astronomy / Environmental science (academic passage)',
+  social_science: 'Psychology / Sociology / Economics (academic passage)',
+  humanities: 'History / Archaeology / Art & Architecture (academic passage)',
+  law_politics: 'Law / Public policy / International relations (editorial or analytical report)',
+  news_opinion: 'Current affairs / Newspaper op-ed or investigative journalism article',
+  culture_media: 'Film / Music / Literature & Pop culture (critical review or feature essay)',
+  urban_design: 'Urban planning / Architecture / Modern lifestyle (design magazine article)',
+};
 
-  const qualifiedCountByLevel: Record<StoryCefrLevelType, number> = {
-    A1: 0,
-    A2: 0,
-    B1: 0,
-    B2: 0,
-    C1: 0,
-    C2: 0,
-  };
+const NARRATIVE_THEMES = new Set<string>(['daily', 'dialogue', 'mystery']);
 
-  for (const story of stories) {
-    if (!story.cefrLevel) continue;
-
-    const createdMs = new Date(story.createdAt).getTime();
-    if (isNaN(createdMs) || createdMs < cutoffMs) continue;
-
-    // 1. 分量ゲート：180語未満の短文は除外
-    const totalWords =
-      typeof story.totalWordCount === 'number' && story.totalWordCount > 0
-        ? story.totalWordCount
-        : countTotalWordsInSentences(story.sentences);
-    if (totalWords < 180) continue;
-
-    // 2. 語彙カバー率ゲート：96%以上
-    const { rate } = calculateStoryComprehensionRate(story);
-    if (rate < 96) continue;
-
-    // 3. WPMゲート（計測されている場合のみ基準速度を要求）
-    if (typeof story.measuredWpm === 'number' && story.measuredWpm > 0) {
-      const minWpm = WPM_THRESHOLD_BY_CEFR[story.cefrLevel] ?? 110;
-      if (story.measuredWpm < minWpm) continue;
-    }
-
-    qualifiedCountByLevel[story.cefrLevel] += 1;
-  }
-
-  // B1以上のレベルで、2本以上条件を満たした最高レベルを抽出
-  const candidateLevels: StoryCefrLevelType[] = ['B1', 'B2', 'C1', 'C2'];
-  let bestLevel: StoryCefrLevelType | null = null;
-  let bestCount = 0;
-
-  for (const lvl of candidateLevels) {
-    if (qualifiedCountByLevel[lvl] >= 2) {
-      bestLevel = lvl;
-      bestCount = qualifiedCountByLevel[lvl];
-    }
-  }
-
-  if (!bestLevel) {
-    return {
-      confirmedLevel: null,
-      gradientBand: null,
-      qualifiedCount: 0,
-    };
-  }
-
-  const gradientBand =
-    bestLevel === 'B1'
-      ? 'B1–B2'
-      : bestLevel === 'B2'
-      ? 'B2–C1'
-      : 'C1–C2';
-
-  return {
-    confirmedLevel: bestLevel,
-    gradientBand,
-    qualifiedCount: bestCount,
-  };
-}
+const VALID_ROLES = new Set<SyntaxRole>(['S', 'V', 'O', 'C', 'M']);
 
 /**
  * 偏りのないランダムシャッフル（Fisher-Yates）
@@ -360,27 +278,8 @@ export function countUniqueWordsInSentences(sentences: StorySentence[]): number 
   return uniqueWords.size;
 }
 
-function parseCefrTag(rawTag: string): StoryCefrLevelType {
-  const upper = rawTag.toUpperCase();
-  const matches = upper.match(/\b(B1|B2|C1|C2)\b/g);
-  if (matches && matches.length > 0) {
-    // 範囲表記（例: B2-C1）が返った場合は高い方を主軸として記録
-    let highest = matches[0] as StoryCefrLevelType;
-    for (const m of matches) {
-      const candidate = m as StoryCefrLevelType;
-      if (CEFR_RANK_MAP[candidate] > CEFR_RANK_MAP[highest]) {
-        highest = candidate;
-      }
-    }
-    return highest;
-  }
-  if (/\bA2\b/.test(upper)) return 'B1';
-  return 'B2';
-}
-
 /**
- * 1. プレーンテキストで英文ストーリーのみを生成
- * （直近1ヶ月の96%以上達成実績からユーザーのCEFR帯域を反映 + CEFRメタデータ自動記録）
+ * 1. プレーンテキストで英文ストーリーのみを生成（周辺語彙レベルは手動選択されたCEFRに固定）
  */
 export async function generateStoryFromCards(
   cards: Flashcard[],
@@ -388,13 +287,13 @@ export async function generateStoryFromCards(
   length: StoryLengthType,
   wordCount: number,
   theme: StoryThemeType,
-  _cefrLevel: StoryCefrLevelType,
+  cefrLevel: StoryCefrLevelType,
   _syntax: StorySyntaxType,
   ttsProvider: StoryTTSProviderType,
   settings: AppSettings,
   wpmMode = false,
   existingTitles: string[] = [],
-  existingStories: GeneratedStory[] = [],
+  _existingStories: GeneratedStory[] = [],
   retryCount = 0
 ): Promise<GeneratedStory> {
   if (cards.length === 0) {
@@ -405,6 +304,8 @@ export async function generateStoryFromCards(
   if (!apiKey) {
     throw new Error('設定画面で Gemini APIキーを設定してください。');
   }
+
+  const targetCefr: StoryCefrLevelType = cefrLevel || 'B2';
 
   const targetWords = Math.max(
     30,
@@ -466,12 +367,7 @@ export async function generateStoryFromCards(
       : `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Start in media res (jump directly into a concrete scene, action, or tension). Use "show, don't tell" with vivid sensory details and believable human behavior. End with a resonant moment—NEVER a preachy moral lesson.`
     : `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Write like a high-caliber feature or analytical piece from The Economist, Scientific American, or a TOEFL academic reading passage, grounding ideas in concrete scenarios, mechanisms, or contrasting perspectives.`;
 
-  // 直近30日間の読解実績からユーザーの確定CEFR帯域を算出
-  const userCefrProfile = determineUserCefrProfile(existingStories);
-
-  const cefrCalibrationInstruction = userCefrProfile.gradientBand
-    ? `Dynamic CEFR Gradient Calibration (Confirmed Reader Band: CEFR ${userCefrProfile.gradientBand}): Based on the reader's recent 30-day reading performance (96%+ lexical coverage on full-length passages), lock the surrounding non-target prose strictly within the gradient band of CEFR ${userCefrProfile.gradientBand} (minimum floor CEFR B1+). Keep 96%+ of the surrounding vocabulary comfortably within CEFR ${userCefrProfile.gradientBand} without dropping into elementary A1–A2 phrasing or exceeding the upper bound of ${userCefrProfile.gradientBand} with obscure outside words. Frame each target word with clear contextual clues (appositives, contrast, or cause-and-effect).`
-    : `Dynamic CEFR Gradient Calibration (Floor B1+, Ceiling = Target Words' CEFR Band): First, assess the CEFR difficulty band of the provided candidate target words (e.g., B1, B2, C1, or C2) and lock an adjacent two-step gradient band around that level (e.g., B1–B2, B2–C1, or C1–C2) as BOTH the baseline and the strict upper ceiling for all surrounding non-target vocabulary. Never drop below CEFR B1 into childish A1–A2 phrasing, AND never insert obscure C1–C2 words into the surrounding prose if the target words are at the B1 or B2 level—keep 96%+ of the surrounding text comfortably within the target words' own CEFR gradient band so the reader does not need a dictionary for non-target words. Frame each target word with clear contextual clues (appositives, contrast, or cause-and-effect).`;
+  const cefrCalibrationInstruction = `Surrounding Vocabulary Level (Strict CEFR ${targetCefr}): Write all surrounding non-target prose strictly at the CEFR ${targetCefr} level so the reader can read comfortably without needing a dictionary for non-target words. Do NOT use obscure words above CEFR ${targetCefr} outside the provided target words. Frame each target word with clear contextual clues (appositives, contrast, or cause-and-effect).`;
 
   const cleanExistingTitles = existingTitles
     .map((t) => t.trim())
@@ -496,12 +392,11 @@ Write a cohesive, informative, and genuinely engaging English passage in PLAIN T
 【Strict Constraints】
 1. Length & Structure: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words). Structure it into ${approxParagraphs} well-developed paragraph(s) of roughly ${sentencesPerParagraph} full sentences each (around ${approxTotalSentences} sentences in total). Distribute the target vocabulary evenly from the first paragraph to the last—do NOT wrap up prematurely once you use the target words.${retryLengthEmphasis}
 2. ${cefrCalibrationInstruction}
-3. Syntactic Complexity: Autonomously calibrate syntactic structures to match the assessed CEFR gradient band (clear, well-connected multi-clause sentences with standard academic transitions for B1–B2; denser nominalizations and embedded clauses for C1–C2), avoiding choppy A1–A2 simple sentences.
+3. Syntactic Complexity: Match syntactic structures to CEFR ${targetCefr}.
 4. Target Vocabulary: ${vocabRequirementRule}
 5. Domain & Craft: ${themeAndCraftRule}
 6. Anti-Cliché Rule: Ban generic AI throat-clearing openings ("In today's fast-paced world...", "Throughout human history...", "Have you ever wondered...", "In a bustling city...") and ban preachy summary endings ("Ultimately, this reminds us that...", "In conclusion, it is clear that...").
-7. Metadata Last: AFTER finishing the entire passage, output two metadata lines at the very end:
-   - \`CEFR: <single primary CEFR level of the written passage: B1, B2, C1, or C2>\`
+7. Metadata Last: AFTER finishing the entire passage, output a single metadata line at the very end:
    - \`TITLE: <Your Specific English Title reflecting the exact subject or mechanism>\`${duplicateTitleRule}
 
 【Output Format】
@@ -509,15 +404,15 @@ Write a cohesive, informative, and genuinely engaging English passage in PLAIN T
 
 <Paragraph 2+ of English passage if multi-paragraph>
 
-CEFR: <B1 | B2 | C1 | C2>
 TITLE: <Your Specific English Title>`;
 
   const userPrompt = `Target word count: ${targetWords} words (${minWords}–${maxWords} words, ~${approxTotalSentences} sentences across ${approxParagraphs} paragraph(s))
+Surrounding vocabulary level: CEFR ${targetCefr}
 
 Candidate target words:
 ${wordListStr}
 
-Select the best-fitting TOEFL-appropriate topic for these words, write the English passage first, and put the "CEFR: ..." and "TITLE: ..." lines at the very end.`;
+Select the best-fitting TOEFL-appropriate topic for these words, write the English passage first, and put the "TITLE: ..." line at the very end.`;
 
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
@@ -554,25 +449,9 @@ Select the best-fitting TOEFL-appropriate topic for these words, write the Engli
   }
 
   let titleEn = 'Untitled Story';
-  let detectedCefr: StoryCefrLevelType =
-    userCefrProfile.confirmedLevel ?? 'B2';
   let bodyLines = [...lines];
 
-  // 1. 末尾付近にある CEFR: 行を探してパース
-  let cefrLineIdx = -1;
-  for (let i = bodyLines.length - 1; i >= 0; i--) {
-    if (/^CEFR\s*:/i.test(bodyLines[i])) {
-      cefrLineIdx = i;
-      break;
-    }
-  }
-  if (cefrLineIdx !== -1) {
-    const rawCefr = bodyLines[cefrLineIdx].replace(/^CEFR\s*:/i, '').trim();
-    detectedCefr = parseCefrTag(rawCefr);
-    bodyLines.splice(cefrLineIdx, 1);
-  }
-
-  // 2. 末尾付近にある TITLE: 行を優先的に探す
+  // 末尾付近にある TITLE: 行を優先的に探す
   let titleLineIdx = -1;
   for (let i = bodyLines.length - 1; i >= 0; i--) {
     if (/^TITLE\s*:/i.test(bodyLines[i])) {
@@ -620,13 +499,13 @@ Select the best-fitting TOEFL-appropriate topic for these words, write the Engli
       length,
       wordCount,
       theme,
-      _cefrLevel,
+      targetCefr,
       _syntax,
       ttsProvider,
       settings,
       wpmMode,
       existingTitles,
-      existingStories,
+      _existingStories,
       retryCount + 1
     );
   }
@@ -646,7 +525,7 @@ Select the best-fitting TOEFL-appropriate topic for these words, write the Engli
     usedTerms,
     model,
     length: targetWords,
-    cefrLevel: detectedCefr,
+    cefrLevel: targetCefr,
     ttsProvider,
     lookedUpWords: [],
     totalWordCount,

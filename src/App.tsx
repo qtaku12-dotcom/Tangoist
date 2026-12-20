@@ -756,7 +756,7 @@ export default function App() {
         prefs.length,
         resolvedWordCount,
         'auto' as any,
-        'B2',
+        prefs.cefrLevel,
         'standard',
         prefs.ttsProvider,
         settings,
