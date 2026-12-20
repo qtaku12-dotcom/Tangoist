@@ -863,7 +863,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
         {/* カウンター表示（通常モード時は進捗バーなし・数字中央配置 / FSRS時は進捗バーのみ） */}
         {studyQueue.length > 0 && (
-          <div className="mt-8 max-w-xl mx-auto w-full">
+          <div className="mt-4 max-w-xl mx-auto w-full">
             {isNormalMode ? (
               <div className="flex justify-center items-center">
                 <span className="text-xs font-bold text-slate-500 font-mono">
