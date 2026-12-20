@@ -837,7 +837,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             {/* 3. 周辺語彙レベル (CEFR) 手動選択 */}
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                CEFR
+                周辺語彙レベル (CEFR)
               </label>
               <select
                 value={storyCefrLevel}
@@ -856,10 +856,10 @@ export const AddModal: React.FC<AddModalProps> = ({
               </select>
             </div>
 
-            {/* 4. 単語帳・ステータス統合二段ドロップダウン（コンパクト） */}
+            {/* 4. 単語帳・ステータス統合二段ドロップダウン（上：フォルダ / 下：ステータス） */}
             <div className="relative">
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                ターゲット単語
+                出題ターゲット
               </label>
 
               {isTargetMenuOpen && (
@@ -902,56 +902,7 @@ export const AddModal: React.FC<AddModalProps> = ({
 
               {isTargetMenuOpen && (
                 <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-lg p-1.5 z-40 animate-fade-in">
-                  {/* 上段：単語ステータス選択（サブタイトルなし・コンパクト） */}
-                  <div className="space-y-0.5">
-                    {(
-                      [
-                        { value: 'all', label: 'すべて', count: statusCountsInDeck.all },
-                        { value: 'new', label: '新規', count: statusCountsInDeck.new },
-                        { value: 'learning', label: '学習中', count: statusCountsInDeck.learning },
-                        { value: 'review', label: '復習', count: statusCountsInDeck.review },
-                      ] as {
-                        value: StoryCardStatusFilter;
-                        label: string;
-                        count: number;
-                      }[]
-                    ).map((item) => {
-                      const isSelected = storyStatusFilter === item.value;
-                      return (
-                        <button
-                          key={item.value}
-                          type="button"
-                          onClick={() => {
-                            setStoryErrorMsg(null);
-                            setStoryStatusFilter(item.value);
-                            setIsTargetMenuOpen(false);
-                            setIsTargetFolderListOpen(false);
-                          }}
-                          className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
-                            isSelected
-                              ? 'bg-slate-100 text-slate-900 font-bold'
-                              : 'text-slate-700 hover:bg-slate-50 font-medium'
-                          }`}
-                        >
-                          <div className="flex items-center space-x-2 min-w-0">
-                            <span className="w-4 flex items-center justify-center flex-shrink-0">
-                              {isSelected && (
-                                <Check className="w-3.5 h-3.5 text-slate-900 stroke-[2.5]" />
-                              )}
-                            </span>
-                            <span>{item.label}</span>
-                          </div>
-                          <span className="text-[11px] font-mono text-slate-400">
-                            {item.count}語
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="my-1 border-t border-slate-100" />
-
-                  {/* 下段：対象フォルダ（折りたたみアコーディオン・コンパクト） */}
+                  {/* 上段：対象フォルダ（折りたたみアコーディオン・コンパクト） */}
                   <button
                     type="button"
                     onClick={() => setIsTargetFolderListOpen((prev) => !prev)}
@@ -1034,6 +985,55 @@ export const AddModal: React.FC<AddModalProps> = ({
                       })}
                     </div>
                   )}
+
+                  <div className="my-1 border-t border-slate-100" />
+
+                  {/* 下段：単語ステータス選択（サブタイトルなし・コンパクト） */}
+                  <div className="space-y-0.5">
+                    {(
+                      [
+                        { value: 'all', label: 'すべて', count: statusCountsInDeck.all },
+                        { value: 'new', label: '新規', count: statusCountsInDeck.new },
+                        { value: 'learning', label: '学習中', count: statusCountsInDeck.learning },
+                        { value: 'review', label: '復習', count: statusCountsInDeck.review },
+                      ] as {
+                        value: StoryCardStatusFilter;
+                        label: string;
+                        count: number;
+                      }[]
+                    ).map((item) => {
+                      const isSelected = storyStatusFilter === item.value;
+                      return (
+                        <button
+                          key={item.value}
+                          type="button"
+                          onClick={() => {
+                            setStoryErrorMsg(null);
+                            setStoryStatusFilter(item.value);
+                            setIsTargetMenuOpen(false);
+                            setIsTargetFolderListOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
+                            isSelected
+                              ? 'bg-slate-100 text-slate-900 font-bold'
+                              : 'text-slate-700 hover:bg-slate-50 font-medium'
+                          }`}
+                        >
+                          <div className="flex items-center space-x-2 min-w-0">
+                            <span className="w-4 flex items-center justify-center flex-shrink-0">
+                              {isSelected && (
+                                <Check className="w-3.5 h-3.5 text-slate-900 stroke-[2.5]" />
+                              )}
+                            </span>
+                            <span>{item.label}</span>
+                          </div>
+                          <span className="text-[11px] font-mono text-slate-400">
+                            {item.count}語
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>
