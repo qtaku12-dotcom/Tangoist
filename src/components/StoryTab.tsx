@@ -20,6 +20,7 @@ import {
   Infinity as InfinityIcon,
   ArrowDown,
   Settings,
+  Search,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -169,6 +170,14 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     sentence: string;
   } | null>(null);
 
+  // エンドレスモード用：OS標準のテキスト選択ツールチップ
+  const [selectionTooltip, setSelectionTooltip] = useState<{
+    text: string;
+    contextSentence: string;
+    top: number;
+    left: number;
+  } | null>(null);
+
   // エンドレスモード用のページ配列・事前生成キャッシュ
   const [endlessPages, setEndlessPages] = useState<GeneratedStory[]>([]);
   const [isEndlessInitialLoading, setIsEndlessInitialLoading] = useState(false);
@@ -208,6 +217,74 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [isQuizSubmitted, setIsQuizSubmitted] = useState(false);
   const prefetchedQuizStoryIdRef = useRef<string | null>(null);
+
+  // エンドレスモード：OS標準のテキスト選択を検知してフローティング「AI辞書」ボタンを表示
+  useEffect(() => {
+    if (readingMode !== 'endless' || dictTarget) {
+      setSelectionTooltip(null);
+      return;
+    }
+
+    const updateSelectionTooltip = () => {
+      const selection = window.getSelection();
+      if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+        setSelectionTooltip(null);
+        return;
+      }
+
+      const selectedText = selection.toString().trim();
+      if (!selectedText) {
+        setSelectionTooltip(null);
+        return;
+      }
+
+      const range = selection.getRangeAt(0);
+      const rect = range.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        setSelectionTooltip(null);
+        return;
+      }
+
+      // 選択した箇所を含む段落テキストを文脈として取得
+      const anchorNodeText =
+        selection.anchorNode?.textContent?.trim() || selectedText;
+
+      // 画面外にはみ出さないよう上下・左右の位置をクランプ
+      const top = rect.top > 72 ? rect.top - 48 : rect.bottom + 12;
+      const left = Math.max(
+        72,
+        Math.min(window.innerWidth - 72, rect.left + rect.width / 2)
+      );
+
+      setSelectionTooltip({
+        text: selectedText,
+        contextSentence: anchorNodeText,
+        top,
+        left,
+      });
+    };
+
+    document.addEventListener('selectionchange', updateSelectionTooltip);
+    window.addEventListener('scroll', updateSelectionTooltip, true);
+    window.addEventListener('resize', updateSelectionTooltip);
+
+    return () => {
+      document.removeEventListener('selectionchange', updateSelectionTooltip);
+      window.removeEventListener('scroll', updateSelectionTooltip, true);
+      window.removeEventListener('resize', updateSelectionTooltip);
+    };
+  }, [readingMode, dictTarget]);
+
+  const handleOpenDictionaryFromSelection = () => {
+    if (!selectionTooltip) return;
+    setDictTarget({
+      word: selectionTooltip.text,
+      sentence: selectionTooltip.contextSentence,
+    });
+    setSelectionTooltip(null);
+    // OS標準の選択ハイライト・ポップアップを閉じて画面をスッキリさせる
+    window.getSelection()?.removeAllRanges();
+  };
 
   // 既存ストーリーで総語数・ユニーク数・理解率が未計算の場合、自動で算出して保存（通常モード時）
   useEffect(() => {
@@ -669,6 +746,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         stopAllPlayback(true);
         setShowAudioPlayer(false);
         setIsWritingSheetOpen(false);
+      } else {
+        setSelectionTooltip(null);
       }
       setReadingMode(nextMode);
       if (typeof window !== 'undefined') {
@@ -1182,12 +1261,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     await loadAndPlayAudio(targetSec, token.sentenceIdx);
   };
 
-  // 長押しでAI辞書を起動（recordLookup=false のエンドレスモードでは保存済みストーリーの減点更新を行わない）
+  // 長押しでAI辞書を起動（通常モード専用）
   const handleWordPointerDown = (
     e: React.PointerEvent,
     wordText: string,
-    sentenceText: string,
-    recordLookup = true
+    sentenceText: string
   ) => {
     if (isWpmMeasuring && isStopwatchPaused) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -1200,8 +1278,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       longPressTimerRef.current = null;
       setDictTarget({ word: wordText, sentence: sentenceText });
 
-      // 通常モード時のみ一回限り減点記録（未記録の単語のみ追加し、総語数・ユニーク数・理解率を保存）
-      if (recordLookup && readingMode === 'normal' && story) {
+      if (readingMode === 'normal' && story) {
         const cleanWord = normalizeDictionaryWord(wordText);
         const currentList = story.lookedUpWords || [];
         if (cleanWord && !currentList.includes(cleanWord)) {
@@ -1282,7 +1359,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               wordRefs.current[token.globalWordIdx] = el;
             }}
             onPointerDown={(e) =>
-              handleWordPointerDown(e, token.text, sentenceText, true)
+              handleWordPointerDown(e, token.text, sentenceText)
             }
             onPointerMove={handleWordPointerMove}
             onPointerUp={handleWordPointerUpOrCancel}
@@ -1321,37 +1398,46 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     });
   };
 
-  // エンドレスモード専用：ツール装飾なしのシンプルな単語レンダリング（長押しAI辞書のみ）
+  // エンドレスモード専用：OS標準テキスト選択を活かしつつターゲット単語をハイライト表示
   const renderEndlessSentenceWords = (
     sentenceText: string,
+    pageUsedTerms: string[],
     pageIdx: number,
     sIdx: number
   ) => {
+    const pageUsedSet = new Set(pageUsedTerms.map((t) => t.toLowerCase()));
+    const isPageTargetWord = (wordText: string) => {
+      if (pageUsedSet.size === 0) return false;
+      const clean = wordText
+        .replace(/^[^A-Za-z']+|[^A-Za-z']+$/g, '')
+        .toLowerCase();
+      if (!clean) return false;
+      return (
+        pageUsedSet.has(clean) ||
+        Array.from(pageUsedSet).some(
+          (term) => clean.startsWith(term) && clean.length <= term.length + 3
+        )
+      );
+    };
+
     const words = sentenceText.split(/\s+/).filter(Boolean);
-    return words.map((word, wIdx) => (
-      <React.Fragment key={`${pageIdx}-${sIdx}-${wIdx}`}>
-        <span
-          onPointerDown={(e) =>
-            handleWordPointerDown(e, word, sentenceText, false)
-          }
-          onPointerMove={handleWordPointerMove}
-          onPointerUp={handleWordPointerUpOrCancel}
-          onPointerCancel={handleWordPointerUpOrCancel}
-          onContextMenu={(e) => e.preventDefault()}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (longPressTriggeredRef.current) {
-              longPressTriggeredRef.current = false;
+    return words.map((word, wIdx) => {
+      const showVocabUnderline = isPageTargetWord(word);
+      return (
+        <React.Fragment key={`${pageIdx}-${sIdx}-${wIdx}`}>
+          <span
+            className={
+              showVocabUnderline
+                ? 'underline decoration-blue-400/80 decoration-2 underline-offset-4 font-bold text-slate-950'
+                : undefined
             }
-          }}
-          title="長押しでAI辞書"
-          className="inline rounded-md px-0.5 -mx-0.5 transition-colors duration-75 select-none cursor-default hover:bg-slate-200/70 active:bg-slate-200/90"
-        >
-          {word}
-        </span>
-        {wIdx < words.length - 1 ? ' ' : ''}
-      </React.Fragment>
-    ));
+          >
+            {word}
+          </span>
+          {wIdx < words.length - 1 ? ' ' : ''}
+        </React.Fragment>
+      );
+    });
   };
 
   const renderSvocNodes = (
@@ -1399,9 +1485,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         return (
           <span
             key={segIdx}
-            onPointerDown={(e) =>
-              handleWordPointerDown(e, seg, sentenceText, true)
-            }
+            onPointerDown={(e) => handleWordPointerDown(e, seg, sentenceText)}
             onPointerMove={handleWordPointerMove}
             onPointerUp={handleWordPointerUpOrCancel}
             onPointerCancel={handleWordPointerUpOrCancel}
@@ -1473,7 +1557,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   const hasApiKey = Boolean(settings.geminiApiKey?.trim());
 
   return (
-    <div className="h-[100dvh] flex flex-col bg-white select-none overflow-hidden relative">
+    <div
+      className={`h-[100dvh] flex flex-col bg-white overflow-hidden relative ${
+        readingMode === 'endless' ? '' : 'select-none'
+      }`}
+    >
       {(isStoryMenuOpen || isToolMenuOpen || isRateMenuOpen) && (
         <div
           className="fixed inset-0 z-30 bg-slate-900/5"
@@ -1491,7 +1579,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       {!isWpmMeasuring && (
         <div className="absolute top-3.5 left-3.5 right-3.5 md:left-8 md:right-8 z-40 pointer-events-none flex items-center justify-between gap-2">
           {/* 左側：サイドバー開閉 ＆ モード選択ドロップダウン（通常モード / エンドレスモード） */}
-          <div className="pointer-events-auto flex items-center space-x-2 min-w-0 relative">
+          <div className="pointer-events-auto flex items-center space-x-2 min-w-0 relative select-none">
             <button
               type="button"
               onClick={() => {
@@ -1601,7 +1689,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                           エンドレスモード
                         </div>
                         <div className="text-[11px] text-slate-500 truncate">
-                          連続リーディング（長押しAI辞書のみ）
+                          連続リーディング（ハイライト・AI辞書）
                         </div>
                       </div>
                     </div>
@@ -1693,7 +1781,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
           {/* 右側：ツールアイコン（通常モード時のみ表示。エンドレスモードでは完全非表示） */}
           {readingMode === 'normal' && story && (
-            <div className="pointer-events-auto relative flex-shrink-0">
+            <div className="pointer-events-auto relative flex-shrink-0 select-none">
               <button
                 type="button"
                 onClick={() => {
@@ -1855,7 +1943,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
           {readingMode === 'endless' ? (
             /* ================= エンドレスモード画面 ================= */
             !hasApiKey ? (
-              <div className="min-h-[65vh] flex flex-col items-center justify-center text-center px-4">
+              <div className="min-h-[65vh] flex flex-col items-center justify-center text-center px-4 select-none">
                 <InfinityIcon className="w-12 h-12 text-slate-300 mb-3" />
                 <p className="text-base font-bold text-slate-700">
                   Gemini APIキーが未設定です
@@ -1873,7 +1961,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 </button>
               </div>
             ) : cards.length === 0 ? (
-              <div className="min-h-[65vh] flex flex-col items-center justify-center text-center px-4">
+              <div className="min-h-[65vh] flex flex-col items-center justify-center text-center px-4 select-none">
                 <BookOpen className="w-12 h-12 text-slate-300 mb-3" />
                 <p className="text-base font-bold text-slate-700">
                   単語がまだ登録されていません
@@ -1891,7 +1979,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 </button>
               </div>
             ) : isEndlessInitialLoading && endlessPages.length === 0 ? (
-              <div className="min-h-[65vh] flex flex-col items-center justify-center text-center space-y-3">
+              <div className="min-h-[65vh] flex flex-col items-center justify-center text-center space-y-3 select-none">
                 <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
                 <p className="text-sm font-bold text-slate-700">
                   ページを生成しています...
@@ -1901,7 +1989,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 </p>
               </div>
             ) : endlessPages.length === 0 && endlessError ? (
-              <div className="min-h-[65vh] flex flex-col items-center justify-center text-center px-4 space-y-4">
+              <div className="min-h-[65vh] flex flex-col items-center justify-center text-center px-4 space-y-4 select-none">
                 <p className="text-sm font-bold text-rose-600">{endlessError}</p>
                 <button
                   type="button"
@@ -1927,11 +2015,12 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                           : 'animate-fade-in'
                       }
                     >
-                      <p className="text-base sm:text-lg leading-[2.0] font-medium text-slate-800">
+                      <p className="text-base sm:text-lg leading-[2.0] font-medium text-slate-800 select-text">
                         {page.sentences.map((sentence, sIdx) => (
                           <React.Fragment key={sIdx}>
                             {renderEndlessSentenceWords(
                               sentence.en,
+                              page.usedTerms || [],
                               pageIdx,
                               sIdx
                             )}
@@ -1944,13 +2033,13 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 })}
 
                 {endlessError && (
-                  <p className="mt-6 text-center text-xs font-bold text-rose-600">
+                  <p className="mt-6 text-center text-xs font-bold text-rose-600 select-none">
                     {endlessError}
                   </p>
                 )}
 
                 {/* 文章の最後に配置する「次のページを生成」ボタン */}
-                <div className="pt-12 pb-6 flex justify-center">
+                <div className="pt-12 pb-6 flex justify-center select-none">
                   <button
                     type="button"
                     disabled={isRevealingNextPage}
@@ -2053,8 +2142,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                           ? q.answerIndex
                           : 0;
                       const selected = quizAnswers[qIdx];
-                      const questionText =
-                        q.questionJa || q.question || '';
+                      const questionText = q.questionJa || q.question || '';
                       const explanationText =
                         q.explanationJa || q.explanation || '';
 
@@ -2511,6 +2599,26 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             </div>
           </div>
         )}
+
+      {/* エンドレスモード：選択範囲のすぐ上に浮かぶ「AI辞書」ボタン */}
+      {readingMode === 'endless' && selectionTooltip && (
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            // ボタンタップ時にテキスト選択が先に解除されるのを防ぐ
+            e.preventDefault();
+          }}
+          onClick={handleOpenDictionaryFromSelection}
+          style={{
+            top: `${selectionTooltip.top}px`,
+            left: `${selectionTooltip.left}px`,
+          }}
+          className="fixed z-50 -translate-x-1/2 px-3.5 py-2 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold shadow-xl shadow-slate-900/25 flex items-center space-x-1.5 transition active:scale-95 animate-fade-in select-none"
+        >
+          <Search className="w-3.5 h-3.5" />
+          <span>AI辞書</span>
+        </button>
+      )}
 
       {/* Gemini独自AI辞書ボトムシート（通常モード・エンドレスモード共通で利用可能） */}
       <DictionarySheet
