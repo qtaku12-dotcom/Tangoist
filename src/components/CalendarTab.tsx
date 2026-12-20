@@ -24,7 +24,6 @@ function formatDateKey(date: Date): string {
   )}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-// フラッシュカード：復習枚数に応じた青の5段階濃淡（TOEFL 5.0 目標向け）
 function getBlueHeatmapColorClass(count: number): string {
   if (count <= 0) return 'bg-slate-100 border-slate-200/70';
   if (count <= 39) return 'bg-blue-200 border-blue-300/60';
@@ -33,7 +32,6 @@ function getBlueHeatmapColorClass(count: number): string {
   return 'bg-blue-800 border-blue-900/60';
 }
 
-// ストーリー：読解語数に応じた緑（emerald）の5段階濃淡（TOEFL 5.0 目標向け）
 function getEmeraldHeatmapColorClass(words: number): string {
   if (words <= 0) return 'bg-slate-100 border-slate-200/70';
   if (words <= 349) return 'bg-emerald-200 border-emerald-300/60';
@@ -540,7 +538,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
                 <span className="text-xs font-bold text-slate-500 ml-1">語</span>
               </div>
               <p className="text-[11px] text-slate-400 mt-1">
-                全{stories.length}本のストーリー
+                全{stories.length}本
               </p>
             </div>
           </div>
