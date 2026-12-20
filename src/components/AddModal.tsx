@@ -856,7 +856,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               </select>
             </div>
 
-            {/* 4. 単語帳・ステータス統合二段ドロップダウン */}
+            {/* 4. 単語帳・ステータス統合二段ドロップダウン（コンパクト） */}
             <div className="relative">
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
                 ターゲット単語
@@ -901,39 +901,18 @@ export const AddModal: React.FC<AddModalProps> = ({
               </button>
 
               {isTargetMenuOpen && (
-                <div className="absolute left-0 right-0 top-full mt-2 bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-40 animate-fade-in">
-                  {/* 上段：単語ステータス選択 */}
-                  <div className="space-y-1">
+                <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-lg p-1.5 z-40 animate-fade-in">
+                  {/* 上段：単語ステータス選択（サブタイトルなし・コンパクト） */}
+                  <div className="space-y-0.5">
                     {(
                       [
-                        {
-                          value: 'all',
-                          label: 'すべて',
-                          desc: 'すべてのステータスの単語から出題',
-                          count: statusCountsInDeck.all,
-                        },
-                        {
-                          value: 'new',
-                          label: '新規',
-                          desc: 'まだ一度も学習していない単語',
-                          count: statusCountsInDeck.new,
-                        },
-                        {
-                          value: 'learning',
-                          label: '学習中',
-                          desc: '学習中・再学習の単語',
-                          count: statusCountsInDeck.learning,
-                        },
-                        {
-                          value: 'review',
-                          label: '復習',
-                          desc: '復習フェーズに入っている単語',
-                          count: statusCountsInDeck.review,
-                        },
+                        { value: 'all', label: 'すべて', count: statusCountsInDeck.all },
+                        { value: 'new', label: '新規', count: statusCountsInDeck.new },
+                        { value: 'learning', label: '学習中', count: statusCountsInDeck.learning },
+                        { value: 'review', label: '復習', count: statusCountsInDeck.review },
                       ] as {
                         value: StoryCardStatusFilter;
                         label: string;
-                        desc: string;
                         count: number;
                       }[]
                     ).map((item) => {
@@ -948,24 +927,21 @@ export const AddModal: React.FC<AddModalProps> = ({
                             setIsTargetMenuOpen(false);
                             setIsTargetFolderListOpen(false);
                           }}
-                          className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
+                          className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
+                            isSelected
+                              ? 'bg-slate-100 text-slate-900 font-bold'
+                              : 'text-slate-700 hover:bg-slate-50 font-medium'
+                          }`}
                         >
-                          <div className="flex items-start space-x-3 min-w-0 pr-2">
-                            <span className="w-5 flex items-center justify-center pt-0.5 flex-shrink-0">
+                          <div className="flex items-center space-x-2 min-w-0">
+                            <span className="w-4 flex items-center justify-center flex-shrink-0">
                               {isSelected && (
-                                <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                                <Check className="w-3.5 h-3.5 text-slate-900 stroke-[2.5]" />
                               )}
                             </span>
-                            <div className="min-w-0">
-                              <div className="text-[14px] font-bold text-slate-900 leading-snug">
-                                {item.label}
-                              </div>
-                              <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
-                                {item.desc}
-                              </div>
-                            </div>
+                            <span>{item.label}</span>
                           </div>
-                          <span className="text-xs font-mono text-slate-400 flex-shrink-0">
+                          <span className="text-[11px] font-mono text-slate-400">
                             {item.count}語
                           </span>
                         </button>
@@ -973,29 +949,29 @@ export const AddModal: React.FC<AddModalProps> = ({
                     })}
                   </div>
 
-                  <div className="my-2 border-t border-slate-100" />
+                  <div className="my-1 border-t border-slate-100" />
 
-                  {/* 下段：対象フォルダ（折りたたみアコーディオン） */}
+                  {/* 下段：対象フォルダ（折りたたみアコーディオン・コンパクト） */}
                   <button
                     type="button"
                     onClick={() => setIsTargetFolderListOpen((prev) => !prev)}
-                    className="w-full flex items-center justify-between px-4 py-2.5 rounded-2xl text-sm font-bold text-slate-800 hover:bg-slate-100/70 active:bg-slate-100 transition"
+                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-bold text-slate-800 hover:bg-slate-50 transition"
                   >
-                    <div className="flex items-center space-x-2 min-w-0 pr-2">
+                    <div className="flex items-center space-x-1.5 min-w-0 pr-2">
                       <span className="flex-shrink-0">対象フォルダ</span>
-                      <span className="text-xs font-normal text-slate-400 truncate">
+                      <span className="text-[11px] font-normal text-slate-400 truncate">
                         ({selectedDeckName})
                       </span>
                     </div>
                     <ChevronDown
-                      className={`w-4 h-4 text-slate-500 flex-shrink-0 transition-transform duration-200 ${
-                        isTargetFolderListOpen ? 'rotate-180 text-slate-800' : ''
+                      className={`w-3.5 h-3.5 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
+                        isTargetFolderListOpen ? 'rotate-180 text-slate-700' : ''
                       }`}
                     />
                   </button>
 
                   {isTargetFolderListOpen && (
-                    <div className="mt-1 pt-1.5 border-t border-slate-100 max-h-56 overflow-y-auto space-y-0.5">
+                    <div className="mt-0.5 pt-1 border-t border-slate-100 max-h-44 overflow-y-auto space-y-0.5">
                       <button
                         type="button"
                         onClick={() => {
@@ -1003,20 +979,22 @@ export const AddModal: React.FC<AddModalProps> = ({
                           setStoryDeckId('all');
                           setIsTargetFolderListOpen(false);
                         }}
-                        className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
+                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition ${
+                          storyDeckId === 'all'
+                            ? 'bg-slate-100 text-slate-900 font-bold'
+                            : 'text-slate-700 hover:bg-slate-50'
+                        }`}
                       >
-                        <div className="flex items-center space-x-3 min-w-0 pr-2">
-                          <span className="w-5 flex items-center justify-center flex-shrink-0">
+                        <div className="flex items-center space-x-2 min-w-0 pr-2">
+                          <span className="w-4 flex items-center justify-center flex-shrink-0">
                             {storyDeckId === 'all' && (
-                              <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                              <Check className="w-3.5 h-3.5 text-slate-900 stroke-[2.5]" />
                             )}
                           </span>
-                          <Layers className="w-4 h-4 text-slate-400 flex-shrink-0" />
-                          <span className="text-[13px] font-medium text-slate-800 truncate">
-                            すべての単語帳
-                          </span>
+                          <Layers className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+                          <span className="truncate">すべての単語帳</span>
                         </div>
-                        <span className="text-xs font-mono text-slate-400 flex-shrink-0">
+                        <span className="text-[11px] font-mono text-slate-400 flex-shrink-0">
                           {cards.length}語
                         </span>
                       </button>
@@ -1033,20 +1011,22 @@ export const AddModal: React.FC<AddModalProps> = ({
                               setStoryDeckId(d.id);
                               setIsTargetFolderListOpen(false);
                             }}
-                            className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
+                            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition ${
+                              isSelected
+                                ? 'bg-slate-100 text-slate-900 font-bold'
+                                : 'text-slate-700 hover:bg-slate-50'
+                            }`}
                           >
-                            <div className="flex items-center space-x-3 min-w-0 pr-2">
-                              <span className="w-5 flex items-center justify-center flex-shrink-0">
+                            <div className="flex items-center space-x-2 min-w-0 pr-2">
+                              <span className="w-4 flex items-center justify-center flex-shrink-0">
                                 {isSelected && (
-                                  <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
+                                  <Check className="w-3.5 h-3.5 text-slate-900 stroke-[2.5]" />
                                 )}
                               </span>
-                              <BookOpen className="w-4 h-4 text-slate-400 flex-shrink-0" />
-                              <span className="text-[13px] font-medium text-slate-800 truncate">
-                                {d.name}
-                              </span>
+                              <BookOpen className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+                              <span className="truncate">{d.name}</span>
                             </div>
-                            <span className="text-xs font-mono text-slate-400 flex-shrink-0">
+                            <span className="text-[11px] font-mono text-slate-400 flex-shrink-0">
                               {count}語
                             </span>
                           </button>
