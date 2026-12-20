@@ -24,19 +24,21 @@ function formatDateKey(date: Date): string {
   )}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
+// フラッシュカード：復習枚数に応じた青の5段階濃淡
 function getBlueHeatmapColorClass(count: number): string {
   if (count <= 0) return 'bg-slate-100 border-slate-200/70';
-  if (count <= 39) return 'bg-blue-200 border-blue-300/60';
-  if (count <= 79) return 'bg-blue-400 border-blue-500/60';
-  if (count <= 139) return 'bg-blue-600 border-blue-700/60';
+  if (count <= 49) return 'bg-blue-200 border-blue-300/60';
+  if (count <= 74) return 'bg-blue-400 border-blue-500/60';
+  if (count <= 99) return 'bg-blue-600 border-blue-700/60';
   return 'bg-blue-800 border-blue-900/60';
 }
 
+// ストーリー：読解語数に応じた緑（emerald）の5段階濃淡
 function getEmeraldHeatmapColorClass(words: number): string {
   if (words <= 0) return 'bg-slate-100 border-slate-200/70';
-  if (words <= 349) return 'bg-emerald-200 border-emerald-300/60';
-  if (words <= 799) return 'bg-emerald-400 border-emerald-500/60';
-  if (words <= 1499) return 'bg-emerald-600 border-emerald-700/60';
+  if (words <= 199) return 'bg-emerald-200 border-emerald-300/60';
+  if (words <= 499) return 'bg-emerald-400 border-emerald-500/60';
+  if (words <= 999) return 'bg-emerald-600 border-emerald-700/60';
   return 'bg-emerald-800 border-emerald-900/60';
 }
 
@@ -73,31 +75,37 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
     return counts;
   }, [reviewLogs]);
 
-  // 日別のストーリー読解語数・本数と、累計読解語数を集計
-  const { wordsByDate, storiesCountByDate, totalStoryWords } = useMemo(() => {
-    const wMap: Record<string, number> = {};
-    const sMap: Record<string, number> = {};
-    let total = 0;
+  // 日別のストーリー読解語数・本数と、累計読解語数を集計（読了ボタンが押されたもののみ）
+  const { wordsByDate, storiesCountByDate, totalStoryWords, readStoriesCount } =
+    useMemo(() => {
+      const wMap: Record<string, number> = {};
+      const sMap: Record<string, number> = {};
+      let total = 0;
+      let readCount = 0;
 
-    stories.forEach((story) => {
-      const wordCount =
-        typeof story.totalWordCount === 'number' && story.totalWordCount > 0
-          ? story.totalWordCount
-          : countTotalWordsInSentences(story.sentences);
+      stories.forEach((story) => {
+        if (!story.readAt) return; // 未読了のストーリーは集計から除外
 
-      total += wordCount;
+        const wordCount =
+          typeof story.totalWordCount === 'number' && story.totalWordCount > 0
+            ? story.totalWordCount
+            : countTotalWordsInSentences(story.sentences);
 
-      const key = formatDateKey(new Date(story.createdAt));
-      wMap[key] = (wMap[key] || 0) + wordCount;
-      sMap[key] = (sMap[key] || 0) + 1;
-    });
+        total += wordCount;
+        readCount++;
 
-    return {
-      wordsByDate: wMap,
-      storiesCountByDate: sMap,
-      totalStoryWords: total,
-    };
-  }, [stories]);
+        const key = formatDateKey(new Date(story.readAt));
+        wMap[key] = (wMap[key] || 0) + wordCount;
+        sMap[key] = (sMap[key] || 0) + 1;
+      });
+
+      return {
+        wordsByDate: wMap,
+        storiesCountByDate: sMap,
+        totalStoryWords: total,
+        readStoriesCount: readCount,
+      };
+    }, [stories]);
 
   // 初回表示時、両方のヒートマップの右端（最新日）へ自動スクロール
   useEffect(() => {
@@ -182,7 +190,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
     };
   }, [today, reviewCountByDate, wordsByDate]);
 
-  // 連続学習日数（現在ストリーク ＆ 最高連続日数）の計算（復習 or ストーリー読解のどちらかで継続）
+  // 連続学習日数（現在ストリーク ＆ 最高連続日数）の計算（復習 or ストーリー読了のどちらかで継続）
   const { currentStreak, maxStreak } = useMemo(() => {
     const activeKeySet = new Set<string>();
     Object.keys(reviewCountByDate).forEach((k) => {
@@ -538,7 +546,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
                 <span className="text-xs font-bold text-slate-500 ml-1">語</span>
               </div>
               <p className="text-[11px] text-slate-400 mt-1">
-                全{stories.length}本
+                読了 {readStoriesCount} / {stories.length}本
               </p>
             </div>
           </div>
@@ -547,5 +555,3 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
     </div>
   );
 };
-
-
