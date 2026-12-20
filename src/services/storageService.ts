@@ -405,6 +405,7 @@ export function mapDBToStory(row: any): GeneratedStory {
     comprehensionQuestions: Array.isArray(row.comprehension_questions)
       ? row.comprehension_questions
       : undefined,
+      readAt: row.read_at ?? undefined,
     createdAt: row.created_at,
   };
 }

@@ -485,7 +485,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     }
   };
 
-  // WPM確定して通常モードへ完了遷移
+  // WPM確定して通常モードへ完了遷移（読了日時 readAt も自動記録）
   const handleFinishWpmReading = () => {
     if (!story) return;
     const safeSeconds = Math.max(1, elapsedSeconds);
@@ -502,6 +502,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       totalWordCount: totalWords,
       measuredWpm: calculatedWpm,
       readingSeconds: safeSeconds,
+      readAt: story.readAt ?? new Date().toISOString(),
     });
   };
 
@@ -1707,6 +1708,32 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                     <span className="text-[10px] font-medium text-slate-400">
                       ※ 節内の構造は下線で表示
                     </span>
+                  </div>
+                )}
+
+                {/* 読了ボタン（WPM測定中でない通常読書時のみ表示） */}
+                {!isWpmMeasuring && (
+                  <div className="pt-8 pb-4 flex justify-center">
+                    {story.readAt ? (
+                      <div className="inline-flex items-center space-x-2 px-6 py-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm font-bold">
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>読了済み</span>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onStoryUpdated({
+                            ...story,
+                            readAt: new Date().toISOString(),
+                          });
+                        }}
+                        className="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold flex items-center justify-center space-x-2 shadow-md shadow-emerald-600/20 transition active:scale-95"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>読み終わった（読了を記録）</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

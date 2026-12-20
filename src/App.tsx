@@ -184,6 +184,7 @@ async function upsertStoriesToSupabase(
       measured_wpm: s.measuredWpm ?? null,
       reading_seconds: s.readingSeconds ?? null,
       comprehension_questions: s.comprehensionQuestions ?? null,
+      read_at: s.readAt ?? null,
       created_at: s.createdAt,
     };
   });
@@ -205,6 +206,7 @@ async function upsertStoriesToSupabase(
       measured_wpm,
       reading_seconds,
       comprehension_questions,
+      read_at,
       ...rest
     }) => rest
   );
