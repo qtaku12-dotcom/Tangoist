@@ -4,7 +4,6 @@ import {
   Volume2,
   Shuffle,
   ArrowLeftRight,
-  Menu,
   Layers,
   Plus,
   ChevronDown,
@@ -636,7 +635,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
               className="md:hidden p-2.5 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
               aria-label="サイドバーを開く"
             >
-              <Menu className="w-5 h-5" />
+              <span className="flex flex-col space-y-1.5 w-4">
+                 <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
+                 <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
+              </span>
             </button>
 
             <button
