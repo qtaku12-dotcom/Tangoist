@@ -278,6 +278,45 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
           </span>
         </div>
 
+        {/* 0. 連続記録バナー（オレンジ背景＋炎のイラスト） */}
+        <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-orange-400 via-orange-500 to-amber-500 p-6 sm:p-8 text-white shadow-sm">
+          {/* 背景のさりげない光彩装飾 */}
+          <div className="pointer-events-none absolute -right-10 -top-10 h-44 w-44 rounded-full bg-yellow-300/25 blur-2xl" />
+          <div className="pointer-events-none absolute -left-8 -bottom-12 h-36 w-36 rounded-full bg-amber-300/20 blur-2xl" />
+
+          <div className="relative flex items-center justify-between gap-4">
+            <div className="space-y-2">
+              <span className="inline-flex items-center rounded-md bg-white/90 px-2.5 py-0.5 text-xs font-extrabold tracking-wide text-orange-600 shadow-xs">
+                連続記録
+              </span>
+              <div className="flex items-baseline gap-2">
+                <span className="text-6xl sm:text-7xl font-black leading-none tracking-tight font-mono drop-shadow-sm">
+                  {currentStreak}
+                </span>
+                <span className="text-xl sm:text-2xl font-extrabold text-white/95">
+                  日連続！
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm font-bold text-white/90">
+                最高 {maxStreak}日 連続
+              </p>
+            </div>
+
+            {/* 炎のイラスト */}
+            <div className="relative flex-shrink-0 flex items-center justify-center w-24 h-24 sm:w-28 sm:h-28">
+              <Flame
+                className="w-24 h-24 sm:w-28 sm:h-28 text-yellow-300 fill-yellow-300 drop-shadow-[0_4px_12px_rgba(255,255,255,0.45)]"
+                strokeWidth={2.5}
+                style={{
+                  filter: 'drop-shadow(0 0 0 white)',
+                }}
+              />
+              {/* 白フチ感を強調する内側の光 */}
+              <div className="pointer-events-none absolute inset-0 rounded-full border-4 border-white/25 scale-90 opacity-0" />
+            </div>
+          </div>
+        </section>
+
         {/* 1. フラッシュカード ヒートマップ（青） */}
         <section className="bg-white border border-slate-200/80 rounded-3xl p-4 sm:p-6 shadow-2xs space-y-3.5">
           <div className="flex items-center justify-between">
@@ -492,27 +531,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
           </div>
         </section>
 
-        {/* 3. 統計カードグリッド（現在の連続日数 / 習得した単語 / 累計読解語数） */}
-        <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {/* 現在の連続日数（最高連続記録をサブ表示） */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                現在の連続日数
-              </span>
-              <Flame className="w-4 h-4 text-blue-600" />
-            </div>
-            <div>
-              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
-                {currentStreak}
-                <span className="text-xs font-bold text-slate-500 ml-1">日</span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                最高 {maxStreak}日 連続
-              </p>
-            </div>
-          </div>
-
+                {/* 3. 統計カードグリッド（習得した単語 / 累計読解語数） */}
+        <section className="grid grid-cols-2 gap-3">
           {/* 習得した単語（復習フェーズ突入数） */}
           <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
             <div className="flex items-center justify-between text-slate-400 mb-2">
@@ -533,7 +553,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
           </div>
 
           {/* ストーリー累計読解語数 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between col-span-2 sm:col-span-1">
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
             <div className="flex items-center justify-between text-slate-400 mb-2">
               <span className="text-xs font-bold text-slate-500">
                 累計読解語数
@@ -551,6 +571,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
             </div>
           </div>
         </section>
+
       </div>
     </div>
   );
