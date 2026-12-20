@@ -16,6 +16,7 @@ import {
   HelpCircle,
   Home,
   Highlighter,
+  Sparkles,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -44,6 +45,8 @@ interface StoryTabProps {
   cards: Flashcard[];
   settings: AppSettings;
   initialStoryId?: string | null;
+  isGeneratingTodaysStory?: boolean;
+  onGenerateTodaysStory?: () => void;
   onStoryUpdated: (story: GeneratedStory) => void;
   onStoryDeleted: (storyId: string) => void;
   onAddWordToDeck: (term: string, definition: string, deckId?: string) => void;
@@ -93,6 +96,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   cards,
   settings,
   initialStoryId,
+  isGeneratingTodaysStory = false,
+  onGenerateTodaysStory,
   onStoryUpdated,
   onAddWordToDeck,
   onOpenSidebar,
@@ -1131,7 +1136,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     return renderSentenceWords(sentenceIdx);
   };
 
-    const progressPct =
+  const progressPct =
     effectiveDuration > 0
       ? Math.min(100, (currentTime / effectiveDuration) * 100)
       : 0;
@@ -1216,6 +1221,31 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
             {isStoryMenuOpen && (
               <div className="absolute left-0 top-full mt-2 w-[300px] sm:w-[360px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
+                {/* Today's Story ワンタップ生成ボタン */}
+                {onGenerateTodaysStory && (
+                  <button
+                    type="button"
+                    disabled={isGeneratingTodaysStory || cards.length === 0}
+                    onClick={() => {
+                      closeAllMenus();
+                      onGenerateTodaysStory();
+                    }}
+                    className="w-full mb-2 py-2.5 px-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs sm:text-[13px] font-extrabold flex items-center justify-center space-x-2 shadow-sm transition active:scale-[0.98]"
+                  >
+                    {isGeneratingTodaysStory ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Today's Story を生成中...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-4 h-4" />
+                        <span>Today's Story</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
                 {stories.length > 0 ? (
                   <>
                     <div className="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
@@ -1434,14 +1464,36 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               <p className="text-xs text-slate-400 mt-1 mb-6 max-w-xs leading-relaxed">
                 「新規作成」タブからモデルと音声を選んで新しいストーリーを生成できます
               </p>
-              <button
-                type="button"
-                onClick={onNavigateToCreateStory}
-                className="px-5 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center space-x-2 transition active:scale-95"
-              >
-                <Plus className="w-4 h-4" />
-                <span>新規作成でストーリーを作成</span>
-              </button>
+              <div className="flex flex-col sm:flex-row items-center gap-2.5">
+                {onGenerateTodaysStory && (
+                  <button
+                    type="button"
+                    disabled={isGeneratingTodaysStory || cards.length === 0}
+                    onClick={onGenerateTodaysStory}
+                    className="px-5 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold flex items-center space-x-2 transition active:scale-95"
+                  >
+                    {isGeneratingTodaysStory ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Today's Story を生成中...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-4 h-4" />
+                        <span>Today's Story</span>
+                      </>
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onNavigateToCreateStory}
+                  className="px-5 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center space-x-2 transition active:scale-95"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>新規作成でストーリーを作成</span>
+                </button>
+              </div>
             </div>
           ) : isWpmMeasuring && isWpmQuizMode ? (
             /* WPM問題モード画面 */

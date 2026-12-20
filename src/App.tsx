@@ -35,10 +35,16 @@ import {
   saveStories,
   mapDBToStory,
 } from './services/storageService';
-import { createNewFSRSCard, getFSRSDueCards } from './services/fsrsService';
+import {
+  createNewFSRSCard,
+  getFSRSDueCards,
+  getTodayStoryTargetCards,
+} from './services/fsrsService';
 import {
   calculateStoryComprehensionRate,
   countTotalWordsInSentences,
+  generateStoryFromCards,
+  loadStoryGenPrefs,
 } from './services/storyService';
 import { Sidebar } from './components/Sidebar';
 import { FlashcardStudy } from './components/FlashcardStudy';
@@ -271,6 +277,7 @@ export default function App() {
 
   const [selectedStoryId, setSelectedStoryId] = useState<string | null>(null);
   const [addInitialSubTab, setAddInitialSubTab] = useState<'flashcard' | 'story'>('flashcard');
+  const [isGeneratingTodaysStory, setIsGeneratingTodaysStory] = useState(false);
 
   const settingsRef = useRef<AppSettings>(settings);
   settingsRef.current = settings;
@@ -720,6 +727,59 @@ export default function App() {
     }
   };
 
+  // Today's Story ワンタップ生成（前回保存した生成設定を使用）
+  const handleGenerateTodaysStory = useCallback(async () => {
+    if (isGeneratingTodaysStory) return;
+
+    if (!settings.geminiApiKey?.trim()) {
+      alert('設定画面で Gemini APIキーを登録してください。');
+      setCurrentTab('settings');
+      return;
+    }
+
+    const targetCards = getTodayStoryTargetCards(cards, reviewLogs);
+    if (targetCards.length === 0) {
+      alert('単語がまだ登録されていません。先に単語を追加してください。');
+      return;
+    }
+
+    const prefs = loadStoryGenPrefs();
+    const idealAutoWordCount = Math.max(1, Math.round(prefs.length * 0.04));
+    const resolvedWordCount = Math.min(targetCards.length, idealAutoWordCount);
+    const existingTitles = stories.map((s) => s.titleEn);
+
+    setIsGeneratingTodaysStory(true);
+    try {
+      const generated = await generateStoryFromCards(
+        targetCards,
+        prefs.model,
+        prefs.length,
+        resolvedWordCount,
+        'auto' as any,
+        'B2',
+        'standard',
+        prefs.ttsProvider,
+        settings,
+        prefs.wpmMode,
+        existingTitles,
+        stories
+      );
+
+      await handleStoryCreated(generated);
+    } catch (err: any) {
+      alert(err?.message || "Today's Story の生成に失敗しました。");
+    } finally {
+      setIsGeneratingTodaysStory(false);
+    }
+  }, [
+    isGeneratingTodaysStory,
+    settings,
+    cards,
+    reviewLogs,
+    stories,
+    handleStoryCreated,
+  ]);
+
   const handleStoryUpdated = async (updatedStory: GeneratedStory) => {
     const updated = stories.map((s) =>
       s.id === updatedStory.id ? updatedStory : s
@@ -981,6 +1041,8 @@ export default function App() {
             cards={cards}
             settings={settings}
             initialStoryId={selectedStoryId}
+            isGeneratingTodaysStory={isGeneratingTodaysStory}
+            onGenerateTodaysStory={handleGenerateTodaysStory}
             onStoryUpdated={handleStoryUpdated}
             onStoryDeleted={handleStoryDeleted}
             onAddWordToDeck={handleAddWordFromDictionary}

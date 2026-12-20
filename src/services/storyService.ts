@@ -61,6 +61,69 @@ export interface ConfirmedUserCefrProfile {
   qualifiedCount: number;
 }
 
+export interface StoryGeneratorPrefs {
+  deckId: string;
+  statusFilter: 'all' | 'new' | 'learning' | 'review';
+  model: StoryModelType;
+  ttsProvider: StoryTTSProviderType;
+  length: StoryLengthType;
+  wpmMode: boolean;
+}
+
+export const STORY_GEN_PREFS_KEY = 'tangoist_story_gen_prefs';
+
+const DEFAULT_STORY_PREFS: StoryGeneratorPrefs = {
+  deckId: 'all',
+  statusFilter: 'all',
+  model: 'gemini-4-hydrogen',
+  ttsProvider: 'web-speech',
+  length: 200,
+  wpmMode: false,
+};
+
+export function loadStoryGenPrefs(): StoryGeneratorPrefs {
+  if (typeof window === 'undefined') return DEFAULT_STORY_PREFS;
+  try {
+    const raw = localStorage.getItem(STORY_GEN_PREFS_KEY);
+    if (!raw) return DEFAULT_STORY_PREFS;
+    const parsed = JSON.parse(raw);
+
+    const validModels: StoryModelType[] = [
+      'gemini-3.5-flash-lite',
+      'gemini-4-hydrogen',
+      'gemini-4-neon',
+      'gemini-4-carbon',
+    ];
+    const validProviders: StoryTTSProviderType[] = [
+      'web-speech',
+      'gemini-tts',
+      'elevenlabs',
+    ];
+
+    const resolvedLength =
+      typeof parsed.length === 'number' && parsed.length > 0
+        ? Math.max(30, Math.min(1000, Math.round(parsed.length)))
+        : DEFAULT_STORY_PREFS.length;
+
+    return {
+      deckId: typeof parsed.deckId === 'string' ? parsed.deckId : 'all',
+      statusFilter: ['all', 'new', 'learning', 'review'].includes(parsed.statusFilter)
+        ? parsed.statusFilter
+        : 'all',
+      model: validModels.includes(parsed.model)
+        ? parsed.model
+        : DEFAULT_STORY_PREFS.model,
+      ttsProvider: validProviders.includes(parsed.ttsProvider)
+        ? parsed.ttsProvider
+        : DEFAULT_STORY_PREFS.ttsProvider,
+      length: resolvedLength,
+      wpmMode: Boolean(parsed.wpmMode),
+    };
+  } catch {
+    return DEFAULT_STORY_PREFS;
+  }
+}
+
 /**
  * 直近30日間の読解履歴からユーザーの確定CEFRと次回生成用グラデーション帯域を算出する
  * 条件:

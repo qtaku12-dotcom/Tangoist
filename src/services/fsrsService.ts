@@ -8,7 +8,7 @@ import {
   type RecordLogItem,
   generatorParameters
 } from 'ts-fsrs';
-import type { Flashcard, ReviewRating } from '../types';
+import type { Flashcard, ReviewHistory, ReviewRating } from '../types';
 
 /**
  * Creates a configured FSRS scheduler instance
@@ -164,5 +164,45 @@ export function getFSRSDueCards(
     learningCards,
     reviewCards,
   };
+}
+
+/**
+ * 当日（0:00〜23:59）に復習予定のカード、および今日すでに復習したカードを抽出する。
+ * 早朝で未消化のカードがなくても、夜に消化し終えた後でもターゲット単語を取得できる。
+ */
+export function getTodayStoryTargetCards(
+  cards: Flashcard[],
+  reviewLogs: ReviewHistory[],
+  now = new Date()
+): Flashcard[] {
+  const startOfToday = new Date(now);
+  startOfToday.setHours(0, 0, 0, 0);
+  const startOfTodayMs = startOfToday.getTime();
+
+  const endOfToday = new Date(now);
+  endOfToday.setHours(23, 59, 59, 999);
+  const endOfTodayMs = endOfToday.getTime();
+
+  // 今日すでに復習したカードIDを収集
+  const reviewedTodayIds = new Set<string>();
+  for (const log of reviewLogs) {
+    const logTime = new Date(log.reviewedAt).getTime();
+    if (logTime >= startOfTodayMs && logTime <= endOfTodayMs) {
+      reviewedTodayIds.add(log.cardId);
+    }
+  }
+
+  // ① 今日すでに復習済み または ② 今日中（23:59:59まで）に期日が来る学習中・復習カード
+  const todayTargets = cards.filter((c) => {
+    if (reviewedTodayIds.has(c.id)) return true;
+    if (c.fsrs.state !== State.New) {
+      const dueTime = new Date(c.fsrs.due).getTime();
+      return dueTime <= endOfTodayMs;
+    }
+    return false;
+  });
+
+  // 万が一該当が0枚（新規カードのみ等）なら全カードをフォールバックとして返す
+  return todayTargets.length > 0 ? todayTargets : cards;
 }
 
