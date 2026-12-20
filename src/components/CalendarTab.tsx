@@ -24,13 +24,22 @@ function formatDateKey(date: Date): string {
   )}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-// 復習枚数に応じた青の5段階濃淡
-function getHeatmapColorClass(count: number): string {
+// フラッシュカード：復習枚数に応じた青の5段階濃淡
+function getBlueHeatmapColorClass(count: number): string {
   if (count <= 0) return 'bg-slate-100 border-slate-200/70';
   if (count <= 49) return 'bg-blue-200 border-blue-300/60';
   if (count <= 74) return 'bg-blue-400 border-blue-500/60';
   if (count <= 99) return 'bg-blue-600 border-blue-700/60';
   return 'bg-blue-800 border-blue-900/60';
+}
+
+// ストーリー：読解語数に応じたオレンジの5段階濃淡
+function getOrangeHeatmapColorClass(words: number): string {
+  if (words <= 0) return 'bg-slate-100 border-slate-200/70';
+  if (words <= 199) return 'bg-orange-200 border-orange-300/60';
+  if (words <= 499) return 'bg-orange-400 border-orange-500/60';
+  if (words <= 999) return 'bg-orange-600 border-orange-700/60';
+  return 'bg-orange-800 border-orange-900/60';
 }
 
 export const CalendarTab: React.FC<CalendarTabProps> = ({
@@ -39,7 +48,9 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
   stories = [],
   onOpenSidebar,
 }) => {
-  const heatmapScrollRef = useRef<HTMLDivElement | null>(null);
+  const reviewHeatmapScrollRef = useRef<HTMLDivElement | null>(null);
+  const storyHeatmapScrollRef = useRef<HTMLDivElement | null>(null);
+
   const today = useMemo(() => {
     const d = new Date();
     d.setHours(0, 0, 0, 0);
@@ -90,15 +101,20 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
     };
   }, [stories]);
 
-  // 初回表示時、ヒートマップの右端（最新日）へ自動スクロール
+  // 初回表示時、両方のヒートマップの右端（最新日）へ自動スクロール
   useEffect(() => {
-    if (heatmapScrollRef.current) {
-      heatmapScrollRef.current.scrollLeft = heatmapScrollRef.current.scrollWidth;
+    if (reviewHeatmapScrollRef.current) {
+      reviewHeatmapScrollRef.current.scrollLeft =
+        reviewHeatmapScrollRef.current.scrollWidth;
+    }
+    if (storyHeatmapScrollRef.current) {
+      storyHeatmapScrollRef.current.scrollLeft =
+        storyHeatmapScrollRef.current.scrollWidth;
     }
   }, []);
 
-  // 過去53週間（約1年分）のGitHub風グリッドデータを生成（日曜始まり×週列）
-  const { weeks, monthLabels, yearTotalReviews } = useMemo(() => {
+  // 過去53週間（約1年分）のグリッドデータを生成（日曜始まり×週列）
+  const { weeks, monthLabels, yearTotalReviews, yearTotalWords } = useMemo(() => {
     const totalWeeks = 53;
     const endDay = new Date(today);
     const dayOfWeek = endDay.getDay();
@@ -112,20 +128,23 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
     const generatedWeeks: {
       date: Date;
       key: string;
-      count: number;
+      reviewCount: number;
+      wordCount: number;
       isFuture: boolean;
     }[][] = [];
 
     const labels: { weekIndex: number; label: string }[] = [];
     let lastMonth = -1;
-    let totalInPeriod = 0;
+    let totalReviews = 0;
+    let totalWords = 0;
 
     const cursor = new Date(startDate);
     for (let w = 0; w < totalWeeks; w++) {
       const weekCol: {
         date: Date;
         key: string;
-        count: number;
+        reviewCount: number;
+        wordCount: number;
         isFuture: boolean;
       }[] = [];
 
@@ -133,10 +152,12 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
         const cellDate = new Date(cursor);
         const key = formatDateKey(cellDate);
         const isFuture = cellDate.getTime() > today.getTime();
-        const count = isFuture ? 0 : reviewCountByDate[key] || 0;
+        const reviewCount = isFuture ? 0 : reviewCountByDate[key] || 0;
+        const wordCount = isFuture ? 0 : wordsByDate[key] || 0;
 
         if (!isFuture) {
-          totalInPeriod += count;
+          totalReviews += reviewCount;
+          totalWords += wordCount;
         }
 
         if (d === 0) {
@@ -149,7 +170,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
           }
         }
 
-        weekCol.push({ date: cellDate, key, count, isFuture });
+        weekCol.push({ date: cellDate, key, reviewCount, wordCount, isFuture });
         cursor.setDate(cursor.getDate() + 1);
       }
       generatedWeeks.push(weekCol);
@@ -158,9 +179,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
     return {
       weeks: generatedWeeks,
       monthLabels: labels,
-      yearTotalReviews: totalInPeriod,
+      yearTotalReviews: totalReviews,
+      yearTotalWords: totalWords,
     };
-  }, [today, reviewCountByDate]);
+  }, [today, reviewCountByDate, wordsByDate]);
 
   // 連続学習日数（現在ストリーク ＆ 最高連続日数）の計算（復習 or ストーリー読解のどちらかで継続）
   const { currentStreak, maxStreak } = useMemo(() => {
@@ -245,32 +267,20 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
             アクティビティ
           </h2>
           <span className="text-xs font-bold text-slate-400 font-mono">
-            過去1年間の復習: {yearTotalReviews.toLocaleString()} 回
+            過去1年間: {yearTotalReviews.toLocaleString()} 回 /{' '}
+            {yearTotalWords.toLocaleString()} 語
           </span>
         </div>
 
-        {/* 1. GitHub風 草ヒートマップカード */}
+        {/* 1. フラッシュカード ヒートマップ（青） */}
         <section className="bg-white border border-slate-200/80 rounded-3xl p-4 sm:p-6 shadow-2xs space-y-3.5">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-extrabold text-slate-900">
-                学習ヒートマップ
-              </h3>
-              <p className="text-[11px] text-slate-400 mt-0.5 md:hidden">
-                過去1年間の復習: {yearTotalReviews.toLocaleString()} 回
-              </p>
-            </div>
-
-            {/* 濃淡の凡例（Less -> More） */}
-            <div className="flex items-center space-x-1.5 text-[10px] font-bold text-slate-400">
-              <span>少</span>
-              <span className="w-3 h-3 rounded-[3px] bg-slate-100 border border-slate-200/70" />
-              <span className="w-3 h-3 rounded-[3px] bg-blue-200 border border-blue-300/60" />
-              <span className="w-3 h-3 rounded-[3px] bg-blue-400 border border-blue-500/60" />
-              <span className="w-3 h-3 rounded-[3px] bg-blue-600 border border-blue-700/60" />
-              <span className="w-3 h-3 rounded-[3px] bg-blue-800 border border-blue-900/60" />
-              <span>多</span>
-            </div>
+          <div>
+            <h3 className="text-sm font-extrabold text-slate-900">
+              フラッシュカード
+            </h3>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              過去1年間の復習: {yearTotalReviews.toLocaleString()} 回
+            </p>
           </div>
 
           {/* ヒートマップ横スクロール領域 */}
@@ -286,14 +296,14 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
             </div>
 
             <div
-              ref={heatmapScrollRef}
+              ref={reviewHeatmapScrollRef}
               className="flex-1 overflow-x-auto pb-1.5"
             >
               <div className="inline-block min-w-max">
                 <div className="relative h-5 text-[10px] font-bold text-slate-400">
                   {monthLabels.map((m) => (
                     <span
-                      key={`${m.weekIndex}-${m.label}`}
+                      key={`review-${m.weekIndex}-${m.label}`}
                       className="absolute top-0 whitespace-nowrap"
                       style={{ left: `${m.weekIndex * 16}px` }}
                     >
@@ -304,27 +314,27 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
 
                 <div className="flex gap-[3px]">
                   {weeks.map((week, wIdx) => (
-                    <div key={wIdx} className="grid grid-rows-7 gap-[3px]">
+                    <div key={`review-w-${wIdx}`} className="grid grid-rows-7 gap-[3px]">
                       {week.map((day) => {
                         if (day.isFuture) {
                           return (
                             <div
-                              key={day.key}
+                              key={`review-${day.key}`}
                               className="w-[13px] h-[13px] rounded-[3px] bg-transparent"
                             />
                           );
                         }
 
                         const isSelected = selectedDateKey === day.key;
-                        const colorClass = getHeatmapColorClass(day.count);
+                        const colorClass = getBlueHeatmapColorClass(day.reviewCount);
 
                         return (
                           <button
-                            key={day.key}
+                            key={`review-${day.key}`}
                             type="button"
                             onClick={() => setSelectedDateKey(day.key)}
-                            title={`${day.key}: ${day.count}回 復習`}
-                            aria-label={`${day.key} ${day.count}回復習`}
+                            title={`${day.key}: ${day.reviewCount}回 復習`}
+                            aria-label={`${day.key} ${day.reviewCount}回復習`}
                             className={`w-[13px] h-[13px] rounded-[3px] border transition-transform ${colorClass} ${
                               isSelected
                                 ? 'ring-2 ring-slate-900 ring-offset-1 scale-110 z-10'
@@ -340,33 +350,139 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
             </div>
           </div>
 
-          {/* 選択した日のサマリーバー */}
+          {/* 下部：選択日の復習枚数 ＋ 少〜多の凡例 */}
           <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-mono font-bold text-slate-600">
               {selectedDateKey.replace(/-/g, '/')}
               {selectedDateKey === todayKey ? ' (今日)' : ''}
             </span>
-            <div className="flex items-center space-x-3 text-slate-600">
-              <span>
+            <div className="flex items-center space-x-3">
+              <span className="text-slate-600">
                 復習:{' '}
                 <strong className="font-mono text-blue-600">
                   {selectedDayReviews}
                 </strong>{' '}
                 枚
               </span>
-              <span className="text-slate-300">•</span>
-              <span>
-                読解:{' '}
-                <strong className="font-mono text-slate-900">
-                  {selectedDayWords.toLocaleString()}
-                </strong>{' '}
-                語
-              </span>
+              <div className="flex items-center space-x-1 text-[10px] font-bold text-slate-400">
+                <span>少</span>
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-slate-100 border border-slate-200/70" />
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-blue-200 border border-blue-300/60" />
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-blue-400 border border-blue-500/60" />
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-blue-600 border border-blue-700/60" />
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-blue-800 border border-blue-900/60" />
+                <span>多</span>
+              </div>
             </div>
           </div>
         </section>
 
-        {/* 2. 統計カードグリッド（現在の連続日数 / 習得した単語 / 累計読解語数） */}
+        {/* 2. ストーリー ヒートマップ（オレンジ） */}
+        <section className="bg-white border border-slate-200/80 rounded-3xl p-4 sm:p-6 shadow-2xs space-y-3.5">
+          <div>
+            <h3 className="text-sm font-extrabold text-slate-900">
+              ストーリー
+            </h3>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              過去1年間の読解: {yearTotalWords.toLocaleString()} 語
+            </p>
+          </div>
+
+          {/* ヒートマップ横スクロール領域 */}
+          <div className="flex items-start">
+            <div className="grid grid-rows-7 gap-[3px] pr-2 pt-5 text-[10px] font-bold text-slate-400 leading-[13px] flex-shrink-0">
+              <span className="h-[13px]" />
+              <span className="h-[13px] flex items-center">月</span>
+              <span className="h-[13px]" />
+              <span className="h-[13px] flex items-center">水</span>
+              <span className="h-[13px]" />
+              <span className="h-[13px] flex items-center">金</span>
+              <span className="h-[13px]" />
+            </div>
+
+            <div
+              ref={storyHeatmapScrollRef}
+              className="flex-1 overflow-x-auto pb-1.5"
+            >
+              <div className="inline-block min-w-max">
+                <div className="relative h-5 text-[10px] font-bold text-slate-400">
+                  {monthLabels.map((m) => (
+                    <span
+                      key={`story-${m.weekIndex}-${m.label}`}
+                      className="absolute top-0 whitespace-nowrap"
+                      style={{ left: `${m.weekIndex * 16}px` }}
+                    >
+                      {m.label}
+                    </span>
+                  ))}
+                </div>
+
+                <div className="flex gap-[3px]">
+                  {weeks.map((week, wIdx) => (
+                    <div key={`story-w-${wIdx}`} className="grid grid-rows-7 gap-[3px]">
+                      {week.map((day) => {
+                        if (day.isFuture) {
+                          return (
+                            <div
+                              key={`story-${day.key}`}
+                              className="w-[13px] h-[13px] rounded-[3px] bg-transparent"
+                            />
+                          );
+                        }
+
+                        const isSelected = selectedDateKey === day.key;
+                        const colorClass = getOrangeHeatmapColorClass(day.wordCount);
+
+                        return (
+                          <button
+                            key={`story-${day.key}`}
+                            type="button"
+                            onClick={() => setSelectedDateKey(day.key)}
+                            title={`${day.key}: ${day.wordCount.toLocaleString()}語 読解`}
+                            aria-label={`${day.key} ${day.wordCount}語読解`}
+                            className={`w-[13px] h-[13px] rounded-[3px] border transition-transform ${colorClass} ${
+                              isSelected
+                                ? 'ring-2 ring-slate-900 ring-offset-1 scale-110 z-10'
+                                : 'hover:scale-110'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 下部：選択日の読解語数 ＋ 少〜多の凡例 */}
+          <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-mono font-bold text-slate-600">
+              {selectedDateKey.replace(/-/g, '/')}
+              {selectedDateKey === todayKey ? ' (今日)' : ''}
+            </span>
+            <div className="flex items-center space-x-3">
+              <span className="text-slate-600">
+                読解:{' '}
+                <strong className="font-mono text-orange-600">
+                  {selectedDayWords.toLocaleString()}
+                </strong>{' '}
+                語
+              </span>
+              <div className="flex items-center space-x-1 text-[10px] font-bold text-slate-400">
+                <span>少</span>
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-slate-100 border border-slate-200/70" />
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-orange-200 border border-orange-300/60" />
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-orange-400 border border-orange-500/60" />
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-orange-600 border border-orange-700/60" />
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-orange-800 border border-orange-900/60" />
+                <span>多</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 3. 統計カードグリッド（現在の連続日数 / 習得した単語 / 累計読解語数） */}
         <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           {/* 現在の連続日数（最高連続記録をサブ表示） */}
           <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
@@ -412,7 +528,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
               <span className="text-xs font-bold text-slate-500">
                 累計読解語数
               </span>
-              <BookOpen className="w-4 h-4 text-blue-600" />
+              <BookOpen className="w-4 h-4 text-orange-600" />
             </div>
             <div>
               <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
