@@ -1452,7 +1452,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       {/* メインスクロール領域（ボタンより下に十分な余白を確保） */}
       <main
         className={`flex-1 overflow-y-auto bg-white px-5 sm:px-10 pt-20 md:pt-24 ${
-          isWpmMeasuring || (showAudioPlayer && !showSvoc) ? 'pb-40' : 'pb-16'
+          isWpmMeasuring || (showAudioPlayer && !showSvoc) ? 'pb-40' : 'pb-6'
         }`}
       >
         <div className="w-full max-w-4xl mx-auto">
@@ -1728,7 +1728,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                             readAt: new Date().toISOString(),
                           });
                         }}
-                        className="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold flex items-center justify-center space-x-2 shadow-md shadow-emerald-600/20 transition active:scale-95"
+                        className="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold flex items-center justify-center space-x-2 shadow-md shadow-blue-600/20 transition active:scale-95"
                       >
                         <CheckCircle2 className="w-4 h-4" />
                         <span>読み終わった（読了を記録）</span>
