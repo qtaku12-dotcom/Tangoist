@@ -128,6 +128,62 @@ const NARRATIVE_THEMES = new Set<string>(['daily', 'dialogue', 'mystery']);
 const VALID_ROLES = new Set<SyntaxRole>(['S', 'V', 'O', 'C', 'M']);
 
 /**
+ * CEFRレベル別の文長・構文・文体制御プロファイル
+ * TOEFL風のトピックや論理構成を保ちつつ、言語難度だけをCEFRに厳密に合わせるために使用
+ */
+const CEFR_PROFILES: Record<
+  StoryCefrLevelType,
+  {
+    avgWordsPerSentence: number;
+    syntaxRule: string;
+    toneRule: string;
+  }
+> = {
+  A1: {
+    avgWordsPerSentence: 8,
+    syntaxRule:
+      'Use only short, simple sentences (SVO/SVC) in present or simple past tense. Avoid relative clauses, passive voice, and participles. Connect ideas with basic words (and, but, because, so).',
+    toneRule:
+      'Explain the academic topic as if introducing it to a complete beginner using very basic everyday words.',
+  },
+  A2: {
+    avgWordsPerSentence: 10,
+    syntaxRule:
+      'Use simple and basic compound sentences. Keep clauses short. Limit passive voice and avoid nested relative clauses or participial phrases.',
+    toneRule:
+      'Explain the academic topic clearly using high-frequency foundational English, avoiding academic jargon outside the target words.',
+  },
+  B1: {
+    avgWordsPerSentence: 13,
+    syntaxRule:
+      'Use clear sentences with basic subordination (when, if, because, although) and simple relative clauses (who, which, that). Avoid heavy nominalization, nested clauses, or participial modifiers.',
+    toneRule:
+      'Write an accessible introductory academic article (like a graded reader for intermediate learners) with straightforward cause-and-effect explanations.',
+  },
+  B2: {
+    avgWordsPerSentence: 16,
+    syntaxRule:
+      'Use varied sentence structures including relative clauses, passive voice, and clear transitions, while keeping each sentence easy to parse on the first read.',
+    toneRule:
+      'Write a standard university-prep academic passage with clear mechanisms, concrete examples, and contrasting viewpoints.',
+  },
+  C1: {
+    avgWordsPerSentence: 19,
+    syntaxRule:
+      'Use sophisticated academic syntax including participial phrases, appositives, concessive clauses, and cohesive academic transitions.',
+    toneRule:
+      'Write at full official TOEFL iBT / university textbook rigor with nuanced analytical reasoning.',
+  },
+  C2: {
+    avgWordsPerSentence: 21,
+    syntaxRule:
+      'Use nuanced, publication-grade academic syntax with layered subordination, precise hedging, and varied rhetorical pacing.',
+    toneRule:
+      'Write at graduate-level / Scientific American or The Economist analytical depth.',
+  },
+};
+
+/**
  * 偏りのないランダムシャッフル（Fisher-Yates）
  */
 function shuffleArray<T>(items: readonly T[]): T[] {
@@ -279,7 +335,7 @@ export function countUniqueWordsInSentences(sentences: StorySentence[]): number 
 }
 
 /**
- * 1. プレーンテキストで英文ストーリーのみを生成（周辺語彙レベルは手動選択されたCEFRに固定）
+ * 1. プレーンテキストで英文ストーリーのみを生成（TOEFL特化トピック × 手動選択CEFR準拠）
  */
 export async function generateStoryFromCards(
   cards: Flashcard[],
@@ -306,6 +362,7 @@ export async function generateStoryFromCards(
   }
 
   const targetCefr: StoryCefrLevelType = cefrLevel || 'B2';
+  const cefrProfile = CEFR_PROFILES[targetCefr];
 
   const targetWords = Math.max(
     30,
@@ -337,7 +394,7 @@ export async function generateStoryFromCards(
       ? `From the ${candidatePoolSize} candidate words below, select the ${targetPickCount} words that fit together most naturally within your chosen topic, and weave ALL ${targetPickCount} selected words evenly across the paragraphs with authentic collocations. Never force incompatible words awkwardly.`
       : `Naturally incorporate ALL ${targetPickCount} target words evenly across the paragraphs in authentic contexts with natural collocations.`;
 
-  const avgWordsPerSentence = 17;
+  const avgWordsPerSentence = cefrProfile.avgWordsPerSentence;
   const approxTotalSentences = Math.max(
     3,
     Math.round(targetWords / avgWordsPerSentence)
@@ -360,14 +417,14 @@ export async function generateStoryFromCards(
     resolvedThemeKey === 'auto' || !(resolvedThemeKey in THEME_LABEL_MAP);
 
   const themeAndCraftRule = isAutoToeflTheme
-    ? `Analyze the provided vocabulary first, then autonomously choose the single most fitting TOEFL iBT-style topic and domain (such as biology, ecology, astronomy, geology, psychology, sociology, economics, archaeology, art history, technology, public health, or an authentic university campus/research context) where these words naturally belong. Write an objective, intellectually engaging passage modeled on official TOEFL reading passages or university-level analytical articles—grounding concepts in concrete mechanisms, empirical observations, historical examples, or contrasting viewpoints.`
+    ? `Analyze the provided vocabulary first, then autonomously choose the single most fitting TOEFL iBT academic domain (biology, ecology, astronomy, geology, psychology, sociology, economics, archaeology, art history, technology, public health, or university research) where these words naturally belong. Follow TOEFL's objective, logical structure (introducing a phenomenon, explaining concrete mechanisms/examples, or contrasting viewpoints), BUT strictly adapt the English language difficulty to CEFR ${targetCefr}. ${cefrProfile.toneRule}`
     : NARRATIVE_THEMES.has(resolvedThemeKey)
     ? resolvedThemeKey === 'dialogue'
-      ? `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Write natural, dynamic spoken English with realistic back-and-forth exchanges and distinct speaker voices.`
-      : `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Start in media res (jump directly into a concrete scene, action, or tension). Use "show, don't tell" with vivid sensory details and believable human behavior. End with a resonant moment—NEVER a preachy moral lesson.`
-    : `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Write like a high-caliber feature or analytical piece from The Economist, Scientific American, or a TOEFL academic reading passage, grounding ideas in concrete scenarios, mechanisms, or contrasting perspectives.`;
+      ? `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Write natural, dynamic spoken English with realistic back-and-forth exchanges and distinct speaker voices, strictly calibrated to CEFR ${targetCefr}.`
+      : `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Start in media res (jump directly into a concrete scene, action, or tension). Use "show, don't tell" with vivid sensory details and believable human behavior. End with a resonant moment—NEVER a preachy moral lesson. Strictly calibrate all language to CEFR ${targetCefr}.`
+    : `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Use an objective, TOEFL-style expository structure (grounding ideas in concrete mechanisms, examples, or contrasting perspectives), strictly adapted to CEFR ${targetCefr}. ${cefrProfile.toneRule}`;
 
-  const cefrCalibrationInstruction = `Surrounding Vocabulary Level (Strict CEFR ${targetCefr}): Write all surrounding non-target prose strictly at the CEFR ${targetCefr} level so the reader can read comfortably without needing a dictionary for non-target words. Do NOT use obscure words above CEFR ${targetCefr} outside the provided target words. Frame each target word with clear contextual clues (appositives, contrast, or cause-and-effect).`;
+  const cefrCalibrationInstruction = `Surrounding Vocabulary Level (Strict CEFR ${targetCefr}): Write ALL surrounding non-target prose strictly within CEFR ${targetCefr} vocabulary so the reader can read comfortably without needing a dictionary for non-target words. Even though the topic is academic (TOEFL-style), do NOT use advanced or obscure words above CEFR ${targetCefr} outside the provided target words—paraphrase complex concepts using simpler CEFR ${targetCefr} words. Frame each target word with clear contextual clues (appositives, contrast, or cause-and-effect).`;
 
   const cleanExistingTitles = existingTitles
     .map((t) => t.trim())
@@ -386,13 +443,14 @@ export async function generateStoryFromCards(
       ? `\nCRITICAL: Your previous attempt was far too short. Fully develop every paragraph with concrete explanations and examples so the body text reaches AT LEAST ${minWords} words (${approxTotalSentences} full sentences).`
       : '';
 
-  const systemPrompt = `You are an expert English writer and TOEFL reading material designer.
-Write a cohesive, informative, and genuinely engaging English passage in PLAIN TEXT (NO JSON, NO Markdown, NO bolding/asterisks, NO Japanese).
+  const systemPrompt = `You are an expert English graded-reader author specializing in TOEFL-style academic topics.
+Your job is to write cohesive, informative, and genuinely engaging TOEFL-themed passages whose TOPIC and LOGIC are academic, while strictly controlling the English language difficulty (vocabulary, sentence length, and syntax) to CEFR ${targetCefr}.
+Write in PLAIN TEXT (NO JSON, NO Markdown, NO bolding/asterisks, NO Japanese).
 
 【Strict Constraints】
 1. Length & Structure: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words). Structure it into ${approxParagraphs} well-developed paragraph(s) of roughly ${sentencesPerParagraph} full sentences each (around ${approxTotalSentences} sentences in total). Distribute the target vocabulary evenly from the first paragraph to the last—do NOT wrap up prematurely once you use the target words.${retryLengthEmphasis}
 2. ${cefrCalibrationInstruction}
-3. Syntactic Complexity: Match syntactic structures to CEFR ${targetCefr}.
+3. Syntactic Complexity (Strict CEFR ${targetCefr}): Aim for an average of ~${avgWordsPerSentence} words per sentence. ${cefrProfile.syntaxRule}
 4. Target Vocabulary: ${vocabRequirementRule}
 5. Domain & Craft: ${themeAndCraftRule}
 6. Anti-Cliché Rule: Ban generic AI throat-clearing openings ("In today's fast-paced world...", "Throughout human history...", "Have you ever wondered...", "In a bustling city...") and ban preachy summary endings ("Ultimately, this reminds us that...", "In conclusion, it is clear that...").
@@ -407,12 +465,12 @@ Write a cohesive, informative, and genuinely engaging English passage in PLAIN T
 TITLE: <Your Specific English Title>`;
 
   const userPrompt = `Target word count: ${targetWords} words (${minWords}–${maxWords} words, ~${approxTotalSentences} sentences across ${approxParagraphs} paragraph(s))
-Surrounding vocabulary level: CEFR ${targetCefr}
+Strict language level: CEFR ${targetCefr} (~${avgWordsPerSentence} words/sentence)
 
 Candidate target words:
 ${wordListStr}
 
-Select the best-fitting TOEFL-appropriate topic for these words, write the English passage first, and put the "TITLE: ..." line at the very end.`;
+Select the best-fitting TOEFL-style academic topic for these words, write the English passage strictly at CEFR ${targetCefr} first, and put the "TITLE: ..." line at the very end.`;
 
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
