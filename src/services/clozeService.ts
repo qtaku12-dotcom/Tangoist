@@ -26,18 +26,17 @@ Given a target English word/phrase and its Japanese meaning, create a concise, n
 
 【Strict Rules】
 1. "completedSentence": A natural, clear English sentence (10-15 words) that uses the target word naturally in its primary meaning. Avoid clichés.
-2. "clozeSentence": The exact same sentence as "completedSentence", with ONLY the target word/phrase (or its inflected form) replaced by "(   )" (empty parentheses with spaces inside, NO underscores).
+2. "clozeSentence": The exact same sentence as "completedSentence", with ONLY the target word/phrase (or its inflected form) replaced by "( _____ )".
 3. "paraphraseEn": A very short, simple English definition (CEFR A2-B1 vocabulary, 5-10 words, no full sentence needed) of the TARGET WORD as used in this context (like a learner's dictionary definition, e.g., "a place that protects you from bad weather or danger"). Never include the target word or its root.
 4. "targetForm": The exact word/phrase form that fills the blank (e.g., "abandoned" or "abandon").
 5. Make sure the blank strongly calls for the exact target word (via collocation, preposition, or specific nuance) so that overly generic words like "place", "thing", "good", or "make" cannot easily replace it.
 6. Output strictly valid JSON matching this schema:
 {
   "completedSentence": "The hikers found a safe shelter from the sudden heavy rain.",
-  "clozeSentence": "The hikers found a safe (   ) from the sudden heavy rain.",
+  "clozeSentence": "The hikers found a safe ( _____ ) from the sudden heavy rain.",
   "paraphraseEn": "a place that protects you from bad weather or danger",
   "targetForm": "shelter"
 }`;
-
 
   const userPrompt = `Target word: ${card.term}\nMeaning (reference): ${card.definition}`;
 
@@ -71,12 +70,9 @@ Given a target English word/phrase and its Japanese meaning, create a concise, n
 
   return {
     cardId: card.id,
-    clozeSentence: String(parsed.clozeSentence || '')
-      .replace(/\(\s*_+\s*\)/g, '(   )')
-      .trim(),
+    clozeSentence: String(parsed.clozeSentence || '').trim(),
     paraphraseEn: String(parsed.paraphraseEn || '').trim(),
     completedSentence: String(parsed.completedSentence || '').trim(),
     targetForm: String(parsed.targetForm || card.term).trim(),
   };
-
 }
