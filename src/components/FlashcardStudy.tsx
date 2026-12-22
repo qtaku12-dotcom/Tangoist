@@ -10,6 +10,7 @@ import {
   Check,
   BookOpen,
   RotateCcw,
+  Loader2,
 } from 'lucide-react';
 import type {
   Flashcard,
@@ -25,6 +26,10 @@ import {
 } from '../services/fsrsService';
 import { getTodayNewCardsCount } from '../services/storageService';
 import { playCardAudio } from '../services/ttsService';
+import {
+  generateClozeCard,
+  type ClozeCardData,
+} from '../services/clozeService';
 
 export type { StudyModeType };
 export type StudyDirectionType = 'en-to-ja' | 'ja-to-en';
@@ -100,7 +105,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       : 'en-to-ja';
   });
 
-  // 通常モードのときだけシャッフル・逆順（日→英）を有効化
+  // 通常モードのときだけシャッフル・逆順（穴埋め＋英語言い換え）を有効化
   const effectiveShuffle = isNormalMode && isShuffleEnabled;
   const isReverseDirection = isNormalMode && studyDirection === 'ja-to-en';
 
@@ -127,6 +132,11 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
   const lastAutoPlayedKeyRef = useRef<string | null>(null);
 
+  // 穴埋め例文プリフェッチ用ステート・Ref
+  const [clozeCache, setClozeCache] = useState<Record<string, ClozeCardData>>({});
+  const [clozeError, setClozeError] = useState<string | null>(null);
+  const inFlightClozeIdsRef = useRef<Set<string>>(new Set());
+
   const closeMenu = useCallback(() => {
     setIsModeMenuOpen(false);
     setIsFolderListOpen(false);
@@ -147,11 +157,15 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       setCurrentIndex(0);
       setIsFlipped(false);
       setDragOffset({ x: 0, y: 0 });
+      setClozeCache({});
+      inFlightClozeIdsRef.current.clear();
       lastAutoPlayedKeyRef.current = null;
     }
   }, [sessionSignature, cards, effectiveShuffle]);
 
   const handleRestart = useCallback(() => {
+    setClozeCache({});
+    inFlightClozeIdsRef.current.clear();
     setRestartKey((prev) => prev + 1);
   }, []);
 
@@ -181,6 +195,58 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   const isFsrsCompletedCard =
     isCompleted && !isNormalMode && allCards.length > 0;
 
+  const currentCloze = currentCard ? clozeCache[currentCard.id] : undefined;
+
+  // 通常モードの日→英：現在のカード＋3枚先までをバックグラウンドでプリフェッチ
+  useEffect(() => {
+    if (!isReverseDirection || studyQueue.length === 0 || isCompleted) return;
+    if (!settings.geminiApiKey?.trim()) {
+      setClozeError(
+        '設定画面で Gemini APIキーを登録すると穴埋め例文が表示されます'
+      );
+      return;
+    }
+    setClozeError(null);
+
+    const PREFETCH_AHEAD = 3;
+    const targets = studyQueue.slice(
+      currentIndex,
+      currentIndex + 1 + PREFETCH_AHEAD
+    );
+
+    targets.forEach((card) => {
+      if (clozeCache[card.id] || inFlightClozeIdsRef.current.has(card.id)) {
+        return;
+      }
+
+      inFlightClozeIdsRef.current.add(card.id);
+      generateClozeCard(card, settings)
+        .then((result) => {
+          setClozeCache((prev) => ({
+            ...prev,
+            [card.id]: result,
+          }));
+        })
+        .catch((err) => {
+          console.warn('Cloze prefetch failed:', err);
+          if (card.id === currentCard?.id) {
+            setClozeError('例文の生成に失敗しました');
+          }
+        })
+        .finally(() => {
+          inFlightClozeIdsRef.current.delete(card.id);
+        });
+    });
+  }, [
+    isReverseDirection,
+    studyQueue,
+    currentIndex,
+    isCompleted,
+    currentCard?.id,
+    clozeCache,
+    settings,
+  ]);
+
   // 通常モード限定：シャッフル切り替え
   const handleToggleShuffle = useCallback(() => {
     if (!isNormalMode) return;
@@ -202,13 +268,15 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     }
   }, [isNormalMode, isShuffleEnabled, studyQueue, currentIndex]);
 
-  // 通常モード限定：英→日 / 日→英 トグル切り替え
+  // 通常モード限定：英→日 / 日→英 トグル切り替え（切り替え時にキャッシュをクリアして毎回新規例文を生成）
   const handleToggleDirection = useCallback(() => {
     if (!isNormalMode) return;
     const nextDirection: StudyDirectionType =
       studyDirection === 'en-to-ja' ? 'ja-to-en' : 'en-to-ja';
     setStudyDirection(nextDirection);
     localStorage.setItem(DIRECTION_PREF_KEY, nextDirection);
+    setClozeCache({});
+    inFlightClozeIdsRef.current.clear();
     setIsFlipped(false);
     setDragOffset({ x: 0, y: 0 });
     lastAutoPlayedKeyRef.current = null;
@@ -240,9 +308,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     lastAutoPlayedKeyRef.current = null;
   }, [currentCard?.id, currentIndex, isReverseDirection]);
 
-  // 各画面面でのTTS有効判定（英語側 = enableFrontTTS、日本語側 = enableBackTTS に連動）
+  // 各画面面でのTTS有効判定（日→英穴埋めモードの表面では日本語定義の誤読上げを防ぐため無効化）
   const canPlayVisualFront = isReverseDirection
-    ? settings.enableBackTTS
+    ? false
     : settings.enableFrontTTS;
   const canPlayVisualBack = isReverseDirection
     ? settings.enableFrontTTS
@@ -350,7 +418,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       } else if (e.key === 'r' || e.key === 'R') {
         e.preventDefault();
         if (isReverseDirection) {
-          handlePlayAudio(currentCard, 'back');
+          if (isFlipped) {
+            handlePlayAudio(currentCard, 'back');
+          }
         } else {
           handlePlayAudio(currentCard, isFlipped ? 'back' : 'front');
         }
@@ -531,6 +601,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             subText: 'text-rose-400',
             badge: 'bg-white text-rose-700 border-rose-300',
             label: 'No',
+            subLabel: '',
             interval: '',
           };
         case Rating.Good:
@@ -540,6 +611,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             subText: 'text-blue-500',
             badge: 'bg-white text-blue-800 border-blue-300',
             label: 'Ok',
+            subLabel: '',
             interval: '',
           };
         default:
@@ -636,8 +708,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
               aria-label="サイドバーを開く"
             >
               <span className="flex flex-col space-y-1.5 w-4">
-                 <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
-                 <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
+                <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
+                <span className="block h-[2px] w-full bg-slate-700 rounded-full" />
               </span>
             </button>
 
@@ -670,7 +742,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </button>
           </div>
 
-          {/* 右側ツールアイコン：通常モード時のみ「シャッフル」と「英→日 / 日→英」を表示 */}
+          {/* 右側ツールアイコン：通常モード時のみ「シャッフル」と「英→日 / 日→英（穴埋め）」を表示 */}
           {isNormalMode && !isCompleted && studyQueue.length > 0 && (
             <div className="flex items-center space-x-1 flex-shrink-0 -mr-1.5">
               {studyQueue.length > 1 && (
@@ -703,11 +775,11 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 aria-pressed={isReverseDirection}
                 title={
                   isReverseDirection
-                    ? '現在: 日 → 英（タップで 英 → 日 に戻す）'
-                    : '現在: 英 → 日（タップで 日 → 英 に切り替え）'
+                    ? '現在: 穴埋め → 英単語（タップで 英 → 日 に戻す）'
+                    : '現在: 英 → 日（タップで 穴埋め → 英単語 に切り替え）'
                 }
                 aria-label={
-                  isReverseDirection ? '出題方向: 日から英' : '出題方向: 英から日'
+                  isReverseDirection ? '出題方向: 穴埋めから英' : '出題方向: 英から日'
                 }
                 className={`relative p-2 rounded-xl transition active:scale-90 ${
                   isReverseDirection
@@ -1034,14 +1106,38 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         </div>
                       )}
                     </div>
+                  ) : isReverseDirection ? (
+                    <div className="flex flex-col items-center justify-center text-center my-auto w-full px-2 space-y-5">
+                      {currentCloze ? (
+                        <>
+                          {/* 穴埋め例文 */}
+                          <p className="text-xl sm:text-3xl font-bold leading-snug text-slate-900 tracking-tight break-words">
+                            {currentCloze.clozeSentence}
+                          </p>
+                          {/* 簡単な英語での言い換え */}
+                          <p className="text-xs sm:text-sm font-medium text-slate-500 leading-relaxed max-w-md border-t border-slate-100 pt-4">
+                            {currentCloze.paraphraseEn}
+                          </p>
+                        </>
+                      ) : clozeError ? (
+                        <>
+                          {/* APIキー未設定やエラー時は既存の日本語定義にフォールバック */}
+                          <h3 className="text-2xl sm:text-4xl font-bold leading-snug tracking-tight break-words text-slate-900">
+                            {visualFrontText}
+                          </h3>
+                          <p className="text-[11px] text-amber-600">{clozeError}</p>
+                        </>
+                      ) : (
+                        <div className="flex flex-col items-center space-y-2.5 text-slate-400">
+                          <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+                          <span className="text-xs font-bold">例文を生成中...</span>
+                        </div>
+                      )}
+                    </div>
                   ) : (
                     <div className="flex flex-col items-center justify-center text-center my-auto w-full">
                       <h3
-                        className={`${
-                          isReverseDirection
-                            ? 'text-2xl sm:text-4xl font-bold leading-snug'
-                            : 'text-3xl sm:text-5xl font-extrabold'
-                        } tracking-tight break-words text-slate-900 ${
+                        className={`text-3xl sm:text-5xl font-extrabold tracking-tight break-words text-slate-900 ${
                           canPlayVisualFront ? 'mb-8' : ''
                         }`}
                       >
@@ -1102,11 +1198,26 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                             ? 'text-3xl sm:text-5xl font-extrabold'
                             : 'text-2xl sm:text-4xl font-bold leading-snug'
                         } tracking-tight break-words text-slate-900 ${
-                          canPlayVisualBack ? 'mb-6' : ''
+                          canPlayVisualBack || (isReverseDirection && currentCloze)
+                            ? 'mb-5'
+                            : ''
                         }`}
                       >
                         {visualBackText}
                       </h4>
+
+                      {/* 日→英（穴埋め）モード時：完成文と日本語訳を小さく添える */}
+                      {isReverseDirection && currentCloze && (
+                        <div className="mb-6 space-y-1.5 max-w-md px-2">
+                          <p className="text-xs sm:text-sm font-medium text-slate-600 leading-relaxed">
+                            {currentCloze.completedSentence}
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            {currentCard.definition}
+                          </p>
+                        </div>
+                      )}
+
                       {canPlayVisualBack && (
                         <button
                           type="button"
