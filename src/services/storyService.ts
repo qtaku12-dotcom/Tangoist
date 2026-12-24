@@ -230,7 +230,7 @@ function sanitizeSyntaxNodes(rawNodes: any): SyntaxNode[] {
 }
 
 /**
- * タスクに応じた思考レベルを返す（ストーリー生成時は構成・語数計画のため一段階引き上げ）
+ * タスクに応じた思考レベルを返す（ストーリー生成・高難度問題生成時は一段階引き上げ）
  */
 function getThinkingLevel(
   model: StoryModelType,
@@ -791,7 +791,7 @@ Analyze the clause-level syntactic structure (S, V, O, C, M) of each given Engli
 }
 
 /**
- * 4. WPM測定用：読んでいる最中にバックグラウンドで理解度確認問題（4択2問）を生成する
+ * 4. WPM測定用：読んでいる最中にバックグラウンドで理解度確認問題（英語4択・4問・論理読解特化）を生成する
  */
 export async function generateStoryComprehensionQuestions(
   titleEn: string,
@@ -804,21 +804,41 @@ export async function generateStoryComprehensionQuestions(
 
   const fullText = sentences.map((s) => s.en).join(' ');
 
-  const systemPrompt = `You are an English reading comprehension test creator.
-Create 2 multiple-choice comprehension questions in Japanese to verify that the reader truly understood the main ideas and key details of the given English passage (not just skimming without understanding).
+  const systemPrompt = `You are a senior test item writer for TOEFL iBT and GRE Reading Comprehension.
+Create EXACTLY 4 challenging multiple-choice questions ENTIRELY IN ENGLISH to rigorously verify that the reader grasped the passage's logical progression, underlying arguments, and implicit connections—not just surface-level vocabulary matching.
 
-【Rules】
-1. Write "questionJa", "options" (4 plausible choices of similar length), and "explanationJa" in natural Japanese.
-2. Focus on overall meaning, cause-and-effect, or key conclusions rather than trivial word-matching.
-3. "correctIndex" must be an integer from 0 to 3.
-4. Output strictly valid JSON matching this schema:
+【Question Design Requirements (4 Distinct Logical Angles)】
+Design 4 questions covering distinct higher-order comprehension skills suited to the passage:
+1. Causal / Mechanism Logic: Test how a specific cause, process, or condition leads to an outcome, or what would logically happen if a variable changed.
+2. Rhetorical Purpose / Logical Function: Ask WHY the author mentions a particular example, contrast, or detail in relation to the broader argument (e.g., "Why does the author mention X?", "How does the second part relate to the first?").
+3. Inference / Implication: Ask what can be logically inferred from the passage, even though it is not stated verbatim.
+4. Synthesis / Contrast / Exception (or Main Logical Claim): Test the overarching thesis, a subtle contrast between viewpoints, or an "All of the following EXCEPT" / nuance question.
+
+【Strict Quality Rules】
+1. Language: "questionEn" and ALL 4 "options" MUST be written strictly in natural, academic English. Write "explanationJa" in concise Japanese explaining the logical basis for the correct answer and why the distractors are flawed.
+2. Anti-Skimming & Paraphrasing: NEVER create questions answerable by simple keyword matching. The correct option MUST paraphrase the passage's logic rather than copying phrases verbatim.
+3. High-Quality Distractors: Make all 3 wrong options highly plausible to a superficial reader by using:
+   - Reversed cause-and-effect or misattributed relationships
+   - Overgeneralization / extreme claims not supported by the text
+   - True details from the passage that do NOT actually answer the specific question asked
+   - Subtle distortions of the author's tone or logical scope
+4. Balanced Options: All 4 options must be similar in length, grammatical structure, and specificity so the correct answer does not stand out visually.
+5. "correctIndex" must be an integer from 0 to 3.
+
+【Output Format】
+Output strictly valid JSON matching this schema:
 {
   "questions": [
     {
-      "questionJa": "質問文（日本語）",
-      "options": ["選択肢1", "選択肢2", "選択肢3", "選択肢4"],
+      "questionEn": "English question stem...",
+      "options": [
+        "English option 1",
+        "English option 2",
+        "English option 3",
+        "English option 4"
+      ],
       "correctIndex": 0,
-      "explanationJa": "簡潔な解説（日本語）"
+      "explanationJa": "正解の論理的根拠と、誤答選択肢がなぜ不適切かの簡潔な解説（日本語）"
     }
   ]
 }`;
@@ -838,7 +858,7 @@ Create 2 multiple-choice comprehension questions in Japanese to verify that the 
         ],
         generationConfig: {
           responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model, true) },
         },
       }),
     }
@@ -854,7 +874,10 @@ Create 2 multiple-choice comprehension questions in Japanese to verify that the 
 
   if (!Array.isArray(parsed.questions)) return [];
 
-  return parsed.questions.slice(0, 3).map((q: any) => {
+  return parsed.questions.slice(0, 4).map((q: any) => {
+    const questionText = String(
+      q.questionEn || q.question || q.questionJa || ''
+    ).trim();
     const rawOptions: string[] = Array.isArray(q.options)
       ? q.options.slice(0, 4).map((o: any) => String(o).trim())
       : [];
@@ -872,18 +895,18 @@ Create 2 multiple-choice comprehension questions in Japanese to verify that the 
       const newCorrectIdx = shuffledOptions.findIndex((item) => item.isCorrect);
 
       return {
-        questionJa: String(q.questionJa || '').trim(),
+        questionJa: questionText,
         options: shuffledOptions.map((item) => item.text),
         correctIndex: newCorrectIdx >= 0 ? newCorrectIdx : 0,
-        explanationJa: String(q.explanationJa || '').trim(),
+        explanationJa: String(q.explanationJa || q.explanation || '').trim(),
       };
     }
 
     return {
-      questionJa: String(q.questionJa || '').trim(),
+      questionJa: questionText,
       options: rawOptions,
       correctIndex: origCorrectIdx,
-      explanationJa: String(q.explanationJa || '').trim(),
+      explanationJa: String(q.explanationJa || q.explanation || '').trim(),
     };
   });
 }

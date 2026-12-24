@@ -75,6 +75,7 @@ type StoryReadingMode = 'normal' | 'endless';
 const STORY_READING_MODE_KEY = 'tangoist_story_reading_mode';
 const LONG_PRESS_DELAY_MS = 400;
 const PLAYBACK_RATES = [0.75, 1.0, 1.25, 1.5, 2.0] as const;
+const OPTION_LABELS = ['A', 'B', 'C', 'D'] as const;
 
 const OUTER_ROLE_STYLES: Record<SyntaxRole, string> = {
   S: 'bg-blue-100/85 text-blue-950 rounded px-1 py-0.5',
@@ -1470,6 +1471,19 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
   const quizQuestions = (story?.comprehensionQuestions as any[]) || [];
 
+  const quizScore = useMemo(() => {
+    if (!isQuizSubmitted || quizQuestions.length === 0) return 0;
+    return quizQuestions.reduce((acc: number, q: any, idx: number) => {
+      const correctIndex =
+        typeof q.correctIndex === 'number'
+          ? q.correctIndex
+          : typeof q.answerIndex === 'number'
+          ? q.answerIndex
+          : 0;
+      return acc + (quizAnswers[idx] === correctIndex ? 1 : 0);
+    }, 0);
+  }, [isQuizSubmitted, quizQuestions, quizAnswers]);
+
   const hasApiKey = Boolean(settings.geminiApiKey?.trim());
 
   return (
@@ -2023,7 +2037,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                       問題モード
                     </p>
                     <h2 className="text-base sm:text-lg font-black text-slate-900">
-                      内容理解チェック（記録ペース: {previewWpm} WPM）
+                      内容理解チェック（記録ペース: {previewWpm} WPM
+                      {isQuizSubmitted && quizQuestions.length > 0
+                        ? ` ・ 正答: ${quizScore}/${quizQuestions.length}`
+                        : ''}
+                      ）
                     </h2>
                   </div>
                   <button
@@ -2054,7 +2072,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                           : 0;
                       const selected = quizAnswers[qIdx];
                       const questionText =
-                        q.questionJa || q.question || '';
+                        q.questionEn || q.question || q.questionJa || '';
                       const explanationText =
                         q.explanationJa || q.explanation || '';
 
@@ -2063,7 +2081,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                           key={qIdx}
                           className="p-5 rounded-3xl bg-slate-50/90 border border-slate-200/80 space-y-3"
                         >
-                          <p className="text-sm sm:text-base font-extrabold text-slate-900">
+                          <p className="text-sm sm:text-base font-extrabold text-slate-900 leading-relaxed">
                             Q{qIdx + 1}. {questionText}
                           </p>
                           <div className="space-y-2">
@@ -2097,9 +2115,12 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                                       [qIdx]: optIdx,
                                     }))
                                   }
-                                  className={`w-full text-left px-4 py-3 rounded-2xl border text-xs sm:text-sm transition ${btnStyle}`}
+                                  className={`w-full text-left px-4 py-3 rounded-2xl border text-xs sm:text-sm leading-relaxed transition flex items-start space-x-2.5 ${btnStyle}`}
                                 >
-                                  {opt}
+                                  <span className="font-mono font-extrabold opacity-75 flex-shrink-0">
+                                    {OPTION_LABELS[optIdx] ?? optIdx + 1}.
+                                  </span>
+                                  <span>{opt}</span>
                                 </button>
                               );
                             })}
