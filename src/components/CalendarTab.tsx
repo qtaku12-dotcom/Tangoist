@@ -737,53 +737,46 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
           </div>
         </section>
 
-                {/* 4. 統計カードグリッド（累計XP / 習得した単語 / 累計読解語数） */}
-        <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        {/* 2. 統計カードグリッド（コンパクト版：累計XP / 習得した単語 / 累計読解語数） */}
+        <section className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
           {/* 累計XP */}
-          <div className="col-span-2 sm:col-span-1 bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col">
-            <div className="flex justify-start mb-1">
-              <Zap className="w-4 h-4 text-amber-500 fill-amber-400" />
-            </div>
-            <div className="flex flex-col items-center justify-center text-center py-1">
-              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+          <div className="col-span-2 sm:col-span-1 bg-white border border-slate-200/80 rounded-2xl px-3.5 py-2.5 shadow-2xs flex items-start gap-2.5">
+            <Zap className="w-5 h-5 text-amber-500 fill-amber-400 flex-shrink-0 mt-0.5" />
+            <div className="min-w-0 leading-tight">
+              <div className="text-lg font-black font-mono text-slate-900 tracking-tight truncate">
                 {totalXp.toLocaleString()}
-                <span className="text-xs font-bold text-slate-500 ml-1">XP</span>
               </div>
-              <span className="text-xs font-bold text-slate-500 mt-1.5">
+              <div className="text-[11px] font-bold text-slate-500 mt-0.5">
                 累計XP
-              </span>
+              </div>
             </div>
           </div>
 
           {/* 習得した単語 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col">
-            <div className="flex justify-start mb-1">
-              <CheckCircle2 className="w-4 h-4 text-blue-600" />
-            </div>
-            <div className="flex flex-col items-center justify-center text-center py-1">
-              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+          <div className="bg-white border border-slate-200/80 rounded-2xl px-3.5 py-2.5 shadow-2xs flex items-start gap-2.5">
+            <CheckCircle2 className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
+            <div className="min-w-0 leading-tight">
+              <div className="text-lg font-black font-mono text-slate-900 tracking-tight truncate">
                 {reviewStateCount.toLocaleString()}
-                <span className="text-xs font-bold text-slate-500 ml-1">語</span>
+                <span className="text-xs font-bold text-slate-500 ml-0.5">語</span>
               </div>
-              <span className="text-xs font-bold text-slate-500 mt-1.5">
+              <div className="text-[11px] font-bold text-slate-500 mt-0.5">
                 習得した単語
-              </span>
+              </div>
             </div>
           </div>
 
           {/* 累計読解語数 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col">
-            <div className="flex justify-start mb-1">
-              <BookOpen className="w-4 h-4 text-emerald-600" />
-            </div>
-            <div className="flex flex-col items-center justify-center text-center py-1">
-              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+          <div className="bg-white border border-slate-200/80 rounded-2xl px-3.5 py-2.5 shadow-2xs flex items-start gap-2.5">
+            <BookOpen className="w-5 h-5 text-emerald-600 flex-shrink-0 mt-0.5" />
+            <div className="min-w-0 leading-tight">
+              <div className="text-lg font-black font-mono text-slate-900 tracking-tight truncate">
                 {totalStoryWords.toLocaleString()}
-                <span className="text-xs font-bold text-slate-500 ml-1">語</span>
+                <span className="text-xs font-bold text-slate-500 ml-0.5">語</span>
               </div>
-              <span className="text-xs font-bold text-slate-500 mt-1.5">
+              <div className="text-[11px] font-bold text-slate-500 mt-0.5">
                 累計読解語数
-              </span>
+              </div>
             </div>
           </div>
         </section>
