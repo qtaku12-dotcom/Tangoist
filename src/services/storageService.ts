@@ -356,6 +356,7 @@ export function getStoredStories(): GeneratedStory[] {
       wpmMode: Boolean(s.wpmMode),
       measuredWpm: typeof s.measuredWpm === 'number' ? s.measuredWpm : undefined,
       readingSeconds: typeof s.readingSeconds === 'number' ? s.readingSeconds : undefined,
+      quizCorrectCount: typeof s.quizCorrectCount === 'number' ? s.quizCorrectCount : undefined,
       comprehensionQuestions: Array.isArray(s.comprehensionQuestions)
         ? s.comprehensionQuestions
         : undefined,
@@ -402,6 +403,8 @@ export function mapDBToStory(row: any): GeneratedStory {
       typeof row.measured_wpm === 'number' ? row.measured_wpm : undefined,
     readingSeconds:
       typeof row.reading_seconds === 'number' ? row.reading_seconds : undefined,
+    quizCorrectCount:
+      typeof row.quiz_correct_count === 'number' ? row.quiz_correct_count : undefined,
     comprehensionQuestions: Array.isArray(row.comprehension_questions)
       ? row.comprehension_questions
       : undefined,

@@ -5,10 +5,16 @@ import {
   Flame,
   BookOpen,
   CheckCircle2,
+  Zap,
 } from 'lucide-react';
 import type { Flashcard, ReviewHistory, GeneratedStory } from '../types';
 import { getReviewLogs } from '../services/storageService';
 import { countTotalWordsInSentences } from '../services/storyService';
+import {
+  buildDailyXpMap,
+  buildXpComparison,
+  type XpComparePeriod,
+} from '../services/xpService';
 
 interface CalendarTabProps {
   cards: Flashcard[];
@@ -59,6 +65,19 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
   const todayKey = useMemo(() => formatDateKey(today), [today]);
 
   const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
+  const [xpPeriod, setXpPeriod] = useState<XpComparePeriod>('week');
+
+  // 日別XP・累計XPの集計
+  const { dailyXp, totalXp } = useMemo(() => {
+    const logs = reviewLogs ?? getReviewLogs();
+    return buildDailyXpMap(logs, stories);
+  }, [reviewLogs, stories]);
+
+  // 期間別の今期 vs 前期 XP比較データ
+  const xpComparison = useMemo(
+    () => buildXpComparison(dailyXp, xpPeriod, today),
+    [dailyXp, xpPeriod, today]
+  );
 
   // 日別の復習回数（カードスワイプ回数）を集計
   const reviewCountByDate = useMemo(() => {
@@ -280,7 +299,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
 
         {/* 0. 連続記録バナー（オレンジ背景＋炎のイラスト） */}
         <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-orange-400 via-orange-500 to-amber-500 p-6 sm:p-8 text-white shadow-sm">
-          {/* 背景のさりげない光彩装飾 */}
           <div className="pointer-events-none absolute -right-10 -top-10 h-44 w-44 rounded-full bg-yellow-300/25 blur-2xl" />
           <div className="pointer-events-none absolute -left-8 -bottom-12 h-36 w-36 rounded-full bg-amber-300/20 blur-2xl" />
 
@@ -302,7 +320,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
               </p>
             </div>
 
-            {/* 炎のイラスト */}
             <div className="relative flex-shrink-0 flex items-center justify-center w-24 h-24 sm:w-28 sm:h-28">
               <Flame
                 className="w-24 h-24 sm:w-28 sm:h-28 text-yellow-300 fill-yellow-300 drop-shadow-[0_4px_12px_rgba(255,255,255,0.45)]"
@@ -311,13 +328,198 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
                   filter: 'drop-shadow(0 0 0 white)',
                 }}
               />
-              {/* 白フチ感を強調する内側の光 */}
               <div className="pointer-events-none absolute inset-0 rounded-full border-4 border-white/25 scale-90 opacity-0" />
             </div>
           </div>
         </section>
 
-        {/* 1. フラッシュカード ヒートマップ（青） */}
+        {/* 1. XP 比較折れ線グラフ（今週vs先週 / 今月vs先月 / 今年vs去年） */}
+        <section className="bg-white border border-slate-200/80 rounded-3xl p-4 sm:p-6 shadow-2xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center space-x-2">
+              <Zap className="w-4 h-4 text-amber-500 fill-amber-400" />
+              <h3 className="text-sm font-extrabold text-slate-900">XP 推移</h3>
+            </div>
+
+            {/* 期間切り替えセグメント */}
+            <div className="flex bg-slate-100 p-0.5 rounded-xl text-[11px] font-bold">
+              {(
+                [
+                  { id: 'week', label: '週間' },
+                  { id: 'month', label: '月間' },
+                  { id: 'year', label: '年間' },
+                ] as { id: XpComparePeriod; label: string }[]
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setXpPeriod(tab.id)}
+                  className={`px-2.5 py-1 rounded-lg transition ${
+                    xpPeriod === tab.id
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 凡例 ＆ 期間合計XP */}
+          <div className="space-y-1.5 text-xs">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center space-x-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-blue-500" />
+                <span className="font-bold text-blue-600">
+                  {xpComparison.currentLabel}
+                </span>
+              </div>
+              <span className="font-mono font-black text-blue-600">
+                {xpComparison.currentTotal.toLocaleString()} XP
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center space-x-2">
+                <span className="w-2.5 h-2.5 rounded-full border-2 border-slate-400 bg-white" />
+                <span className="font-bold text-slate-500">
+                  {xpComparison.previousLabel}
+                </span>
+              </div>
+              <span className="font-mono font-bold text-slate-500">
+                {xpComparison.previousTotal.toLocaleString()} XP
+              </span>
+            </div>
+          </div>
+
+          {/* カスタムSVG折れ線グラフ */}
+          {(() => {
+            const pts = xpComparison.points;
+            const rawMax = Math.max(
+              ...pts.map((p) => Math.max(p.current, p.previous)),
+              10
+            );
+            const step =
+              rawMax <= 20
+                ? 5
+                : rawMax <= 100
+                ? 25
+                : Math.ceil(rawMax / 4 / 10) * 10;
+            const yMax = step * 4;
+
+            const width = 360;
+            const height = 150;
+            const padL = 34;
+            const padR = 12;
+            const padT = 12;
+            const padB = 24;
+            const chartW = width - padL - padR;
+            const chartH = height - padT - padB;
+
+            const getX = (idx: number) =>
+              pts.length <= 1 ? padL : padL + (idx / (pts.length - 1)) * chartW;
+            const getY = (val: number) => padT + chartH - (val / yMax) * chartH;
+
+            const prevPolyline = pts
+              .map((p, i) => `${getX(i)},${getY(p.previous)}`)
+              .join(' ');
+            const currPolyline = pts
+              .map((p, i) => `${getX(i)},${getY(p.current)}`)
+              .join(' ');
+
+            return (
+              <div className="w-full overflow-hidden">
+                <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto">
+                  {/* 横グリッド線 ＆ Y軸ラベル */}
+                  {[0, 1, 2, 3, 4].map((i) => {
+                    const val = step * i;
+                    const y = getY(val);
+                    return (
+                      <g key={i}>
+                        <line
+                          x1={padL}
+                          y1={y}
+                          x2={width - padR}
+                          y2={y}
+                          stroke="#e2e8f0"
+                          strokeWidth="1"
+                        />
+                        <text
+                          x={padL - 6}
+                          y={y + 3}
+                          textAnchor="end"
+                          className="fill-slate-400 text-[9px] font-mono"
+                        >
+                          {val}
+                        </text>
+                      </g>
+                    );
+                  })}
+
+                  {/* 前期ライン（グレー） */}
+                  <polyline
+                    fill="none"
+                    stroke="#94a3b8"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    points={prevPolyline}
+                  />
+                  {/* 今期ライン（青） */}
+                  <polyline
+                    fill="none"
+                    stroke="#3b82f6"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    points={currPolyline}
+                  />
+
+                  {/* データポイント ＆ X軸ラベル */}
+                  {pts.map((p, i) => {
+                    const x = getX(i);
+                    const showDot =
+                      xpPeriod !== 'month' || p.current > 0 || p.previous > 0;
+                    return (
+                      <g key={i}>
+                        {showDot && (
+                          <>
+                            <circle
+                              cx={x}
+                              cy={getY(p.previous)}
+                              r={xpPeriod === 'month' ? 2.2 : 3.5}
+                              fill="#ffffff"
+                              stroke="#94a3b8"
+                              strokeWidth="1.8"
+                            />
+                            <circle
+                              cx={x}
+                              cy={getY(p.current)}
+                              r={xpPeriod === 'month' ? 2.5 : 4}
+                              fill="#3b82f6"
+                            />
+                          </>
+                        )}
+                        {p.label && (
+                          <text
+                            x={x}
+                            y={height - 6}
+                            textAnchor="middle"
+                            className="fill-slate-400 text-[9px] font-bold"
+                          >
+                            {p.label}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
+            );
+          })()}
+        </section>
+
+        {/* 2. フラッシュカード ヒートマップ（青） */}
         <section className="bg-white border border-slate-200/80 rounded-3xl p-4 sm:p-6 shadow-2xs space-y-3.5">
           <div className="flex items-center justify-between">
             <div>
@@ -329,7 +531,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
               </p>
             </div>
 
-            {/* 濃淡の凡例（上部右） */}
             <div className="flex items-center space-x-1.5 text-[10px] font-bold text-slate-400">
               <span>少</span>
               <span className="w-3 h-3 rounded-[3px] bg-slate-100 border border-slate-200/70" />
@@ -341,7 +542,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
             </div>
           </div>
 
-          {/* ヒートマップ横スクロール領域 */}
           <div className="flex items-start">
             <div className="grid grid-rows-7 gap-[3px] pr-2 pt-5 text-[10px] font-bold text-slate-400 leading-[13px] flex-shrink-0">
               <span className="h-[13px]" />
@@ -372,7 +572,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
 
                 <div className="flex gap-[3px]">
                   {weeks.map((week, wIdx) => (
-                    <div key={`review-w-${wIdx}`} className="grid grid-rows-7 gap-[3px]">
+                    <div
+                      key={`review-w-${wIdx}`}
+                      className="grid grid-rows-7 gap-[3px]"
+                    >
                       {week.map((day) => {
                         if (day.isFuture) {
                           return (
@@ -384,7 +587,9 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
                         }
 
                         const isSelected = selectedDateKey === day.key;
-                        const colorClass = getBlueHeatmapColorClass(day.reviewCount);
+                        const colorClass = getBlueHeatmapColorClass(
+                          day.reviewCount
+                        );
 
                         return (
                           <button
@@ -408,7 +613,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
             </div>
           </div>
 
-          {/* 下部：選択日の復習枚数 */}
           <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-mono font-bold text-slate-600">
               {selectedDateKey.replace(/-/g, '/')}
@@ -424,7 +628,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
           </div>
         </section>
 
-        {/* 2. ストーリー ヒートマップ（緑） */}
+        {/* 3. ストーリー ヒートマップ（緑） */}
         <section className="bg-white border border-slate-200/80 rounded-3xl p-4 sm:p-6 shadow-2xs space-y-3.5">
           <div className="flex items-center justify-between">
             <div>
@@ -436,7 +640,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
               </p>
             </div>
 
-            {/* 濃淡の凡例（上部右） */}
             <div className="flex items-center space-x-1.5 text-[10px] font-bold text-slate-400">
               <span>少</span>
               <span className="w-3 h-3 rounded-[3px] bg-slate-100 border border-slate-200/70" />
@@ -448,7 +651,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
             </div>
           </div>
 
-          {/* ヒートマップ横スクロール領域 */}
           <div className="flex items-start">
             <div className="grid grid-rows-7 gap-[3px] pr-2 pt-5 text-[10px] font-bold text-slate-400 leading-[13px] flex-shrink-0">
               <span className="h-[13px]" />
@@ -479,7 +681,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
 
                 <div className="flex gap-[3px]">
                   {weeks.map((week, wIdx) => (
-                    <div key={`story-w-${wIdx}`} className="grid grid-rows-7 gap-[3px]">
+                    <div
+                      key={`story-w-${wIdx}`}
+                      className="grid grid-rows-7 gap-[3px]"
+                    >
                       {week.map((day) => {
                         if (day.isFuture) {
                           return (
@@ -491,7 +696,9 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
                         }
 
                         const isSelected = selectedDateKey === day.key;
-                        const colorClass = getEmeraldHeatmapColorClass(day.wordCount);
+                        const colorClass = getEmeraldHeatmapColorClass(
+                          day.wordCount
+                        );
 
                         return (
                           <button
@@ -515,7 +722,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
             </div>
           </div>
 
-          {/* 下部：選択日の読解語数 */}
           <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-mono font-bold text-slate-600">
               {selectedDateKey.replace(/-/g, '/')}
@@ -531,47 +737,56 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
           </div>
         </section>
 
-                {/* 3. 統計カードグリッド（習得した単語 / 累計読解語数） */}
-        <section className="grid grid-cols-2 gap-3">
-          {/* 習得した単語（復習フェーズ突入数） */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                習得した単語
-              </span>
-              <CheckCircle2 className="w-4 h-4 text-blue-600" />
+                {/* 4. 統計カードグリッド（累計XP / 習得した単語 / 累計読解語数） */}
+        <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          {/* 累計XP */}
+          <div className="col-span-2 sm:col-span-1 bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col">
+            <div className="flex justify-start mb-1">
+              <Zap className="w-4 h-4 text-amber-500 fill-amber-400" />
             </div>
-            <div>
+            <div className="flex flex-col items-center justify-center text-center py-1">
               <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
-                {reviewStateCount}
-                <span className="text-xs font-bold text-slate-500 ml-1">語</span>
+                {totalXp.toLocaleString()}
+                <span className="text-xs font-bold text-slate-500 ml-1">XP</span>
               </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                全{cards.length}語中
-              </p>
+              <span className="text-xs font-bold text-slate-500 mt-1.5">
+                累計XP
+              </span>
             </div>
           </div>
 
-          {/* ストーリー累計読解語数 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="flex items-center justify-between text-slate-400 mb-2">
-              <span className="text-xs font-bold text-slate-500">
-                累計読解語数
+          {/* 習得した単語 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col">
+            <div className="flex justify-start mb-1">
+              <CheckCircle2 className="w-4 h-4 text-blue-600" />
+            </div>
+            <div className="flex flex-col items-center justify-center text-center py-1">
+              <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
+                {reviewStateCount.toLocaleString()}
+                <span className="text-xs font-bold text-slate-500 ml-1">語</span>
+              </div>
+              <span className="text-xs font-bold text-slate-500 mt-1.5">
+                習得した単語
               </span>
+            </div>
+          </div>
+
+          {/* 累計読解語数 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col">
+            <div className="flex justify-start mb-1">
               <BookOpen className="w-4 h-4 text-emerald-600" />
             </div>
-            <div>
+            <div className="flex flex-col items-center justify-center text-center py-1">
               <div className="text-2xl font-black font-mono text-slate-900 tracking-tight">
                 {totalStoryWords.toLocaleString()}
                 <span className="text-xs font-bold text-slate-500 ml-1">語</span>
               </div>
-              <p className="text-[11px] text-slate-400 mt-1">
-                読了 {readStoriesCount} / {stories.length}本
-              </p>
+              <span className="text-xs font-bold text-slate-500 mt-1.5">
+                累計読解語数
+              </span>
             </div>
           </div>
         </section>
-
       </div>
     </div>
   );

@@ -136,6 +136,7 @@ export interface GeneratedStory {
   measuredWpm?: number;
   readingSeconds?: number;
   comprehensionQuestions?: StoryComprehensionQuestion[];
+  quizCorrectCount?: number;
   readAt?: string;
   createdAt: string;
 }
