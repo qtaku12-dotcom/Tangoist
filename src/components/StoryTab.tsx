@@ -778,7 +778,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     });
   };
 
-  // 停止中に「ホームへ戻る」でWPMモードを切って通常画面へ戻る処理
+  // 停止中に「ホームへ戻る」または不合格時にWPMを記録せず通常画面へ戻る処理
   const handleCancelWpmMode = () => {
     if (!story) return;
     setIsStopwatchPaused(false);
@@ -1860,9 +1860,10 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       <main
         className={`flex-1 overflow-y-auto bg-white px-5 sm:px-10 pt-20 md:pt-24 ${
           readingMode === 'normal' &&
-          (isWpmMeasuring || (showAudioPlayer && !showSvoc))
+          ((isWpmMeasuring && !isWpmQuizMode) ||
+            (showAudioPlayer && !showSvoc))
             ? 'pb-40'
-            : 'pb-12'
+            : 'pb-8'
         }`}
       >
         <div className="w-full max-w-4xl mx-auto">
@@ -2028,9 +2029,9 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   </button>
                 </div>
               </div>
-              ) : isWpmMeasuring && isWpmQuizMode ? (
-              /* WPM問題モード画面（フラットレイアウト・本文へ戻り不可） */
-              <section className="pb-12 animate-fade-in">
+            ) : isWpmMeasuring && isWpmQuizMode ? (
+              /* WPM問題モード画面（フラットレイアウト・本文へ戻り不可・マークシート式） */
+              <section className="pb-4 animate-fade-in">
                 {isLoadingQuiz ? (
                   <div className="py-20 flex flex-col items-center justify-center space-y-3 text-slate-500">
                     <Loader2 className="w-7 h-7 animate-spin text-blue-600" />
@@ -2076,11 +2077,10 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                                 const isPicked = selected === optIdx;
                                 const isCorrect = optIdx === correctIndex;
 
-                                // カード本体のスタイル（基本はすべてグレー）
                                 let cardStyle =
                                   'bg-slate-100 border-transparent text-slate-800 hover:bg-slate-200/70';
-                                // A/B/C/D の下にあるマーク用「円」のスタイル
-                                let circleBorderStyle = 'border-slate-400 bg-white';
+                                let circleBorderStyle =
+                                  'border-slate-400 bg-white';
                                 let circleFillStyle = '';
 
                                 if (isQuizSubmitted) {
@@ -2118,7 +2118,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                                     }
                                     className={`w-full text-left px-4 py-3.5 rounded-xl border text-sm sm:text-[15px] leading-relaxed transition flex items-start space-x-3.5 ${cardStyle}`}
                                   >
-                                    {/* マーク式ラベル（上にA〜D、下に円） */}
                                     <span className="flex flex-col items-center justify-start pt-0.5 flex-shrink-0 w-6">
                                       <span className="text-[11px] font-mono font-extrabold text-slate-500 leading-none mb-1.5">
                                         {OPTION_LABELS[optIdx] ?? optIdx + 1}
@@ -2139,7 +2138,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                                 );
                               })}
                             </div>
-                            
+
                             {isQuizSubmitted && explanationText && (
                               <p className="text-xs sm:text-sm text-slate-600 pl-3.5 border-l-2 border-slate-300 leading-relaxed">
                                 {explanationText}
@@ -2150,11 +2149,18 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                       })}
                     </div>
 
-                    <div className="pt-8 border-t border-slate-200/80 flex flex-col items-center space-y-4">
+                    <div className="pt-6 border-t border-slate-200/80 flex flex-col items-center space-y-3">
                       {isQuizSubmitted && (
-                        <p className="text-sm font-extrabold text-slate-700">
-                          正答数: {quizScore} / {quizQuestions.length}
-                        </p>
+                        <div className="text-center space-y-1">
+                          <p className="text-sm font-extrabold text-slate-800">
+                            正答数: {quizScore} / {quizQuestions.length}
+                          </p>
+                          {quizScore < Math.min(3, quizQuestions.length) && (
+                            <p className="text-xs font-bold text-rose-600">
+                              3問以上正解していないため、今回のWPMは記録されません
+                            </p>
+                          )}
+                        </div>
                       )}
 
                       {!isQuizSubmitted ? (
@@ -2165,7 +2171,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                         >
                           回答を採点する
                         </button>
-                      ) : (
+                      ) : quizScore >= Math.min(3, quizQuestions.length) ? (
                         <button
                           type="button"
                           onClick={handleFinishWpmReading}
@@ -2173,6 +2179,14 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                         >
                           <CheckCircle2 className="w-4 h-4" />
                           <span>WPMを記録して完了（{previewWpm} WPM）</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleCancelWpmMode}
+                          className="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-extrabold flex items-center justify-center space-x-2 transition active:scale-95"
+                        >
+                          <span>WPMを記録せずに終了</span>
                         </button>
                       )}
                     </div>
@@ -2582,3 +2596,4 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     </div>
   );
 };
+
