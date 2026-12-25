@@ -775,7 +775,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                       Passive mode
                     </div>
                     <div className="text-[10px] text-slate-500 mt-0.5 leading-tight whitespace-nowrap">
-                      受容語彙｜忘却曲線に合わせて意味をインプット
+                      忘却曲線に合わせて意味をインプット
                     </div>
                   </div>
                 </button>
@@ -795,7 +795,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                       Active mode
                     </div>
                     <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
-                      産出語彙｜今日復習した単語を文脈からアウトプット
+                      今日復習した単語を文脈からアウトプット
                     </div>
                   </div>
                 </button>
