@@ -2076,19 +2076,33 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                                 const isPicked = selected === optIdx;
                                 const isCorrect = optIdx === correctIndex;
 
-                                let btnStyle =
-                                  'bg-white border-slate-200 text-slate-800 hover:bg-slate-50 hover:border-slate-300';
+                                // カード本体のスタイル（基本はすべてグレー）
+                                let cardStyle =
+                                  'bg-slate-100 border-transparent text-slate-800 hover:bg-slate-200/70';
+                                // A/B/C/D の下にあるマーク用「円」のスタイル
+                                let circleBorderStyle = 'border-slate-400 bg-white';
+                                let circleFillStyle = '';
+
                                 if (isQuizSubmitted) {
                                   if (isCorrect) {
-                                    btnStyle =
-                                      'bg-emerald-50 border-emerald-400 text-emerald-950 font-bold';
+                                    cardStyle =
+                                      'bg-slate-100 border-emerald-500 text-slate-900 font-bold';
+                                    circleBorderStyle =
+                                      'border-emerald-500 bg-white';
+                                    circleFillStyle = 'bg-emerald-500';
                                   } else if (isPicked && !isCorrect) {
-                                    btnStyle =
-                                      'bg-rose-50 border-rose-300 text-rose-900';
+                                    cardStyle =
+                                      'bg-slate-100 border-rose-400 text-slate-700';
+                                    circleBorderStyle =
+                                      'border-rose-500 bg-white';
+                                    circleFillStyle = 'bg-rose-500';
                                   }
                                 } else if (isPicked) {
-                                  btnStyle =
-                                    'bg-blue-600 border-blue-600 text-white font-bold';
+                                  cardStyle =
+                                    'bg-slate-200/80 border-slate-300 text-slate-900 font-semibold';
+                                  circleBorderStyle =
+                                    'border-emerald-600 bg-white';
+                                  circleFillStyle = 'bg-emerald-500';
                                 }
 
                                 return (
@@ -2102,17 +2116,30 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                                         [qIdx]: optIdx,
                                       }))
                                     }
-                                    className={`w-full text-left px-4 py-3.5 rounded-xl border text-sm sm:text-[15px] leading-relaxed transition flex items-start space-x-3 ${btnStyle}`}
+                                    className={`w-full text-left px-4 py-3.5 rounded-xl border text-sm sm:text-[15px] leading-relaxed transition flex items-start space-x-3.5 ${cardStyle}`}
                                   >
-                                    <span className="font-mono font-extrabold opacity-75 flex-shrink-0">
-                                      {OPTION_LABELS[optIdx] ?? optIdx + 1}.
+                                    {/* マーク式ラベル（上にA〜D、下に円） */}
+                                    <span className="flex flex-col items-center justify-start pt-0.5 flex-shrink-0 w-6">
+                                      <span className="text-[11px] font-mono font-extrabold text-slate-500 leading-none mb-1.5">
+                                        {OPTION_LABELS[optIdx] ?? optIdx + 1}
+                                      </span>
+                                      <span
+                                        className={`w-4 h-4 rounded-full border-2 flex items-center justify-center transition-colors ${circleBorderStyle}`}
+                                      >
+                                        {circleFillStyle && (
+                                          <span
+                                            className={`w-2.5 h-2.5 rounded-full ${circleFillStyle}`}
+                                          />
+                                        )}
+                                      </span>
                                     </span>
-                                    <span>{opt}</span>
+
+                                    <span className="pt-0.5">{opt}</span>
                                   </button>
                                 );
                               })}
                             </div>
-
+                            
                             {isQuizSubmitted && explanationText && (
                               <p className="text-xs sm:text-sm text-slate-600 pl-3.5 border-l-2 border-slate-300 leading-relaxed">
                                 {explanationText}
