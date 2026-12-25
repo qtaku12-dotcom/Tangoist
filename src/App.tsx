@@ -14,25 +14,15 @@ import type {
   GeneratedStory,
 } from './types';
 import {
-  getStoredDecks,
-  saveDecks,
-  getStoredCards,
-  saveCards,
-  getStoredSettings,
-  saveSettings,
+  getInitialSettings,
+  saveApiKeys,
   extractCloudSettings,
   mergeCloudSettings,
-  getReviewLogs,
-  saveReviewLogs,
-  logReview,
+  createReviewLogEntry,
   mapDBToDeck,
   mapDBToCard,
   mapDBToReviewLog,
   getTodayNewCardsCount,
-  getStoredStudyTarget,
-  saveStudyTarget,
-  getStoredStories,
-  saveStories,
   mapDBToStory,
 } from './services/storageService';
 import {
@@ -140,7 +130,6 @@ async function upsertCardsToSupabase(
 
   console.warn('cards初回保存リトライ（拡張カラム除外）:', error.message);
 
-  // tts_provider / front_audio_url / back_audio_url がDBに無い場合のフォールバック
   const minimalPayload = fullPayload.map(
     ({ tts_provider, front_audio_url, back_audio_url, ...rest }) => rest
   );
@@ -260,18 +249,17 @@ function resolveUniqueStoryTitle(
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
-  const [decks, setDecks] = useState<Deck[]>(() => getStoredDecks());
-  const [cards, setCards] = useState<Flashcard[]>(() => getStoredCards());
-  const [reviewLogs, setReviewLogs] = useState<ReviewHistory[]>(() => getReviewLogs());
-  const [stories, setStories] = useState<GeneratedStory[]>(() => getStoredStories());
-  const [settings, setSettings] = useState<AppSettings>(() => getStoredSettings());
+  const [decks, setDecks] = useState<Deck[]>([]);
+  const [cards, setCards] = useState<Flashcard[]>([]);
+  const [reviewLogs, setReviewLogs] = useState<ReviewHistory[]>([]);
+  const [stories, setStories] = useState<GeneratedStory[]>([]);
+  const [settings, setSettings] = useState<AppSettings>(() => getInitialSettings());
 
   const [currentTab, setCurrentTab] = useState<TabType>('study');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
-  const initialTarget = useMemo(() => getStoredStudyTarget(), []);
-  const [studyMode, setStudyMode] = useState<StudyModeType>(initialTarget.studyMode);
-  const [studyDeckId, setStudyDeckId] = useState<string | null>(initialTarget.selectedDeckId);
+  const [studyMode, setStudyMode] = useState<StudyModeType>('passive');
+  const [studyDeckId, setStudyDeckId] = useState<string | null>(null);
 
   const [libraryFilter, setLibraryFilter] = useState<{
     deckId: string | null;
@@ -282,19 +270,17 @@ export default function App() {
   const [addInitialSubTab, setAddInitialSubTab] = useState<'flashcard' | 'story'>('flashcard');
   const [isGeneratingTodaysStory, setIsGeneratingTodaysStory] = useState(false);
 
-  const settingsRef = useRef<AppSettings>(settings);
-  settingsRef.current = settings;
   const userRef = useRef<User | null>(user);
   userRef.current = user;
 
-  // アプリのオープン回数とアクティブ利用時間を自動計測
+  // アプリのオープン回数とアクティブ利用時間を自動計測（Supabaseへ保存）
   useEffect(() => {
     const recordOpen = () => {
       const key = getTodayDateKey();
       setSettings((prev) => {
         const currentStats = prev.usageStats || {};
         const todayStat = currentStats[key] || { opens: 0, seconds: 0 };
-        const next: AppSettings = {
+        return {
           ...prev,
           usageStats: {
             ...currentStats,
@@ -304,8 +290,6 @@ export default function App() {
             },
           },
         };
-        saveSettings(next);
-        return next;
       });
     };
 
@@ -335,7 +319,6 @@ export default function App() {
               },
             },
           };
-          saveSettings(next);
           if (userRef.current && nextSeconds % 30 === 0) {
             supabase
               .from('user_settings')
@@ -365,7 +348,6 @@ export default function App() {
     if (params.get('study') === 'fsrs') {
       setStudyMode('passive');
       setStudyDeckId(null);
-      saveStudyTarget('passive', null);
       setCurrentTab('study');
       window.history.replaceState({}, '', window.location.pathname);
     }
@@ -374,7 +356,6 @@ export default function App() {
       if (event.data?.type === 'OPEN_FSRS_STUDY') {
         setStudyMode('passive');
         setStudyDeckId(null);
-        saveStudyTarget('passive', null);
         setCurrentTab('study');
       }
     };
@@ -384,8 +365,8 @@ export default function App() {
     };
   }, []);
 
-  // クラウドデータ同期（すべてのテーブルでIDマージを行い、ローカルの未同期データを保護）
-  const syncFromCloud = useCallback(async (currentUser: User) => {
+  // Supabase から全データを取得（Single Source of Truth）
+  const loadFromSupabase = useCallback(async (currentUser: User) => {
     try {
       const [decksRes, allCardsRows, allLogsRows, settingsRes, storiesRes] =
         await Promise.all([
@@ -405,103 +386,18 @@ export default function App() {
 
       if (decksRes.error) throw decksRes.error;
 
-      const cloudDecks = (decksRes.data || []).map(mapDBToDeck);
-      const cloudCards = allCardsRows.map(mapDBToCard);
-      const cloudLogs = allLogsRows.map(mapDBToReviewLog);
-      const cloudStories = (storiesRes.data || []).map(mapDBToStory);
+      setDecks((decksRes.data || []).map(mapDBToDeck));
+      setCards(allCardsRows.map(mapDBToCard));
+      setReviewLogs(allLogsRows.map(mapDBToReviewLog));
+      setStories((storiesRes.data || []).map(mapDBToStory));
 
       if (settingsRes.data?.settings) {
-        const merged = mergeCloudSettings(
-          getStoredSettings(),
-          settingsRes.data.settings
-        );
-        setSettings(merged);
-        saveSettings(merged);
-      }
-
-      const localDecks = getStoredDecks();
-      const localCards = getStoredCards();
-      const localLogs = getReviewLogs();
-      const localStories = getStoredStories();
-
-      // デッキをIDでマージ
-      const cloudDeckIds = new Set(cloudDecks.map((d) => d.id));
-      const unsyncedDecks = localDecks.filter((d) => !cloudDeckIds.has(d.id));
-      const mergedDecks = [...cloudDecks, ...unsyncedDecks].sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      );
-      setDecks(mergedDecks);
-      saveDecks(mergedDecks);
-
-      if (unsyncedDecks.length > 0) {
-        const { error: deckSyncErr } = await supabase.from('decks').upsert(
-          unsyncedDecks.map((d) => ({
-            id: d.id,
-            user_id: currentUser.id,
-            name: d.name,
-            description: d.description,
-            color: d.color,
-            icon: d.icon,
-            created_at: d.createdAt,
-          }))
-        );
-        if (deckSyncErr) {
-          console.error('デッキの補完同期エラー:', deckSyncErr);
-        }
-      }
-
-      // カードをIDでマージ（クラウド側の件数が少なくてもローカルの未同期カードを消さない）
-      const cloudCardIds = new Set(cloudCards.map((c) => c.id));
-      const unsyncedCards = localCards.filter((c) => !cloudCardIds.has(c.id));
-      const mergedCards = [...cloudCards, ...unsyncedCards].sort(
-        (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
-      );
-      setCards(mergedCards);
-      saveCards(mergedCards);
-
-      if (unsyncedCards.length > 0) {
-        await upsertCardsToSupabase(currentUser.id, unsyncedCards);
-      }
-
-      // 復習ログ（ストリーク）をIDでマージし、未同期分はクラウドへ補完
-      const cloudLogIds = new Set(cloudLogs.map((l) => l.id));
-      const unsyncedLogs = localLogs.filter((l) => !cloudLogIds.has(l.id));
-      const mergedLogs = [...cloudLogs, ...unsyncedLogs].sort(
-        (a, b) => new Date(a.reviewedAt).getTime() - new Date(b.reviewedAt).getTime()
-      );
-      setReviewLogs(mergedLogs);
-      saveReviewLogs(mergedLogs);
-
-      if (unsyncedLogs.length > 0) {
-        const { error: logSyncErr } = await supabase.from('review_logs').upsert(
-          unsyncedLogs.map((l) => ({
-            id: l.id,
-            user_id: currentUser.id,
-            card_id: l.cardId,
-            deck_id: l.deckId,
-            rating: l.rating,
-            reviewed_at: l.reviewedAt,
-          }))
-        );
-        if (logSyncErr) {
-          console.error('復習ログの補完同期エラー:', logSyncErr);
-        }
-      }
-
-      // ストーリーをIDでマージし、未同期分はクラウドへ補完
-      const cloudStoryIds = new Set(cloudStories.map((s) => s.id));
-      const unsyncedStories = localStories.filter((s) => !cloudStoryIds.has(s.id));
-      const mergedStories = [...cloudStories, ...unsyncedStories].sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      );
-      setStories(mergedStories);
-      saveStories(mergedStories);
-
-      if (unsyncedStories.length > 0) {
-        await upsertStoriesToSupabase(currentUser.id, unsyncedStories);
+        setSettings(mergeCloudSettings(settingsRes.data.settings));
+      } else {
+        setSettings(getInitialSettings());
       }
     } catch (err) {
-      console.error('クラウド同期エラー:', err);
+      console.error('Supabaseデータ取得エラー:', err);
     }
   }, []);
 
@@ -509,7 +405,9 @@ export default function App() {
     supabase.auth.getSession().then(({ data: { session } }) => {
       const currentUser = session?.user ?? null;
       setUser(currentUser);
-      if (currentUser) syncFromCloud(currentUser);
+      if (currentUser) {
+        loadFromSupabase(currentUser);
+      }
     });
 
     const {
@@ -517,11 +415,19 @@ export default function App() {
     } = supabase.auth.onAuthStateChange((_event, session) => {
       const currentUser = session?.user ?? null;
       setUser(currentUser);
-      if (currentUser) syncFromCloud(currentUser);
+      if (currentUser) {
+        loadFromSupabase(currentUser);
+      } else {
+        setDecks([]);
+        setCards([]);
+        setReviewLogs([]);
+        setStories([]);
+        setSettings(getInitialSettings());
+      }
     });
 
     return () => subscription.unsubscribe();
-  }, [syncFromCloud]);
+  }, [loadFromSupabase]);
 
   // 復習待ちカウント計算
   const dueCount = useMemo(() => {
@@ -556,7 +462,7 @@ export default function App() {
       const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
       return getFSRSDueCards(filtered, settings.newCardsPerDay, todayNewCount).dueCards;
     }
-    return filtered;
+    return getTodayReviewedCards(filtered, reviewLogs);
   }, [cards, reviewLogs, studyDeckId, studyMode, settings.newCardsPerDay]);
 
   const activeDeck = useMemo(
@@ -569,7 +475,6 @@ export default function App() {
     (mode: StudyModeType, deckId: string | null) => {
       setStudyMode(mode);
       setStudyDeckId(deckId);
-      saveStudyTarget(mode, deckId);
       setCurrentTab('study');
     },
     []
@@ -577,7 +482,8 @@ export default function App() {
 
   const handleUpdateSettings = async (newSettings: AppSettings) => {
     setSettings(newSettings);
-    saveSettings(newSettings);
+    // BYOKキーのみ localStorage に保存
+    saveApiKeys(newSettings.geminiApiKey, newSettings.elevenlabsApiKey);
 
     if (user) {
       const { error } = await supabase.from('user_settings').upsert({
@@ -607,9 +513,7 @@ export default function App() {
         icon: 'BookOpen',
         createdAt: new Date().toISOString(),
       };
-      const updatedDecks = [newDeck, ...decks];
-      setDecks(updatedDecks);
-      saveDecks(updatedDecks);
+      setDecks((prev) => [newDeck, ...prev]);
       targetDeckId = newDeck.id;
 
       if (user) {
@@ -637,9 +541,7 @@ export default function App() {
       createdAt: new Date(baseTime + idx).toISOString(),
     }));
 
-    const updatedCards = [...cards, ...createdCards];
-    setCards(updatedCards);
-    saveCards(updatedCards);
+    setCards((prev) => [...prev, ...createdCards]);
 
     if (user) {
       await upsertCardsToSupabase(user.id, createdCards);
@@ -673,9 +575,7 @@ export default function App() {
           icon: 'BookOpen',
           createdAt: new Date().toISOString(),
         };
-        const updatedDecks = [newDeck, ...decks];
-        setDecks(updatedDecks);
-        saveDecks(updatedDecks);
+        setDecks((prev) => [newDeck, ...prev]);
         targetDeckId = newDeck.id;
 
         if (user) {
@@ -702,9 +602,7 @@ export default function App() {
       createdAt: new Date().toISOString(),
     };
 
-    const updatedCards = [...cards, newCard];
-    setCards(updatedCards);
-    saveCards(updatedCards);
+    setCards((prev) => [...prev, newCard]);
 
     if (user) {
       await upsertCardsToSupabase(user.id, [newCard]);
@@ -719,9 +617,7 @@ export default function App() {
         ? { ...newStory, titleEn: uniqueTitleEn }
         : newStory;
 
-    const updated = [finalizedStory, ...stories];
-    setStories(updated);
-    saveStories(updated);
+    setStories((prev) => [finalizedStory, ...prev]);
     setSelectedStoryId(finalizedStory.id);
     setCurrentTab('story');
 
@@ -730,7 +626,7 @@ export default function App() {
     }
   };
 
-  // Today's Story ワンタップ生成（前回保存した生成設定を使用）
+  // Today's Story ワンタップ生成
   const handleGenerateTodaysStory = useCallback(async () => {
     if (isGeneratingTodaysStory) return;
 
@@ -784,11 +680,9 @@ export default function App() {
   ]);
 
   const handleStoryUpdated = async (updatedStory: GeneratedStory) => {
-    const updated = stories.map((s) =>
-      s.id === updatedStory.id ? updatedStory : s
+    setStories((prev) =>
+      prev.map((s) => (s.id === updatedStory.id ? updatedStory : s))
     );
-    setStories(updated);
-    saveStories(updated);
 
     if (user) {
       await upsertStoriesToSupabase(user.id, [updatedStory]);
@@ -796,12 +690,13 @@ export default function App() {
   };
 
   const handleStoryDeleted = async (storyId: string) => {
-    const updated = stories.filter((s) => s.id !== storyId);
-    setStories(updated);
-    saveStories(updated);
-    if (selectedStoryId === storyId) {
-      setSelectedStoryId(updated[0]?.id ?? null);
-    }
+    setStories((prev) => {
+      const updated = prev.filter((s) => s.id !== storyId);
+      if (selectedStoryId === storyId) {
+        setSelectedStoryId(updated[0]?.id ?? null);
+      }
+      return updated;
+    });
 
     if (user) {
       await supabase
@@ -819,13 +714,13 @@ export default function App() {
       description: string;
     }
   ) => {
-    const updatedDecks = decks.map((d) =>
-      d.id === deckId
-        ? { ...d, name: updates.name, description: updates.description }
-        : d
+    setDecks((prev) =>
+      prev.map((d) =>
+        d.id === deckId
+          ? { ...d, name: updates.name, description: updates.description }
+          : d
+      )
     );
-    setDecks(updatedDecks);
-    saveDecks(updatedDecks);
 
     if (user) {
       const { error } = await supabase
@@ -838,16 +733,11 @@ export default function App() {
   };
 
   const handleDeleteDeck = async (deckId: string) => {
-    const updatedDecks = decks.filter((d) => d.id !== deckId);
-    const updatedCards = cards.filter((c) => c.deckId !== deckId);
-    setDecks(updatedDecks);
-    saveDecks(updatedDecks);
-    setCards(updatedCards);
-    saveCards(updatedCards);
+    setDecks((prev) => prev.filter((d) => d.id !== deckId));
+    setCards((prev) => prev.filter((c) => c.deckId !== deckId));
 
     if (studyDeckId === deckId) {
       setStudyDeckId(null);
-      saveStudyTarget(studyMode, null);
     }
 
     if (user) {
@@ -856,9 +746,7 @@ export default function App() {
   };
 
   const handleDeleteCard = async (cardId: string) => {
-    const updatedCards = cards.filter((c) => c.id !== cardId);
-    setCards(updatedCards);
-    saveCards(updatedCards);
+    setCards((prev) => prev.filter((c) => c.id !== cardId));
 
     if (user) {
       await supabase.from('cards').delete().eq('id', cardId).eq('user_id', user.id);
@@ -884,9 +772,7 @@ export default function App() {
       backAudioUrl: defChanged ? undefined : targetCard.backAudioUrl,
     };
 
-    const updatedCards = cards.map((c) => (c.id === cardId ? updatedCard : c));
-    setCards(updatedCards);
-    saveCards(updatedCards);
+    setCards((prev) => prev.map((c) => (c.id === cardId ? updatedCard : c)));
 
     if (user) {
       const { error } = await supabase
@@ -919,7 +805,6 @@ export default function App() {
       c.deckId === deckId ? { ...c, fsrs: createNewFSRSCard() } : c
     );
     setCards(updatedCards);
-    saveCards(updatedCards);
 
     if (user) {
       const targetCards = updatedCards.filter((c) => c.deckId === deckId);
@@ -937,13 +822,11 @@ export default function App() {
     updatedCard: Flashcard,
     rating: ReviewRating
   ) => {
-    const updatedCards = cards.map((c) =>
-      c.id === updatedCard.id ? updatedCard : c
+    setCards((prev) =>
+      prev.map((c) => (c.id === updatedCard.id ? updatedCard : c))
     );
-    setCards(updatedCards);
-    saveCards(updatedCards);
 
-    const newLog = logReview({
+    const newLog = createReviewLogEntry({
       cardId: updatedCard.id,
       deckId: updatedCard.deckId,
       rating,
@@ -970,11 +853,9 @@ export default function App() {
   };
 
   const handleCardUpdated = async (updatedCard: Flashcard) => {
-    const updatedCards = cards.map((c) =>
-      c.id === updatedCard.id ? updatedCard : c
+    setCards((prev) =>
+      prev.map((c) => (c.id === updatedCard.id ? updatedCard : c))
     );
-    setCards(updatedCards);
-    saveCards(updatedCards);
 
     if (user) {
       await supabase
@@ -1023,6 +904,7 @@ export default function App() {
           <FlashcardStudy
             cards={studyCards}
             allCards={cards}
+            reviewLogs={reviewLogs}
             decks={decks}
             deck={activeDeck}
             studyMode={studyMode}
@@ -1064,8 +946,6 @@ export default function App() {
             onOpenSidebar={() => setIsSidebarOpen(true)}
           />
         ) : (
-
-
           <>
             <header className="md:hidden sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md px-4 py-2.5 flex items-center space-x-2 border-b border-slate-200/60">
               <button

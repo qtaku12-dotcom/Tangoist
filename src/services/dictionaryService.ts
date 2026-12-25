@@ -1,33 +1,11 @@
 import { supabase } from './supabase';
 import type { AppSettings, DictionaryEntry } from '../types';
 
-const LOCAL_DICT_KEY = 'tangoist_dictionary_cache';
-
 export function normalizeDictionaryWord(raw: string): string {
   return raw
     .trim()
     .replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '')
     .toLowerCase();
-}
-
-function getLocalDictCache(): Record<string, DictionaryEntry> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = localStorage.getItem(LOCAL_DICT_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
-
-function saveLocalDictEntry(entry: DictionaryEntry): void {
-  try {
-    const cache = getLocalDictCache();
-    cache[entry.word] = entry;
-    localStorage.setItem(LOCAL_DICT_KEY, JSON.stringify(cache));
-  } catch {
-    // 容量超過時は無視
-  }
 }
 
 function mapDBToEntry(row: any): DictionaryEntry {
@@ -51,13 +29,7 @@ export async function lookupWordWithGemini(
     throw new Error('有効な英単語を選択してください。');
   }
 
-  // 1. ローカルキャッシュ検索
-  const localCache = getLocalDictCache();
-  if (localCache[normalized]) {
-    return { entry: localCache[normalized], fromCache: true };
-  }
-
-  // 2. Supabase キャッシュ検索
+  // 1. Supabase キャッシュ検索
   const { data: existingRow } = await supabase
     .from('dictionary_entries')
     .select('word, display_word, part_of_speech, meaning_ja, nuance_ja, created_at')
@@ -65,12 +37,10 @@ export async function lookupWordWithGemini(
     .maybeSingle();
 
   if (existingRow) {
-    const entry = mapDBToEntry(existingRow);
-    saveLocalDictEntry(entry);
-    return { entry, fromCache: true };
+    return { entry: mapDBToEntry(existingRow), fromCache: true };
   }
 
-  // 3. 未登録時のみ Gemini API で生成（見出し語・品詞・意味・一言コアイメージの4項目のみ）
+  // 2. 未登録時のみ Gemini API で生成（見出し語・品詞・意味・一言コアイメージの4項目のみ）
   const apiKey = settings.geminiApiKey?.trim();
   if (!apiKey) {
     throw new Error('設定画面で Gemini APIキーを登録してください。');
@@ -128,8 +98,6 @@ export async function lookupWordWithGemini(
     nuanceJa: String(parsed.nuanceJa || '').trim(),
     createdAt: new Date().toISOString(),
   };
-
-  saveLocalDictEntry(entry);
 
   await supabase
     .from('dictionary_entries')

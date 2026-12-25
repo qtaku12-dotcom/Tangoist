@@ -15,6 +15,7 @@ import type {
   Flashcard,
   AppSettings,
   Deck,
+  ReviewHistory,
   ReviewRating,
   StudyModeType,
 } from '../types';
@@ -24,10 +25,7 @@ import {
   getFSRSDueCards,
   getTodayReviewedCards,
 } from '../services/fsrsService';
-import {
-  getTodayNewCardsCount,
-  getReviewLogs,
-} from '../services/storageService';
+import { getTodayNewCardsCount } from '../services/storageService';
 import { playCardAudio } from '../services/ttsService';
 import {
   generateClozeCard,
@@ -39,6 +37,7 @@ export type { StudyModeType };
 interface FlashcardStudyProps {
   cards: Flashcard[];
   allCards: Flashcard[];
+  reviewLogs: ReviewHistory[];
   decks: Deck[];
   deck?: Deck;
   studyMode: StudyModeType;
@@ -50,8 +49,6 @@ interface FlashcardStudyProps {
   onSelectTarget: (mode: StudyModeType, deckId: string | null) => void;
   onNavigateToAdd: () => void;
 }
-
-const SHUFFLE_PREF_KEY = 'tangoist_shuffle_enabled';
 
 function triggerHaptic(pattern: number | number[]) {
   if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
@@ -81,23 +78,20 @@ function sortByAddedOrder(list: Flashcard[]): Flashcard[] {
 export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   cards,
   allCards,
+  reviewLogs,
   decks,
   deck,
   studyMode,
   selectedDeckId,
   settings,
   onCardReviewed,
-  onCardUpdated,
   onOpenSidebar,
   onSelectTarget,
   onNavigateToAdd,
 }) => {
   const isActiveMode = studyMode === 'active';
 
-  const [isShuffleEnabled, setIsShuffleEnabled] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return localStorage.getItem(SHUFFLE_PREF_KEY) === 'true';
-  });
+  const [isShuffleEnabled, setIsShuffleEnabled] = useState<boolean>(false);
 
   // Active mode はシャッフル可・常に日→英（穴埋め＋英語言い換え）
   const effectiveShuffle = isActiveMode && isShuffleEnabled;
@@ -163,7 +157,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     setRestartKey((prev) => prev + 1);
   }, []);
 
-  const todayNewCount = useMemo(() => getTodayNewCardsCount(allCards), [allCards]);
+  const todayNewCount = useMemo(
+    () => getTodayNewCardsCount(allCards, reviewLogs),
+    [allCards, reviewLogs]
+  );
 
   const allFsrsDueCount = useMemo(() => {
     return getFSRSDueCards(allCards, settings.newCardsPerDay, todayNewCount)
@@ -171,11 +168,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   }, [allCards, settings.newCardsPerDay, todayNewCount]);
 
   const allTodayReviewedCount = useMemo(() => {
-    return getTodayReviewedCards(allCards, getReviewLogs()).length;
-  }, [allCards, studyMode, isModeMenuOpen]);
+    return getTodayReviewedCards(allCards, reviewLogs).length;
+  }, [allCards, reviewLogs]);
 
   const deckCountsMap = useMemo(() => {
-    const logs = getReviewLogs();
     const map: Record<string, { activeCount: number; fsrsDue: number }> = {};
     for (const d of decks) {
       const dCards = allCards.filter((c) => c.deckId === d.id);
@@ -184,11 +180,11 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         settings.newCardsPerDay,
         todayNewCount
       ).dueCards.length;
-      const activeCount = getTodayReviewedCards(dCards, logs).length;
+      const activeCount = getTodayReviewedCards(dCards, reviewLogs).length;
       map[d.id] = { activeCount, fsrsDue };
     }
     return map;
-  }, [decks, allCards, settings.newCardsPerDay, todayNewCount, studyMode, isModeMenuOpen]);
+  }, [decks, allCards, reviewLogs, settings.newCardsPerDay, todayNewCount]);
 
   const currentCard = studyQueue[currentIndex];
   const isCompleted = currentIndex >= studyQueue.length || !currentCard;
@@ -254,7 +250,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     if (!isActiveMode) return;
     const nextEnabled = !isShuffleEnabled;
     setIsShuffleEnabled(nextEnabled);
-    localStorage.setItem(SHUFFLE_PREF_KEY, String(nextEnabled));
 
     if (studyQueue.length > 0 && currentIndex < studyQueue.length) {
       const done = studyQueue.slice(0, currentIndex);
@@ -469,7 +464,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     const dy = e.clientY - dragStartRef.current.y;
     setDragOffset({ x: dx, y: dy * 0.35 });
 
-    // しきい値をまたいだ瞬間だけ軽く振動
     const currentRating = getSwipeRating(dx);
     if (currentRating !== lastHapticRatingRef.current) {
       lastHapticRatingRef.current = currentRating;
@@ -662,7 +656,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     ? `${ratingConfig.bg} shadow-md`
     : 'bg-white border-slate-200 text-slate-900 shadow-sm';
 
-  // 表裏それぞれの表示テキスト
   const visualFrontText = currentCard
     ? isReverseDirection
       ? currentCard.definition
@@ -730,7 +723,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </button>
           </div>
 
-          {/* 右側ツールアイコン：Active mode 時のみシャッフルボタンを表示 */}
           {isActiveMode && !isCompleted && studyQueue.length > 1 && (
             <div className="flex items-center space-x-1 flex-shrink-0 -mr-1.5">
               <button
@@ -895,7 +887,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           )}
         </div>
 
-        {/* カウンター表示（Active mode 時は数字中央配置 / Passive mode 時は進捗バー） */}
         {studyQueue.length > 0 && (
           <div className="mt-4 max-w-xl mx-auto w-full">
             {isActiveMode ? (
@@ -1084,18 +1075,15 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                     <div className="flex flex-col items-center justify-center text-center my-auto w-full px-2 space-y-5">
                       {currentCloze ? (
                         <>
-                          {/* 穴埋め例文 */}
                           <p className="text-xl sm:text-3xl font-bold leading-snug text-slate-900 tracking-tight break-words">
                             {currentCloze.clozeSentence}
                           </p>
-                          {/* 簡単な英語での言い換え */}
                           <p className="text-xs sm:text-sm font-medium text-slate-500 leading-relaxed max-w-md border-t border-slate-100 pt-4">
                             {currentCloze.paraphraseEn}
                           </p>
                         </>
                       ) : clozeError ? (
                         <>
-                          {/* APIキー未設定やエラー時は既存の日本語定義にフォールバック */}
                           <h3 className="text-2xl sm:text-4xl font-bold leading-snug tracking-tight break-words text-slate-900">
                             {visualFrontText}
                           </h3>
@@ -1180,7 +1168,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         {visualBackText}
                       </h4>
 
-                      {/* Active mode（日→英・穴埋め）時：完成文と日本語訳を小さく添える */}
                       {isReverseDirection && currentCloze && (
                         <div className="mb-6 space-y-1.5 max-w-md px-2">
                           <p className="text-xs sm:text-sm font-medium text-slate-600 leading-relaxed">
@@ -1222,3 +1209,4 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     </div>
   );
 };
+
