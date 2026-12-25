@@ -2028,113 +2028,108 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   </button>
                 </div>
               </div>
-            ) : isWpmMeasuring && isWpmQuizMode ? (
-              /* WPM問題モード画面 */
-              <section className="space-y-6 pb-8 animate-fade-in">
-                <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-3xl bg-blue-50/80 border border-blue-200/80">
-                  <div>
-                    <p className="text-[11px] font-bold text-blue-600 uppercase tracking-wider">
-                      問題モード
-                    </p>
-                    <h2 className="text-base sm:text-lg font-black text-slate-900">
-                      内容理解チェック（記録ペース: {previewWpm} WPM
-                      {isQuizSubmitted && quizQuestions.length > 0
-                        ? ` ・ 正答: ${quizScore}/${quizQuestions.length}`
-                        : ''}
-                      ）
-                    </h2>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsWpmQuizMode(false)}
-                    className="px-3.5 py-2 rounded-full bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    本文に戻る
-                  </button>
-                </div>
-
+              ) : isWpmMeasuring && isWpmQuizMode ? (
+              /* WPM問題モード画面（フラットレイアウト・本文へ戻り不可） */
+              <section className="pb-12 animate-fade-in">
                 {isLoadingQuiz ? (
-                  <div className="py-16 flex flex-col items-center justify-center space-y-3 text-slate-500">
+                  <div className="py-20 flex flex-col items-center justify-center space-y-3 text-slate-500">
                     <Loader2 className="w-7 h-7 animate-spin text-blue-600" />
                     <p className="text-xs font-bold">
                       確認問題を生成しています...
                     </p>
                   </div>
                 ) : quizQuestions.length > 0 ? (
-                  <div className="space-y-5">
-                    {quizQuestions.map((q: any, qIdx: number) => {
-                      const options: string[] = q.options || q.choices || [];
-                      const correctIndex: number =
-                        typeof q.correctIndex === 'number'
-                          ? q.correctIndex
-                          : typeof q.answerIndex === 'number'
-                          ? q.answerIndex
-                          : 0;
-                      const selected = quizAnswers[qIdx];
-                      const questionText =
-                        q.questionEn || q.question || q.questionJa || '';
-                      const explanationText =
-                        q.explanationJa || q.explanation || '';
+                  <div>
+                    <div className="divide-y divide-slate-200/80">
+                      {quizQuestions.map((q: any, qIdx: number) => {
+                        const options: string[] = q.options || q.choices || [];
+                        const correctIndex: number =
+                          typeof q.correctIndex === 'number'
+                            ? q.correctIndex
+                            : typeof q.answerIndex === 'number'
+                            ? q.answerIndex
+                            : 0;
+                        const selected = quizAnswers[qIdx];
+                        const questionText =
+                          q.questionEn || q.question || q.questionJa || '';
+                        const explanationText =
+                          q.explanationJa || q.explanation || '';
 
-                      return (
-                        <div
-                          key={qIdx}
-                          className="p-5 rounded-3xl bg-slate-50/90 border border-slate-200/80 space-y-3"
-                        >
-                          <p className="text-sm sm:text-base font-extrabold text-slate-900 leading-relaxed">
-                            Q{qIdx + 1}. {questionText}
-                          </p>
-                          <div className="space-y-2">
-                            {options.map((opt, optIdx) => {
-                              const isPicked = selected === optIdx;
-                              const isCorrect = optIdx === correctIndex;
-
-                              let btnStyle =
-                                'bg-white border-slate-200 text-slate-800 hover:bg-slate-100/70';
-                              if (isQuizSubmitted) {
-                                if (isCorrect) {
-                                  btnStyle =
-                                    'bg-emerald-50 border-emerald-400 text-emerald-950 font-bold';
-                                } else if (isPicked && !isCorrect) {
-                                  btnStyle =
-                                    'bg-rose-50 border-rose-300 text-rose-900';
-                                }
-                              } else if (isPicked) {
-                                btnStyle =
-                                  'bg-blue-600 border-blue-600 text-white font-bold';
-                              }
-
-                              return (
-                                <button
-                                  key={optIdx}
-                                  type="button"
-                                  disabled={isQuizSubmitted}
-                                  onClick={() =>
-                                    setQuizAnswers((prev) => ({
-                                      ...prev,
-                                      [qIdx]: optIdx,
-                                    }))
-                                  }
-                                  className={`w-full text-left px-4 py-3 rounded-2xl border text-xs sm:text-sm leading-relaxed transition flex items-start space-x-2.5 ${btnStyle}`}
-                                >
-                                  <span className="font-mono font-extrabold opacity-75 flex-shrink-0">
-                                    {OPTION_LABELS[optIdx] ?? optIdx + 1}.
-                                  </span>
-                                  <span>{opt}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                          {isQuizSubmitted && explanationText && (
-                            <p className="text-xs text-slate-600 bg-white/90 p-3 rounded-2xl border border-slate-200/70 leading-relaxed">
-                              {explanationText}
+                        return (
+                          <div
+                            key={qIdx}
+                            className={
+                              qIdx === 0
+                                ? 'pb-8 space-y-4'
+                                : 'py-8 space-y-4'
+                            }
+                          >
+                            <p className="text-base sm:text-lg font-extrabold text-slate-900 leading-relaxed">
+                              <span className="text-blue-600 font-mono mr-2">
+                                Q{qIdx + 1}.
+                              </span>
+                              {questionText}
                             </p>
-                          )}
-                        </div>
-                      );
-                    })}
 
-                    <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
+                            <div className="space-y-2.5">
+                              {options.map((opt, optIdx) => {
+                                const isPicked = selected === optIdx;
+                                const isCorrect = optIdx === correctIndex;
+
+                                let btnStyle =
+                                  'bg-white border-slate-200 text-slate-800 hover:bg-slate-50 hover:border-slate-300';
+                                if (isQuizSubmitted) {
+                                  if (isCorrect) {
+                                    btnStyle =
+                                      'bg-emerald-50 border-emerald-400 text-emerald-950 font-bold';
+                                  } else if (isPicked && !isCorrect) {
+                                    btnStyle =
+                                      'bg-rose-50 border-rose-300 text-rose-900';
+                                  }
+                                } else if (isPicked) {
+                                  btnStyle =
+                                    'bg-blue-600 border-blue-600 text-white font-bold';
+                                }
+
+                                return (
+                                  <button
+                                    key={optIdx}
+                                    type="button"
+                                    disabled={isQuizSubmitted}
+                                    onClick={() =>
+                                      setQuizAnswers((prev) => ({
+                                        ...prev,
+                                        [qIdx]: optIdx,
+                                      }))
+                                    }
+                                    className={`w-full text-left px-4 py-3.5 rounded-xl border text-sm sm:text-[15px] leading-relaxed transition flex items-start space-x-3 ${btnStyle}`}
+                                  >
+                                    <span className="font-mono font-extrabold opacity-75 flex-shrink-0">
+                                      {OPTION_LABELS[optIdx] ?? optIdx + 1}.
+                                    </span>
+                                    <span>{opt}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {isQuizSubmitted && explanationText && (
+                              <p className="text-xs sm:text-sm text-slate-600 pl-3.5 border-l-2 border-slate-300 leading-relaxed">
+                                {explanationText}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="pt-8 border-t border-slate-200/80 flex flex-col items-center space-y-4">
+                      {isQuizSubmitted && (
+                        <p className="text-sm font-extrabold text-slate-700">
+                          正答数: {quizScore} / {quizQuestions.length}
+                        </p>
+                      )}
+
                       {!isQuizSubmitted ? (
                         <button
                           type="button"
@@ -2156,7 +2151,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <div className="p-8 rounded-3xl bg-slate-50 border border-slate-200/80 text-center space-y-4">
+                  <div className="py-12 text-center space-y-4">
                     <p className="text-sm font-bold text-slate-700">
                       確認問題がありません。このままWPMを記録して完了できます。
                     </p>
