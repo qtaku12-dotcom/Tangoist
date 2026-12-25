@@ -317,24 +317,26 @@ export interface StoredStudyTarget {
 
 export function getStoredStudyTarget(): StoredStudyTarget {
   if (typeof window === 'undefined') {
-    return { studyMode: 'fsrs', selectedDeckId: null };
+    return { studyMode: 'passive', selectedDeckId: null };
   }
   const raw = localStorage.getItem(STUDY_TARGET_KEY);
   if (!raw) {
-    return { studyMode: 'fsrs', selectedDeckId: null };
+    return { studyMode: 'passive', selectedDeckId: null };
   }
   try {
     const parsed = JSON.parse(raw);
     return {
       studyMode:
-        parsed.studyMode === 'loop' || parsed.studyMode === 'normal'
-          ? 'normal'
-          : 'fsrs',
+        parsed.studyMode === 'active' ||
+        parsed.studyMode === 'loop' ||
+        parsed.studyMode === 'normal'
+          ? 'active'
+          : 'passive',
       selectedDeckId:
         typeof parsed.selectedDeckId === 'string' ? parsed.selectedDeckId : null,
     };
   } catch {
-    return { studyMode: 'fsrs', selectedDeckId: null };
+    return { studyMode: 'passive', selectedDeckId: null };
   }
 }
 

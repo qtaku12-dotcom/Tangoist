@@ -39,6 +39,7 @@ import {
   createNewFSRSCard,
   getFSRSDueCards,
   getTodayStoryTargetCards,
+  getTodayReviewedCards,
 } from './services/fsrsService';
 import {
   calculateStoryComprehensionRate,
@@ -362,18 +363,18 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('study') === 'fsrs') {
-      setStudyMode('fsrs');
+      setStudyMode('passive');
       setStudyDeckId(null);
-      saveStudyTarget('fsrs', null);
+      saveStudyTarget('passive', null);
       setCurrentTab('study');
       window.history.replaceState({}, '', window.location.pathname);
     }
 
     const handleSWMessage = (event: MessageEvent) => {
       if (event.data?.type === 'OPEN_FSRS_STUDY') {
-        setStudyMode('fsrs');
+        setStudyMode('passive');
         setStudyDeckId(null);
-        saveStudyTarget('fsrs', null);
+        saveStudyTarget('passive', null);
         setCurrentTab('study');
       }
     };
@@ -551,7 +552,7 @@ export default function App() {
       ? cards.filter((c) => c.deckId === studyDeckId)
       : cards;
 
-    if (studyMode === 'fsrs') {
+    if (studyMode === 'passive') {
       const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
       return getFSRSDueCards(filtered, settings.newCardsPerDay, todayNewCount).dueCards;
     }
@@ -645,7 +646,7 @@ export default function App() {
     }
 
     if (autoStudy && targetDeckId) {
-      handleSelectStudyTarget('normal', targetDeckId);
+      handleSelectStudyTarget('passive', targetDeckId);
     } else {
       setLibraryFilter({ deckId: targetDeckId ?? null, query: '' });
       setCurrentTab('library');
@@ -1104,7 +1105,7 @@ export default function App() {
                   initialDeckId={libraryFilter.deckId}
                   initialSearchQuery={libraryFilter.query}
                   onStartStudy={(deckId) => {
-                    handleSelectStudyTarget('normal', deckId);
+                    handleSelectStudyTarget('active', deckId);
                   }}
                   onAddWordToDeck={handleAddWordFromDictionary}
                   onEditDeck={handleEditDeck}

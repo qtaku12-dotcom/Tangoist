@@ -59,7 +59,7 @@ export interface AppSettings {
 }
 
 export type TabType = 'study' | 'story' | 'library' | 'add' | 'settings' | 'calendar';
-export type StudyModeType = 'fsrs' | 'normal';
+export type StudyModeType = 'passive' | 'active';
 
 export type StoryLengthType = number;
 export type StoryThemeType =

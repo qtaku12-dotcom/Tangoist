@@ -246,625 +246,6 @@ export const FlashcardIcon: React.FC<IconProps> = ({ size = 24, className = '', 
 };
 </file>
 
-<file path="src/services/dictionaryService.ts">
-import { supabase } from './supabase';
-import type { AppSettings, DictionaryEntry } from '../types';
-
-const LOCAL_DICT_KEY = 'tangoist_dictionary_cache';
-
-export function normalizeDictionaryWord(raw: string): string {
-  return raw
-    .trim()
-    .replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '')
-    .toLowerCase();
-}
-
-function getLocalDictCache(): Record<string, DictionaryEntry> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = localStorage.getItem(LOCAL_DICT_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
-
-function saveLocalDictEntry(entry: DictionaryEntry): void {
-  try {
-    const cache = getLocalDictCache();
-    cache[entry.word] = entry;
-    localStorage.setItem(LOCAL_DICT_KEY, JSON.stringify(cache));
-  } catch {
-    // 容量超過時は無視
-  }
-}
-
-function mapDBToEntry(row: any): DictionaryEntry {
-  return {
-    word: row.word,
-    displayWord: row.display_word || row.word,
-    partOfSpeech: row.part_of_speech || '',
-    meaningJa: row.meaning_ja || '',
-    nuanceJa: row.nuance_ja || '',
-    createdAt: row.created_at || new Date().toISOString(),
-  };
-}
-
-export async function lookupWordWithGemini(
-  rawWord: string,
-  contextSentence: string,
-  settings: AppSettings
-): Promise<{ entry: DictionaryEntry; fromCache: boolean }> {
-  const normalized = normalizeDictionaryWord(rawWord);
-  if (!normalized) {
-    throw new Error('有効な英単語を選択してください。');
-  }
-
-  // 1. ローカルキャッシュ検索
-  const localCache = getLocalDictCache();
-  if (localCache[normalized]) {
-    return { entry: localCache[normalized], fromCache: true };
-  }
-
-  // 2. Supabase キャッシュ検索
-  const { data: existingRow } = await supabase
-    .from('dictionary_entries')
-    .select('word, display_word, part_of_speech, meaning_ja, nuance_ja, created_at')
-    .eq('word', normalized)
-    .maybeSingle();
-
-  if (existingRow) {
-    const entry = mapDBToEntry(existingRow);
-    saveLocalDictEntry(entry);
-    return { entry, fromCache: true };
-  }
-
-  // 3. 未登録時のみ Gemini API で生成（見出し語・品詞・意味・一言コアイメージの4項目のみ）
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを登録してください。');
-  }
-
-  const systemPrompt = `あなたは英語学習者向けの優れた英和辞典編集者です。
-指定された英単語（または熟語）について、日本の学習者が直感的に理解できる簡潔な辞書データをJSON形式で生成してください。
-文脈（contextSentence）が与えられた場合は、その文脈での意味を最優先に含めつつ、単語の基本的な意味も簡潔にまとめてください。
-
-【出力JSONスキーマ】
-{
-  "displayWord": "見出し語（原形または標準表記）",
-  "partOfSpeech": "品詞（例: 形容詞 / 名詞）",
-  "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
-  "nuanceJa": "コアイメージや使い分けの超簡潔な解説（1文のみ・40文字以内目安）"
-}`;
-
-  const userPrompt = `単語: ${normalized}${
-    contextSentence ? `\n文脈: ${contextSentence}` : ''
-  }`;
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: 'minimal' },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
-  const parsed = JSON.parse(rawJson);
-
-  const entry: DictionaryEntry = {
-    word: normalized,
-    displayWord: String(parsed.displayWord || normalized).trim(),
-    partOfSpeech: String(parsed.partOfSpeech || '').trim(),
-    meaningJa: String(parsed.meaningJa || '意味を取得できませんでした').trim(),
-    nuanceJa: String(parsed.nuanceJa || '').trim(),
-    createdAt: new Date().toISOString(),
-  };
-
-  saveLocalDictEntry(entry);
-
-  await supabase
-    .from('dictionary_entries')
-    .upsert(
-      {
-        word: entry.word,
-        display_word: entry.displayWord,
-        part_of_speech: entry.partOfSpeech,
-        meaning_ja: entry.meaningJa,
-        nuance_ja: entry.nuanceJa,
-      },
-      { onConflict: 'word' }
-    )
-    .then(({ error }) => {
-      if (error) console.warn('Supabase辞書保存スキップ:', error.message);
-    });
-
-  return { entry, fromCache: false };
-}
-</file>
-
-<file path="src/services/pushService.ts">
-import { supabase } from './supabase';
-
-function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const rawData = window.atob(base64);
-  const outputArray = new Uint8Array(new ArrayBuffer(rawData.length));
-  for (let i = 0; i < rawData.length; ++i) {
-    outputArray[i] = rawData.charCodeAt(i);
-  }
-  return outputArray;
-}
-
-// Service Workerの登録（アプリ起動時に呼ぶ）
-export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
-  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
-    return null;
-  }
-  try {
-    return await navigator.serviceWorker.register('/sw.js');
-  } catch (err) {
-    console.error('Service Worker 登録エラー:', err);
-    return null;
-  }
-}
-
-// Push通知の許可取得＆Supabaseへの購読情報保存
-export async function subscribePushNotification(userId: string): Promise<void> {
-  if (!('Notification' in window) || !('PushManager' in window)) {
-    throw new Error('この端末・ブラウザはプッシュ通知に対応していません（ホーム画面に追加してお試しください）');
-  }
-
-  const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
-  if (!vapidPublicKey) {
-    throw new Error('環境変数 VITE_VAPID_PUBLIC_KEY が設定されていません');
-  }
-
-  const permission = await Notification.requestPermission();
-  if (permission !== 'granted') {
-    throw new Error('通知の権限が許可されませんでした。端末の設定から通知をオンにしてください');
-  }
-
-  const registration = await navigator.serviceWorker.ready;
-  let subscription = await registration.pushManager.getSubscription();
-
-  if (!subscription) {
-    subscription = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
-    });
-  }
-
-  const subJson = subscription.toJSON();
-  const { error } = await supabase.from('push_subscriptions').upsert(
-    {
-      user_id: userId,
-      endpoint: subJson.endpoint,
-      subscription: subJson,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'endpoint' }
-  );
-
-  if (error) {
-    throw new Error('購読情報の保存に失敗しました: ' + error.message);
-  }
-}
-
-// 購読解除
-export async function unsubscribePushNotification(userId: string): Promise<void> {
-  if (!('serviceWorker' in navigator)) return;
-  const registration = await navigator.serviceWorker.ready;
-  const subscription = await registration.pushManager.getSubscription();
-  if (subscription) {
-    const endpoint = subscription.endpoint;
-    await subscription.unsubscribe();
-    await supabase
-      .from('push_subscriptions')
-      .delete()
-      .eq('user_id', userId)
-      .eq('endpoint', endpoint);
-  }
-}
-
-// スマホの通知欄に残っている通知を確実に消す
-export async function clearActiveDueNotifications(): Promise<void> {
-  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
-  try {
-    const registration = await navigator.serviceWorker.ready;
-
-    // 1. SWスレッド側に直接消去させる（モバイルPWAで最も確実）
-    if (registration.active) {
-      registration.active.postMessage({ type: 'CLEAR_NOTIFICATIONS' });
-    } else if (navigator.serviceWorker.controller) {
-      navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_NOTIFICATIONS' });
-    }
-
-    // 2. フォールバックとしてメインスレッドからも全通知を取得して閉じる
-    const notifications = await registration.getNotifications();
-    notifications.forEach((n) => n.close());
-  } catch {
-    // 無視
-  }
-}
-
-// アプリアイコンのバッジを現在の復習待ち枚数と同期する（0枚のときだけ消す）
-export async function syncAppBadge(dueCount: number): Promise<void> {
-  if (typeof navigator === 'undefined') return;
-  try {
-    if (dueCount > 0 && 'setAppBadge' in navigator) {
-      await (navigator as any).setAppBadge(dueCount);
-    } else if (dueCount <= 0 && 'clearAppBadge' in navigator) {
-      await (navigator as any).clearAppBadge();
-    }
-  } catch {
-
-  }
-}
-</file>
-
-<file path="src/services/supabase.ts">
-import { createClient } from '@supabase/supabase-js';
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
-const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
-
-export const supabase = createClient(supabaseUrl, supabaseKey);
-
-// Googleログイン処理
-export async function signInWithGoogle() {
-  const { error } = await supabase.auth.signInWithOAuth({
-    provider: 'google',
-    options: {
-      redirectTo: window.location.origin,
-    },
-  });
-  if (error) {
-    console.error('Googleログイン失敗:', error);
-    alert('ログインに失敗しました: ' + error.message);
-  }
-}
-
-// ログアウト処理
-export async function signOut() {
-  const { error } = await supabase.auth.signOut();
-  if (error) {
-    console.error('ログアウト失敗:', error);
-    alert('ログアウトに失敗しました: ' + error.message);
-  }
-}
-</file>
-
-<file path="src/main.tsx">
-import React from 'react';
-import ReactDOM from 'react-dom/client';
-import App from './App';
-import './index.css';
-import { registerServiceWorker } from './services/pushService';
-
-registerServiceWorker();
-
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
-);
-</file>
-
-<file path="src/vite-env.d.ts">
-/// <reference types="vite/client" />
-</file>
-
-<file path="supabase/functions/send-fsrs-push/index.ts">
-// @ts-nocheck
-import { createClient } from 'npm:@supabase/supabase-js@2';
-import webpush from 'npm:web-push@3.6.7';
-
-const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-const vapidPublicKey = Deno.env.get('VAPID_PUBLIC_KEY')!;
-const vapidPrivateKey = Deno.env.get('VAPID_PRIVATE_KEY')!;
-const cronSecret = Deno.env.get('CRON_SECRET') || '';
-
-webpush.setVapidDetails(
-  'mailto:noreply@example.com',
-  vapidPublicKey,
-  vapidPrivateKey
-);
-
-Deno.serve(async (req) => {
-  if (cronSecret && req.headers.get('x-cron-secret') !== cronSecret) {
-    return new Response('Unauthorized', { status: 401 });
-  }
-
-  const supabase = createClient(supabaseUrl, serviceRoleKey);
-  const now = new Date();
-  const nowIso = now.toISOString();
-
-  const jstDate = new Date(now.getTime() + 9 * 60 * 60 * 1000);
-  const todayStr = jstDate.toISOString().slice(0, 10);
-  const currentMinutes = jstDate.getUTCHours() * 60 + jstDate.getUTCMinutes();
-
-  const { data: userSettingsList } = await supabase
-    .from('user_settings')
-    .select('user_id, settings');
-
-  if (!userSettingsList || userSettingsList.length === 0) {
-    return Response.json({ sent: 0, debug: ['no user_settings'] });
-  }
-
-  let sentCount = 0;
-  const debug: any[] = [];
-
-  for (const row of userSettingsList) {
-    const s = row.settings || {};
-    if (!s.notifyEnabled) {
-      debug.push({ user: row.user_id, skip: 'notifyEnabled is false' });
-      continue;
-    }
-
-    const userId = row.user_id;
-    const minDue = s.notifyMinDueCards ?? 5;
-    const maxPerDay = s.notifyMaxPerDay ?? 3;
-    const autoAccumulate = s.notifyAutoAccumulate ?? true;
-    const notifyTimes: string[] = Array.isArray(s.notifyTimes) ? s.notifyTimes : [];
-
-    const { data: subs } = await supabase
-      .from('push_subscriptions')
-      .select('endpoint, subscription')
-      .eq('user_id', userId);
-
-    if (!subs || subs.length === 0) {
-      debug.push({ user: userId, skip: 'no push_subscriptions' });
-      continue;
-    }
-
-    const { data: dueCountData, error: countErr } = await supabase
-      .rpc('get_user_due_count', { target_user_id: userId });
-
-    if (countErr) {
-      debug.push({ user: userId, countErr: countErr.message });
-      continue;
-    }
-
-    const dueCount = dueCountData ?? 0;
-
-
-    const { data: stateRow } = await supabase
-      .from('notification_states')
-      .select('*')
-      .eq('user_id', userId)
-      .maybeSingle();
-
-    const prevCount = stateRow?.last_notified_due_count ?? 0;
-    const dailyCount =
-      stateRow?.last_scheduled_date === todayStr
-        ? stateRow.daily_scheduled_count
-        : 0;
-    const lastSlot = stateRow?.last_triggered_slot ?? '';
-
-    if (dueCount === 0) {
-      if (prevCount > 0) {
-        await supabase.from('notification_states').upsert({
-          user_id: userId,
-          last_notified_due_count: 0,
-          daily_scheduled_count: dailyCount,
-          last_scheduled_date: todayStr,
-          last_triggered_slot: lastSlot,
-          updated_at: nowIso,
-        });
-        for (const sub of subs) {
-          await webpush
-            .sendNotification(
-              sub.subscription,
-              JSON.stringify({ dueCount: 0, clearIfZero: true })
-            )
-            .catch(() => {});
-        }
-      }
-      debug.push({ user: userId, skip: 'dueCount is 0' });
-      continue;
-    }
-
-    if (dueCount < minDue) {
-      debug.push({ user: userId, skip: `dueCount(${dueCount}) < minDue(${minDue})` });
-      continue;
-    }
-
-    let matchedSlot = '';
-    for (const timeStr of notifyTimes) {
-      const [hh, mm] = timeStr.split(':').map(Number);
-      const targetMinutes = hh * 60 + mm;
-      if (Math.abs(currentMinutes - targetMinutes) <= 7) {
-        matchedSlot = `${todayStr} ${timeStr}`;
-        break;
-      }
-    }
-
-    const isScheduledTrigger =
-      matchedSlot !== '' &&
-      matchedSlot !== lastSlot &&
-      dailyCount < maxPerDay;
-
-    const isAccumulateTrigger =
-      !isScheduledTrigger && autoAccumulate && dueCount !== prevCount;
-
-    if (!isScheduledTrigger && !isAccumulateTrigger) {
-      debug.push({
-        user: userId,
-        skip: 'trigger condition not met',
-        dueCount,
-        prevCount,
-        autoAccumulate,
-      });
-      continue;
-    }
-
-    const payload = JSON.stringify({
-      title: 'Tangoist 復習リマインダー',
-      body: `現在 ${dueCount} 枚のカードが復習期日を迎えています。タップしてすぐ開始！`,
-      dueCount,
-      renotify: isScheduledTrigger,
-    });
-
-    let userSent = 0;
-    for (const sub of subs) {
-      try {
-        await webpush.sendNotification(sub.subscription, payload);
-        sentCount++;
-        userSent++;
-      } catch (err: any) {
-        console.error('Push failed:', err);
-        debug.push({
-          user: userId,
-          pushError: err?.message || String(err),
-          statusCode: err?.statusCode,
-          body: err?.body,
-        });
-        if (err?.statusCode === 404 || err?.statusCode === 410) {
-          await supabase
-            .from('push_subscriptions')
-            .delete()
-            .eq('endpoint', sub.endpoint);
-        }
-      }
-    }
-
-    if (userSent > 0) {
-      await supabase.from('notification_states').upsert({
-        user_id: userId,
-        last_notified_due_count: dueCount,
-        daily_scheduled_count: isScheduledTrigger ? dailyCount + 1 : dailyCount,
-        last_scheduled_date: todayStr,
-        last_triggered_slot: isScheduledTrigger ? matchedSlot : lastSlot,
-        updated_at: nowIso,
-      });
-    }
-  }
-
-  return Response.json({ sent: sentCount, debug });
-});
-</file>
-
-<file path=".gitignore">
-node_modules
-dist
-/.env
-supabase/.temp
-</file>
-
-<file path="index.html">
-<!DOCTYPE html>
-<html lang="ja" class="h-full">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#f8fafc" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="Tangoist" />
-    <meta name="description" content="Anki FSRS x Quizlet-style UI 英単語学習アプリ" />
-    <link rel="manifest" href="/manifest.json" />
-    <link rel="icon" type="image/png" href="/icon.png" />
-    <link rel="apple-touch-icon" href="/icon.png" />
-
-    <title>Tangoist - FSRS 英単語カード</title>
-  </head>
-  <body class="h-full bg-slate-50 text-slate-900 select-none overflow-x-hidden font-sans antialiased">
-    <div id="root" class="h-full"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
-</html>
-</file>
-
-<file path="tsconfig.json">
-{
-  "compilerOptions": {
-    "target": "ES2022",
-    "useDefineForClassFields": true,
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "module": "ESNext",
-    "skipLibCheck": true,
-    "moduleResolution": "bundler",
-    "allowImportingTsExtensions": false,
-    "resolveJsonModule": true,
-    "isolatedModules": true,
-    "noEmit": true,
-    "jsx": "react-jsx",
-    "strict": true,
-    "noUnusedLocals": false,
-    "noUnusedParameters": false,
-    "noFallthroughCasesInSwitch": true
-  },
-  "include": ["src"]
-}
-</file>
-
-<file path="vercel.json">
-{
-  "headers": [
-    {
-      "source": "/(.*)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "no-store, no-cache, must-revalidate, max-age=0"
-        }
-      ]
-    },
-    {
-      "source": "/assets/(.*)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=31536000, immutable"
-        }
-      ]
-    }
-  ]
-}
-</file>
-
-<file path="vite.config.ts">
-import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
-
-// https://vitejs.dev/config/
-export default defineConfig({
-  plugins: [
-    react(),
-    tailwindcss(),
-  ],
-  server: {
-    port: 3000,
-    host: true,
-  },
-  build: {
-    // 警告の閾値を 1000 kB (1MB) に引き上げ
-    chunkSizeWarningLimit: 1000,
-  },
-});
-</file>
-
 <file path="src/components/WritingSheet.tsx">
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { State } from 'ts-fsrs';
@@ -1648,6 +1029,1395 @@ export const WritingSheet: React.FC<WritingSheetProps> = ({
         onAddWordToDeck={onAddWordToDeck}
         zIndexClass="z-[60]"
       />
+    </>
+  );
+};
+</file>
+
+<file path="src/services/dictionaryService.ts">
+import { supabase } from './supabase';
+import type { AppSettings, DictionaryEntry } from '../types';
+
+const LOCAL_DICT_KEY = 'tangoist_dictionary_cache';
+
+export function normalizeDictionaryWord(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '')
+    .toLowerCase();
+}
+
+function getLocalDictCache(): Record<string, DictionaryEntry> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(LOCAL_DICT_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalDictEntry(entry: DictionaryEntry): void {
+  try {
+    const cache = getLocalDictCache();
+    cache[entry.word] = entry;
+    localStorage.setItem(LOCAL_DICT_KEY, JSON.stringify(cache));
+  } catch {
+    // 容量超過時は無視
+  }
+}
+
+function mapDBToEntry(row: any): DictionaryEntry {
+  return {
+    word: row.word,
+    displayWord: row.display_word || row.word,
+    partOfSpeech: row.part_of_speech || '',
+    meaningJa: row.meaning_ja || '',
+    nuanceJa: row.nuance_ja || '',
+    createdAt: row.created_at || new Date().toISOString(),
+  };
+}
+
+export async function lookupWordWithGemini(
+  rawWord: string,
+  contextSentence: string,
+  settings: AppSettings
+): Promise<{ entry: DictionaryEntry; fromCache: boolean }> {
+  const normalized = normalizeDictionaryWord(rawWord);
+  if (!normalized) {
+    throw new Error('有効な英単語を選択してください。');
+  }
+
+  // 1. ローカルキャッシュ検索
+  const localCache = getLocalDictCache();
+  if (localCache[normalized]) {
+    return { entry: localCache[normalized], fromCache: true };
+  }
+
+  // 2. Supabase キャッシュ検索
+  const { data: existingRow } = await supabase
+    .from('dictionary_entries')
+    .select('word, display_word, part_of_speech, meaning_ja, nuance_ja, created_at')
+    .eq('word', normalized)
+    .maybeSingle();
+
+  if (existingRow) {
+    const entry = mapDBToEntry(existingRow);
+    saveLocalDictEntry(entry);
+    return { entry, fromCache: true };
+  }
+
+  // 3. 未登録時のみ Gemini API で生成（見出し語・品詞・意味・一言コアイメージの4項目のみ）
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを登録してください。');
+  }
+
+  const systemPrompt = `あなたは英語学習者向けの優れた英和辞典編集者です。
+指定された英単語（または熟語）について、日本の学習者が直感的に理解できる簡潔な辞書データをJSON形式で生成してください。
+文脈（contextSentence）が与えられた場合は、その文脈での意味を最優先に含めつつ、単語の基本的な意味も簡潔にまとめてください。
+
+【出力JSONスキーマ】
+{
+  "displayWord": "見出し語（原形または標準表記）",
+  "partOfSpeech": "品詞（例: 形容詞 / 名詞）",
+  "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
+  "nuanceJa": "コアイメージや使い分けの超簡潔な解説（1文のみ・40文字以内目安）"
+}`;
+
+  const userPrompt = `単語: ${normalized}${
+    contextSentence ? `\n文脈: ${contextSentence}` : ''
+  }`;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: 'minimal' },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini API エラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJson =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
+    '{}';
+  const parsed = JSON.parse(rawJson);
+
+  const entry: DictionaryEntry = {
+    word: normalized,
+    displayWord: String(parsed.displayWord || normalized).trim(),
+    partOfSpeech: String(parsed.partOfSpeech || '').trim(),
+    meaningJa: String(parsed.meaningJa || '意味を取得できませんでした').trim(),
+    nuanceJa: String(parsed.nuanceJa || '').trim(),
+    createdAt: new Date().toISOString(),
+  };
+
+  saveLocalDictEntry(entry);
+
+  await supabase
+    .from('dictionary_entries')
+    .upsert(
+      {
+        word: entry.word,
+        display_word: entry.displayWord,
+        part_of_speech: entry.partOfSpeech,
+        meaning_ja: entry.meaningJa,
+        nuance_ja: entry.nuanceJa,
+      },
+      { onConflict: 'word' }
+    )
+    .then(({ error }) => {
+      if (error) console.warn('Supabase辞書保存スキップ:', error.message);
+    });
+
+  return { entry, fromCache: false };
+}
+</file>
+
+<file path="src/services/pushService.ts">
+import { supabase } from './supabase';
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(new ArrayBuffer(rawData.length));
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+// Service Workerの登録（アプリ起動時に呼ぶ）
+export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+    return null;
+  }
+  try {
+    return await navigator.serviceWorker.register('/sw.js');
+  } catch (err) {
+    console.error('Service Worker 登録エラー:', err);
+    return null;
+  }
+}
+
+// Push通知の許可取得＆Supabaseへの購読情報保存
+export async function subscribePushNotification(userId: string): Promise<void> {
+  if (!('Notification' in window) || !('PushManager' in window)) {
+    throw new Error('この端末・ブラウザはプッシュ通知に対応していません（ホーム画面に追加してお試しください）');
+  }
+
+  const vapidPublicKey = import.meta.env.VITE_VAPID_PUBLIC_KEY;
+  if (!vapidPublicKey) {
+    throw new Error('環境変数 VITE_VAPID_PUBLIC_KEY が設定されていません');
+  }
+
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') {
+    throw new Error('通知の権限が許可されませんでした。端末の設定から通知をオンにしてください');
+  }
+
+  const registration = await navigator.serviceWorker.ready;
+  let subscription = await registration.pushManager.getSubscription();
+
+  if (!subscription) {
+    subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+    });
+  }
+
+  const subJson = subscription.toJSON();
+  const { error } = await supabase.from('push_subscriptions').upsert(
+    {
+      user_id: userId,
+      endpoint: subJson.endpoint,
+      subscription: subJson,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'endpoint' }
+  );
+
+  if (error) {
+    throw new Error('購読情報の保存に失敗しました: ' + error.message);
+  }
+}
+
+// 購読解除
+export async function unsubscribePushNotification(userId: string): Promise<void> {
+  if (!('serviceWorker' in navigator)) return;
+  const registration = await navigator.serviceWorker.ready;
+  const subscription = await registration.pushManager.getSubscription();
+  if (subscription) {
+    const endpoint = subscription.endpoint;
+    await subscription.unsubscribe();
+    await supabase
+      .from('push_subscriptions')
+      .delete()
+      .eq('user_id', userId)
+      .eq('endpoint', endpoint);
+  }
+}
+
+// スマホの通知欄に残っている通知を確実に消す
+export async function clearActiveDueNotifications(): Promise<void> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+  try {
+    const registration = await navigator.serviceWorker.ready;
+
+    // 1. SWスレッド側に直接消去させる（モバイルPWAで最も確実）
+    if (registration.active) {
+      registration.active.postMessage({ type: 'CLEAR_NOTIFICATIONS' });
+    } else if (navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_NOTIFICATIONS' });
+    }
+
+    // 2. フォールバックとしてメインスレッドからも全通知を取得して閉じる
+    const notifications = await registration.getNotifications();
+    notifications.forEach((n) => n.close());
+  } catch {
+    // 無視
+  }
+}
+
+// アプリアイコンのバッジを現在の復習待ち枚数と同期する（0枚のときだけ消す）
+export async function syncAppBadge(dueCount: number): Promise<void> {
+  if (typeof navigator === 'undefined') return;
+  try {
+    if (dueCount > 0 && 'setAppBadge' in navigator) {
+      await (navigator as any).setAppBadge(dueCount);
+    } else if (dueCount <= 0 && 'clearAppBadge' in navigator) {
+      await (navigator as any).clearAppBadge();
+    }
+  } catch {
+
+  }
+}
+</file>
+
+<file path="src/services/supabase.ts">
+import { createClient } from '@supabase/supabase-js';
+
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
+const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+
+export const supabase = createClient(supabaseUrl, supabaseKey);
+
+// Googleログイン処理
+export async function signInWithGoogle() {
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: window.location.origin,
+    },
+  });
+  if (error) {
+    console.error('Googleログイン失敗:', error);
+    alert('ログインに失敗しました: ' + error.message);
+  }
+}
+
+// ログアウト処理
+export async function signOut() {
+  const { error } = await supabase.auth.signOut();
+  if (error) {
+    console.error('ログアウト失敗:', error);
+    alert('ログアウトに失敗しました: ' + error.message);
+  }
+}
+</file>
+
+<file path="src/services/writingService.ts">
+import type {
+  AppSettings,
+  Flashcard,
+  StoryModelType,
+  WritingFeedback,
+  WritingPrompt,
+  WritingTargetWord,
+  WritingWordLimitType,
+} from '../types';
+
+export const WORD_LIMIT_LABELS: Record<
+  WritingWordLimitType,
+  { label: string; min?: number; max?: number; promptInstruction: string }
+> = {
+  none: {
+    label: '語数指定なし',
+    promptInstruction: 'No strict word count limit (aim for 2-4 clear sentences).',
+  },
+  '30-50': {
+    label: '30〜50語',
+    min: 30,
+    max: 50,
+    promptInstruction: 'Target word count: 30 to 50 words.',
+  },
+  '80-120': {
+    label: '80〜120語',
+    min: 80,
+    max: 120,
+    promptInstruction: 'Target word count: 80 to 120 words.',
+  },
+  '150-200': {
+    label: '150〜200語',
+    min: 150,
+    max: 200,
+    promptInstruction: 'Target word count: 150 to 200 words.',
+  },
+};
+
+function getThinkingLevel(model: StoryModelType): 'minimal' | 'low' | 'medium' {
+  if (model === 'gemini-3.5-flash-lite') return 'minimal';
+  if (model === 'gemini-4-carbon') return 'medium';
+  return 'low';
+}
+
+/**
+ * ターゲット単語（1〜2語）をユーザー自身が回答内で自然に使いたくなる英語のQuestionを生成
+ */
+export async function generateWritingPrompt(
+  selectedCards: Flashcard[],
+  wordLimit: WritingWordLimitType,
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<WritingPrompt> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを設定してください。');
+  }
+
+  const targetWords: WritingTargetWord[] = selectedCards.map((c) => ({
+    id: c.id,
+    deckId: c.deckId,
+    term: c.term,
+    definition: c.definition,
+  }));
+
+  const wordListText = targetWords
+    .map((w) => `- "${w.term}" (meaning: ${w.definition})`)
+    .join('\n');
+
+  const limitInfo = WORD_LIMIT_LABELS[wordLimit];
+
+  const systemPrompt = `You are an expert English writing instructor and exam creator (IELTS / TOEFL / Eiken).
+Create a realistic, thought-provoking English opinion question designed so that the student can naturally use ALL of the given required target words in their English response.
+
+【Strict Rules】
+1. "promptEn" MUST be written 100% in natural English (2-3 sentences). NEVER include Japanese in "promptEn".
+2. DO NOT include the required target words directly inside "promptEn" (avoid giving them away in the question text; instead, set up a clear scenario, debate, or opinion prompt where using those exact concepts is natural and helpful).
+3. Make the question clear, relatable, and engaging (e.g., asking whether the student agrees/disagrees or how they view a situation) so the student can write a structured English opinion.
+4. Provide a natural Japanese translation of the question in "promptJa" for reference.
+5. Output strictly valid JSON matching this schema:
+{
+  "topicType": "Question",
+  "promptEn": "Full English writing question...",
+  "promptJa": "問題文の自然な日本語訳"
+}`;
+
+  const userPrompt = `Required target words the student must use in their answer:\n${wordListText}\n\nLength guideline for the student's opinion: ${limitInfo.promptInstruction}`;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini API エラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJson =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text || '{}';
+  const parsed = JSON.parse(rawJson);
+
+  if (!parsed.promptEn) {
+    throw new Error('問題文の生成に失敗しました。もう一度お試しください。');
+  }
+
+  return {
+    id: `writing-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    topicType: 'Question',
+    promptEn: String(parsed.promptEn).trim(),
+    promptJa: String(parsed.promptJa || '').trim(),
+    targetWords,
+    wordLimit,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * ユーザーが書いた英文を添削（必須単語の使用有無・語法・コロケーションも厳密にチェック）
+ */
+export async function evaluateWritingAnswer(
+  prompt: WritingPrompt,
+  userText: string,
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<WritingFeedback> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを設定してください。');
+  }
+
+  const actualWordCount = userText
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
+
+  const limitInfo = WORD_LIMIT_LABELS[prompt.wordLimit];
+  const isWithinWordLimit =
+    prompt.wordLimit === 'none'
+      ? true
+      : actualWordCount >= (limitInfo.min ?? 0) &&
+        actualWordCount <= (limitInfo.max ?? 9999);
+
+  const targetWordsList = prompt.targetWords
+    .map((w) => `"${w.term}" (${w.definition})`)
+    .join(', ');
+
+  const systemPrompt = `You are a meticulous, encouraging native English writing tutor for Japanese learners.
+Evaluate and proofread the student's English opinion in response to the given English question, paying special attention to whether they used the required vocabulary accurately.
+
+【Evaluation Criteria】
+1. Required Vocabulary Usage: Did the student use ALL required words (${targetWordsList})? Inflections/conjugations are acceptable. Check if the part of speech, collocation, and nuance are natural. If any required word is missing or misused, deduct points and explain how to use it properly in "overallCommentJa" and "corrections".
+2. Task achievement & relevance to the English question.
+3. Grammar, tense, articles, prepositions, and sentence structure.
+4. Word count requirement: ${limitInfo.promptInstruction} (Student wrote ${actualWordCount} words).
+
+【Output Requirements】
+- "score": Integer from 0 to 100 reflecting overall quality, accuracy, and proper use of required words.
+- "overallCommentJa": Concise, constructive feedback in Japanese (2-3 sentences) commenting on how well the required words were used and summarizing key improvements.
+- "correctedFullText": The student's full response rewritten cleanly with all grammatical errors and unnatural phrasing fixed while preserving their original ideas and incorporating all required target words (${targetWordsList}) naturally.
+- "corrections": An array of specific sentence/phrase improvements (up to 6 most impactful points). Each item must have:
+  - "original": Exact snippet from the student's text
+  - "corrected": Improved English expression
+  - "category": One of "grammar", "vocabulary", "naturalness", "structure"
+  - "explanationJa": Clear explanation in Japanese of why the change makes it more accurate or natural
+- "modelAnswerEn": A high-scoring native-level model answer to the question${
+    prompt.wordLimit !== 'none' ? ` strictly within ${limitInfo.min}-${limitInfo.max} words` : ''
+  }, naturally using ALL required target words (${targetWordsList}).
+- "modelAnswerJa": Natural Japanese translation of "modelAnswerEn".
+
+Output strictly valid JSON matching this schema:
+{
+  "score": 85,
+  "overallCommentJa": "...",
+  "correctedFullText": "...",
+  "corrections": [
+    {
+      "original": "...",
+      "corrected": "...",
+      "category": "vocabulary",
+      "explanationJa": "..."
+    }
+  ],
+  "modelAnswerEn": "...",
+  "modelAnswerJa": "..."
+}`;
+
+  const userPrompt = `【Question (English)】
+${prompt.promptEn}
+
+【Required Target Words to Use】
+${targetWordsList}
+
+【Word Count Requirement】
+${limitInfo.label} (Student's word count: ${actualWordCount} words)
+
+【Student's Opinion】
+${userText.trim()}`;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: 'low' },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`添削APIエラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJson =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text || '{}';
+  const parsed = JSON.parse(rawJson);
+
+  return {
+    score: Math.max(0, Math.min(100, Math.round(Number(parsed.score) || 75))),
+    wordCount: actualWordCount,
+    isWithinWordLimit,
+    overallCommentJa: String(parsed.overallCommentJa || '').trim(),
+    correctedFullText: String(parsed.correctedFullText || userText).trim(),
+    corrections: Array.isArray(parsed.corrections)
+      ? parsed.corrections.map((c: any) => ({
+          original: String(c.original || '').trim(),
+          corrected: String(c.corrected || '').trim(),
+          category: ['grammar', 'vocabulary', 'naturalness', 'structure'].includes(c.category)
+            ? c.category
+            : 'naturalness',
+          explanationJa: String(c.explanationJa || '').trim(),
+        }))
+      : [],
+    modelAnswerEn: String(parsed.modelAnswerEn || '').trim(),
+    modelAnswerJa: String(parsed.modelAnswerJa || '').trim(),
+  };
+}
+</file>
+
+<file path="src/main.tsx">
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import App from './App';
+import './index.css';
+import { registerServiceWorker } from './services/pushService';
+
+registerServiceWorker();
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>
+);
+</file>
+
+<file path="src/vite-env.d.ts">
+/// <reference types="vite/client" />
+</file>
+
+<file path="supabase/functions/send-fsrs-push/index.ts">
+// @ts-nocheck
+import { createClient } from 'npm:@supabase/supabase-js@2';
+import webpush from 'npm:web-push@3.6.7';
+
+const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const vapidPublicKey = Deno.env.get('VAPID_PUBLIC_KEY')!;
+const vapidPrivateKey = Deno.env.get('VAPID_PRIVATE_KEY')!;
+const cronSecret = Deno.env.get('CRON_SECRET') || '';
+
+webpush.setVapidDetails(
+  'mailto:noreply@example.com',
+  vapidPublicKey,
+  vapidPrivateKey
+);
+
+Deno.serve(async (req) => {
+  if (cronSecret && req.headers.get('x-cron-secret') !== cronSecret) {
+    return new Response('Unauthorized', { status: 401 });
+  }
+
+  const supabase = createClient(supabaseUrl, serviceRoleKey);
+  const now = new Date();
+  const nowIso = now.toISOString();
+
+  const jstDate = new Date(now.getTime() + 9 * 60 * 60 * 1000);
+  const todayStr = jstDate.toISOString().slice(0, 10);
+  const currentMinutes = jstDate.getUTCHours() * 60 + jstDate.getUTCMinutes();
+
+  const { data: userSettingsList } = await supabase
+    .from('user_settings')
+    .select('user_id, settings');
+
+  if (!userSettingsList || userSettingsList.length === 0) {
+    return Response.json({ sent: 0, debug: ['no user_settings'] });
+  }
+
+  let sentCount = 0;
+  const debug: any[] = [];
+
+  for (const row of userSettingsList) {
+    const s = row.settings || {};
+    if (!s.notifyEnabled) {
+      debug.push({ user: row.user_id, skip: 'notifyEnabled is false' });
+      continue;
+    }
+
+    const userId = row.user_id;
+    const minDue = s.notifyMinDueCards ?? 5;
+    const maxPerDay = s.notifyMaxPerDay ?? 3;
+    const autoAccumulate = s.notifyAutoAccumulate ?? true;
+    const notifyTimes: string[] = Array.isArray(s.notifyTimes) ? s.notifyTimes : [];
+
+    const { data: subs } = await supabase
+      .from('push_subscriptions')
+      .select('endpoint, subscription')
+      .eq('user_id', userId);
+
+    if (!subs || subs.length === 0) {
+      debug.push({ user: userId, skip: 'no push_subscriptions' });
+      continue;
+    }
+
+    const { data: dueCountData, error: countErr } = await supabase
+      .rpc('get_user_due_count', { target_user_id: userId });
+
+    if (countErr) {
+      debug.push({ user: userId, countErr: countErr.message });
+      continue;
+    }
+
+    const dueCount = dueCountData ?? 0;
+
+
+    const { data: stateRow } = await supabase
+      .from('notification_states')
+      .select('*')
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    const prevCount = stateRow?.last_notified_due_count ?? 0;
+    const dailyCount =
+      stateRow?.last_scheduled_date === todayStr
+        ? stateRow.daily_scheduled_count
+        : 0;
+    const lastSlot = stateRow?.last_triggered_slot ?? '';
+
+    if (dueCount === 0) {
+      if (prevCount > 0) {
+        await supabase.from('notification_states').upsert({
+          user_id: userId,
+          last_notified_due_count: 0,
+          daily_scheduled_count: dailyCount,
+          last_scheduled_date: todayStr,
+          last_triggered_slot: lastSlot,
+          updated_at: nowIso,
+        });
+        for (const sub of subs) {
+          await webpush
+            .sendNotification(
+              sub.subscription,
+              JSON.stringify({ dueCount: 0, clearIfZero: true })
+            )
+            .catch(() => {});
+        }
+      }
+      debug.push({ user: userId, skip: 'dueCount is 0' });
+      continue;
+    }
+
+    if (dueCount < minDue) {
+      debug.push({ user: userId, skip: `dueCount(${dueCount}) < minDue(${minDue})` });
+      continue;
+    }
+
+    let matchedSlot = '';
+    for (const timeStr of notifyTimes) {
+      const [hh, mm] = timeStr.split(':').map(Number);
+      const targetMinutes = hh * 60 + mm;
+      if (Math.abs(currentMinutes - targetMinutes) <= 7) {
+        matchedSlot = `${todayStr} ${timeStr}`;
+        break;
+      }
+    }
+
+    const isScheduledTrigger =
+      matchedSlot !== '' &&
+      matchedSlot !== lastSlot &&
+      dailyCount < maxPerDay;
+
+    const isAccumulateTrigger =
+      !isScheduledTrigger && autoAccumulate && dueCount !== prevCount;
+
+    if (!isScheduledTrigger && !isAccumulateTrigger) {
+      debug.push({
+        user: userId,
+        skip: 'trigger condition not met',
+        dueCount,
+        prevCount,
+        autoAccumulate,
+      });
+      continue;
+    }
+
+    const payload = JSON.stringify({
+      title: 'Tangoist 復習リマインダー',
+      body: `現在 ${dueCount} 枚のカードが復習期日を迎えています。タップしてすぐ開始！`,
+      dueCount,
+      renotify: isScheduledTrigger,
+    });
+
+    let userSent = 0;
+    for (const sub of subs) {
+      try {
+        await webpush.sendNotification(sub.subscription, payload);
+        sentCount++;
+        userSent++;
+      } catch (err: any) {
+        console.error('Push failed:', err);
+        debug.push({
+          user: userId,
+          pushError: err?.message || String(err),
+          statusCode: err?.statusCode,
+          body: err?.body,
+        });
+        if (err?.statusCode === 404 || err?.statusCode === 410) {
+          await supabase
+            .from('push_subscriptions')
+            .delete()
+            .eq('endpoint', sub.endpoint);
+        }
+      }
+    }
+
+    if (userSent > 0) {
+      await supabase.from('notification_states').upsert({
+        user_id: userId,
+        last_notified_due_count: dueCount,
+        daily_scheduled_count: isScheduledTrigger ? dailyCount + 1 : dailyCount,
+        last_scheduled_date: todayStr,
+        last_triggered_slot: isScheduledTrigger ? matchedSlot : lastSlot,
+        updated_at: nowIso,
+      });
+    }
+  }
+
+  return Response.json({ sent: sentCount, debug });
+});
+</file>
+
+<file path=".gitignore">
+node_modules
+dist
+/.env
+supabase/.temp
+</file>
+
+<file path="index.html">
+<!DOCTYPE html>
+<html lang="ja" class="h-full">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#f8fafc" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Tangoist" />
+    <meta name="description" content="Anki FSRS x Quizlet-style UI 英単語学習アプリ" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" type="image/png" href="/icon.png" />
+    <link rel="apple-touch-icon" href="/icon.png" />
+
+    <title>Tangoist - FSRS 英単語カード</title>
+  </head>
+  <body class="h-full bg-slate-50 text-slate-900 select-none overflow-x-hidden font-sans antialiased">
+    <div id="root" class="h-full"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+</file>
+
+<file path="tsconfig.json">
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": false,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["src"]
+}
+</file>
+
+<file path="vercel.json">
+{
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store, no-cache, must-revalidate, max-age=0"
+        }
+      ]
+    },
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    }
+  ]
+}
+</file>
+
+<file path="vite.config.ts">
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
+
+// https://vitejs.dev/config/
+export default defineConfig({
+  plugins: [
+    react(),
+    tailwindcss(),
+  ],
+  server: {
+    port: 3000,
+    host: true,
+  },
+  build: {
+    // 警告の閾値を 1000 kB (1MB) に引き上げ
+    chunkSizeWarningLimit: 1000,
+  },
+});
+</file>
+
+<file path="src/components/Sidebar.tsx">
+import React, { useState, useMemo, useRef, useEffect } from 'react';
+import type { User } from '@supabase/supabase-js';
+import { State } from 'ts-fsrs';
+import {
+  Layers,
+  BookOpen,
+  Library,
+  Plus,
+  Search,
+  X,
+  User as UserIcon,
+  Activity,
+  ListFilter,
+  Check,
+} from 'lucide-react';
+import type { TabType, Flashcard, Deck } from '../types';
+import { FlashcardIcon } from './icons/FlashcardIcon';
+
+interface SidebarProps {
+  isOpen: boolean;
+  onClose: () => void;
+  currentTab: TabType;
+  onTabChange: (tab: TabType) => void;
+  dueCount: number;
+  totalDecks: number;
+  cards: Flashcard[];
+  decks: Deck[];
+  onSelectHistoryCard?: (card: Flashcard) => void;
+  user?: User | null;
+}
+
+const STATE_FILTER_OPTIONS: { value: State; label: string }[] = [
+  { value: State.New, label: '新規' },
+  { value: State.Learning, label: '学習中' },
+  { value: State.Review, label: '復習' },
+  { value: State.Relearning, label: '再学習' },
+];
+
+function formatRelativeDate(isoString: string): string {
+  const date = new Date(isoString);
+  if (isNaN(date.getTime())) return '';
+
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.floor((startOfToday - startOfTarget) / (1000 * 60 * 60 * 24));
+
+  if (diffDays <= 0) return '今日';
+  if (diffDays === 1) return '昨日';
+  if (diffDays < 7) return `${diffDays}日前`;
+  if (date.getFullYear() === now.getFullYear()) {
+    return `${date.getMonth() + 1}月${date.getDate()}日`;
+  }
+  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+export const Sidebar: React.FC<SidebarProps> = ({
+  isOpen,
+  onClose,
+  currentTab,
+  onTabChange,
+  dueCount,
+  cards,
+  onSelectHistoryCard,
+  user,
+}) => {
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterState, setFilterState] = useState<State | null>(null);
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [viewportStyle, setViewportStyle] = useState<{
+    height: number;
+    offsetTop: number;
+  } | null>(null);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isSearching) {
+      const timer = setTimeout(() => {
+        searchInputRef.current?.focus();
+      }, 50);
+      return () => clearTimeout(timer);
+    }
+  }, [isSearching]);
+
+  useEffect(() => {
+    if (!isOpen || !isSearching) {
+      setViewportStyle(null);
+      return;
+    }
+
+    const updateViewport = () => {
+      const vv = window.visualViewport;
+      if (vv) {
+        setViewportStyle({
+          height: vv.height,
+          offsetTop: vv.offsetTop,
+        });
+      }
+      if (window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+    };
+
+    updateViewport();
+    window.visualViewport?.addEventListener('resize', updateViewport);
+    window.visualViewport?.addEventListener('scroll', updateViewport);
+    return () => {
+      window.visualViewport?.removeEventListener('resize', updateViewport);
+      window.visualViewport?.removeEventListener('scroll', updateViewport);
+    };
+  }, [isOpen, isSearching]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setIsFilterOpen(false);
+      setIsSearching(false);
+      setSearchQuery('');
+    }
+  }, [isOpen]);
+
+  const handleSelectTab = (tab: TabType) => {
+    onTabChange(tab);
+    onClose();
+  };
+
+  const handleCloseSearch = () => {
+    setIsSearching(false);
+    setSearchQuery('');
+  };
+
+  const historyCards = useMemo(() => {
+    return [...cards]
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      )
+      .filter((card) => {
+        if (filterState === null) return true;
+        const currentState = card.fsrs?.state ?? State.New;
+        return currentState === filterState;
+      });
+  }, [cards, filterState]);
+
+  const searchResultCards = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return [...cards]
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      )
+      .filter((card) => {
+        if (!query) return true;
+        return (
+          card.term.toLowerCase().includes(query) ||
+          card.definition.toLowerCase().includes(query)
+        );
+      });
+  }, [cards, searchQuery]);
+
+  const selectedStateLabel = useMemo(() => {
+    if (filterState === null) return 'すべて';
+    return (
+      STATE_FILTER_OPTIONS.find((opt) => opt.value === filterState)?.label ??
+      'すべて'
+    );
+  }, [filterState]);
+
+  const avatarUrl = user?.user_metadata?.avatar_url;
+  const initial = user?.email?.charAt(0).toUpperCase();
+
+  const navItems: {
+    id: TabType;
+    label: string;
+    icon: React.ReactNode;
+    badge?: string | number;
+    badgeHighlight?: boolean;
+  }[] = [
+    {
+      id: 'study',
+      label: 'フラッシュカード',
+      icon: <FlashcardIcon size={18} />,
+      badge: dueCount > 0 ? (dueCount > 99 ? '99+' : dueCount) : undefined,
+      badgeHighlight: true,
+    },
+    {
+      id: 'story',
+      label: 'ストーリー',
+      icon: <BookOpen className="w-4 h-4" />,
+    },
+    {
+      id: 'library',
+      label: 'ライブラリ',
+      icon: <Library className="w-4 h-4" />,
+    },
+    {
+      id: 'calendar',
+      label: 'アクティビティ',
+      icon: <Activity className="w-4 h-4" />,
+    },
+  ];
+
+  const searchViewContent = (
+    <div className="relative flex flex-col h-full bg-slate-50 border-r border-slate-200/80 w-screen md:w-80 select-none overflow-hidden">
+      <div className="px-5 pt-4 pb-2 bg-slate-50/90 backdrop-blur-xs flex-shrink-0 z-10">
+        <span className="text-xs font-bold text-slate-500">
+          {searchQuery.trim() ? '検索結果' : '最近'}
+        </span>
+      </div>
+
+      <div className="flex-1 overflow-y-auto overscroll-contain px-2.5 pb-24 space-y-0.5">
+        {searchResultCards.length === 0 ? (
+          <div className="px-4 py-12 text-center text-xs text-slate-400">
+            一致する単語が見つかりません
+          </div>
+        ) : (
+          searchResultCards.map((card) => (
+            <button
+              key={card.id}
+              type="button"
+              onClick={() => {
+                onSelectHistoryCard?.(card);
+                handleCloseSearch();
+                onClose();
+              }}
+              className="w-full flex items-center justify-between px-3 py-3.5 rounded-2xl text-left hover:bg-slate-200/60 active:bg-slate-200/80 transition"
+            >
+              <div className="flex items-center space-x-3.5 min-w-0 pr-3">
+                <Layers className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                <div className="min-w-0 flex items-baseline space-x-2">
+                  <span className="text-[14px] text-slate-800 font-normal truncate">
+                    {card.term}
+                  </span>
+                  <span className="text-xs text-slate-400 truncate">
+                    {card.definition}
+                  </span>
+                </div>
+              </div>
+
+              <span className="text-xs text-slate-400 flex-shrink-0">
+                {formatRelativeDate(card.createdAt)}
+              </span>
+            </button>
+          ))
+        )}
+      </div>
+
+      <div className="absolute bottom-0 left-0 right-0 z-20 px-3 pt-6 pb-3 bg-gradient-to-t from-slate-50 via-slate-50/85 to-transparent pointer-events-none flex items-center space-x-2.5">
+        <div className="pointer-events-auto flex-1 flex items-center bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg shadow-slate-900/5 rounded-full px-4 py-2.5">
+          <Search className="w-5 h-5 text-slate-500 mr-3 flex-shrink-0" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="検索"
+            className="w-full bg-transparent text-[16px] md:text-sm text-slate-900 placeholder-slate-400 outline-none select-text"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={handleCloseSearch}
+          className="pointer-events-auto w-11 h-11 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg shadow-slate-900/5 hover:bg-slate-100 active:scale-95 flex items-center justify-center text-slate-700 transition flex-shrink-0"
+          aria-label="検索を閉じる"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+    </div>
+  );
+
+  const defaultSidebarContent = (
+    <div className="flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-80 select-none">
+      <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
+        <button
+          type="button"
+          onClick={() => handleSelectTab('study')}
+          className="text-left group px-1"
+        >
+          <span className="text-lg font-extrabold tracking-tight text-slate-900">
+            Tangoist
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setIsSearching(true)}
+          className="p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95"
+          aria-label="単語を検索"
+          title="単語を検索"
+        >
+          <Search className="w-5 h-5" />
+        </button>
+      </div>
+
+      <div className="px-3 py-1 space-y-0.5 flex-shrink-0">
+        {navItems.map((item) => {
+          const isActive = currentTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleSelectTab(item.id)}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-all ${
+                isActive
+                  ? 'bg-slate-200/80 text-slate-900 font-bold'
+                  : 'text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 font-medium'
+              }`}
+            >
+              <div className="flex items-center space-x-3">
+                <span className={isActive ? 'text-slate-900' : 'text-slate-400'}>
+                  {item.icon}
+                </span>
+                <span>{item.label}</span>
+              </div>
+
+              {item.badge !== undefined && (
+                <span
+                  className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full ${
+                    item.badgeHighlight
+                      ? 'bg-blue-600 text-white shadow-2xs'
+                      : 'bg-slate-200/80 text-slate-600'
+                  }`}
+                >
+                  {item.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex-1 flex flex-col min-h-0 mt-3 pt-3 border-t border-slate-200/70 relative">
+        <div className="flex items-center justify-between px-5 pb-1.5 flex-shrink-0 relative">
+          <span className="text-xs font-bold text-slate-500 truncate pr-2">
+            {selectedStateLabel}
+          </span>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setIsFilterOpen((prev) => !prev)}
+              className={`p-1.5 rounded-lg transition ${
+                filterState !== null
+                  ? 'text-slate-900 bg-slate-200/80'
+                  : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/60'
+              }`}
+              title="ステータスで絞り込み"
+              aria-label="ステータスで絞り込み"
+            >
+              <ListFilter className="w-4 h-4" />
+            </button>
+
+            {isFilterOpen && (
+              <div className="absolute right-0 top-full mt-1 w-44 bg-white border border-slate-200 rounded-2xl shadow-lg p-1 z-30">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterState(null);
+                    setIsFilterOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
+                    filterState === null
+                      ? 'bg-slate-200/80 text-slate-900 font-bold'
+                      : 'text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <span>すべて</span>
+                  {filterState === null && <Check className="w-3.5 h-3.5" />}
+                </button>
+                {STATE_FILTER_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => {
+                      setFilterState(opt.value);
+                      setIsFilterOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
+                      filterState === opt.value
+                        ? 'bg-slate-200/80 text-slate-900 font-bold'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span>{opt.label}</span>
+                    {filterState === opt.value && (
+                      <Check className="w-3.5 h-3.5 flex-shrink-0" />
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-3 pb-6 space-y-0.5">
+          {historyCards.length === 0 ? (
+            <div className="px-3 py-6 text-center text-xs text-slate-400">
+              {filterState === null
+                ? '追加した単語がここに表示されます'
+                : '該当する単語がありません'}
+            </div>
+          ) : (
+            historyCards.map((card) => (
+              <button
+                key={card.id}
+                type="button"
+                onClick={() => {
+                  onSelectHistoryCard?.(card);
+                  onClose();
+                }}
+                className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-left text-slate-700 hover:bg-slate-200/70 active:bg-slate-200 transition group"
+              >
+                <span className="text-[13px] font-medium text-slate-800 truncate pr-2">
+                  {card.term}
+                </span>
+                <span className="text-[11px] text-slate-400 truncate max-w-[45%] flex-shrink-0 group-hover:text-slate-600">
+                  {card.definition}
+                </span>
+              </button>
+            ))
+          )}
+        </div>
+
+        <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-6 bg-gradient-to-t from-slate-50 to-transparent" />
+      </div>
+
+      {/* 最下部フッター（左下：アカウント/設定アバター、右下：ピル型「+ 新規作成」ボタン） */}
+      <div className="px-4 py-3.5 flex items-center justify-between gap-3 flex-shrink-0 bg-slate-50/95">
+        <button
+          type="button"
+          onClick={() => handleSelectTab('settings')}
+          title="設定・アカウント"
+          aria-label="設定・アカウント"
+          className={`relative rounded-full transition active:scale-95 flex-shrink-0 ${
+            currentTab === 'settings'
+              ? 'ring-2 ring-blue-600 ring-offset-2'
+              : 'hover:opacity-85'
+          }`}
+        >
+          {user ? (
+            avatarUrl ? (
+              <img
+                src={avatarUrl}
+                alt="Avatar"
+                className="w-10 h-10 rounded-full object-cover border border-slate-200"
+              />
+            ) : (
+              <div className="w-10 h-10 rounded-full bg-orange-600 text-white flex items-center justify-center text-sm font-bold shadow-xs">
+                {initial || 'U'}
+              </div>
+            )
+          ) : (
+            <div className="w-10 h-10 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center">
+              <UserIcon className="w-5 h-5" />
+            </div>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleSelectTab('add')}
+          className={`flex items-center justify-center space-x-1.5 px-5 py-2.5 rounded-full text-sm font-bold shadow-md transition-all active:scale-95 ${
+            currentTab === 'add'
+              ? 'bg-blue-700 text-white ring-2 ring-blue-600/25 shadow-blue-600/20'
+              : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/20'
+          }`}
+        >
+          <Plus className="w-4 h-4 stroke-[2.5]" />
+          <span>新規作成</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  const activeContent = isSearching ? searchViewContent : defaultSidebarContent;
+
+  return (
+    <>
+      <aside className="hidden md:block h-screen sticky top-0 flex-shrink-0 z-30">
+        {activeContent}
+      </aside>
+
+      {isOpen && (
+        <div
+          className="fixed left-0 right-0 z-50 md:hidden flex overflow-hidden"
+          style={{
+            top: viewportStyle ? `${viewportStyle.offsetTop}px` : '0px',
+            height: viewportStyle ? `${viewportStyle.height}px` : '100dvh',
+          }}
+        >
+          <div
+            className="fixed inset-0 bg-slate-900/30 backdrop-blur-xs transition-opacity"
+            onClick={onClose}
+          />
+          <div className="relative z-10 h-full animate-fade-in">
+            {activeContent}
+          </div>
+        </div>
+      )}
     </>
   );
 };
@@ -3253,514 +4023,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 };
 </file>
 
-<file path="src/components/Sidebar.tsx">
-import React, { useState, useMemo, useRef, useEffect } from 'react';
-import type { User } from '@supabase/supabase-js';
-import { State } from 'ts-fsrs';
-import {
-  Layers,
-  BookOpen,
-  Library,
-  Plus,
-  Search,
-  X,
-  User as UserIcon,
-  Activity,
-  ListFilter,
-  Check,
-} from 'lucide-react';
-import type { TabType, Flashcard, Deck } from '../types';
-import { FlashcardIcon } from './icons/FlashcardIcon';
-
-interface SidebarProps {
-  isOpen: boolean;
-  onClose: () => void;
-  currentTab: TabType;
-  onTabChange: (tab: TabType) => void;
-  dueCount: number;
-  totalDecks: number;
-  cards: Flashcard[];
-  decks: Deck[];
-  onSelectHistoryCard?: (card: Flashcard) => void;
-  user?: User | null;
-}
-
-const STATE_FILTER_OPTIONS: { value: State; label: string }[] = [
-  { value: State.New, label: '新規' },
-  { value: State.Learning, label: '学習中' },
-  { value: State.Review, label: '復習' },
-  { value: State.Relearning, label: '再学習' },
-];
-
-function formatRelativeDate(isoString: string): string {
-  const date = new Date(isoString);
-  if (isNaN(date.getTime())) return '';
-
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-  const diffDays = Math.floor((startOfToday - startOfTarget) / (1000 * 60 * 60 * 24));
-
-  if (diffDays <= 0) return '今日';
-  if (diffDays === 1) return '昨日';
-  if (diffDays < 7) return `${diffDays}日前`;
-  if (date.getFullYear() === now.getFullYear()) {
-    return `${date.getMonth() + 1}月${date.getDate()}日`;
-  }
-  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
-}
-
-export const Sidebar: React.FC<SidebarProps> = ({
-  isOpen,
-  onClose,
-  currentTab,
-  onTabChange,
-  dueCount,
-  cards,
-  onSelectHistoryCard,
-  user,
-}) => {
-  const [isSearching, setIsSearching] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [filterState, setFilterState] = useState<State | null>(null);
-  const [isFilterOpen, setIsFilterOpen] = useState(false);
-  const [viewportStyle, setViewportStyle] = useState<{
-    height: number;
-    offsetTop: number;
-  } | null>(null);
-
-  const searchInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (isSearching) {
-      const timer = setTimeout(() => {
-        searchInputRef.current?.focus();
-      }, 50);
-      return () => clearTimeout(timer);
-    }
-  }, [isSearching]);
-
-  useEffect(() => {
-    if (!isOpen || !isSearching) {
-      setViewportStyle(null);
-      return;
-    }
-
-    const updateViewport = () => {
-      const vv = window.visualViewport;
-      if (vv) {
-        setViewportStyle({
-          height: vv.height,
-          offsetTop: vv.offsetTop,
-        });
-      }
-      if (window.scrollY !== 0) {
-        window.scrollTo(0, 0);
-      }
-    };
-
-    updateViewport();
-    window.visualViewport?.addEventListener('resize', updateViewport);
-    window.visualViewport?.addEventListener('scroll', updateViewport);
-    return () => {
-      window.visualViewport?.removeEventListener('resize', updateViewport);
-      window.visualViewport?.removeEventListener('scroll', updateViewport);
-    };
-  }, [isOpen, isSearching]);
-
-  useEffect(() => {
-    if (!isOpen) {
-      setIsFilterOpen(false);
-      setIsSearching(false);
-      setSearchQuery('');
-    }
-  }, [isOpen]);
-
-  const handleSelectTab = (tab: TabType) => {
-    onTabChange(tab);
-    onClose();
-  };
-
-  const handleCloseSearch = () => {
-    setIsSearching(false);
-    setSearchQuery('');
-  };
-
-  const historyCards = useMemo(() => {
-    return [...cards]
-      .sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      )
-      .filter((card) => {
-        if (filterState === null) return true;
-        const currentState = card.fsrs?.state ?? State.New;
-        return currentState === filterState;
-      });
-  }, [cards, filterState]);
-
-  const searchResultCards = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    return [...cards]
-      .sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      )
-      .filter((card) => {
-        if (!query) return true;
-        return (
-          card.term.toLowerCase().includes(query) ||
-          card.definition.toLowerCase().includes(query)
-        );
-      });
-  }, [cards, searchQuery]);
-
-  const selectedStateLabel = useMemo(() => {
-    if (filterState === null) return 'すべて';
-    return (
-      STATE_FILTER_OPTIONS.find((opt) => opt.value === filterState)?.label ??
-      'すべて'
-    );
-  }, [filterState]);
-
-  const avatarUrl = user?.user_metadata?.avatar_url;
-  const initial = user?.email?.charAt(0).toUpperCase();
-
-  const navItems: {
-    id: TabType;
-    label: string;
-    icon: React.ReactNode;
-    badge?: string | number;
-    badgeHighlight?: boolean;
-  }[] = [
-    {
-      id: 'study',
-      label: 'フラッシュカード',
-      icon: <FlashcardIcon size={18} />,
-      badge: dueCount > 0 ? (dueCount > 99 ? '99+' : dueCount) : undefined,
-      badgeHighlight: true,
-    },
-    {
-      id: 'story',
-      label: 'ストーリー',
-      icon: <BookOpen className="w-4 h-4" />,
-    },
-    {
-      id: 'library',
-      label: 'ライブラリ',
-      icon: <Library className="w-4 h-4" />,
-    },
-    {
-      id: 'calendar',
-      label: 'アクティビティ',
-      icon: <Activity className="w-4 h-4" />,
-    },
-  ];
-
-  const searchViewContent = (
-    <div className="relative flex flex-col h-full bg-slate-50 border-r border-slate-200/80 w-screen md:w-80 select-none overflow-hidden">
-      <div className="px-5 pt-4 pb-2 bg-slate-50/90 backdrop-blur-xs flex-shrink-0 z-10">
-        <span className="text-xs font-bold text-slate-500">
-          {searchQuery.trim() ? '検索結果' : '最近'}
-        </span>
-      </div>
-
-      <div className="flex-1 overflow-y-auto overscroll-contain px-2.5 pb-24 space-y-0.5">
-        {searchResultCards.length === 0 ? (
-          <div className="px-4 py-12 text-center text-xs text-slate-400">
-            一致する単語が見つかりません
-          </div>
-        ) : (
-          searchResultCards.map((card) => (
-            <button
-              key={card.id}
-              type="button"
-              onClick={() => {
-                onSelectHistoryCard?.(card);
-                handleCloseSearch();
-                onClose();
-              }}
-              className="w-full flex items-center justify-between px-3 py-3.5 rounded-2xl text-left hover:bg-slate-200/60 active:bg-slate-200/80 transition"
-            >
-              <div className="flex items-center space-x-3.5 min-w-0 pr-3">
-                <Layers className="w-4 h-4 text-slate-400 flex-shrink-0" />
-                <div className="min-w-0 flex items-baseline space-x-2">
-                  <span className="text-[14px] text-slate-800 font-normal truncate">
-                    {card.term}
-                  </span>
-                  <span className="text-xs text-slate-400 truncate">
-                    {card.definition}
-                  </span>
-                </div>
-              </div>
-
-              <span className="text-xs text-slate-400 flex-shrink-0">
-                {formatRelativeDate(card.createdAt)}
-              </span>
-            </button>
-          ))
-        )}
-      </div>
-
-      <div className="absolute bottom-0 left-0 right-0 z-20 px-3 pt-6 pb-3 bg-gradient-to-t from-slate-50 via-slate-50/85 to-transparent pointer-events-none flex items-center space-x-2.5">
-        <div className="pointer-events-auto flex-1 flex items-center bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg shadow-slate-900/5 rounded-full px-4 py-2.5">
-          <Search className="w-5 h-5 text-slate-500 mr-3 flex-shrink-0" />
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="検索"
-            className="w-full bg-transparent text-[16px] md:text-sm text-slate-900 placeholder-slate-400 outline-none select-text"
-          />
-        </div>
-
-        <button
-          type="button"
-          onClick={handleCloseSearch}
-          className="pointer-events-auto w-11 h-11 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg shadow-slate-900/5 hover:bg-slate-100 active:scale-95 flex items-center justify-center text-slate-700 transition flex-shrink-0"
-          aria-label="検索を閉じる"
-        >
-          <X className="w-5 h-5" />
-        </button>
-      </div>
-    </div>
-  );
-
-  const defaultSidebarContent = (
-    <div className="flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-80 select-none">
-      <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
-        <button
-          type="button"
-          onClick={() => handleSelectTab('study')}
-          className="text-left group px-1"
-        >
-          <span className="text-lg font-extrabold tracking-tight text-slate-900">
-            Tangoist
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setIsSearching(true)}
-          className="p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95"
-          aria-label="単語を検索"
-          title="単語を検索"
-        >
-          <Search className="w-5 h-5" />
-        </button>
-      </div>
-
-      <div className="px-3 py-1 space-y-0.5 flex-shrink-0">
-        {navItems.map((item) => {
-          const isActive = currentTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleSelectTab(item.id)}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-all ${
-                isActive
-                  ? 'bg-slate-200/80 text-slate-900 font-bold'
-                  : 'text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 font-medium'
-              }`}
-            >
-              <div className="flex items-center space-x-3">
-                <span className={isActive ? 'text-slate-900' : 'text-slate-400'}>
-                  {item.icon}
-                </span>
-                <span>{item.label}</span>
-              </div>
-
-              {item.badge !== undefined && (
-                <span
-                  className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full ${
-                    item.badgeHighlight
-                      ? 'bg-blue-600 text-white shadow-2xs'
-                      : 'bg-slate-200/80 text-slate-600'
-                  }`}
-                >
-                  {item.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="flex-1 flex flex-col min-h-0 mt-3 pt-3 border-t border-slate-200/70 relative">
-        <div className="flex items-center justify-between px-5 pb-1.5 flex-shrink-0 relative">
-          <span className="text-xs font-bold text-slate-500 truncate pr-2">
-            {selectedStateLabel}
-          </span>
-
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setIsFilterOpen((prev) => !prev)}
-              className={`p-1.5 rounded-lg transition ${
-                filterState !== null
-                  ? 'text-slate-900 bg-slate-200/80'
-                  : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/60'
-              }`}
-              title="ステータスで絞り込み"
-              aria-label="ステータスで絞り込み"
-            >
-              <ListFilter className="w-4 h-4" />
-            </button>
-
-            {isFilterOpen && (
-              <div className="absolute right-0 top-full mt-1 w-44 bg-white border border-slate-200 rounded-2xl shadow-lg p-1 z-30">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFilterState(null);
-                    setIsFilterOpen(false);
-                  }}
-                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
-                    filterState === null
-                      ? 'bg-slate-200/80 text-slate-900 font-bold'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <span>すべて</span>
-                  {filterState === null && <Check className="w-3.5 h-3.5" />}
-                </button>
-                {STATE_FILTER_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => {
-                      setFilterState(opt.value);
-                      setIsFilterOpen(false);
-                    }}
-                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
-                      filterState === opt.value
-                        ? 'bg-slate-200/80 text-slate-900 font-bold'
-                        : 'text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <span>{opt.label}</span>
-                    {filterState === opt.value && (
-                      <Check className="w-3.5 h-3.5 flex-shrink-0" />
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-3 pb-6 space-y-0.5">
-          {historyCards.length === 0 ? (
-            <div className="px-3 py-6 text-center text-xs text-slate-400">
-              {filterState === null
-                ? '追加した単語がここに表示されます'
-                : '該当する単語がありません'}
-            </div>
-          ) : (
-            historyCards.map((card) => (
-              <button
-                key={card.id}
-                type="button"
-                onClick={() => {
-                  onSelectHistoryCard?.(card);
-                  onClose();
-                }}
-                className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-left text-slate-700 hover:bg-slate-200/70 active:bg-slate-200 transition group"
-              >
-                <span className="text-[13px] font-medium text-slate-800 truncate pr-2">
-                  {card.term}
-                </span>
-                <span className="text-[11px] text-slate-400 truncate max-w-[45%] flex-shrink-0 group-hover:text-slate-600">
-                  {card.definition}
-                </span>
-              </button>
-            ))
-          )}
-        </div>
-
-        <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-6 bg-gradient-to-t from-slate-50 to-transparent" />
-      </div>
-
-      {/* 最下部フッター（左下：アカウント/設定アバター、右下：ピル型「+ 新規作成」ボタン） */}
-      <div className="px-4 py-3.5 flex items-center justify-between gap-3 flex-shrink-0 bg-slate-50/95">
-        <button
-          type="button"
-          onClick={() => handleSelectTab('settings')}
-          title="設定・アカウント"
-          aria-label="設定・アカウント"
-          className={`relative rounded-full transition active:scale-95 flex-shrink-0 ${
-            currentTab === 'settings'
-              ? 'ring-2 ring-blue-600 ring-offset-2'
-              : 'hover:opacity-85'
-          }`}
-        >
-          {user ? (
-            avatarUrl ? (
-              <img
-                src={avatarUrl}
-                alt="Avatar"
-                className="w-10 h-10 rounded-full object-cover border border-slate-200"
-              />
-            ) : (
-              <div className="w-10 h-10 rounded-full bg-orange-600 text-white flex items-center justify-center text-sm font-bold shadow-xs">
-                {initial || 'U'}
-              </div>
-            )
-          ) : (
-            <div className="w-10 h-10 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center">
-              <UserIcon className="w-5 h-5" />
-            </div>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => handleSelectTab('add')}
-          className={`flex items-center justify-center space-x-1.5 px-5 py-2.5 rounded-full text-sm font-bold shadow-md transition-all active:scale-95 ${
-            currentTab === 'add'
-              ? 'bg-blue-700 text-white ring-2 ring-blue-600/25 shadow-blue-600/20'
-              : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/20'
-          }`}
-        >
-          <Plus className="w-4 h-4 stroke-[2.5]" />
-          <span>新規作成</span>
-        </button>
-      </div>
-    </div>
-  );
-
-  const activeContent = isSearching ? searchViewContent : defaultSidebarContent;
-
-  return (
-    <>
-      <aside className="hidden md:block h-screen sticky top-0 flex-shrink-0 z-30">
-        {activeContent}
-      </aside>
-
-      {isOpen && (
-        <div
-          className="fixed left-0 right-0 z-50 md:hidden flex overflow-hidden"
-          style={{
-            top: viewportStyle ? `${viewportStyle.offsetTop}px` : '0px',
-            height: viewportStyle ? `${viewportStyle.height}px` : '100dvh',
-          }}
-        >
-          <div
-            className="fixed inset-0 bg-slate-900/30 backdrop-blur-xs transition-opacity"
-            onClick={onClose}
-          />
-          <div className="relative z-10 h-full animate-fade-in">
-            {activeContent}
-          </div>
-        </div>
-      )}
-    </>
-  );
-};
-</file>
-
 <file path="src/services/fsrsService.ts">
 import {
   fsrs,
@@ -3971,268 +4233,6 @@ export function getTodayStoryTargetCards(
 }
 </file>
 
-<file path="src/services/writingService.ts">
-import type {
-  AppSettings,
-  Flashcard,
-  StoryModelType,
-  WritingFeedback,
-  WritingPrompt,
-  WritingTargetWord,
-  WritingWordLimitType,
-} from '../types';
-
-export const WORD_LIMIT_LABELS: Record<
-  WritingWordLimitType,
-  { label: string; min?: number; max?: number; promptInstruction: string }
-> = {
-  none: {
-    label: '語数指定なし',
-    promptInstruction: 'No strict word count limit (aim for 2-4 clear sentences).',
-  },
-  '30-50': {
-    label: '30〜50語',
-    min: 30,
-    max: 50,
-    promptInstruction: 'Target word count: 30 to 50 words.',
-  },
-  '80-120': {
-    label: '80〜120語',
-    min: 80,
-    max: 120,
-    promptInstruction: 'Target word count: 80 to 120 words.',
-  },
-  '150-200': {
-    label: '150〜200語',
-    min: 150,
-    max: 200,
-    promptInstruction: 'Target word count: 150 to 200 words.',
-  },
-};
-
-function getThinkingLevel(model: StoryModelType): 'minimal' | 'low' | 'medium' {
-  if (model === 'gemini-3.5-flash-lite') return 'minimal';
-  if (model === 'gemini-4-carbon') return 'medium';
-  return 'low';
-}
-
-/**
- * ターゲット単語（1〜2語）をユーザー自身が回答内で自然に使いたくなる英語のQuestionを生成
- */
-export async function generateWritingPrompt(
-  selectedCards: Flashcard[],
-  wordLimit: WritingWordLimitType,
-  model: StoryModelType,
-  settings: AppSettings
-): Promise<WritingPrompt> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを設定してください。');
-  }
-
-  const targetWords: WritingTargetWord[] = selectedCards.map((c) => ({
-    id: c.id,
-    deckId: c.deckId,
-    term: c.term,
-    definition: c.definition,
-  }));
-
-  const wordListText = targetWords
-    .map((w) => `- "${w.term}" (meaning: ${w.definition})`)
-    .join('\n');
-
-  const limitInfo = WORD_LIMIT_LABELS[wordLimit];
-
-  const systemPrompt = `You are an expert English writing instructor and exam creator (IELTS / TOEFL / Eiken).
-Create a realistic, thought-provoking English opinion question designed so that the student can naturally use ALL of the given required target words in their English response.
-
-【Strict Rules】
-1. "promptEn" MUST be written 100% in natural English (2-3 sentences). NEVER include Japanese in "promptEn".
-2. DO NOT include the required target words directly inside "promptEn" (avoid giving them away in the question text; instead, set up a clear scenario, debate, or opinion prompt where using those exact concepts is natural and helpful).
-3. Make the question clear, relatable, and engaging (e.g., asking whether the student agrees/disagrees or how they view a situation) so the student can write a structured English opinion.
-4. Provide a natural Japanese translation of the question in "promptJa" for reference.
-5. Output strictly valid JSON matching this schema:
-{
-  "topicType": "Question",
-  "promptEn": "Full English writing question...",
-  "promptJa": "問題文の自然な日本語訳"
-}`;
-
-  const userPrompt = `Required target words the student must use in their answer:\n${wordListText}\n\nLength guideline for the student's opinion: ${limitInfo.promptInstruction}`;
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text || '{}';
-  const parsed = JSON.parse(rawJson);
-
-  if (!parsed.promptEn) {
-    throw new Error('問題文の生成に失敗しました。もう一度お試しください。');
-  }
-
-  return {
-    id: `writing-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    topicType: 'Question',
-    promptEn: String(parsed.promptEn).trim(),
-    promptJa: String(parsed.promptJa || '').trim(),
-    targetWords,
-    wordLimit,
-    createdAt: new Date().toISOString(),
-  };
-}
-
-/**
- * ユーザーが書いた英文を添削（必須単語の使用有無・語法・コロケーションも厳密にチェック）
- */
-export async function evaluateWritingAnswer(
-  prompt: WritingPrompt,
-  userText: string,
-  model: StoryModelType,
-  settings: AppSettings
-): Promise<WritingFeedback> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを設定してください。');
-  }
-
-  const actualWordCount = userText
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean).length;
-
-  const limitInfo = WORD_LIMIT_LABELS[prompt.wordLimit];
-  const isWithinWordLimit =
-    prompt.wordLimit === 'none'
-      ? true
-      : actualWordCount >= (limitInfo.min ?? 0) &&
-        actualWordCount <= (limitInfo.max ?? 9999);
-
-  const targetWordsList = prompt.targetWords
-    .map((w) => `"${w.term}" (${w.definition})`)
-    .join(', ');
-
-  const systemPrompt = `You are a meticulous, encouraging native English writing tutor for Japanese learners.
-Evaluate and proofread the student's English opinion in response to the given English question, paying special attention to whether they used the required vocabulary accurately.
-
-【Evaluation Criteria】
-1. Required Vocabulary Usage: Did the student use ALL required words (${targetWordsList})? Inflections/conjugations are acceptable. Check if the part of speech, collocation, and nuance are natural. If any required word is missing or misused, deduct points and explain how to use it properly in "overallCommentJa" and "corrections".
-2. Task achievement & relevance to the English question.
-3. Grammar, tense, articles, prepositions, and sentence structure.
-4. Word count requirement: ${limitInfo.promptInstruction} (Student wrote ${actualWordCount} words).
-
-【Output Requirements】
-- "score": Integer from 0 to 100 reflecting overall quality, accuracy, and proper use of required words.
-- "overallCommentJa": Concise, constructive feedback in Japanese (2-3 sentences) commenting on how well the required words were used and summarizing key improvements.
-- "correctedFullText": The student's full response rewritten cleanly with all grammatical errors and unnatural phrasing fixed while preserving their original ideas and incorporating all required target words (${targetWordsList}) naturally.
-- "corrections": An array of specific sentence/phrase improvements (up to 6 most impactful points). Each item must have:
-  - "original": Exact snippet from the student's text
-  - "corrected": Improved English expression
-  - "category": One of "grammar", "vocabulary", "naturalness", "structure"
-  - "explanationJa": Clear explanation in Japanese of why the change makes it more accurate or natural
-- "modelAnswerEn": A high-scoring native-level model answer to the question${
-    prompt.wordLimit !== 'none' ? ` strictly within ${limitInfo.min}-${limitInfo.max} words` : ''
-  }, naturally using ALL required target words (${targetWordsList}).
-- "modelAnswerJa": Natural Japanese translation of "modelAnswerEn".
-
-Output strictly valid JSON matching this schema:
-{
-  "score": 85,
-  "overallCommentJa": "...",
-  "correctedFullText": "...",
-  "corrections": [
-    {
-      "original": "...",
-      "corrected": "...",
-      "category": "vocabulary",
-      "explanationJa": "..."
-    }
-  ],
-  "modelAnswerEn": "...",
-  "modelAnswerJa": "..."
-}`;
-
-  const userPrompt = `【Question (English)】
-${prompt.promptEn}
-
-【Required Target Words to Use】
-${targetWordsList}
-
-【Word Count Requirement】
-${limitInfo.label} (Student's word count: ${actualWordCount} words)
-
-【Student's Opinion】
-${userText.trim()}`;
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: 'low' },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`添削APIエラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text || '{}';
-  const parsed = JSON.parse(rawJson);
-
-  return {
-    score: Math.max(0, Math.min(100, Math.round(Number(parsed.score) || 75))),
-    wordCount: actualWordCount,
-    isWithinWordLimit,
-    overallCommentJa: String(parsed.overallCommentJa || '').trim(),
-    correctedFullText: String(parsed.correctedFullText || userText).trim(),
-    corrections: Array.isArray(parsed.corrections)
-      ? parsed.corrections.map((c: any) => ({
-          original: String(c.original || '').trim(),
-          corrected: String(c.corrected || '').trim(),
-          category: ['grammar', 'vocabulary', 'naturalness', 'structure'].includes(c.category)
-            ? c.category
-            : 'naturalness',
-          explanationJa: String(c.explanationJa || '').trim(),
-        }))
-      : [],
-    modelAnswerEn: String(parsed.modelAnswerEn || '').trim(),
-    modelAnswerJa: String(parsed.modelAnswerJa || '').trim(),
-  };
-}
-</file>
-
 <file path="src/index.css">
 @import "tailwindcss";
 
@@ -4288,87 +4288,6 @@ ${userText.trim()}`;
 
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.4);
-}
-</file>
-
-<file path="src/services/clozeService.ts">
-import type { AppSettings, Flashcard } from '../types';
-
-export interface ClozeCardData {
-  cardId: string;
-  clozeSentence: string;     // ターゲット単語が ( _____ ) になっている例文
-  paraphraseEn: string;      // ターゲット単語の短い英英定義（A2-B1語彙）
-  completedSentence: string; // 正解の単語が入った完全な例文（裏面用）
-  targetForm: string;        // 例文中で使われた実際の活用形
-}
-
-/**
- * ターゲット単語の穴埋め例文と、簡単な英英定義を生成する（1枚分）
- * 高速化のため gemini-3.5-flash-lite / minimal thinking を使用
- */
-export async function generateClozeCard(
-  card: Flashcard,
-  settings: AppSettings
-): Promise<ClozeCardData> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを登録してください。');
-  }
-
-  const systemPrompt = `You are an expert English teacher designing cloze flashcards for Japanese learners.
-Given a target English word/phrase and its Japanese meaning, create a concise, natural example sentence and a short learner's-dictionary-style English definition.
-
-【Strict Rules】
-1. "completedSentence": A natural, clear English sentence (10-15 words) that uses the target word naturally in its primary meaning. Avoid clichés.
-2. "clozeSentence": The exact same sentence as "completedSentence", with ONLY the target word/phrase (or its inflected form) replaced by "( _____ )".
-3. "paraphraseEn": A very short, simple English definition (CEFR A2-B1 vocabulary, 5-10 words, no full sentence needed) of the TARGET WORD as used in this context (like a learner's dictionary definition, e.g., "a place that protects you from bad weather or danger"). Never include the target word or its root.
-4. "targetForm": The exact word/phrase form that fills the blank (e.g., "abandoned" or "abandon").
-5. Make sure the blank strongly calls for the exact target word (via collocation, preposition, or specific nuance) so that overly generic words like "place", "thing", "good", or "make" cannot easily replace it.
-6. Output strictly valid JSON matching this schema:
-{
-  "completedSentence": "The hikers found a safe shelter from the sudden heavy rain.",
-  "clozeSentence": "The hikers found a safe ( _____ ) from the sudden heavy rain.",
-  "paraphraseEn": "a place that protects you from bad weather or danger",
-  "targetForm": "shelter"
-}`;
-
-  const userPrompt = `Target word: ${card.term}\nMeaning (reference): ${card.definition}`;
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: 'minimal' },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
-  const parsed = JSON.parse(rawJson);
-
-  return {
-    cardId: card.id,
-    clozeSentence: String(parsed.clozeSentence || '').trim(),
-    paraphraseEn: String(parsed.paraphraseEn || '').trim(),
-    completedSentence: String(parsed.completedSentence || '').trim(),
-    targetForm: String(parsed.targetForm || card.term).trim(),
-  };
 }
 </file>
 
@@ -4801,6 +4720,87 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
     </div>
   );
 };
+</file>
+
+<file path="src/services/clozeService.ts">
+import type { AppSettings, Flashcard } from '../types';
+
+export interface ClozeCardData {
+  cardId: string;
+  clozeSentence: string;     // ターゲット単語が ( _____ ) になっている例文
+  paraphraseEn: string;      // ターゲット単語の短い英英定義（A2-B1語彙）
+  completedSentence: string; // 正解の単語が入った完全な例文（裏面用）
+  targetForm: string;        // 例文中で使われた実際の活用形
+}
+
+/**
+ * ターゲット単語の穴埋め例文と、簡単な英英定義を生成する（1枚分）
+ * 高速化のため gemini-3.5-flash-lite / minimal thinking を使用
+ */
+export async function generateClozeCard(
+  card: Flashcard,
+  settings: AppSettings
+): Promise<ClozeCardData> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを登録してください。');
+  }
+
+  const systemPrompt = `You are an expert English teacher designing cloze flashcards for Japanese learners.
+Given a target English word/phrase and its Japanese meaning, create a concise, natural example sentence and a short learner's-dictionary-style English definition.
+
+【Strict Rules】
+1. "completedSentence": A natural, clear English sentence (10-15 words) that uses the target word naturally in its primary meaning. Avoid clichés.
+2. "clozeSentence": The exact same sentence as "completedSentence", with ONLY the target word/phrase (or its inflected form) replaced by "( _____ )".
+3. "paraphraseEn": A very short, simple English definition (CEFR A2-B1 vocabulary, 5-10 words, no full sentence needed) of the TARGET WORD as used in this context (like a learner's dictionary definition, e.g., "a place that protects you from bad weather or danger"). Never include the target word or its root.
+4. "targetForm": The exact word/phrase form that fills the blank (e.g., "abandoned" or "abandon").
+5. Make sure the blank strongly calls for the exact target word (via collocation, preposition, or specific nuance) so that overly generic words like "place", "thing", "good", or "make" cannot easily replace it.
+6. Output strictly valid JSON matching this schema:
+{
+  "completedSentence": "The hikers found a safe shelter from the sudden heavy rain.",
+  "clozeSentence": "The hikers found a safe ( _____ ) from the sudden heavy rain.",
+  "paraphraseEn": "a place that protects you from bad weather or danger",
+  "targetForm": "shelter"
+}`;
+
+  const userPrompt = `Target word: ${card.term}\nMeaning (reference): ${card.definition}`;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: 'minimal' },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini API エラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJson =
+    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
+    '{}';
+  const parsed = JSON.parse(rawJson);
+
+  return {
+    cardId: card.id,
+    clozeSentence: String(parsed.clozeSentence || '').trim(),
+    paraphraseEn: String(parsed.paraphraseEn || '').trim(),
+    completedSentence: String(parsed.completedSentence || '').trim(),
+    targetForm: String(parsed.targetForm || card.term).trim(),
+  };
+}
 </file>
 
 <file path="README.md">
@@ -6491,6 +6491,197 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 };
 </file>
 
+<file path="src/types/index.ts">
+import type { Card as FSRSCard, Grade } from 'ts-fsrs';
+
+export type ReviewRating = Grade;
+
+export type TTSProvider = 'web-speech' | 'gemini-tts' | 'elevenlabs';
+
+export interface Deck {
+  id: string;
+  name: string;
+  description: string;
+  color: string;
+  icon: string;
+  createdAt: string;
+}
+
+export interface Flashcard {
+  id: string;
+  deckId: string;
+  term: string;
+  definition: string;
+  ttsProvider: TTSProvider;
+  frontAudioUrl?: string;
+  backAudioUrl?: string;
+  fsrs: FSRSCard;
+  createdAt: string;
+}
+
+export interface ReviewHistory {
+  id: string;
+  cardId: string;
+  deckId: string;
+  rating: ReviewRating;
+  reviewedAt: string;
+}
+
+export interface DailyUsageStat {
+  opens: number;
+  seconds: number;
+}
+
+export interface AppSettings {
+  elevenlabsApiKey: string;
+  elevenlabsVoiceId: string;
+  llmProvider?: 'gemini';
+  geminiApiKey?: string;
+  speechRate: number;
+  autoPlayTTS: boolean;
+  enableFrontTTS: boolean;
+  enableBackTTS: boolean;
+  requestRetention: number;
+  maximumInterval: number;
+  newCardsPerDay: number;
+  notifyEnabled: boolean;
+  notifyAutoAccumulate: boolean;
+  notifyMinDueCards: number;
+  notifyTimes: string[];
+  notifyMaxPerDay: number;
+  usageStats?: Record<string, DailyUsageStat>;
+}
+
+export type TabType = 'study' | 'story' | 'library' | 'add' | 'settings' | 'calendar';
+export type StudyModeType = 'fsrs' | 'normal';
+
+export type StoryLengthType = number;
+export type StoryThemeType =
+  | 'daily'
+  | 'business'
+  | 'dialogue'
+  | 'mystery'
+  | 'technology'
+  | 'medicine'
+  | 'biology'
+  | 'earth_space'
+  | 'social_science'
+  | 'humanities'
+  | 'law_politics'
+  | 'news_opinion'
+  | 'culture_media'
+  | 'urban_design';
+export type StoryCefrLevelType = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
+export type StorySyntaxType = 'simple' | 'standard' | 'complex';
+
+export type StoryModelType =
+  | 'gemini-3.5-flash-lite'
+  | 'gemini-4-hydrogen'
+  | 'gemini-4-neon'
+  | 'gemini-4-carbon';
+
+export type StoryTTSProviderType = TTSProvider;
+
+export type SyntaxRole = 'S' | 'V' | 'O' | 'C' | 'M';
+
+export interface SyntaxNode {
+  role?: SyntaxRole;
+  text?: string;
+  children?: SyntaxNode[];
+}
+
+export interface StorySentence {
+  en: string;
+  ja: string;
+  syntaxNodes?: SyntaxNode[];
+}
+
+export interface WordTiming {
+  word: string;
+  sentenceIdx: number;
+  start: number;
+  end: number;
+}
+
+export interface StoryComprehensionQuestion {
+  questionJa: string;
+  options: string[];
+  correctIndex: number;
+  explanationJa: string;
+}
+
+export interface GeneratedStory {
+  id: string;
+  titleEn: string;
+  titleJa: string;
+  sentences: StorySentence[];
+  usedTerms: string[];
+  model: StoryModelType;
+  length: StoryLengthType;
+  cefrLevel?: StoryCefrLevelType;
+  ttsProvider: StoryTTSProviderType;
+  audioUrl?: string;
+  wordTimings?: WordTiming[];
+  lookedUpWords?: string[];
+  totalWordCount?: number;
+  uniqueWordCount?: number;
+  comprehensionRate?: number;
+  wpmMode?: boolean;
+  measuredWpm?: number;
+  readingSeconds?: number;
+  comprehensionQuestions?: StoryComprehensionQuestion[];
+  quizCorrectCount?: number;
+  readAt?: string;
+  createdAt: string;
+}
+
+export interface DictionaryEntry {
+  word: string;
+  displayWord: string;
+  partOfSpeech: string;
+  meaningJa: string;
+  nuanceJa: string;
+  createdAt: string;
+}
+
+export type WritingWordLimitType = 'none' | '30-50' | '80-120' | '150-200';
+
+export interface WritingTargetWord {
+  id: string;
+  deckId: string;
+  term: string;
+  definition: string;
+}
+
+export interface WritingPrompt {
+  id: string;
+  topicType: string;
+  promptEn: string;
+  promptJa: string;
+  targetWords: WritingTargetWord[];
+  wordLimit: WritingWordLimitType;
+  createdAt: string;
+}
+
+export interface WritingCorrectionPoint {
+  original: string;
+  corrected: string;
+  category: 'grammar' | 'vocabulary' | 'naturalness' | 'structure';
+  explanationJa: string;
+}
+
+export interface WritingFeedback {
+  score: number;
+  wordCount: number;
+  isWithinWordLimit: boolean;
+  overallCommentJa: string;
+  correctedFullText: string;
+  corrections: WritingCorrectionPoint[];
+  modelAnswerEn: string;
+  modelAnswerJa: string;
+}
+</file>
+
 <file path="src/components/FlashcardStudy.tsx">
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Rating } from 'ts-fsrs';
@@ -7742,197 +7933,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     </div>
   );
 };
-</file>
-
-<file path="src/types/index.ts">
-import type { Card as FSRSCard, Grade } from 'ts-fsrs';
-
-export type ReviewRating = Grade;
-
-export type TTSProvider = 'web-speech' | 'gemini-tts' | 'elevenlabs';
-
-export interface Deck {
-  id: string;
-  name: string;
-  description: string;
-  color: string;
-  icon: string;
-  createdAt: string;
-}
-
-export interface Flashcard {
-  id: string;
-  deckId: string;
-  term: string;
-  definition: string;
-  ttsProvider: TTSProvider;
-  frontAudioUrl?: string;
-  backAudioUrl?: string;
-  fsrs: FSRSCard;
-  createdAt: string;
-}
-
-export interface ReviewHistory {
-  id: string;
-  cardId: string;
-  deckId: string;
-  rating: ReviewRating;
-  reviewedAt: string;
-}
-
-export interface DailyUsageStat {
-  opens: number;
-  seconds: number;
-}
-
-export interface AppSettings {
-  elevenlabsApiKey: string;
-  elevenlabsVoiceId: string;
-  llmProvider?: 'gemini';
-  geminiApiKey?: string;
-  speechRate: number;
-  autoPlayTTS: boolean;
-  enableFrontTTS: boolean;
-  enableBackTTS: boolean;
-  requestRetention: number;
-  maximumInterval: number;
-  newCardsPerDay: number;
-  notifyEnabled: boolean;
-  notifyAutoAccumulate: boolean;
-  notifyMinDueCards: number;
-  notifyTimes: string[];
-  notifyMaxPerDay: number;
-  usageStats?: Record<string, DailyUsageStat>;
-}
-
-export type TabType = 'study' | 'story' | 'library' | 'add' | 'settings' | 'calendar';
-export type StudyModeType = 'fsrs' | 'normal';
-
-export type StoryLengthType = number;
-export type StoryThemeType =
-  | 'daily'
-  | 'business'
-  | 'dialogue'
-  | 'mystery'
-  | 'technology'
-  | 'medicine'
-  | 'biology'
-  | 'earth_space'
-  | 'social_science'
-  | 'humanities'
-  | 'law_politics'
-  | 'news_opinion'
-  | 'culture_media'
-  | 'urban_design';
-export type StoryCefrLevelType = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
-export type StorySyntaxType = 'simple' | 'standard' | 'complex';
-
-export type StoryModelType =
-  | 'gemini-3.5-flash-lite'
-  | 'gemini-4-hydrogen'
-  | 'gemini-4-neon'
-  | 'gemini-4-carbon';
-
-export type StoryTTSProviderType = TTSProvider;
-
-export type SyntaxRole = 'S' | 'V' | 'O' | 'C' | 'M';
-
-export interface SyntaxNode {
-  role?: SyntaxRole;
-  text?: string;
-  children?: SyntaxNode[];
-}
-
-export interface StorySentence {
-  en: string;
-  ja: string;
-  syntaxNodes?: SyntaxNode[];
-}
-
-export interface WordTiming {
-  word: string;
-  sentenceIdx: number;
-  start: number;
-  end: number;
-}
-
-export interface StoryComprehensionQuestion {
-  questionJa: string;
-  options: string[];
-  correctIndex: number;
-  explanationJa: string;
-}
-
-export interface GeneratedStory {
-  id: string;
-  titleEn: string;
-  titleJa: string;
-  sentences: StorySentence[];
-  usedTerms: string[];
-  model: StoryModelType;
-  length: StoryLengthType;
-  cefrLevel?: StoryCefrLevelType;
-  ttsProvider: StoryTTSProviderType;
-  audioUrl?: string;
-  wordTimings?: WordTiming[];
-  lookedUpWords?: string[];
-  totalWordCount?: number;
-  uniqueWordCount?: number;
-  comprehensionRate?: number;
-  wpmMode?: boolean;
-  measuredWpm?: number;
-  readingSeconds?: number;
-  comprehensionQuestions?: StoryComprehensionQuestion[];
-  quizCorrectCount?: number;
-  readAt?: string;
-  createdAt: string;
-}
-
-export interface DictionaryEntry {
-  word: string;
-  displayWord: string;
-  partOfSpeech: string;
-  meaningJa: string;
-  nuanceJa: string;
-  createdAt: string;
-}
-
-export type WritingWordLimitType = 'none' | '30-50' | '80-120' | '150-200';
-
-export interface WritingTargetWord {
-  id: string;
-  deckId: string;
-  term: string;
-  definition: string;
-}
-
-export interface WritingPrompt {
-  id: string;
-  topicType: string;
-  promptEn: string;
-  promptJa: string;
-  targetWords: WritingTargetWord[];
-  wordLimit: WritingWordLimitType;
-  createdAt: string;
-}
-
-export interface WritingCorrectionPoint {
-  original: string;
-  corrected: string;
-  category: 'grammar' | 'vocabulary' | 'naturalness' | 'structure';
-  explanationJa: string;
-}
-
-export interface WritingFeedback {
-  score: number;
-  wordCount: number;
-  isWithinWordLimit: boolean;
-  overallCommentJa: string;
-  correctedFullText: string;
-  corrections: WritingCorrectionPoint[];
-  modelAnswerEn: string;
-  modelAnswerJa: string;
-}
 </file>
 
 <file path="src/components/AddModal.tsx">
@@ -9881,940 +9881,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
 };
 </file>
 
-<file path="src/services/storyService.ts">
-import type {
-  AppSettings,
-  Flashcard,
-  GeneratedStory,
-  StoryCefrLevelType,
-  StoryComprehensionQuestion,
-  StoryLengthType,
-  StoryModelType,
-  StorySentence,
-  StorySyntaxType,
-  StoryThemeType,
-  StoryTTSProviderType,
-  SyntaxNode,
-  SyntaxRole,
-} from '../types';
-import { normalizeDictionaryWord } from './dictionaryService';
-
-export type StoryCardStatusFilter = 'all' | 'new' | 'learning' | 'review';
-
-export interface StoryGeneratorPrefs {
-  deckId: string;
-  statusFilter: StoryCardStatusFilter;
-  model: StoryModelType;
-  ttsProvider: StoryTTSProviderType;
-  length: StoryLengthType;
-  cefrLevel: StoryCefrLevelType;
-  wpmMode: boolean;
-}
-
-export const STORY_GEN_PREFS_KEY = 'tangoist_story_gen_prefs';
-
-const DEFAULT_STORY_PREFS: StoryGeneratorPrefs = {
-  deckId: 'all',
-  statusFilter: 'all',
-  model: 'gemini-4-hydrogen',
-  ttsProvider: 'web-speech',
-  length: 200,
-  cefrLevel: 'B2',
-  wpmMode: false,
-};
-
-export function loadStoryGenPrefs(): StoryGeneratorPrefs {
-  if (typeof window === 'undefined') return DEFAULT_STORY_PREFS;
-  try {
-    const raw = localStorage.getItem(STORY_GEN_PREFS_KEY);
-    if (!raw) return DEFAULT_STORY_PREFS;
-    const parsed = JSON.parse(raw);
-
-    const validModels: StoryModelType[] = [
-      'gemini-3.5-flash-lite',
-      'gemini-4-hydrogen',
-      'gemini-4-neon',
-      'gemini-4-carbon',
-    ];
-    const validProviders: StoryTTSProviderType[] = [
-      'web-speech',
-      'gemini-tts',
-      'elevenlabs',
-    ];
-    const validStatuses: StoryCardStatusFilter[] = [
-      'all',
-      'new',
-      'learning',
-      'review',
-    ];
-    const validCefrLevels: StoryCefrLevelType[] = [
-      'A1',
-      'A2',
-      'B1',
-      'B2',
-      'C1',
-      'C2',
-    ];
-
-    let resolvedLength = DEFAULT_STORY_PREFS.length;
-    if (typeof parsed.length === 'number' && parsed.length > 0) {
-      resolvedLength = Math.max(30, Math.min(1000, Math.round(parsed.length)));
-    } else if (parsed.length === 'short') {
-      resolvedLength = 80;
-    } else if (parsed.length === 'medium') {
-      resolvedLength = 200;
-    } else if (parsed.length === 'long') {
-      resolvedLength = 300;
-    }
-
-    return {
-      deckId: typeof parsed.deckId === 'string' ? parsed.deckId : 'all',
-      statusFilter: validStatuses.includes(parsed.statusFilter)
-        ? parsed.statusFilter
-        : 'all',
-      model: validModels.includes(parsed.model)
-        ? parsed.model
-        : DEFAULT_STORY_PREFS.model,
-      ttsProvider: validProviders.includes(parsed.ttsProvider)
-        ? parsed.ttsProvider
-        : DEFAULT_STORY_PREFS.ttsProvider,
-      length: resolvedLength,
-      cefrLevel: validCefrLevels.includes(parsed.cefrLevel)
-        ? parsed.cefrLevel
-        : DEFAULT_STORY_PREFS.cefrLevel,
-      wpmMode: Boolean(parsed.wpmMode),
-    };
-  } catch {
-    return DEFAULT_STORY_PREFS;
-  }
-}
-
-const THEME_LABEL_MAP: Record<string, string> = {
-  auto: 'TOEFL-style academic passage (biology, astronomy, geology, psychology, sociology, economics, archaeology, art history, technology, public health) or authentic university campus/research communication autonomously tailored to fit the target vocabulary',
-  daily: 'Daily life / Realistic slice-of-life short story or personal essay',
-  business: 'Business / Workplace communication (announcement, memo, report, or case article)',
-  dialogue: 'Realistic two-person conversation or podcast discussion (natural spoken English)',
-  mystery: 'Mystery fiction / Detective & suspense short story with clues, investigation, and a clever twist',
-  technology: 'Technology / AI / Digital innovation (tech news or analytical article)',
-  medicine: 'Medicine / Public health / Neuroscience (science report or health article)',
-  biology: 'Biology / Ecology / Evolution (academic passage)',
-  earth_space: 'Geology / Astronomy / Environmental science (academic passage)',
-  social_science: 'Psychology / Sociology / Economics (academic passage)',
-  humanities: 'History / Archaeology / Art & Architecture (academic passage)',
-  law_politics: 'Law / Public policy / International relations (editorial or analytical report)',
-  news_opinion: 'Current affairs / Newspaper op-ed or investigative journalism article',
-  culture_media: 'Film / Music / Literature & Pop culture (critical review or feature essay)',
-  urban_design: 'Urban planning / Architecture / Modern lifestyle (design magazine article)',
-};
-
-const NARRATIVE_THEMES = new Set<string>(['daily', 'dialogue', 'mystery']);
-
-const VALID_ROLES = new Set<SyntaxRole>(['S', 'V', 'O', 'C', 'M']);
-
-/**
- * CEFRレベル別の文長・構文・文体制御プロファイル
- * TOEFL風のトピックや論理構成を保ちつつ、言語難度だけをCEFRに厳密に合わせるために使用
- */
-const CEFR_PROFILES: Record<
-  StoryCefrLevelType,
-  {
-    avgWordsPerSentence: number;
-    syntaxRule: string;
-    toneRule: string;
-  }
-> = {
-  A1: {
-    avgWordsPerSentence: 8,
-    syntaxRule:
-      'Use only short, simple sentences (SVO/SVC) in present or simple past tense. Avoid relative clauses, passive voice, and participles. Connect ideas with basic words (and, but, because, so).',
-    toneRule:
-      'Explain the academic topic as if introducing it to a complete beginner using very basic everyday words.',
-  },
-  A2: {
-    avgWordsPerSentence: 10,
-    syntaxRule:
-      'Use simple and basic compound sentences. Keep clauses short. Limit passive voice and avoid nested relative clauses or participial phrases.',
-    toneRule:
-      'Explain the academic topic clearly using high-frequency foundational English, avoiding academic jargon outside the target words.',
-  },
-  B1: {
-    avgWordsPerSentence: 13,
-    syntaxRule:
-      'Use clear sentences with basic subordination (when, if, because, although) and simple relative clauses (who, which, that). Avoid heavy nominalization, nested clauses, or participial modifiers.',
-    toneRule:
-      'Write an accessible introductory academic article (like a graded reader for intermediate learners) with straightforward cause-and-effect explanations.',
-  },
-  B2: {
-    avgWordsPerSentence: 16,
-    syntaxRule:
-      'Use varied sentence structures including relative clauses, passive voice, and clear transitions, while keeping each sentence easy to parse on the first read.',
-    toneRule:
-      'Write a standard university-prep academic passage with clear mechanisms, concrete examples, and contrasting viewpoints.',
-  },
-  C1: {
-    avgWordsPerSentence: 19,
-    syntaxRule:
-      'Use sophisticated academic syntax including participial phrases, appositives, concessive clauses, and cohesive academic transitions.',
-    toneRule:
-      'Write at full official TOEFL iBT / university textbook rigor with nuanced analytical reasoning.',
-  },
-  C2: {
-    avgWordsPerSentence: 21,
-    syntaxRule:
-      'Use nuanced, publication-grade academic syntax with layered subordination, precise hedging, and varied rhetorical pacing.',
-    toneRule:
-      'Write at graduate-level / Scientific American or The Economist analytical depth.',
-  },
-};
-
-/**
- * 偏りのないランダムシャッフル（Fisher-Yates）
- */
-function shuffleArray<T>(items: readonly T[]): T[] {
-  const arr = [...items];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
-
-/**
- * Gemini API レスポンスから thought パートを除外し、分割されたすべてのテキストパートを結合して取得する
- */
-function extractNonThoughtText(data: any): string {
-  const parts = data?.candidates?.[0]?.content?.parts;
-  if (!Array.isArray(parts)) return '';
-  return parts
-    .filter((p: any) => !p?.thought && typeof p?.text === 'string')
-    .map((p: any) => p.text)
-    .join('');
-}
-
-function sanitizeSyntaxNodes(rawNodes: any): SyntaxNode[] {
-  if (!Array.isArray(rawNodes)) return [];
-  const result: SyntaxNode[] = [];
-
-  for (const item of rawNodes) {
-    if (!item || typeof item !== 'object') continue;
-    const role: SyntaxRole | undefined = VALID_ROLES.has(item.role)
-      ? item.role
-      : undefined;
-
-    if (Array.isArray(item.children) && item.children.length > 0) {
-      const cleanedChildren = sanitizeSyntaxNodes(item.children);
-      if (cleanedChildren.length > 0) {
-        result.push({ role, children: cleanedChildren });
-      }
-    } else if (typeof item.text === 'string' && item.text.length > 0) {
-      result.push({ role, text: item.text });
-    }
-  }
-  return result;
-}
-
-/**
- * タスクに応じた思考レベルを返す（ストーリー生成時は構成・語数計画のため一段階引き上げ）
- */
-function getThinkingLevel(
-  model: StoryModelType,
-  forStoryGeneration = false
-): 'minimal' | 'low' | 'medium' {
-  if (forStoryGeneration) {
-    if (model === 'gemini-3.5-flash-lite') return 'low';
-    return 'medium';
-  }
-  if (model === 'gemini-3.5-flash-lite') return 'minimal';
-  if (model === 'gemini-4-carbon') return 'medium';
-  return 'low';
-}
-
-/**
- * 英文テキストを1文ずつの配列に自動分割する
- */
-function splitEnglishIntoSentences(bodyText: string): string[] {
-  const normalized = bodyText.replace(/\s+/g, ' ').trim();
-  if (!normalized) return [];
-
-  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
-    const segmenter = new (Intl as any).Segmenter('en', {
-      granularity: 'sentence',
-    });
-    const segments = Array.from(segmenter.segment(normalized))
-      .map((seg: any) => String(seg.segment).trim())
-      .filter(Boolean);
-    if (segments.length > 0) {
-      return segments;
-    }
-  }
-
-  return normalized
-    .split(/(?<=[.!?]["']?)\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
-/**
- * 渡されたターゲット単語のうち、実際に本文中に使われた単語を自動検出する
- */
-function detectUsedTargetTerms(
-  candidateCards: Flashcard[],
-  fullBodyText: string,
-  fallbackCards: Flashcard[]
-): string[] {
-  const lowerBody = fullBodyText.toLowerCase();
-  const used: string[] = [];
-
-  for (const card of candidateCards) {
-    const rawTerm = card.term.trim();
-    if (!rawTerm) continue;
-    const lowerTerm = rawTerm.toLowerCase();
-
-    if (lowerTerm.includes(' ')) {
-      if (lowerBody.includes(lowerTerm)) {
-        used.push(rawTerm);
-      }
-    } else {
-      const escaped = lowerTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      let stem = escaped;
-      if (lowerTerm.endsWith('y') && lowerTerm.length >= 3) {
-        stem = escaped.slice(0, -1);
-      } else if (lowerTerm.length > 4) {
-        stem = escaped.slice(0, -1);
-      }
-      const regex = new RegExp(`\\b${stem}[a-z'-]*\\b`, 'i');
-      if (regex.test(fullBodyText)) {
-        used.push(rawTerm);
-      }
-    }
-  }
-
-  return used.length > 0 ? used : fallbackCards.map((c) => c.term);
-}
-
-/**
- * 総語数（延べ語数）を数えるヘルパー
- */
-export function countTotalWordsInSentences(sentences: StorySentence[]): number {
-  return sentences
-    .map((s) => s.en)
-    .join(' ')
-    .split(/\s+/)
-    .filter(Boolean).length;
-}
-
-/**
- * ユニーク英単語数（異なり語数）を数えるヘルパー
- */
-export function countUniqueWordsInSentences(sentences: StorySentence[]): number {
-  const uniqueWords = new Set<string>();
-  for (const s of sentences) {
-    const tokens = s.en.split(/\s+/);
-    for (const token of tokens) {
-      const clean = normalizeDictionaryWord(token);
-      if (clean) uniqueWords.add(clean);
-    }
-  }
-  return uniqueWords.size;
-}
-
-/**
- * 1. プレーンテキストで英文ストーリーのみを生成（TOEFL特化トピック × 手動選択CEFR準拠）
- */
-export async function generateStoryFromCards(
-  cards: Flashcard[],
-  model: StoryModelType,
-  length: StoryLengthType,
-  wordCount: number,
-  theme: StoryThemeType,
-  cefrLevel: StoryCefrLevelType,
-  _syntax: StorySyntaxType,
-  ttsProvider: StoryTTSProviderType,
-  settings: AppSettings,
-  wpmMode = false,
-  existingTitles: string[] = [],
-  _existingStories: GeneratedStory[] = [],
-  retryCount = 0
-): Promise<GeneratedStory> {
-  if (cards.length === 0) {
-    throw new Error('単語が登録されていません。先に単語を追加してください。');
-  }
-
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを設定してください。');
-  }
-
-  const targetCefr: StoryCefrLevelType = cefrLevel || 'B2';
-  const cefrProfile = CEFR_PROFILES[targetCefr];
-
-  const targetWords = Math.max(
-    30,
-    Math.min(4000, Math.round(Number(length) || 200))
-  );
-  const minWords = Math.round(targetWords * 0.9);
-  const maxWords = Math.round(targetWords * 1.15);
-
-  const targetPickCount = Math.max(
-    1,
-    Math.min(cards.length, Math.round(Number(wordCount) || 4))
-  );
-
-  const candidatePoolSize = Math.min(
-    cards.length,
-    Math.max(targetPickCount, Math.min(90, Math.round(targetPickCount * 1.8)))
-  );
-
-  const shuffled = shuffleArray(cards);
-  const candidateCards = shuffled.slice(0, candidatePoolSize);
-  const fallbackCards = candidateCards.slice(0, targetPickCount);
-
-  const wordListStr = candidateCards
-    .map((c) => `- ${c.term} (${c.definition})`)
-    .join('\n');
-
-  const vocabRequirementRule =
-    candidatePoolSize > targetPickCount
-      ? `From the ${candidatePoolSize} candidate words below, select the ${targetPickCount} words that fit together most naturally within your chosen topic, and weave ALL ${targetPickCount} selected words evenly across the paragraphs with authentic collocations. Never force incompatible words awkwardly.`
-      : `Naturally incorporate ALL ${targetPickCount} target words evenly across the paragraphs in authentic contexts with natural collocations.`;
-
-  const avgWordsPerSentence = cefrProfile.avgWordsPerSentence;
-  const approxTotalSentences = Math.max(
-    3,
-    Math.round(targetWords / avgWordsPerSentence)
-  );
-  const approxParagraphs =
-    targetWords < 110
-      ? 1
-      : targetWords < 260
-      ? 2
-      : targetWords < 480
-      ? 3
-      : Math.min(8, Math.round(targetWords / 140));
-  const sentencesPerParagraph = Math.max(
-    2,
-    Math.round(approxTotalSentences / approxParagraphs)
-  );
-
-  const resolvedThemeKey = String(theme || 'auto');
-  const isAutoToeflTheme =
-    resolvedThemeKey === 'auto' || !(resolvedThemeKey in THEME_LABEL_MAP);
-
-  const themeAndCraftRule = isAutoToeflTheme
-    ? `Analyze the provided vocabulary first, then autonomously choose the single most fitting TOEFL iBT academic domain (biology, ecology, astronomy, geology, psychology, sociology, economics, archaeology, art history, technology, public health, or university research) where these words naturally belong. Follow TOEFL's objective, logical structure (introducing a phenomenon, explaining concrete mechanisms/examples, or contrasting viewpoints), BUT strictly adapt the English language difficulty to CEFR ${targetCefr}. ${cefrProfile.toneRule}`
-    : NARRATIVE_THEMES.has(resolvedThemeKey)
-    ? resolvedThemeKey === 'dialogue'
-      ? `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Write natural, dynamic spoken English with realistic back-and-forth exchanges and distinct speaker voices, strictly calibrated to CEFR ${targetCefr}.`
-      : `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Start in media res (jump directly into a concrete scene, action, or tension). Use "show, don't tell" with vivid sensory details and believable human behavior. End with a resonant moment—NEVER a preachy moral lesson. Strictly calibrate all language to CEFR ${targetCefr}.`
-    : `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Use an objective, TOEFL-style expository structure (grounding ideas in concrete mechanisms, examples, or contrasting perspectives), strictly adapted to CEFR ${targetCefr}. ${cefrProfile.toneRule}`;
-
-  const cefrCalibrationInstruction = `Surrounding Vocabulary Level (Strict CEFR ${targetCefr}): Write ALL surrounding non-target prose strictly within CEFR ${targetCefr} vocabulary so the reader can read comfortably without needing a dictionary for non-target words. Even though the topic is academic (TOEFL-style), do NOT use advanced or obscure words above CEFR ${targetCefr} outside the provided target words—paraphrase complex concepts using simpler CEFR ${targetCefr} words. Frame each target word with clear contextual clues (appositives, contrast, or cause-and-effect).`;
-
-  const cleanExistingTitles = existingTitles
-    .map((t) => t.trim())
-    .filter(Boolean)
-    .slice(0, 25);
-
-  const duplicateTitleRule =
-    cleanExistingTitles.length > 0
-      ? `\n8. NEVER reuse, slightly modify, or closely imitate any of these already-used titles: ${cleanExistingTitles
-          .map((t) => `"${t}"`)
-          .join(', ')}.`
-      : '';
-
-  const retryLengthEmphasis =
-    retryCount > 0
-      ? `\nCRITICAL: Your previous attempt was far too short. Fully develop every paragraph with concrete explanations and examples so the body text reaches AT LEAST ${minWords} words (${approxTotalSentences} full sentences).`
-      : '';
-
-  const systemPrompt = `You are an expert English graded-reader author specializing in TOEFL-style academic topics.
-Your job is to write cohesive, informative, and genuinely engaging TOEFL-themed passages whose TOPIC and LOGIC are academic, while strictly controlling the English language difficulty (vocabulary, sentence length, and syntax) to CEFR ${targetCefr}.
-Write in PLAIN TEXT (NO JSON, NO Markdown, NO bolding/asterisks, NO Japanese).
-
-【Strict Constraints】
-1. Length & Structure: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words). Structure it into ${approxParagraphs} well-developed paragraph(s) of roughly ${sentencesPerParagraph} full sentences each (around ${approxTotalSentences} sentences in total). Distribute the target vocabulary evenly from the first paragraph to the last—do NOT wrap up prematurely once you use the target words.${retryLengthEmphasis}
-2. ${cefrCalibrationInstruction}
-3. Syntactic Complexity (Strict CEFR ${targetCefr}): Aim for an average of ~${avgWordsPerSentence} words per sentence. ${cefrProfile.syntaxRule}
-4. Target Vocabulary: ${vocabRequirementRule}
-5. Domain & Craft: ${themeAndCraftRule}
-6. Anti-Cliché Rule: Ban generic AI throat-clearing openings ("In today's fast-paced world...", "Throughout human history...", "Have you ever wondered...", "In a bustling city...") and ban preachy summary endings ("Ultimately, this reminds us that...", "In conclusion, it is clear that...").
-7. Metadata Last: AFTER finishing the entire passage, output a single metadata line at the very end:
-   - \`TITLE: <Your Specific English Title reflecting the exact subject or mechanism>\`${duplicateTitleRule}
-
-【Output Format】
-<Paragraph 1 of English passage>
-
-<Paragraph 2+ of English passage if multi-paragraph>
-
-TITLE: <Your Specific English Title>`;
-
-  const userPrompt = `Target word count: ${targetWords} words (${minWords}–${maxWords} words, ~${approxTotalSentences} sentences across ${approxParagraphs} paragraph(s))
-Strict language level: CEFR ${targetCefr} (~${avgWordsPerSentence} words/sentence)
-
-Candidate target words:
-${wordListStr}
-
-Select the best-fitting TOEFL-style academic topic for these words, write the English passage strictly at CEFR ${targetCefr} first, and put the "TITLE: ..." line at the very end.`;
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature: 0.8,
-          maxOutputTokens: 8192,
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model, true) },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const rawText = extractNonThoughtText(data);
-
-  const lines = rawText
-    .split(/\r?\n/)
-    .map((l: string) => l.replace(/^\*\*|\*\*$/g, '').trim())
-    .filter(Boolean);
-
-  if (lines.length === 0) {
-    throw new Error('ストーリーの生成結果が空でした。もう一度お試しください。');
-  }
-
-  let titleEn = 'Untitled Story';
-  let bodyLines = [...lines];
-
-  // 末尾付近にある TITLE: 行を優先的に探す
-  let titleLineIdx = -1;
-  for (let i = bodyLines.length - 1; i >= 0; i--) {
-    if (/^TITLE\s*:/i.test(bodyLines[i])) {
-      titleLineIdx = i;
-      break;
-    }
-  }
-
-  if (titleLineIdx !== -1) {
-    titleEn =
-      bodyLines[titleLineIdx].replace(/^TITLE\s*:/i, '').trim() ||
-      'Untitled Story';
-    bodyLines.splice(titleLineIdx, 1);
-  } else if (
-    bodyLines.length > 1 &&
-    bodyLines[0].split(/\s+/).length <= 12 &&
-    !/[.!?]["']?$/.test(bodyLines[0])
-  ) {
-    titleEn = bodyLines[0].replace(/^#+\s*/, '').trim() || 'Untitled Story';
-    bodyLines = bodyLines.slice(1);
-  }
-
-  titleEn =
-    titleEn.replace(/^["'#*\s]+|["'*\s]+$/g, '').trim() || 'Untitled Story';
-
-  const fullBodyText = bodyLines.join(' ');
-  const enSentences = splitEnglishIntoSentences(fullBodyText);
-
-  if (enSentences.length === 0) {
-    throw new Error('ストーリーの本文抽出に失敗しました。もう一度お試しください。');
-  }
-
-  const sentences: StorySentence[] = enSentences.map((en) => ({
-    en,
-    ja: '',
-  }));
-
-  const totalWordCount = countTotalWordsInSentences(sentences);
-
-  // 極端に短い出力（目標語数の60%未満）が返ってきた場合、1回だけ自動リトライする
-  if (totalWordCount < Math.round(targetWords * 0.6) && retryCount < 1) {
-    return generateStoryFromCards(
-      cards,
-      model,
-      length,
-      wordCount,
-      theme,
-      targetCefr,
-      _syntax,
-      ttsProvider,
-      settings,
-      wpmMode,
-      existingTitles,
-      _existingStories,
-      retryCount + 1
-    );
-  }
-
-  const usedTerms = detectUsedTargetTerms(
-    candidateCards,
-    fullBodyText,
-    fallbackCards
-  );
-  const uniqueWordCount = countUniqueWordsInSentences(sentences);
-
-  return {
-    id: `story-${Date.now()}`,
-    titleEn,
-    titleJa: '',
-    sentences,
-    usedTerms,
-    model,
-    length: targetWords,
-    cefrLevel: targetCefr,
-    ttsProvider,
-    lookedUpWords: [],
-    totalWordCount,
-    uniqueWordCount,
-    comprehensionRate: 100,
-    wpmMode,
-    createdAt: new Date().toISOString(),
-  };
-}
-
-/**
- * 2. オンデマンド翻訳：ユーザーが「翻訳」ボタンを押したときに1文ずつの日本語訳を生成
- */
-export async function translateStorySentences(
-  titleEn: string,
-  sentences: StorySentence[],
-  model: StoryModelType,
-  settings: AppSettings
-): Promise<{ titleJa: string; sentences: StorySentence[] }> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを登録してください。');
-  }
-  if (sentences.length === 0) {
-    return { titleJa: '', sentences };
-  }
-
-  const systemPrompt = `You are a professional English-to-Japanese translator for language learners.
-Translate the given English title and numbered English sentences into natural, accurate, readable Japanese that matches the tone and register of the passage.
-
-【Rules】
-1. Translate every numbered sentence 1-to-1 while preserving natural context flow and consistent style (e.g., だ・である調 for academic/expository passages, natural spoken style for dialogue) across sentences.
-2. Output strictly valid JSON matching this schema:
-{
-  "titleJa": "タイトルの自然な日本語訳",
-  "translations": [
-    { "idx": 0, "ja": "0番目の文の日本語訳" }
-  ]
-}`;
-
-  const numberedText = sentences
-    .map((s, idx) => `[${idx}] ${s.en}`)
-    .join('\n');
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: `Title: ${titleEn}\n\nSentences:\n${numberedText}`,
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`翻訳 API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const rawJsonText = extractNonThoughtText(data) || '{}';
-
-  const parsed = JSON.parse(rawJsonText);
-  const transList: any[] = Array.isArray(parsed.translations)
-    ? parsed.translations
-    : [];
-
-  const jaByIdx = new Map<number, string>();
-  transList.forEach((item, fallbackIdx) => {
-    const idx = typeof item?.idx === 'number' ? item.idx : fallbackIdx;
-    if (typeof item?.ja === 'string' && item.ja.trim()) {
-      jaByIdx.set(idx, item.ja.trim());
-    }
-  });
-
-  const updatedSentences = sentences.map((s, idx) => ({
-    ...s,
-    ja: jaByIdx.get(idx) || s.ja || '',
-  }));
-
-  return {
-    titleJa: String(parsed.titleJa || '').trim(),
-    sentences: updatedSentences,
-  };
-}
-
-/**
- * 3. オンデマンドSVOC解析：全文章の多重構造（入れ子）SVOC解析を行う
- */
-export async function analyzeStorySyntax(
-  sentences: StorySentence[],
-  model: StoryModelType,
-  settings: AppSettings
-): Promise<StorySentence[]> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey || sentences.length === 0) {
-    return sentences;
-  }
-
-  const systemPrompt = `You are an expert English syntax analyzer for Japanese learners.
-Analyze the clause-level syntactic structure (S, V, O, C, M) of each given English sentence, supporting nested (embedded) clauses such as relative clauses, noun clauses, adverbial clauses, and participial phrases.
-
-【Rules】
-1. Preserve the EXACT original text, spacing, and punctuation of every sentence. Concatenating all leaf "text" values in "nodes" must reproduce the exact input sentence.
-2. "role" must be one of "S" (Subject), "V" (Verb), "O" (Object), "C" (Complement), or "M" (Modifier / Conjunction / Prepositional phrase / Adverbial clause).
-3. Support nesting up to 2 levels: if a Subject ("S"), Object ("O"), Complement ("C"), or Modifier ("M") contains an embedded clause, nest its inner "S", "V", "O", "C", "M" inside "children".
-4. Keep plain connectors/punctuation without a syntactic role as leaf nodes \`{ "text": "..." }\` (omit "role").
-5. Output strictly valid JSON matching this schema:
-{
-  "results": [
-    {
-      "sentenceIdx": 0,
-      "nodes": [
-        {
-          "role": "S",
-          "children": [
-            { "text": "The book " },
-            {
-              "role": "M",
-              "children": [
-                { "text": "that " },
-                { "role": "S", "text": "they " },
-                { "role": "V", "text": "found " },
-                { "role": "M", "text": "yesterday" }
-              ]
-            }
-          ]
-        },
-        { "text": " " },
-        { "role": "V", "text": "was" },
-        { "text": " " },
-        { "role": "C", "text": "very interesting." }
-      ]
-    }
-  ]
-}`;
-
-  const numberedSentences = sentences
-    .map((s, idx) => `[${idx}] ${s.en}`)
-    .join('\n');
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: `Sentences:\n${numberedSentences}` }],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`SVOC解析 API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const rawJsonText = extractNonThoughtText(data) || '{}';
-
-  const parsed = JSON.parse(rawJsonText);
-  const resultsList: any[] = Array.isArray(parsed.results)
-    ? parsed.results
-    : [];
-
-  const nodesByIdx = new Map<number, SyntaxNode[]>();
-  resultsList.forEach((item, fallbackIdx) => {
-    const idx =
-      typeof item?.sentenceIdx === 'number' ? item.sentenceIdx : fallbackIdx;
-    const cleaned = sanitizeSyntaxNodes(item?.nodes);
-    if (cleaned.length > 0) {
-      nodesByIdx.set(idx, cleaned);
-    }
-  });
-
-  return sentences.map((s, idx) => ({
-    ...s,
-    syntaxNodes: nodesByIdx.get(idx) ?? s.syntaxNodes,
-  }));
-}
-
-/**
- * 4. WPM測定用：読んでいる最中にバックグラウンドで理解度確認問題（4択2問）を生成する
- */
-export async function generateStoryComprehensionQuestions(
-  titleEn: string,
-  sentences: StorySentence[],
-  model: StoryModelType,
-  settings: AppSettings
-): Promise<StoryComprehensionQuestion[]> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey || sentences.length === 0) return [];
-
-  const fullText = sentences.map((s) => s.en).join(' ');
-
-  const systemPrompt = `You are an English reading comprehension test creator.
-Create 2 multiple-choice comprehension questions in Japanese to verify that the reader truly understood the main ideas and key details of the given English passage (not just skimming without understanding).
-
-【Rules】
-1. Write "questionJa", "options" (4 plausible choices of similar length), and "explanationJa" in natural Japanese.
-2. Focus on overall meaning, cause-and-effect, or key conclusions rather than trivial word-matching.
-3. "correctIndex" must be an integer from 0 to 3.
-4. Output strictly valid JSON matching this schema:
-{
-  "questions": [
-    {
-      "questionJa": "質問文（日本語）",
-      "options": ["選択肢1", "選択肢2", "選択肢3", "選択肢4"],
-      "correctIndex": 0,
-      "explanationJa": "簡潔な解説（日本語）"
-    }
-  ]
-}`;
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: `Title: ${titleEn}\n\nPassage:\n${fullText}` }],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    throw new Error('確認問題の生成に失敗しました');
-  }
-
-  const data = await res.json();
-  const rawJson = extractNonThoughtText(data) || '{}';
-  const parsed = JSON.parse(rawJson);
-
-  if (!Array.isArray(parsed.questions)) return [];
-
-  return parsed.questions.slice(0, 3).map((q: any) => {
-    const rawOptions: string[] = Array.isArray(q.options)
-      ? q.options.slice(0, 4).map((o: any) => String(o).trim())
-      : [];
-    const origCorrectIdx = Math.max(
-      0,
-      Math.min(Math.max(0, rawOptions.length - 1), Number(q.correctIndex) || 0)
-    );
-
-    if (rawOptions.length === 4) {
-      const indexedOptions = rawOptions.map((text, idx) => ({
-        text,
-        isCorrect: idx === origCorrectIdx,
-      }));
-      const shuffledOptions = shuffleArray(indexedOptions);
-      const newCorrectIdx = shuffledOptions.findIndex((item) => item.isCorrect);
-
-      return {
-        questionJa: String(q.questionJa || '').trim(),
-        options: shuffledOptions.map((item) => item.text),
-        correctIndex: newCorrectIdx >= 0 ? newCorrectIdx : 0,
-        explanationJa: String(q.explanationJa || '').trim(),
-      };
-    }
-
-    return {
-      questionJa: String(q.questionJa || '').trim(),
-      options: rawOptions,
-      correctIndex: origCorrectIdx,
-      explanationJa: String(q.explanationJa || '').trim(),
-    };
-  });
-}
-
-/**
- * ストーリー内のユニーク英単語数と、一度でも辞書を引いたユニーク単語数から理解率(%)を算出
- */
-export function calculateStoryComprehensionRate(story: GeneratedStory): {
-  rate: number;
-  unknownCount: number;
-  totalUnique: number;
-} {
-  const uniqueWordsInStory = new Set<string>();
-  for (const s of story.sentences) {
-    const tokens = s.en.split(/\s+/);
-    for (const token of tokens) {
-      const clean = normalizeDictionaryWord(token);
-      if (clean) uniqueWordsInStory.add(clean);
-    }
-  }
-
-  const totalUnique =
-    uniqueWordsInStory.size > 0
-      ? uniqueWordsInStory.size
-      : typeof story.uniqueWordCount === 'number'
-      ? story.uniqueWordCount
-      : 0;
-
-  if (totalUnique === 0) {
-    return { rate: 100, unknownCount: 0, totalUnique: 0 };
-  }
-
-  const lookedUpSet = new Set(story.lookedUpWords || []);
-  let unknownCount = 0;
-  for (const word of lookedUpSet) {
-    if (uniqueWordsInStory.size === 0 || uniqueWordsInStory.has(word)) {
-      unknownCount++;
-    }
-  }
-
-  const rawRate = ((totalUnique - unknownCount) / totalUnique) * 100;
-  const rate = Math.max(0, Math.round(rawRate * 10) / 10);
-
-  return { rate, unknownCount, totalUnique };
-}
-</file>
-
 <file path="src/App.tsx">
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { User } from '@supabase/supabase-js';
@@ -11954,6 +11020,963 @@ export default function App() {
 }
 </file>
 
+<file path="src/services/storyService.ts">
+import type {
+  AppSettings,
+  Flashcard,
+  GeneratedStory,
+  StoryCefrLevelType,
+  StoryComprehensionQuestion,
+  StoryLengthType,
+  StoryModelType,
+  StorySentence,
+  StorySyntaxType,
+  StoryThemeType,
+  StoryTTSProviderType,
+  SyntaxNode,
+  SyntaxRole,
+} from '../types';
+import { normalizeDictionaryWord } from './dictionaryService';
+
+export type StoryCardStatusFilter = 'all' | 'new' | 'learning' | 'review';
+
+export interface StoryGeneratorPrefs {
+  deckId: string;
+  statusFilter: StoryCardStatusFilter;
+  model: StoryModelType;
+  ttsProvider: StoryTTSProviderType;
+  length: StoryLengthType;
+  cefrLevel: StoryCefrLevelType;
+  wpmMode: boolean;
+}
+
+export const STORY_GEN_PREFS_KEY = 'tangoist_story_gen_prefs';
+
+const DEFAULT_STORY_PREFS: StoryGeneratorPrefs = {
+  deckId: 'all',
+  statusFilter: 'all',
+  model: 'gemini-4-hydrogen',
+  ttsProvider: 'web-speech',
+  length: 200,
+  cefrLevel: 'B2',
+  wpmMode: false,
+};
+
+export function loadStoryGenPrefs(): StoryGeneratorPrefs {
+  if (typeof window === 'undefined') return DEFAULT_STORY_PREFS;
+  try {
+    const raw = localStorage.getItem(STORY_GEN_PREFS_KEY);
+    if (!raw) return DEFAULT_STORY_PREFS;
+    const parsed = JSON.parse(raw);
+
+    const validModels: StoryModelType[] = [
+      'gemini-3.5-flash-lite',
+      'gemini-4-hydrogen',
+      'gemini-4-neon',
+      'gemini-4-carbon',
+    ];
+    const validProviders: StoryTTSProviderType[] = [
+      'web-speech',
+      'gemini-tts',
+      'elevenlabs',
+    ];
+    const validStatuses: StoryCardStatusFilter[] = [
+      'all',
+      'new',
+      'learning',
+      'review',
+    ];
+    const validCefrLevels: StoryCefrLevelType[] = [
+      'A1',
+      'A2',
+      'B1',
+      'B2',
+      'C1',
+      'C2',
+    ];
+
+    let resolvedLength = DEFAULT_STORY_PREFS.length;
+    if (typeof parsed.length === 'number' && parsed.length > 0) {
+      resolvedLength = Math.max(30, Math.min(1000, Math.round(parsed.length)));
+    } else if (parsed.length === 'short') {
+      resolvedLength = 80;
+    } else if (parsed.length === 'medium') {
+      resolvedLength = 200;
+    } else if (parsed.length === 'long') {
+      resolvedLength = 300;
+    }
+
+    return {
+      deckId: typeof parsed.deckId === 'string' ? parsed.deckId : 'all',
+      statusFilter: validStatuses.includes(parsed.statusFilter)
+        ? parsed.statusFilter
+        : 'all',
+      model: validModels.includes(parsed.model)
+        ? parsed.model
+        : DEFAULT_STORY_PREFS.model,
+      ttsProvider: validProviders.includes(parsed.ttsProvider)
+        ? parsed.ttsProvider
+        : DEFAULT_STORY_PREFS.ttsProvider,
+      length: resolvedLength,
+      cefrLevel: validCefrLevels.includes(parsed.cefrLevel)
+        ? parsed.cefrLevel
+        : DEFAULT_STORY_PREFS.cefrLevel,
+      wpmMode: Boolean(parsed.wpmMode),
+    };
+  } catch {
+    return DEFAULT_STORY_PREFS;
+  }
+}
+
+const THEME_LABEL_MAP: Record<string, string> = {
+  auto: 'TOEFL-style academic passage (biology, astronomy, geology, psychology, sociology, economics, archaeology, art history, technology, public health) or authentic university campus/research communication autonomously tailored to fit the target vocabulary',
+  daily: 'Daily life / Realistic slice-of-life short story or personal essay',
+  business: 'Business / Workplace communication (announcement, memo, report, or case article)',
+  dialogue: 'Realistic two-person conversation or podcast discussion (natural spoken English)',
+  mystery: 'Mystery fiction / Detective & suspense short story with clues, investigation, and a clever twist',
+  technology: 'Technology / AI / Digital innovation (tech news or analytical article)',
+  medicine: 'Medicine / Public health / Neuroscience (science report or health article)',
+  biology: 'Biology / Ecology / Evolution (academic passage)',
+  earth_space: 'Geology / Astronomy / Environmental science (academic passage)',
+  social_science: 'Psychology / Sociology / Economics (academic passage)',
+  humanities: 'History / Archaeology / Art & Architecture (academic passage)',
+  law_politics: 'Law / Public policy / International relations (editorial or analytical report)',
+  news_opinion: 'Current affairs / Newspaper op-ed or investigative journalism article',
+  culture_media: 'Film / Music / Literature & Pop culture (critical review or feature essay)',
+  urban_design: 'Urban planning / Architecture / Modern lifestyle (design magazine article)',
+};
+
+const NARRATIVE_THEMES = new Set<string>(['daily', 'dialogue', 'mystery']);
+
+const VALID_ROLES = new Set<SyntaxRole>(['S', 'V', 'O', 'C', 'M']);
+
+/**
+ * CEFRレベル別の文長・構文・文体制御プロファイル
+ * TOEFL風のトピックや論理構成を保ちつつ、言語難度だけをCEFRに厳密に合わせるために使用
+ */
+const CEFR_PROFILES: Record<
+  StoryCefrLevelType,
+  {
+    avgWordsPerSentence: number;
+    syntaxRule: string;
+    toneRule: string;
+  }
+> = {
+  A1: {
+    avgWordsPerSentence: 8,
+    syntaxRule:
+      'Use only short, simple sentences (SVO/SVC) in present or simple past tense. Avoid relative clauses, passive voice, and participles. Connect ideas with basic words (and, but, because, so).',
+    toneRule:
+      'Explain the academic topic as if introducing it to a complete beginner using very basic everyday words.',
+  },
+  A2: {
+    avgWordsPerSentence: 10,
+    syntaxRule:
+      'Use simple and basic compound sentences. Keep clauses short. Limit passive voice and avoid nested relative clauses or participial phrases.',
+    toneRule:
+      'Explain the academic topic clearly using high-frequency foundational English, avoiding academic jargon outside the target words.',
+  },
+  B1: {
+    avgWordsPerSentence: 13,
+    syntaxRule:
+      'Use clear sentences with basic subordination (when, if, because, although) and simple relative clauses (who, which, that). Avoid heavy nominalization, nested clauses, or participial modifiers.',
+    toneRule:
+      'Write an accessible introductory academic article (like a graded reader for intermediate learners) with straightforward cause-and-effect explanations.',
+  },
+  B2: {
+    avgWordsPerSentence: 16,
+    syntaxRule:
+      'Use varied sentence structures including relative clauses, passive voice, and clear transitions, while keeping each sentence easy to parse on the first read.',
+    toneRule:
+      'Write a standard university-prep academic passage with clear mechanisms, concrete examples, and contrasting viewpoints.',
+  },
+  C1: {
+    avgWordsPerSentence: 19,
+    syntaxRule:
+      'Use sophisticated academic syntax including participial phrases, appositives, concessive clauses, and cohesive academic transitions.',
+    toneRule:
+      'Write at full official TOEFL iBT / university textbook rigor with nuanced analytical reasoning.',
+  },
+  C2: {
+    avgWordsPerSentence: 21,
+    syntaxRule:
+      'Use nuanced, publication-grade academic syntax with layered subordination, precise hedging, and varied rhetorical pacing.',
+    toneRule:
+      'Write at graduate-level / Scientific American or The Economist analytical depth.',
+  },
+};
+
+/**
+ * 偏りのないランダムシャッフル（Fisher-Yates）
+ */
+function shuffleArray<T>(items: readonly T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+/**
+ * Gemini API レスポンスから thought パートを除外し、分割されたすべてのテキストパートを結合して取得する
+ */
+function extractNonThoughtText(data: any): string {
+  const parts = data?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  return parts
+    .filter((p: any) => !p?.thought && typeof p?.text === 'string')
+    .map((p: any) => p.text)
+    .join('');
+}
+
+function sanitizeSyntaxNodes(rawNodes: any): SyntaxNode[] {
+  if (!Array.isArray(rawNodes)) return [];
+  const result: SyntaxNode[] = [];
+
+  for (const item of rawNodes) {
+    if (!item || typeof item !== 'object') continue;
+    const role: SyntaxRole | undefined = VALID_ROLES.has(item.role)
+      ? item.role
+      : undefined;
+
+    if (Array.isArray(item.children) && item.children.length > 0) {
+      const cleanedChildren = sanitizeSyntaxNodes(item.children);
+      if (cleanedChildren.length > 0) {
+        result.push({ role, children: cleanedChildren });
+      }
+    } else if (typeof item.text === 'string' && item.text.length > 0) {
+      result.push({ role, text: item.text });
+    }
+  }
+  return result;
+}
+
+/**
+ * タスクに応じた思考レベルを返す（ストーリー生成・高難度問題生成時は一段階引き上げ）
+ */
+function getThinkingLevel(
+  model: StoryModelType,
+  forStoryGeneration = false
+): 'minimal' | 'low' | 'medium' {
+  if (forStoryGeneration) {
+    if (model === 'gemini-3.5-flash-lite') return 'low';
+    return 'medium';
+  }
+  if (model === 'gemini-3.5-flash-lite') return 'minimal';
+  if (model === 'gemini-4-carbon') return 'medium';
+  return 'low';
+}
+
+/**
+ * 英文テキストを1文ずつの配列に自動分割する
+ */
+function splitEnglishIntoSentences(bodyText: string): string[] {
+  const normalized = bodyText.replace(/\s+/g, ' ').trim();
+  if (!normalized) return [];
+
+  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+    const segmenter = new (Intl as any).Segmenter('en', {
+      granularity: 'sentence',
+    });
+    const segments = Array.from(segmenter.segment(normalized))
+      .map((seg: any) => String(seg.segment).trim())
+      .filter(Boolean);
+    if (segments.length > 0) {
+      return segments;
+    }
+  }
+
+  return normalized
+    .split(/(?<=[.!?]["']?)\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * 渡されたターゲット単語のうち、実際に本文中に使われた単語を自動検出する
+ */
+function detectUsedTargetTerms(
+  candidateCards: Flashcard[],
+  fullBodyText: string,
+  fallbackCards: Flashcard[]
+): string[] {
+  const lowerBody = fullBodyText.toLowerCase();
+  const used: string[] = [];
+
+  for (const card of candidateCards) {
+    const rawTerm = card.term.trim();
+    if (!rawTerm) continue;
+    const lowerTerm = rawTerm.toLowerCase();
+
+    if (lowerTerm.includes(' ')) {
+      if (lowerBody.includes(lowerTerm)) {
+        used.push(rawTerm);
+      }
+    } else {
+      const escaped = lowerTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      let stem = escaped;
+      if (lowerTerm.endsWith('y') && lowerTerm.length >= 3) {
+        stem = escaped.slice(0, -1);
+      } else if (lowerTerm.length > 4) {
+        stem = escaped.slice(0, -1);
+      }
+      const regex = new RegExp(`\\b${stem}[a-z'-]*\\b`, 'i');
+      if (regex.test(fullBodyText)) {
+        used.push(rawTerm);
+      }
+    }
+  }
+
+  return used.length > 0 ? used : fallbackCards.map((c) => c.term);
+}
+
+/**
+ * 総語数（延べ語数）を数えるヘルパー
+ */
+export function countTotalWordsInSentences(sentences: StorySentence[]): number {
+  return sentences
+    .map((s) => s.en)
+    .join(' ')
+    .split(/\s+/)
+    .filter(Boolean).length;
+}
+
+/**
+ * ユニーク英単語数（異なり語数）を数えるヘルパー
+ */
+export function countUniqueWordsInSentences(sentences: StorySentence[]): number {
+  const uniqueWords = new Set<string>();
+  for (const s of sentences) {
+    const tokens = s.en.split(/\s+/);
+    for (const token of tokens) {
+      const clean = normalizeDictionaryWord(token);
+      if (clean) uniqueWords.add(clean);
+    }
+  }
+  return uniqueWords.size;
+}
+
+/**
+ * 1. プレーンテキストで英文ストーリーのみを生成（TOEFL特化トピック × 手動選択CEFR準拠）
+ */
+export async function generateStoryFromCards(
+  cards: Flashcard[],
+  model: StoryModelType,
+  length: StoryLengthType,
+  wordCount: number,
+  theme: StoryThemeType,
+  cefrLevel: StoryCefrLevelType,
+  _syntax: StorySyntaxType,
+  ttsProvider: StoryTTSProviderType,
+  settings: AppSettings,
+  wpmMode = false,
+  existingTitles: string[] = [],
+  _existingStories: GeneratedStory[] = [],
+  retryCount = 0
+): Promise<GeneratedStory> {
+  if (cards.length === 0) {
+    throw new Error('単語が登録されていません。先に単語を追加してください。');
+  }
+
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを設定してください。');
+  }
+
+  const targetCefr: StoryCefrLevelType = cefrLevel || 'B2';
+  const cefrProfile = CEFR_PROFILES[targetCefr];
+
+  const targetWords = Math.max(
+    30,
+    Math.min(4000, Math.round(Number(length) || 200))
+  );
+  const minWords = Math.round(targetWords * 0.9);
+  const maxWords = Math.round(targetWords * 1.15);
+
+  const targetPickCount = Math.max(
+    1,
+    Math.min(cards.length, Math.round(Number(wordCount) || 4))
+  );
+
+  const candidatePoolSize = Math.min(
+    cards.length,
+    Math.max(targetPickCount, Math.min(90, Math.round(targetPickCount * 1.8)))
+  );
+
+  const shuffled = shuffleArray(cards);
+  const candidateCards = shuffled.slice(0, candidatePoolSize);
+  const fallbackCards = candidateCards.slice(0, targetPickCount);
+
+  const wordListStr = candidateCards
+    .map((c) => `- ${c.term} (${c.definition})`)
+    .join('\n');
+
+  const vocabRequirementRule =
+    candidatePoolSize > targetPickCount
+      ? `From the ${candidatePoolSize} candidate words below, select the ${targetPickCount} words that fit together most naturally within your chosen topic, and weave ALL ${targetPickCount} selected words evenly across the paragraphs with authentic collocations. Never force incompatible words awkwardly.`
+      : `Naturally incorporate ALL ${targetPickCount} target words evenly across the paragraphs in authentic contexts with natural collocations.`;
+
+  const avgWordsPerSentence = cefrProfile.avgWordsPerSentence;
+  const approxTotalSentences = Math.max(
+    3,
+    Math.round(targetWords / avgWordsPerSentence)
+  );
+  const approxParagraphs =
+    targetWords < 110
+      ? 1
+      : targetWords < 260
+      ? 2
+      : targetWords < 480
+      ? 3
+      : Math.min(8, Math.round(targetWords / 140));
+  const sentencesPerParagraph = Math.max(
+    2,
+    Math.round(approxTotalSentences / approxParagraphs)
+  );
+
+  const resolvedThemeKey = String(theme || 'auto');
+  const isAutoToeflTheme =
+    resolvedThemeKey === 'auto' || !(resolvedThemeKey in THEME_LABEL_MAP);
+
+  const themeAndCraftRule = isAutoToeflTheme
+    ? `Analyze the provided vocabulary first, then autonomously choose the single most fitting TOEFL iBT academic domain (biology, ecology, astronomy, geology, psychology, sociology, economics, archaeology, art history, technology, public health, or university research) where these words naturally belong. Follow TOEFL's objective, logical structure (introducing a phenomenon, explaining concrete mechanisms/examples, or contrasting viewpoints), BUT strictly adapt the English language difficulty to CEFR ${targetCefr}. ${cefrProfile.toneRule}`
+    : NARRATIVE_THEMES.has(resolvedThemeKey)
+    ? resolvedThemeKey === 'dialogue'
+      ? `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Write natural, dynamic spoken English with realistic back-and-forth exchanges and distinct speaker voices, strictly calibrated to CEFR ${targetCefr}.`
+      : `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Start in media res (jump directly into a concrete scene, action, or tension). Use "show, don't tell" with vivid sensory details and believable human behavior. End with a resonant moment—NEVER a preachy moral lesson. Strictly calibrate all language to CEFR ${targetCefr}.`
+    : `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Use an objective, TOEFL-style expository structure (grounding ideas in concrete mechanisms, examples, or contrasting perspectives), strictly adapted to CEFR ${targetCefr}. ${cefrProfile.toneRule}`;
+
+  const cefrCalibrationInstruction = `Surrounding Vocabulary Level (Strict CEFR ${targetCefr}): Write ALL surrounding non-target prose strictly within CEFR ${targetCefr} vocabulary so the reader can read comfortably without needing a dictionary for non-target words. Even though the topic is academic (TOEFL-style), do NOT use advanced or obscure words above CEFR ${targetCefr} outside the provided target words—paraphrase complex concepts using simpler CEFR ${targetCefr} words. Frame each target word with clear contextual clues (appositives, contrast, or cause-and-effect).`;
+
+  const cleanExistingTitles = existingTitles
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .slice(0, 25);
+
+  const duplicateTitleRule =
+    cleanExistingTitles.length > 0
+      ? `\n8. NEVER reuse, slightly modify, or closely imitate any of these already-used titles: ${cleanExistingTitles
+          .map((t) => `"${t}"`)
+          .join(', ')}.`
+      : '';
+
+  const retryLengthEmphasis =
+    retryCount > 0
+      ? `\nCRITICAL: Your previous attempt was far too short. Fully develop every paragraph with concrete explanations and examples so the body text reaches AT LEAST ${minWords} words (${approxTotalSentences} full sentences).`
+      : '';
+
+  const systemPrompt = `You are an expert English graded-reader author specializing in TOEFL-style academic topics.
+Your job is to write cohesive, informative, and genuinely engaging TOEFL-themed passages whose TOPIC and LOGIC are academic, while strictly controlling the English language difficulty (vocabulary, sentence length, and syntax) to CEFR ${targetCefr}.
+Write in PLAIN TEXT (NO JSON, NO Markdown, NO bolding/asterisks, NO Japanese).
+
+【Strict Constraints】
+1. Length & Structure: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words). Structure it into ${approxParagraphs} well-developed paragraph(s) of roughly ${sentencesPerParagraph} full sentences each (around ${approxTotalSentences} sentences in total). Distribute the target vocabulary evenly from the first paragraph to the last—do NOT wrap up prematurely once you use the target words.${retryLengthEmphasis}
+2. ${cefrCalibrationInstruction}
+3. Syntactic Complexity (Strict CEFR ${targetCefr}): Aim for an average of ~${avgWordsPerSentence} words per sentence. ${cefrProfile.syntaxRule}
+4. Target Vocabulary: ${vocabRequirementRule}
+5. Domain & Craft: ${themeAndCraftRule}
+6. Anti-Cliché Rule: Ban generic AI throat-clearing openings ("In today's fast-paced world...", "Throughout human history...", "Have you ever wondered...", "In a bustling city...") and ban preachy summary endings ("Ultimately, this reminds us that...", "In conclusion, it is clear that...").
+7. Metadata Last: AFTER finishing the entire passage, output a single metadata line at the very end:
+   - \`TITLE: <Your Specific English Title reflecting the exact subject or mechanism>\`${duplicateTitleRule}
+
+【Output Format】
+<Paragraph 1 of English passage>
+
+<Paragraph 2+ of English passage if multi-paragraph>
+
+TITLE: <Your Specific English Title>`;
+
+  const userPrompt = `Target word count: ${targetWords} words (${minWords}–${maxWords} words, ~${approxTotalSentences} sentences across ${approxParagraphs} paragraph(s))
+Strict language level: CEFR ${targetCefr} (~${avgWordsPerSentence} words/sentence)
+
+Candidate target words:
+${wordListStr}
+
+Select the best-fitting TOEFL-style academic topic for these words, write the English passage strictly at CEFR ${targetCefr} first, and put the "TITLE: ..." line at the very end.`;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          temperature: 0.8,
+          maxOutputTokens: 8192,
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model, true) },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini API エラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const rawText = extractNonThoughtText(data);
+
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l: string) => l.replace(/^\*\*|\*\*$/g, '').trim())
+    .filter(Boolean);
+
+  if (lines.length === 0) {
+    throw new Error('ストーリーの生成結果が空でした。もう一度お試しください。');
+  }
+
+  let titleEn = 'Untitled Story';
+  let bodyLines = [...lines];
+
+  // 末尾付近にある TITLE: 行を優先的に探す
+  let titleLineIdx = -1;
+  for (let i = bodyLines.length - 1; i >= 0; i--) {
+    if (/^TITLE\s*:/i.test(bodyLines[i])) {
+      titleLineIdx = i;
+      break;
+    }
+  }
+
+  if (titleLineIdx !== -1) {
+    titleEn =
+      bodyLines[titleLineIdx].replace(/^TITLE\s*:/i, '').trim() ||
+      'Untitled Story';
+    bodyLines.splice(titleLineIdx, 1);
+  } else if (
+    bodyLines.length > 1 &&
+    bodyLines[0].split(/\s+/).length <= 12 &&
+    !/[.!?]["']?$/.test(bodyLines[0])
+  ) {
+    titleEn = bodyLines[0].replace(/^#+\s*/, '').trim() || 'Untitled Story';
+    bodyLines = bodyLines.slice(1);
+  }
+
+  titleEn =
+    titleEn.replace(/^["'#*\s]+|["'*\s]+$/g, '').trim() || 'Untitled Story';
+
+  const fullBodyText = bodyLines.join(' ');
+  const enSentences = splitEnglishIntoSentences(fullBodyText);
+
+  if (enSentences.length === 0) {
+    throw new Error('ストーリーの本文抽出に失敗しました。もう一度お試しください。');
+  }
+
+  const sentences: StorySentence[] = enSentences.map((en) => ({
+    en,
+    ja: '',
+  }));
+
+  const totalWordCount = countTotalWordsInSentences(sentences);
+
+  // 極端に短い出力（目標語数の60%未満）が返ってきた場合、1回だけ自動リトライする
+  if (totalWordCount < Math.round(targetWords * 0.6) && retryCount < 1) {
+    return generateStoryFromCards(
+      cards,
+      model,
+      length,
+      wordCount,
+      theme,
+      targetCefr,
+      _syntax,
+      ttsProvider,
+      settings,
+      wpmMode,
+      existingTitles,
+      _existingStories,
+      retryCount + 1
+    );
+  }
+
+  const usedTerms = detectUsedTargetTerms(
+    candidateCards,
+    fullBodyText,
+    fallbackCards
+  );
+  const uniqueWordCount = countUniqueWordsInSentences(sentences);
+
+  return {
+    id: `story-${Date.now()}`,
+    titleEn,
+    titleJa: '',
+    sentences,
+    usedTerms,
+    model,
+    length: targetWords,
+    cefrLevel: targetCefr,
+    ttsProvider,
+    lookedUpWords: [],
+    totalWordCount,
+    uniqueWordCount,
+    comprehensionRate: 100,
+    wpmMode,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * 2. オンデマンド翻訳：ユーザーが「翻訳」ボタンを押したときに1文ずつの日本語訳を生成
+ */
+export async function translateStorySentences(
+  titleEn: string,
+  sentences: StorySentence[],
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<{ titleJa: string; sentences: StorySentence[] }> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを登録してください。');
+  }
+  if (sentences.length === 0) {
+    return { titleJa: '', sentences };
+  }
+
+  const systemPrompt = `You are a professional English-to-Japanese translator for language learners.
+Translate the given English title and numbered English sentences into natural, accurate, readable Japanese that matches the tone and register of the passage.
+
+【Rules】
+1. Translate every numbered sentence 1-to-1 while preserving natural context flow and consistent style (e.g., だ・である調 for academic/expository passages, natural spoken style for dialogue) across sentences.
+2. Output strictly valid JSON matching this schema:
+{
+  "titleJa": "タイトルの自然な日本語訳",
+  "translations": [
+    { "idx": 0, "ja": "0番目の文の日本語訳" }
+  ]
+}`;
+
+  const numberedText = sentences
+    .map((s, idx) => `[${idx}] ${s.en}`)
+    .join('\n');
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `Title: ${titleEn}\n\nSentences:\n${numberedText}`,
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`翻訳 API エラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const rawJsonText = extractNonThoughtText(data) || '{}';
+
+  const parsed = JSON.parse(rawJsonText);
+  const transList: any[] = Array.isArray(parsed.translations)
+    ? parsed.translations
+    : [];
+
+  const jaByIdx = new Map<number, string>();
+  transList.forEach((item, fallbackIdx) => {
+    const idx = typeof item?.idx === 'number' ? item.idx : fallbackIdx;
+    if (typeof item?.ja === 'string' && item.ja.trim()) {
+      jaByIdx.set(idx, item.ja.trim());
+    }
+  });
+
+  const updatedSentences = sentences.map((s, idx) => ({
+    ...s,
+    ja: jaByIdx.get(idx) || s.ja || '',
+  }));
+
+  return {
+    titleJa: String(parsed.titleJa || '').trim(),
+    sentences: updatedSentences,
+  };
+}
+
+/**
+ * 3. オンデマンドSVOC解析：全文章の多重構造（入れ子）SVOC解析を行う
+ */
+export async function analyzeStorySyntax(
+  sentences: StorySentence[],
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<StorySentence[]> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey || sentences.length === 0) {
+    return sentences;
+  }
+
+  const systemPrompt = `You are an expert English syntax analyzer for Japanese learners.
+Analyze the clause-level syntactic structure (S, V, O, C, M) of each given English sentence, supporting nested (embedded) clauses such as relative clauses, noun clauses, adverbial clauses, and participial phrases.
+
+【Rules】
+1. Preserve the EXACT original text, spacing, and punctuation of every sentence. Concatenating all leaf "text" values in "nodes" must reproduce the exact input sentence.
+2. "role" must be one of "S" (Subject), "V" (Verb), "O" (Object), "C" (Complement), or "M" (Modifier / Conjunction / Prepositional phrase / Adverbial clause).
+3. Support nesting up to 2 levels: if a Subject ("S"), Object ("O"), Complement ("C"), or Modifier ("M") contains an embedded clause, nest its inner "S", "V", "O", "C", "M" inside "children".
+4. Keep plain connectors/punctuation without a syntactic role as leaf nodes \`{ "text": "..." }\` (omit "role").
+5. Output strictly valid JSON matching this schema:
+{
+  "results": [
+    {
+      "sentenceIdx": 0,
+      "nodes": [
+        {
+          "role": "S",
+          "children": [
+            { "text": "The book " },
+            {
+              "role": "M",
+              "children": [
+                { "text": "that " },
+                { "role": "S", "text": "they " },
+                { "role": "V", "text": "found " },
+                { "role": "M", "text": "yesterday" }
+              ]
+            }
+          ]
+        },
+        { "text": " " },
+        { "role": "V", "text": "was" },
+        { "text": " " },
+        { "role": "C", "text": "very interesting." }
+      ]
+    }
+  ]
+}`;
+
+  const numberedSentences = sentences
+    .map((s, idx) => `[${idx}] ${s.en}`)
+    .join('\n');
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: `Sentences:\n${numberedSentences}` }],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`SVOC解析 API エラー: ${errText}`);
+  }
+
+  const data = await res.json();
+  const rawJsonText = extractNonThoughtText(data) || '{}';
+
+  const parsed = JSON.parse(rawJsonText);
+  const resultsList: any[] = Array.isArray(parsed.results)
+    ? parsed.results
+    : [];
+
+  const nodesByIdx = new Map<number, SyntaxNode[]>();
+  resultsList.forEach((item, fallbackIdx) => {
+    const idx =
+      typeof item?.sentenceIdx === 'number' ? item.sentenceIdx : fallbackIdx;
+    const cleaned = sanitizeSyntaxNodes(item?.nodes);
+    if (cleaned.length > 0) {
+      nodesByIdx.set(idx, cleaned);
+    }
+  });
+
+  return sentences.map((s, idx) => ({
+    ...s,
+    syntaxNodes: nodesByIdx.get(idx) ?? s.syntaxNodes,
+  }));
+}
+
+/**
+ * 4. WPM測定用：読んでいる最中にバックグラウンドで理解度確認問題（英語4択・4問・論理読解特化）を生成する
+ */
+export async function generateStoryComprehensionQuestions(
+  titleEn: string,
+  sentences: StorySentence[],
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<StoryComprehensionQuestion[]> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey || sentences.length === 0) return [];
+
+  const fullText = sentences.map((s) => s.en).join(' ');
+
+  const systemPrompt = `You are a senior test item writer for TOEFL iBT and GRE Reading Comprehension.
+Create EXACTLY 4 challenging multiple-choice questions ENTIRELY IN ENGLISH to rigorously verify that the reader grasped the passage's logical progression, underlying arguments, and implicit connections—not just surface-level vocabulary matching.
+
+【Question Design Requirements (4 Distinct Logical Angles)】
+Design 4 questions covering distinct higher-order comprehension skills suited to the passage:
+1. Causal / Mechanism Logic: Test how a specific cause, process, or condition leads to an outcome, or what would logically happen if a variable changed.
+2. Rhetorical Purpose / Logical Function: Ask WHY the author mentions a particular example, contrast, or detail in relation to the broader argument (e.g., "Why does the author mention X?", "How does the second part relate to the first?").
+3. Inference / Implication: Ask what can be logically inferred from the passage, even though it is not stated verbatim.
+4. Synthesis / Contrast / Exception (or Main Logical Claim): Test the overarching thesis, a subtle contrast between viewpoints, or an "All of the following EXCEPT" / nuance question.
+
+【Strict Quality Rules】
+1. Language: "questionEn" and ALL 4 "options" MUST be written strictly in natural, academic English. Write "explanationJa" in concise Japanese explaining the logical basis for the correct answer and why the distractors are flawed.
+2. Anti-Skimming & Paraphrasing: NEVER create questions answerable by simple keyword matching. The correct option MUST paraphrase the passage's logic rather than copying phrases verbatim.
+3. High-Quality Distractors: Make all 3 wrong options highly plausible to a superficial reader by using:
+   - Reversed cause-and-effect or misattributed relationships
+   - Overgeneralization / extreme claims not supported by the text
+   - True details from the passage that do NOT actually answer the specific question asked
+   - Subtle distortions of the author's tone or logical scope
+4. Balanced Options: All 4 options must be similar in length, grammatical structure, and specificity so the correct answer does not stand out visually.
+5. "correctIndex" must be an integer from 0 to 3.
+
+【Output Format】
+Output strictly valid JSON matching this schema:
+{
+  "questions": [
+    {
+      "questionEn": "English question stem...",
+      "options": [
+        "English option 1",
+        "English option 2",
+        "English option 3",
+        "English option 4"
+      ],
+      "correctIndex": 0,
+      "explanationJa": "正解の論理的根拠と、誤答選択肢がなぜ不適切かの簡潔な解説（日本語）"
+    }
+  ]
+}`;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: `Title: ${titleEn}\n\nPassage:\n${fullText}` }],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: getThinkingLevel(model, true) },
+        },
+      }),
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error('確認問題の生成に失敗しました');
+  }
+
+  const data = await res.json();
+  const rawJson = extractNonThoughtText(data) || '{}';
+  const parsed = JSON.parse(rawJson);
+
+  if (!Array.isArray(parsed.questions)) return [];
+
+  return parsed.questions.slice(0, 4).map((q: any) => {
+    const questionText = String(
+      q.questionEn || q.question || q.questionJa || ''
+    ).trim();
+    const rawOptions: string[] = Array.isArray(q.options)
+      ? q.options.slice(0, 4).map((o: any) => String(o).trim())
+      : [];
+    const origCorrectIdx = Math.max(
+      0,
+      Math.min(Math.max(0, rawOptions.length - 1), Number(q.correctIndex) || 0)
+    );
+
+    if (rawOptions.length === 4) {
+      const indexedOptions = rawOptions.map((text, idx) => ({
+        text,
+        isCorrect: idx === origCorrectIdx,
+      }));
+      const shuffledOptions = shuffleArray(indexedOptions);
+      const newCorrectIdx = shuffledOptions.findIndex((item) => item.isCorrect);
+
+      return {
+        questionJa: questionText,
+        options: shuffledOptions.map((item) => item.text),
+        correctIndex: newCorrectIdx >= 0 ? newCorrectIdx : 0,
+        explanationJa: String(q.explanationJa || q.explanation || '').trim(),
+      };
+    }
+
+    return {
+      questionJa: questionText,
+      options: rawOptions,
+      correctIndex: origCorrectIdx,
+      explanationJa: String(q.explanationJa || q.explanation || '').trim(),
+    };
+  });
+}
+
+/**
+ * ストーリー内のユニーク英単語数と、一度でも辞書を引いたユニーク単語数から理解率(%)を算出
+ */
+export function calculateStoryComprehensionRate(story: GeneratedStory): {
+  rate: number;
+  unknownCount: number;
+  totalUnique: number;
+} {
+  const uniqueWordsInStory = new Set<string>();
+  for (const s of story.sentences) {
+    const tokens = s.en.split(/\s+/);
+    for (const token of tokens) {
+      const clean = normalizeDictionaryWord(token);
+      if (clean) uniqueWordsInStory.add(clean);
+    }
+  }
+
+  const totalUnique =
+    uniqueWordsInStory.size > 0
+      ? uniqueWordsInStory.size
+      : typeof story.uniqueWordCount === 'number'
+      ? story.uniqueWordCount
+      : 0;
+
+  if (totalUnique === 0) {
+    return { rate: 100, unknownCount: 0, totalUnique: 0 };
+  }
+
+  const lookedUpSet = new Set(story.lookedUpWords || []);
+  let unknownCount = 0;
+  for (const word of lookedUpSet) {
+    if (uniqueWordsInStory.size === 0 || uniqueWordsInStory.has(word)) {
+      unknownCount++;
+    }
+  }
+
+  const rawRate = ((totalUnique - unknownCount) / totalUnique) * 100;
+  const rate = Math.max(0, Math.round(rawRate * 10) / 10);
+
+  return { rate, unknownCount, totalUnique };
+}
+</file>
+
 <file path="src/components/StoryTab.tsx">
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
@@ -12032,6 +12055,7 @@ type StoryReadingMode = 'normal' | 'endless';
 const STORY_READING_MODE_KEY = 'tangoist_story_reading_mode';
 const LONG_PRESS_DELAY_MS = 400;
 const PLAYBACK_RATES = [0.75, 1.0, 1.25, 1.5, 2.0] as const;
+const OPTION_LABELS = ['A', 'B', 'C', 'D'] as const;
 
 const OUTER_ROLE_STYLES: Record<SyntaxRole, string> = {
   S: 'bg-blue-100/85 text-blue-950 rounded px-1 py-0.5',
@@ -12734,7 +12758,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     });
   };
 
-  // 停止中に「ホームへ戻る」でWPMモードを切って通常画面へ戻る処理
+  // 停止中に「ホームへ戻る」または不合格時にWPMを記録せず通常画面へ戻る処理
   const handleCancelWpmMode = () => {
     if (!story) return;
     setIsStopwatchPaused(false);
@@ -13427,6 +13451,19 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 
   const quizQuestions = (story?.comprehensionQuestions as any[]) || [];
 
+  const quizScore = useMemo(() => {
+    if (!isQuizSubmitted || quizQuestions.length === 0) return 0;
+    return quizQuestions.reduce((acc: number, q: any, idx: number) => {
+      const correctIndex =
+        typeof q.correctIndex === 'number'
+          ? q.correctIndex
+          : typeof q.answerIndex === 'number'
+          ? q.answerIndex
+          : 0;
+      return acc + (quizAnswers[idx] === correctIndex ? 1 : 0);
+    }, 0);
+  }, [isQuizSubmitted, quizQuestions, quizAnswers]);
+
   const hasApiKey = Boolean(settings.geminiApiKey?.trim());
 
   return (
@@ -13803,9 +13840,10 @@ export const StoryTab: React.FC<StoryTabProps> = ({
       <main
         className={`flex-1 overflow-y-auto bg-white px-5 sm:px-10 pt-20 md:pt-24 ${
           readingMode === 'normal' &&
-          (isWpmMeasuring || (showAudioPlayer && !showSvoc))
+          ((isWpmMeasuring && !isWpmQuizMode) ||
+            (showAudioPlayer && !showSvoc))
             ? 'pb-40'
-            : 'pb-12'
+            : 'pb-8'
         }`}
       >
         <div className="w-full max-w-4xl mx-auto">
@@ -13972,105 +14010,139 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 </div>
               </div>
             ) : isWpmMeasuring && isWpmQuizMode ? (
-              /* WPM問題モード画面 */
-              <section className="space-y-6 pb-8 animate-fade-in">
-                <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-3xl bg-blue-50/80 border border-blue-200/80">
-                  <div>
-                    <p className="text-[11px] font-bold text-blue-600 uppercase tracking-wider">
-                      問題モード
-                    </p>
-                    <h2 className="text-base sm:text-lg font-black text-slate-900">
-                      内容理解チェック（記録ペース: {previewWpm} WPM）
-                    </h2>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsWpmQuizMode(false)}
-                    className="px-3.5 py-2 rounded-full bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    本文に戻る
-                  </button>
-                </div>
-
+              /* WPM問題モード画面（フラットレイアウト・本文へ戻り不可・マークシート式） */
+              <section className="pb-4 animate-fade-in">
                 {isLoadingQuiz ? (
-                  <div className="py-16 flex flex-col items-center justify-center space-y-3 text-slate-500">
+                  <div className="py-20 flex flex-col items-center justify-center space-y-3 text-slate-500">
                     <Loader2 className="w-7 h-7 animate-spin text-blue-600" />
                     <p className="text-xs font-bold">
                       確認問題を生成しています...
                     </p>
                   </div>
                 ) : quizQuestions.length > 0 ? (
-                  <div className="space-y-5">
-                    {quizQuestions.map((q: any, qIdx: number) => {
-                      const options: string[] = q.options || q.choices || [];
-                      const correctIndex: number =
-                        typeof q.correctIndex === 'number'
-                          ? q.correctIndex
-                          : typeof q.answerIndex === 'number'
-                          ? q.answerIndex
-                          : 0;
-                      const selected = quizAnswers[qIdx];
-                      const questionText =
-                        q.questionJa || q.question || '';
-                      const explanationText =
-                        q.explanationJa || q.explanation || '';
+                  <div>
+                    <div className="divide-y divide-slate-200/80">
+                      {quizQuestions.map((q: any, qIdx: number) => {
+                        const options: string[] = q.options || q.choices || [];
+                        const correctIndex: number =
+                          typeof q.correctIndex === 'number'
+                            ? q.correctIndex
+                            : typeof q.answerIndex === 'number'
+                            ? q.answerIndex
+                            : 0;
+                        const selected = quizAnswers[qIdx];
+                        const questionText =
+                          q.questionEn || q.question || q.questionJa || '';
+                        const explanationText =
+                          q.explanationJa || q.explanation || '';
 
-                      return (
-                        <div
-                          key={qIdx}
-                          className="p-5 rounded-3xl bg-slate-50/90 border border-slate-200/80 space-y-3"
-                        >
-                          <p className="text-sm sm:text-base font-extrabold text-slate-900">
-                            Q{qIdx + 1}. {questionText}
-                          </p>
-                          <div className="space-y-2">
-                            {options.map((opt, optIdx) => {
-                              const isPicked = selected === optIdx;
-                              const isCorrect = optIdx === correctIndex;
+                        return (
+                          <div
+                            key={qIdx}
+                            className={
+                              qIdx === 0
+                                ? 'pb-8 space-y-4'
+                                : 'py-8 space-y-4'
+                            }
+                          >
+                            <p className="text-base sm:text-lg font-extrabold text-slate-900 leading-relaxed">
+                              <span className="text-blue-600 font-mono mr-2">
+                                Q{qIdx + 1}.
+                              </span>
+                              {questionText}
+                            </p>
 
-                              let btnStyle =
-                                'bg-white border-slate-200 text-slate-800 hover:bg-slate-100/70';
-                              if (isQuizSubmitted) {
-                                if (isCorrect) {
-                                  btnStyle =
-                                    'bg-emerald-50 border-emerald-400 text-emerald-950 font-bold';
-                                } else if (isPicked && !isCorrect) {
-                                  btnStyle =
-                                    'bg-rose-50 border-rose-300 text-rose-900';
-                                }
-                              } else if (isPicked) {
-                                btnStyle =
-                                  'bg-blue-600 border-blue-600 text-white font-bold';
-                              }
+                            <div className="space-y-2.5">
+                              {options.map((opt, optIdx) => {
+                                const isPicked = selected === optIdx;
+                                const isCorrect = optIdx === correctIndex;
 
-                              return (
-                                <button
-                                  key={optIdx}
-                                  type="button"
-                                  disabled={isQuizSubmitted}
-                                  onClick={() =>
-                                    setQuizAnswers((prev) => ({
-                                      ...prev,
-                                      [qIdx]: optIdx,
-                                    }))
+                                let cardStyle =
+                                  'bg-slate-100 border-transparent text-slate-800 hover:bg-slate-200/70';
+                                let circleBorderStyle =
+                                  'border-slate-400 bg-white';
+                                let circleFillStyle = '';
+
+                                if (isQuizSubmitted) {
+                                  if (isCorrect) {
+                                    cardStyle =
+                                      'bg-slate-100 border-emerald-500 text-slate-900 font-bold';
+                                    circleBorderStyle =
+                                      'border-emerald-500 bg-white';
+                                    circleFillStyle = 'bg-emerald-500';
+                                  } else if (isPicked && !isCorrect) {
+                                    cardStyle =
+                                      'bg-slate-100 border-rose-400 text-slate-700';
+                                    circleBorderStyle =
+                                      'border-rose-500 bg-white';
+                                    circleFillStyle = 'bg-rose-500';
                                   }
-                                  className={`w-full text-left px-4 py-3 rounded-2xl border text-xs sm:text-sm transition ${btnStyle}`}
-                                >
-                                  {opt}
-                                </button>
-                              );
-                            })}
+                                } else if (isPicked) {
+                                  cardStyle =
+                                    'bg-slate-200/80 border-slate-300 text-slate-900 font-semibold';
+                                  circleBorderStyle =
+                                    'border-emerald-600 bg-white';
+                                  circleFillStyle = 'bg-emerald-500';
+                                }
+
+                                return (
+                                  <button
+                                    key={optIdx}
+                                    type="button"
+                                    disabled={isQuizSubmitted}
+                                    onClick={() =>
+                                      setQuizAnswers((prev) => ({
+                                        ...prev,
+                                        [qIdx]: optIdx,
+                                      }))
+                                    }
+                                    className={`w-full text-left px-4 py-3.5 rounded-xl border text-sm sm:text-[15px] leading-relaxed transition flex items-start space-x-3.5 ${cardStyle}`}
+                                  >
+                                    <span className="flex flex-col items-center justify-start pt-0.5 flex-shrink-0 w-6">
+                                      <span className="text-[11px] font-mono font-extrabold text-slate-500 leading-none mb-1.5">
+                                        {OPTION_LABELS[optIdx] ?? optIdx + 1}
+                                      </span>
+                                      <span
+                                        className={`w-4 h-4 rounded-full border-2 flex items-center justify-center transition-colors ${circleBorderStyle}`}
+                                      >
+                                        {circleFillStyle && (
+                                          <span
+                                            className={`w-2.5 h-2.5 rounded-full ${circleFillStyle}`}
+                                          />
+                                        )}
+                                      </span>
+                                    </span>
+
+                                    <span className="pt-0.5">{opt}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {isQuizSubmitted && explanationText && (
+                              <p className="text-xs sm:text-sm text-slate-600 pl-3.5 border-l-2 border-slate-300 leading-relaxed">
+                                {explanationText}
+                              </p>
+                            )}
                           </div>
-                          {isQuizSubmitted && explanationText && (
-                            <p className="text-xs text-slate-600 bg-white/90 p-3 rounded-2xl border border-slate-200/70 leading-relaxed">
-                              {explanationText}
+                        );
+                      })}
+                    </div>
+
+                    <div className="pt-6 border-t border-slate-200/80 flex flex-col items-center space-y-3">
+                      {isQuizSubmitted && (
+                        <div className="text-center space-y-1">
+                          <p className="text-sm font-extrabold text-slate-800">
+                            正答数: {quizScore} / {quizQuestions.length}
+                          </p>
+                          {quizScore < Math.min(3, quizQuestions.length) && (
+                            <p className="text-xs font-bold text-rose-600">
+                              3問以上正解していないため、今回のWPMは記録されません
                             </p>
                           )}
                         </div>
-                      );
-                    })}
+                      )}
 
-                    <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
                       {!isQuizSubmitted ? (
                         <button
                           type="button"
@@ -14079,7 +14151,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                         >
                           回答を採点する
                         </button>
-                      ) : (
+                      ) : quizScore >= Math.min(3, quizQuestions.length) ? (
                         <button
                           type="button"
                           onClick={handleFinishWpmReading}
@@ -14088,11 +14160,19 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                           <CheckCircle2 className="w-4 h-4" />
                           <span>WPMを記録して完了（{previewWpm} WPM）</span>
                         </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleCancelWpmMode}
+                          className="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-extrabold flex items-center justify-center space-x-2 transition active:scale-95"
+                        >
+                          <span>WPMを記録せずに終了</span>
+                        </button>
                       )}
                     </div>
                   </div>
                 ) : (
-                  <div className="p-8 rounded-3xl bg-slate-50 border border-slate-200/80 text-center space-y-4">
+                  <div className="py-12 text-center space-y-4">
                     <p className="text-sm font-bold text-slate-700">
                       確認問題がありません。このままWPMを記録して完了できます。
                     </p>

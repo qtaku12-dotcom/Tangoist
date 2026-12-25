@@ -3,7 +3,6 @@ import { Rating } from 'ts-fsrs';
 import {
   Volume2,
   Shuffle,
-  ArrowLeftRight,
   Layers,
   Plus,
   ChevronDown,
@@ -23,8 +22,12 @@ import {
   reviewCard,
   getNextIntervalPreviews,
   getFSRSDueCards,
+  getTodayReviewedCards,
 } from '../services/fsrsService';
-import { getTodayNewCardsCount } from '../services/storageService';
+import {
+  getTodayNewCardsCount,
+  getReviewLogs,
+} from '../services/storageService';
 import { playCardAudio } from '../services/ttsService';
 import {
   generateClozeCard,
@@ -32,7 +35,6 @@ import {
 } from '../services/clozeService';
 
 export type { StudyModeType };
-export type StudyDirectionType = 'en-to-ja' | 'ja-to-en';
 
 interface FlashcardStudyProps {
   cards: Flashcard[];
@@ -50,7 +52,6 @@ interface FlashcardStudyProps {
 }
 
 const SHUFFLE_PREF_KEY = 'tangoist_shuffle_enabled';
-const DIRECTION_PREF_KEY = 'tangoist_study_direction';
 
 function triggerHaptic(pattern: number | number[]) {
   if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
@@ -91,23 +92,16 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   onSelectTarget,
   onNavigateToAdd,
 }) => {
-  const isNormalMode = studyMode === 'normal';
+  const isActiveMode = studyMode === 'active';
 
   const [isShuffleEnabled, setIsShuffleEnabled] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return localStorage.getItem(SHUFFLE_PREF_KEY) === 'true';
   });
 
-  const [studyDirection, setStudyDirection] = useState<StudyDirectionType>(() => {
-    if (typeof window === 'undefined') return 'en-to-ja';
-    return localStorage.getItem(DIRECTION_PREF_KEY) === 'ja-to-en'
-      ? 'ja-to-en'
-      : 'en-to-ja';
-  });
-
-  // 通常モードのときだけシャッフル・逆順（穴埋め＋英語言い換え）を有効化
-  const effectiveShuffle = isNormalMode && isShuffleEnabled;
-  const isReverseDirection = isNormalMode && studyDirection === 'ja-to-en';
+  // Active mode はシャッフル可・常に日→英（穴埋め＋英語言い換え）
+  const effectiveShuffle = isActiveMode && isShuffleEnabled;
+  const isReverseDirection = isActiveMode;
 
   const [studyQueue, setStudyQueue] = useState<Flashcard[]>(() =>
     effectiveShuffle ? shuffleCards(cards) : sortByAddedOrder(cards)
@@ -176,8 +170,13 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       .dueCards.length;
   }, [allCards, settings.newCardsPerDay, todayNewCount]);
 
+  const allTodayReviewedCount = useMemo(() => {
+    return getTodayReviewedCards(allCards, getReviewLogs()).length;
+  }, [allCards, studyMode, isModeMenuOpen]);
+
   const deckCountsMap = useMemo(() => {
-    const map: Record<string, { total: number; fsrsDue: number }> = {};
+    const logs = getReviewLogs();
+    const map: Record<string, { activeCount: number; fsrsDue: number }> = {};
     for (const d of decks) {
       const dCards = allCards.filter((c) => c.deckId === d.id);
       const fsrsDue = getFSRSDueCards(
@@ -185,19 +184,22 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         settings.newCardsPerDay,
         todayNewCount
       ).dueCards.length;
-      map[d.id] = { total: dCards.length, fsrsDue };
+      const activeCount = getTodayReviewedCards(dCards, logs).length;
+      map[d.id] = { activeCount, fsrsDue };
     }
     return map;
-  }, [decks, allCards, settings.newCardsPerDay, todayNewCount]);
+  }, [decks, allCards, settings.newCardsPerDay, todayNewCount, studyMode, isModeMenuOpen]);
 
   const currentCard = studyQueue[currentIndex];
   const isCompleted = currentIndex >= studyQueue.length || !currentCard;
-  const isFsrsCompletedCard =
-    isCompleted && !isNormalMode && allCards.length > 0;
+  const isPassiveCompletedCard =
+    isCompleted && !isActiveMode && allCards.length > 0;
+  const isActiveEmpty =
+    isCompleted && isActiveMode && cards.length === 0 && allCards.length > 0;
 
   const currentCloze = currentCard ? clozeCache[currentCard.id] : undefined;
 
-  // 通常モードの日→英：現在のカード＋3枚先までをバックグラウンドでプリフェッチ
+  // Active mode（日→英）：現在のカード＋3枚先までをバックグラウンドでプリフェッチ
   useEffect(() => {
     if (!isReverseDirection || studyQueue.length === 0 || isCompleted) return;
     if (!settings.geminiApiKey?.trim()) {
@@ -247,9 +249,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     settings,
   ]);
 
-  // 通常モード限定：シャッフル切り替え
+  // Active mode 限定：シャッフル切り替え
   const handleToggleShuffle = useCallback(() => {
-    if (!isNormalMode) return;
+    if (!isActiveMode) return;
     const nextEnabled = !isShuffleEnabled;
     setIsShuffleEnabled(nextEnabled);
     localStorage.setItem(SHUFFLE_PREF_KEY, String(nextEnabled));
@@ -266,23 +268,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       setDragOffset({ x: 0, y: 0 });
       lastAutoPlayedKeyRef.current = null;
     }
-  }, [isNormalMode, isShuffleEnabled, studyQueue, currentIndex]);
+  }, [isActiveMode, isShuffleEnabled, studyQueue, currentIndex]);
 
-  // 通常モード限定：英→日 / 日→英 トグル切り替え（切り替え時にキャッシュをクリアして毎回新規例文を生成）
-  const handleToggleDirection = useCallback(() => {
-    if (!isNormalMode) return;
-    const nextDirection: StudyDirectionType =
-      studyDirection === 'en-to-ja' ? 'ja-to-en' : 'en-to-ja';
-    setStudyDirection(nextDirection);
-    localStorage.setItem(DIRECTION_PREF_KEY, nextDirection);
-    setClozeCache({});
-    inFlightClozeIdsRef.current.clear();
-    setIsFlipped(false);
-    setDragOffset({ x: 0, y: 0 });
-    lastAutoPlayedKeyRef.current = null;
-  }, [isNormalMode, studyDirection]);
-
-  // 音声再生（visualSide: 画面上の表面/裏面。日→英モード時は元のデータ側を反転して渡す）
+  // 音声再生（visualSide: 画面上の表面/裏面。Active mode 時は元のデータ側を反転して渡す）
   const handlePlayAudio = useCallback(
     async (cardToPlay: Flashcard, visualSide: 'front' | 'back') => {
       const actualDataSide: 'front' | 'back' = isReverseDirection
@@ -308,7 +296,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     lastAutoPlayedKeyRef.current = null;
   }, [currentCard?.id, currentIndex, isReverseDirection]);
 
-  // 各画面面でのTTS有効判定（日→英穴埋めモードの表面では日本語定義の誤読上げを防ぐため無効化）
+  // 各画面面でのTTS有効判定（Active mode の表面では日本語定義の誤読上げを防ぐため無効化）
   const canPlayVisualFront = isReverseDirection
     ? false
     : settings.enableFrontTTS;
@@ -319,7 +307,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   // 表面表示時の自動再生（同一カード・同一面につき1回のみ）
   useEffect(() => {
     if (!currentCard || !settings.autoPlayTTS || !canPlayVisualFront) return;
-    const playKey = `${currentCard.id}-${currentIndex}-${studyDirection}-front`;
+    const playKey = `${currentCard.id}-${currentIndex}-${studyMode}-front`;
     if (lastAutoPlayedKeyRef.current === playKey) return;
 
     lastAutoPlayedKeyRef.current = playKey;
@@ -327,7 +315,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   }, [
     currentCard,
     currentIndex,
-    studyDirection,
+    studyMode,
     settings.autoPlayTTS,
     canPlayVisualFront,
     handlePlayAudio,
@@ -343,7 +331,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     ) {
       return;
     }
-    const playKey = `${currentCard.id}-${currentIndex}-${studyDirection}-back`;
+    const playKey = `${currentCard.id}-${currentIndex}-${studyMode}-back`;
     if (lastAutoPlayedKeyRef.current === playKey) return;
 
     lastAutoPlayedKeyRef.current = playKey;
@@ -352,7 +340,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     isFlipped,
     currentCard,
     currentIndex,
-    studyDirection,
+    studyMode,
     settings.autoPlayTTS,
     canPlayVisualBack,
     handlePlayAudio,
@@ -362,7 +350,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     (rating: ReviewRating) => {
       if (!currentCard) return;
 
-      if (isNormalMode) {
+      if (isActiveMode) {
         setIsFlipped(false);
         setDragOffset({ x: 0, y: 0 });
         setCurrentIndex(currentIndex + 1);
@@ -397,7 +385,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       currentIndex,
       onCardReviewed,
       settings.requestRetention,
-      isNormalMode,
+      isActiveMode,
     ]
   );
 
@@ -426,11 +414,11 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         }
       } else if (e.key === '1') {
         handleRate(Rating.Again);
-      } else if (e.key === '2' && !isNormalMode) {
+      } else if (e.key === '2' && !isActiveMode) {
         handleRate(Rating.Hard);
       } else if (e.key === '3') {
         handleRate(Rating.Good);
-      } else if (e.key === '4' && !isNormalMode) {
+      } else if (e.key === '4' && !isActiveMode) {
         handleRate(Rating.Easy);
       }
     };
@@ -442,14 +430,14 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     isExiting,
     isModeMenuOpen,
     isFlipped,
-    isNormalMode,
+    isActiveMode,
     isReverseDirection,
     handlePlayAudio,
     handleRate,
   ]);
 
   const getSwipeRating = (dx: number): ReviewRating | null => {
-    if (isNormalMode) {
+    if (isActiveMode) {
       if (dx <= -80) return Rating.Again;
       if (dx >= 80) return Rating.Good;
       return null;
@@ -569,7 +557,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       setTimeout(() => {
         setIsExiting(false);
         setDragOffset({ x: 0, y: 0 });
-        onSelectTarget('normal', selectedDeckId);
+        onSelectTarget('active', selectedDeckId);
       }, 220);
     } else {
       setDragOffset({ x: 0, y: 0 });
@@ -580,7 +568,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   };
 
   const isCompleteSwipeReady =
-    isFsrsCompletedCard &&
+    isPassiveCompletedCard &&
     (isExiting || Math.hypot(dragOffset.x, dragOffset.y) >= 80);
 
   const intervals = currentCard
@@ -592,7 +580,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     : null;
 
   const getRatingCardConfig = (rating: ReviewRating | null) => {
-    if (isNormalMode) {
+    if (isActiveMode) {
       switch (rating) {
         case Rating.Again:
           return {
@@ -732,7 +720,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 {deck ? deck.name : 'すべての単語帳'}
               </span>
               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 bg-slate-200/80 text-slate-700">
-                {studyMode === 'fsrs' ? 'FSRS' : '通常'}
+                {studyMode === 'passive' ? 'Passive' : 'Active'}
               </span>
               <ChevronDown
                 className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
@@ -742,55 +730,29 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </button>
           </div>
 
-          {/* 右側ツールアイコン：通常モード時のみ「シャッフル」と「英→日 / 日→英（穴埋め）」を表示 */}
-          {isNormalMode && !isCompleted && studyQueue.length > 0 && (
+          {/* 右側ツールアイコン：Active mode 時のみシャッフルボタンを表示 */}
+          {isActiveMode && !isCompleted && studyQueue.length > 1 && (
             <div className="flex items-center space-x-1 flex-shrink-0 -mr-1.5">
-              {studyQueue.length > 1 && (
-                <button
-                  type="button"
-                  onClick={handleToggleShuffle}
-                  aria-pressed={isShuffleEnabled}
-                  title={
-                    isShuffleEnabled
-                      ? 'シャッフルON（タップで追加順に戻す）'
-                      : '追加順（タップでシャッフル）'
-                  }
-                  aria-label={isShuffleEnabled ? 'シャッフルON' : 'シャッフルOFF'}
-                  className={`relative p-2 rounded-xl transition active:scale-90 ${
-                    isShuffleEnabled
-                      ? 'text-slate-900 bg-slate-200/70'
-                      : 'text-slate-400 hover:text-slate-800 hover:bg-slate-200/60'
-                  }`}
-                >
-                  {isShuffleEnabled && (
-                    <span className="absolute top-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-slate-900" />
-                  )}
-                  <Shuffle className="w-4 h-4" />
-                </button>
-              )}
-
               <button
                 type="button"
-                onClick={handleToggleDirection}
-                aria-pressed={isReverseDirection}
+                onClick={handleToggleShuffle}
+                aria-pressed={isShuffleEnabled}
                 title={
-                  isReverseDirection
-                    ? '現在: 穴埋め → 英単語（タップで 英 → 日 に戻す）'
-                    : '現在: 英 → 日（タップで 穴埋め → 英単語 に切り替え）'
+                  isShuffleEnabled
+                    ? 'シャッフルON（タップで追加順に戻す）'
+                    : '追加順（タップでシャッフル）'
                 }
-                aria-label={
-                  isReverseDirection ? '出題方向: 穴埋めから英' : '出題方向: 英から日'
-                }
+                aria-label={isShuffleEnabled ? 'シャッフルON' : 'シャッフルOFF'}
                 className={`relative p-2 rounded-xl transition active:scale-90 ${
-                  isReverseDirection
+                  isShuffleEnabled
                     ? 'text-slate-900 bg-slate-200/70'
                     : 'text-slate-400 hover:text-slate-800 hover:bg-slate-200/60'
                 }`}
               >
-                {isReverseDirection && (
+                {isShuffleEnabled && (
                   <span className="absolute top-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-slate-900" />
                 )}
-                <ArrowLeftRight className="w-4 h-4" />
+                <Shuffle className="w-4 h-4" />
               </button>
             </div>
           )}
@@ -800,17 +762,17 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
               <div className="space-y-1">
                 <button
                   type="button"
-                  onClick={() => onSelectTarget('fsrs', selectedDeckId)}
+                  onClick={() => onSelectTarget('passive', selectedDeckId)}
                   className="w-full flex items-start space-x-3 px-3.5 py-3 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
                 >
                   <span className="w-5 flex items-center justify-center pt-0.5 flex-shrink-0">
-                    {studyMode === 'fsrs' && (
+                    {studyMode === 'passive' && (
                       <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
                     )}
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="text-[15px] font-bold text-slate-900 leading-snug">
-                      FSRSモード
+                      Passive mode
                     </div>
                     <div className="text-[10px] text-slate-500 mt-0.5 leading-tight whitespace-nowrap">
                       忘却曲線に合わせて復習期日の単語を出題
@@ -820,20 +782,20 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => onSelectTarget('normal', selectedDeckId)}
+                  onClick={() => onSelectTarget('active', selectedDeckId)}
                   className="w-full flex items-start space-x-3 px-3.5 py-3 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
                 >
                   <span className="w-5 flex items-center justify-center pt-0.5 flex-shrink-0">
-                    {studyMode === 'normal' && (
+                    {studyMode === 'active' && (
                       <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
                     )}
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="text-[15px] font-bold text-slate-900 leading-snug">
-                      通常モード
+                      Active mode
                     </div>
                     <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
-                      FSRSに反映せず自由に学習
+                      今日復習した単語を穴埋め・想起でアウトプット
                     </div>
                   </div>
                 </button>
@@ -882,20 +844,22 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                     </div>
 
                     <span className="text-xs font-mono text-slate-400 flex-shrink-0">
-                      {studyMode === 'fsrs'
+                      {studyMode === 'passive'
                         ? `${allFsrsDueCount}語`
-                        : `${allCards.length}枚`}
+                        : `${allTodayReviewedCount}語`}
                     </span>
                   </button>
 
                   {decks.map((d) => {
                     const counts = deckCountsMap[d.id] || {
-                      total: 0,
+                      activeCount: 0,
                       fsrsDue: 0,
                     };
                     const isSelected = selectedDeckId === d.id;
                     const displayCount =
-                      studyMode === 'fsrs' ? counts.fsrsDue : counts.total;
+                      studyMode === 'passive'
+                        ? counts.fsrsDue
+                        : counts.activeCount;
 
                     return (
                       <button
@@ -920,9 +884,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         </div>
 
                         <span className="text-xs font-mono text-slate-400 flex-shrink-0">
-                          {studyMode === 'fsrs'
-                            ? `${displayCount}語`
-                            : `${displayCount}枚`}
+                          {displayCount}語
                         </span>
                       </button>
                     );
@@ -933,10 +895,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           )}
         </div>
 
-        {/* カウンター表示（通常モード時は進捗バーなし・数字中央配置 / FSRS時は進捗バーのみ） */}
+        {/* カウンター表示（Active mode 時は数字中央配置 / Passive mode 時は進捗バー） */}
         {studyQueue.length > 0 && (
           <div className="mt-4 max-w-xl mx-auto w-full">
-            {isNormalMode ? (
+            {isActiveMode ? (
               <div className="flex justify-center items-center">
                 <span className="text-xs font-bold text-slate-500 font-mono">
                   {Math.min(currentIndex + 1, studyQueue.length)} / {studyQueue.length}
@@ -955,7 +917,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       </div>
 
       <div className="flex-1 flex items-center justify-center px-4 pb-4 pt-2 max-w-xl mx-auto w-full relative touch-none overflow-hidden">
-        {isFsrsCompletedCard ? (
+        {isPassiveCompletedCard ? (
           <div className="w-full h-full max-h-[720px] relative">
             <div
               className="w-full h-full cursor-grab active:cursor-grabbing relative z-10"
@@ -985,7 +947,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 {isCompleteSwipeReady ? (
                   <div className="flex flex-col items-center justify-center select-none">
                     <div className="text-3xl sm:text-4xl font-black tracking-tight text-blue-700 mb-2">
-                      通常モードへ
+                      Active modeへ
                     </div>
                     <div className="text-xs font-bold text-blue-500">
                       離すと切り替わります
@@ -994,7 +956,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 ) : (
                   <div className="flex flex-col items-center justify-center select-none">
                     <h2 className="text-2xl sm:text-3xl font-black text-slate-900 mb-3 tracking-tight">
-                      今日のFSRS復習は完了
+                      今日のPassive modeは完了
                     </h2>
                     <p className="text-xs sm:text-sm text-slate-500 max-w-xs leading-relaxed mb-10">
                       {deck
@@ -1002,7 +964,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         : '復習期日のカードがすべて終わりました。'}
                     </p>
                     <div className="inline-flex items-center space-x-2 text-xs font-bold text-slate-400 bg-slate-100/80 px-4 py-2 rounded-full">
-                      <span>スワイプして通常モードへ</span>
+                      <span>スワイプしてActive modeへ</span>
                     </div>
                   </div>
                 )}
@@ -1014,15 +976,19 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             <h2 className="text-2xl font-black text-slate-900 mb-2 tracking-tight">
               {allCards.length === 0
                 ? 'まずは単語を追加しましょう'
+                : isActiveEmpty
+                ? '今日復習した単語がまだありません'
                 : `全 ${cards.length} 枚の学習が完了しました！`}
             </h2>
 
             <p className="text-slate-500 max-w-xs mb-8 text-xs leading-relaxed">
               {allCards.length === 0
                 ? '「新規作成」タブから単語を作成すると、ここにフラッシュカードが表示されます。'
+                : isActiveEmpty
+                ? 'Passive modeで復習した単語が自動的にActive modeへ追加されます。'
                 : `${
                     deck ? `「${deck.name}」の` : ''
-                  }通常モードでの学習が完了しました。`}
+                  }Active modeでの学習が完了しました。`}
             </p>
 
             <div className="w-full max-w-xs space-y-2.5">
@@ -1034,6 +1000,14 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 >
                   <Plus className="w-4 h-4 stroke-[2.5]" />
                   <span>単語セットを作成する</span>
+                </button>
+              ) : isActiveEmpty ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectTarget('passive', selectedDeckId)}
+                  className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
+                >
+                  <span>Passive modeを始める</span>
                 </button>
               ) : (
                 <>
@@ -1047,10 +1021,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onSelectTarget('fsrs', selectedDeckId)}
+                    onClick={() => onSelectTarget('passive', selectedDeckId)}
                     className="w-full py-3 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 transition active:scale-95"
                   >
-                    FSRSモードに戻る
+                    Passive modeに戻る
                   </button>
                 </>
               )}
@@ -1098,7 +1072,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                       >
                         {ratingConfig.subLabel}
                       </div>
-                      {!isNormalMode && (
+                      {!isActiveMode && (
                         <div
                           className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}
                         >
@@ -1182,7 +1156,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                       >
                         {ratingConfig.subLabel}
                       </div>
-                      {!isNormalMode && (
+                      {!isActiveMode && (
                         <div
                           className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}
                         >
@@ -1206,7 +1180,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         {visualBackText}
                       </h4>
 
-                      {/* 日→英（穴埋め）モード時：完成文と日本語訳を小さく添える */}
+                      {/* Active mode（日→英・穴埋め）時：完成文と日本語訳を小さく添える */}
                       {isReverseDirection && currentCloze && (
                         <div className="mb-6 space-y-1.5 max-w-md px-2">
                           <p className="text-xs sm:text-sm font-medium text-slate-600 leading-relaxed">

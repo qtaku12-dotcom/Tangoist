@@ -206,3 +206,31 @@ export function getTodayStoryTargetCards(
   return todayTargets.length > 0 ? todayTargets : cards;
 }
 
+/**
+ * 当日（0:00〜23:59）に Passive mode で復習したカードのみを抽出する（Active mode 用）
+ */
+export function getTodayReviewedCards(
+  cards: Flashcard[],
+  reviewLogs: ReviewHistory[],
+  now = new Date()
+): Flashcard[] {
+  const startOfToday = new Date(now);
+  startOfToday.setHours(0, 0, 0, 0);
+  const startOfTodayMs = startOfToday.getTime();
+
+  const endOfToday = new Date(now);
+  endOfToday.setHours(23, 59, 59, 999);
+  const endOfTodayMs = endOfToday.getTime();
+
+  const reviewedTodayIds = new Set<string>();
+  for (const log of reviewLogs) {
+    const logTime = new Date(log.reviewedAt).getTime();
+    if (logTime >= startOfTodayMs && logTime <= endOfTodayMs) {
+      reviewedTodayIds.add(log.cardId);
+    }
+  }
+
+  return cards.filter((c) => reviewedTodayIds.has(c.id));
+}
+
+
