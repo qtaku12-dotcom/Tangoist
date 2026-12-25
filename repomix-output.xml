@@ -4023,6 +4023,64 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 };
 </file>
 
+<file path="src/index.css">
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --color-primary: #6366f1;
+  }
+
+  /* Smooth momentum scrolling on mobile */
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+  }
+}
+
+/* 3D Flip Card Styles */
+.perspective-1000 {
+  perspective: 1000px;
+}
+
+.transform-style-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.rotate-y-180 {
+  transform: rotateY(180deg);
+}
+
+/* Custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.2);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.4);
+}
+</file>
+
 <file path="src/services/fsrsService.ts">
 import {
   fsrs,
@@ -4231,63 +4289,32 @@ export function getTodayStoryTargetCards(
   // 万が一該当が0枚（新規カードのみ等）なら全カードをフォールバックとして返す
   return todayTargets.length > 0 ? todayTargets : cards;
 }
-</file>
 
-<file path="src/index.css">
-@import "tailwindcss";
+/**
+ * 当日（0:00〜23:59）に Passive mode で復習したカードのみを抽出する（Active mode 用）
+ */
+export function getTodayReviewedCards(
+  cards: Flashcard[],
+  reviewLogs: ReviewHistory[],
+  now = new Date()
+): Flashcard[] {
+  const startOfToday = new Date(now);
+  startOfToday.setHours(0, 0, 0, 0);
+  const startOfTodayMs = startOfToday.getTime();
 
-@layer base {
-  :root {
-    --color-primary: #6366f1;
+  const endOfToday = new Date(now);
+  endOfToday.setHours(23, 59, 59, 999);
+  const endOfTodayMs = endOfToday.getTime();
+
+  const reviewedTodayIds = new Set<string>();
+  for (const log of reviewLogs) {
+    const logTime = new Date(log.reviewedAt).getTime();
+    if (logTime >= startOfTodayMs && logTime <= endOfTodayMs) {
+      reviewedTodayIds.add(log.cardId);
+    }
   }
 
-  /* Smooth momentum scrolling on mobile */
-  * {
-    -webkit-tap-highlight-color: transparent;
-  }
-
-  body {
-    user-select: none;
-    -webkit-user-select: none;
-    touch-action: manipulation;
-  }
-}
-
-/* 3D Flip Card Styles */
-.perspective-1000 {
-  perspective: 1000px;
-}
-
-.transform-style-3d {
-  transform-style: preserve-3d;
-}
-
-.backface-hidden {
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-}
-
-.rotate-y-180 {
-  transform: rotateY(180deg);
-}
-
-/* Custom scrollbars */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.2);
-  border-radius: 9999px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.4);
+  return cards.filter((c) => reviewedTodayIds.has(c.id));
 }
 </file>
 
@@ -4904,423 +4931,6 @@ Given a target English word/phrase and its Japanese meaning, create a concise, n
 └── supabase/
     └── functions/
         └── send-fsrs-push/ # 定期実行用 Web Push 配信 Edge Function (Deno)
-</file>
-
-<file path="src/services/storageService.ts">
-import type {
-  Deck,
-  Flashcard,
-  AppSettings,
-  DailyUsageStat,
-  ReviewHistory,
-  StudyModeType,
-  GeneratedStory,
-  TTSProvider,
-} from '../types';
-
-const DECKS_KEY = 'tangoist_decks';
-const CARDS_KEY = 'tangoist_cards';
-const SETTINGS_KEY = 'tangoist_settings';
-const LOGS_KEY = 'tangoist_review_logs';
-const STUDY_TARGET_KEY = 'tangoist_study_target';
-const STORIES_KEY = 'tangoist_stories';
-
-const DEFAULT_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL';
-const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
-
-const VALID_CEFR_LEVELS = new Set(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']);
-
-function sanitizeCefrLevel(raw: any): GeneratedStory['cefrLevel'] {
-  if (typeof raw === 'string' && VALID_CEFR_LEVELS.has(raw.toUpperCase())) {
-    return raw.toUpperCase() as GeneratedStory['cefrLevel'];
-  }
-  return undefined;
-}
-
-export const DEFAULT_SETTINGS: AppSettings = {
-  elevenlabsApiKey: '',
-  elevenlabsVoiceId: DEFAULT_ELEVENLABS_VOICE_ID,
-  llmProvider: 'gemini',
-  geminiApiKey: '',
-  speechRate: 1.0,
-  autoPlayTTS: true,
-  enableFrontTTS: true,
-  enableBackTTS: true,
-  requestRetention: 0.9,
-  maximumInterval: 36500,
-  newCardsPerDay: 20,
-  notifyEnabled: false,
-  notifyAutoAccumulate: true,
-  notifyMinDueCards: 5,
-  notifyTimes: ['08:00', '20:00'],
-  notifyMaxPerDay: 3,
-  usageStats: {},
-};
-
-function sanitizeTTSProvider(raw: any, hasAudioUrl: boolean): TTSProvider {
-  if (raw === 'elevenlabs' || raw === 'gemini-tts' || raw === 'web-speech') {
-    return raw;
-  }
-  return hasAudioUrl ? 'elevenlabs' : 'web-speech';
-}
-
-export function getStoredDecks(): Deck[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(DECKS_KEY);
-  return raw ? JSON.parse(raw) : [];
-}
-
-export function saveDecks(decks: Deck[]): void {
-  localStorage.setItem(DECKS_KEY, JSON.stringify(decks));
-}
-
-export function getStoredCards(): Flashcard[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(CARDS_KEY);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed.map((card: any) => ({
-      ...card,
-      ttsProvider: sanitizeTTSProvider(
-        card.ttsProvider,
-        Boolean(card.frontAudioUrl || card.backAudioUrl)
-      ),
-      frontAudioUrl: card.frontAudioUrl,
-      backAudioUrl: card.backAudioUrl,
-      fsrs: {
-        ...card.fsrs,
-        due: new Date(card.fsrs.due),
-        last_review: card.fsrs.last_review ? new Date(card.fsrs.last_review) : undefined,
-      },
-    }));
-  } catch {
-    return [];
-  }
-}
-
-export function saveCards(cards: Flashcard[]): void {
-  localStorage.setItem(CARDS_KEY, JSON.stringify(cards));
-}
-
-export function getStoredSettings(): AppSettings {
-  if (typeof window === 'undefined') return DEFAULT_SETTINGS;
-  const raw = localStorage.getItem(SETTINGS_KEY);
-  if (!raw) return DEFAULT_SETTINGS;
-  try {
-    const parsed = JSON.parse(raw);
-    const savedVoiceId = parsed.elevenlabsVoiceId;
-    return {
-      elevenlabsApiKey: parsed.elevenlabsApiKey || '',
-      elevenlabsVoiceId:
-        !savedVoiceId || savedVoiceId === LEGACY_ELEVENLABS_VOICE_ID
-          ? DEFAULT_ELEVENLABS_VOICE_ID
-          : savedVoiceId,
-      llmProvider: 'gemini',
-      geminiApiKey: parsed.geminiApiKey || '',
-      speechRate: parsed.speechRate ?? 1.0,
-      autoPlayTTS: parsed.autoPlayTTS ?? true,
-      enableFrontTTS: parsed.enableFrontTTS ?? parsed.autoPlayTTS ?? true,
-      enableBackTTS: parsed.enableBackTTS ?? false,
-      requestRetention: parsed.requestRetention ?? 0.9,
-      maximumInterval: parsed.maximumInterval ?? 36500,
-      newCardsPerDay: parsed.newCardsPerDay !== undefined ? parsed.newCardsPerDay : 20,
-      notifyEnabled: parsed.notifyEnabled ?? false,
-      notifyAutoAccumulate: parsed.notifyAutoAccumulate ?? true,
-      notifyMinDueCards: parsed.notifyMinDueCards ?? 5,
-      notifyTimes: Array.isArray(parsed.notifyTimes)
-        ? parsed.notifyTimes
-        : ['08:00', '20:00'],
-      notifyMaxPerDay: parsed.notifyMaxPerDay ?? 3,
-      usageStats:
-        parsed.usageStats && typeof parsed.usageStats === 'object'
-          ? parsed.usageStats
-          : {},
-    };
-  } catch {
-    return DEFAULT_SETTINGS;
-  }
-}
-
-export function saveSettings(settings: AppSettings): void {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-}
-
-// クラウドに保存する設定項目のみを抽出（APIキー等の機密情報は除外）
-export function extractCloudSettings(settings: AppSettings): Partial<AppSettings> {
-  return {
-    elevenlabsVoiceId: settings.elevenlabsVoiceId,
-    speechRate: settings.speechRate,
-    autoPlayTTS: settings.autoPlayTTS,
-    enableFrontTTS: settings.enableFrontTTS,
-    enableBackTTS: settings.enableBackTTS,
-    requestRetention: settings.requestRetention,
-    maximumInterval: settings.maximumInterval,
-    newCardsPerDay: settings.newCardsPerDay,
-    notifyEnabled: settings.notifyEnabled,
-    notifyAutoAccumulate: settings.notifyAutoAccumulate,
-    notifyMinDueCards: settings.notifyMinDueCards,
-    notifyTimes: settings.notifyTimes,
-    notifyMaxPerDay: settings.notifyMaxPerDay,
-    usageStats: settings.usageStats ?? {},
-  };
-}
-
-// クラウドの設定とローカルのAPIキー・利用統計を安全に統合
-export function mergeCloudSettings(
-  localSettings: AppSettings,
-  cloudSettings: Partial<AppSettings>
-): AppSettings {
-  const localUsage = localSettings.usageStats || {};
-  const cloudUsage = cloudSettings.usageStats || {};
-  const mergedUsage: Record<string, DailyUsageStat> = { ...cloudUsage };
-
-  Object.entries(localUsage).forEach(([dateKey, stat]) => {
-    const cStat = mergedUsage[dateKey];
-    if (!cStat) {
-      mergedUsage[dateKey] = stat;
-    } else {
-      mergedUsage[dateKey] = {
-        opens: Math.max(cStat.opens || 0, stat.opens || 0),
-        seconds: Math.max(cStat.seconds || 0, stat.seconds || 0),
-      };
-    }
-  });
-
-  const merged: AppSettings = {
-    ...localSettings,
-    elevenlabsVoiceId: cloudSettings.elevenlabsVoiceId ?? localSettings.elevenlabsVoiceId,
-    speechRate: cloudSettings.speechRate ?? localSettings.speechRate,
-    autoPlayTTS: cloudSettings.autoPlayTTS ?? localSettings.autoPlayTTS,
-    enableFrontTTS: cloudSettings.enableFrontTTS ?? localSettings.enableFrontTTS,
-    enableBackTTS: cloudSettings.enableBackTTS ?? localSettings.enableBackTTS,
-    requestRetention: cloudSettings.requestRetention ?? localSettings.requestRetention,
-    maximumInterval: cloudSettings.maximumInterval ?? localSettings.maximumInterval,
-    newCardsPerDay: cloudSettings.newCardsPerDay ?? localSettings.newCardsPerDay,
-    notifyEnabled: cloudSettings.notifyEnabled ?? localSettings.notifyEnabled,
-    notifyAutoAccumulate:
-      cloudSettings.notifyAutoAccumulate ?? localSettings.notifyAutoAccumulate,
-    notifyMinDueCards: cloudSettings.notifyMinDueCards ?? localSettings.notifyMinDueCards,
-    notifyTimes: cloudSettings.notifyTimes ?? localSettings.notifyTimes,
-    notifyMaxPerDay: cloudSettings.notifyMaxPerDay ?? localSettings.notifyMaxPerDay,
-    usageStats: mergedUsage,
-    elevenlabsApiKey: localSettings.elevenlabsApiKey,
-    geminiApiKey: localSettings.geminiApiKey,
-    llmProvider: 'gemini',
-  };
-
-  if (
-    !merged.elevenlabsVoiceId ||
-    merged.elevenlabsVoiceId === LEGACY_ELEVENLABS_VOICE_ID
-  ) {
-    merged.elevenlabsVoiceId = DEFAULT_ELEVENLABS_VOICE_ID;
-  }
-
-  return merged;
-}
-
-export function getReviewLogs(): ReviewHistory[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(LOGS_KEY);
-  return raw ? JSON.parse(raw) : [];
-}
-
-export function saveReviewLogs(logs: ReviewHistory[]): void {
-  const trimmed = logs.length > 10000 ? logs.slice(logs.length - 10000) : logs;
-  localStorage.setItem(LOGS_KEY, JSON.stringify(trimmed));
-}
-
-export function logReview(log: Omit<ReviewHistory, 'id' | 'reviewedAt'>): ReviewHistory {
-  const logs = getReviewLogs();
-  const entry: ReviewHistory = {
-    ...log,
-    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    reviewedAt: new Date().toISOString(),
-  };
-  logs.push(entry);
-  saveReviewLogs(logs);
-  return entry;
-}
-
-export function mapDBToDeck(row: any): Deck {
-  return {
-    id: row.id,
-    name: row.name,
-    description: row.description,
-    color: row.color,
-    icon: row.icon,
-    createdAt: row.created_at,
-  };
-}
-
-export function mapDBToCard(row: any): Flashcard {
-  const hasAudio = Boolean(row.front_audio_url || row.back_audio_url);
-  return {
-    id: row.id,
-    deckId: row.deck_id,
-    term: row.term,
-    definition: row.definition,
-    ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
-    frontAudioUrl: row.front_audio_url,
-    backAudioUrl: row.back_audio_url,
-    createdAt: row.created_at,
-    fsrs: {
-      ...row.fsrs,
-      due: new Date(row.fsrs.due),
-      last_review: row.fsrs.last_review ? new Date(row.fsrs.last_review) : undefined,
-    },
-  };
-}
-
-export function mapDBToReviewLog(row: any): ReviewHistory {
-  return {
-    id: row.id,
-    cardId: row.card_id,
-    deckId: row.deck_id,
-    rating: row.rating,
-    reviewedAt: row.reviewed_at || row.created_at || new Date().toISOString(),
-  };
-}
-
-export function getTodayNewCardsCount(
-  cards: Flashcard[],
-  customLogs?: ReviewHistory[]
-): number {
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
-  const startOfTodayMs = startOfToday.getTime();
-
-  const logs = customLogs ?? getReviewLogs();
-  const firstReviewTimes = new Map<string, number>();
-  logs.forEach((log) => {
-    const time = new Date(log.reviewedAt).getTime();
-    const prev = firstReviewTimes.get(log.cardId);
-    if (prev === undefined || time < prev) {
-      firstReviewTimes.set(log.cardId, time);
-    }
-  });
-
-  let count = 0;
-  firstReviewTimes.forEach((firstTime) => {
-    if (firstTime >= startOfTodayMs) {
-      count++;
-    }
-  });
-
-  cards.forEach((card) => {
-    if (!firstReviewTimes.has(card.id) && card.fsrs.last_review) {
-      const lrTime = new Date(card.fsrs.last_review).getTime();
-      if (lrTime >= startOfTodayMs && card.fsrs.reps === 1) {
-        count++;
-      }
-    }
-  });
-
-  return count;
-}
-
-export interface StoredStudyTarget {
-  studyMode: StudyModeType;
-  selectedDeckId: string | null;
-}
-
-export function getStoredStudyTarget(): StoredStudyTarget {
-  if (typeof window === 'undefined') {
-    return { studyMode: 'fsrs', selectedDeckId: null };
-  }
-  const raw = localStorage.getItem(STUDY_TARGET_KEY);
-  if (!raw) {
-    return { studyMode: 'fsrs', selectedDeckId: null };
-  }
-  try {
-    const parsed = JSON.parse(raw);
-    return {
-      studyMode:
-        parsed.studyMode === 'loop' || parsed.studyMode === 'normal'
-          ? 'normal'
-          : 'fsrs',
-      selectedDeckId:
-        typeof parsed.selectedDeckId === 'string' ? parsed.selectedDeckId : null,
-    };
-  } catch {
-    return { studyMode: 'fsrs', selectedDeckId: null };
-  }
-}
-
-export function saveStudyTarget(studyMode: StudyModeType, selectedDeckId: string | null): void {
-  localStorage.setItem(STUDY_TARGET_KEY, JSON.stringify({ studyMode, selectedDeckId }));
-}
-
-export function getStoredStories(): GeneratedStory[] {
-  if (typeof window === 'undefined') return [];
-  const raw = localStorage.getItem(STORIES_KEY);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed.map((s: any) => ({
-      ...s,
-      cefrLevel: sanitizeCefrLevel(s.cefrLevel),
-      ttsProvider: sanitizeTTSProvider(s.ttsProvider, Boolean(s.audioUrl)),
-      lookedUpWords: Array.isArray(s.lookedUpWords) ? s.lookedUpWords : [],
-      wpmMode: Boolean(s.wpmMode),
-      measuredWpm: typeof s.measuredWpm === 'number' ? s.measuredWpm : undefined,
-      readingSeconds: typeof s.readingSeconds === 'number' ? s.readingSeconds : undefined,
-      quizCorrectCount: typeof s.quizCorrectCount === 'number' ? s.quizCorrectCount : undefined,
-      comprehensionQuestions: Array.isArray(s.comprehensionQuestions)
-        ? s.comprehensionQuestions
-        : undefined,
-    }));
-  } catch {
-    return [];
-  }
-}
-
-export function saveStories(stories: GeneratedStory[]): void {
-  localStorage.setItem(STORIES_KEY, JSON.stringify(stories));
-}
-
-export function mapDBToStory(row: any): GeneratedStory {
-  const hasAudio = Boolean(row.audio_url);
-  const sentences = Array.isArray(row.sentences) ? row.sentences : [];
-  return {
-    id: row.id,
-    titleEn: row.title_en,
-    titleJa: row.title_ja,
-    sentences,
-    usedTerms: Array.isArray(row.used_terms) ? row.used_terms : [],
-    model: row.model,
-    length: row.length,
-    cefrLevel: sanitizeCefrLevel(row.cefr_level),
-    ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
-    audioUrl: row.audio_url ?? undefined,
-    wordTimings: Array.isArray(row.word_timings) ? row.word_timings : undefined,
-    lookedUpWords: Array.isArray(row.looked_up_words) ? row.looked_up_words : [],
-    totalWordCount:
-      typeof row.total_word_count === 'number' && row.total_word_count > 0
-        ? row.total_word_count
-        : undefined,
-    uniqueWordCount:
-      typeof row.unique_word_count === 'number' && row.unique_word_count > 0
-        ? row.unique_word_count
-        : undefined,
-    comprehensionRate:
-      typeof row.comprehension_rate === 'number'
-        ? row.comprehension_rate
-        : undefined,
-    wpmMode: Boolean(row.wpm_mode),
-    measuredWpm:
-      typeof row.measured_wpm === 'number' ? row.measured_wpm : undefined,
-    readingSeconds:
-      typeof row.reading_seconds === 'number' ? row.reading_seconds : undefined,
-    quizCorrectCount:
-      typeof row.quiz_correct_count === 'number' ? row.quiz_correct_count : undefined,
-    comprehensionQuestions: Array.isArray(row.comprehension_questions)
-      ? row.comprehension_questions
-      : undefined,
-      readAt: row.read_at ?? undefined,
-    createdAt: row.created_at,
-  };
-}
 </file>
 
 <file path="src/components/LibraryTab.tsx">
@@ -6491,6 +6101,425 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 };
 </file>
 
+<file path="src/services/storageService.ts">
+import type {
+  Deck,
+  Flashcard,
+  AppSettings,
+  DailyUsageStat,
+  ReviewHistory,
+  StudyModeType,
+  GeneratedStory,
+  TTSProvider,
+} from '../types';
+
+const DECKS_KEY = 'tangoist_decks';
+const CARDS_KEY = 'tangoist_cards';
+const SETTINGS_KEY = 'tangoist_settings';
+const LOGS_KEY = 'tangoist_review_logs';
+const STUDY_TARGET_KEY = 'tangoist_study_target';
+const STORIES_KEY = 'tangoist_stories';
+
+const DEFAULT_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL';
+const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
+
+const VALID_CEFR_LEVELS = new Set(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']);
+
+function sanitizeCefrLevel(raw: any): GeneratedStory['cefrLevel'] {
+  if (typeof raw === 'string' && VALID_CEFR_LEVELS.has(raw.toUpperCase())) {
+    return raw.toUpperCase() as GeneratedStory['cefrLevel'];
+  }
+  return undefined;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  elevenlabsApiKey: '',
+  elevenlabsVoiceId: DEFAULT_ELEVENLABS_VOICE_ID,
+  llmProvider: 'gemini',
+  geminiApiKey: '',
+  speechRate: 1.0,
+  autoPlayTTS: true,
+  enableFrontTTS: true,
+  enableBackTTS: true,
+  requestRetention: 0.9,
+  maximumInterval: 36500,
+  newCardsPerDay: 20,
+  notifyEnabled: false,
+  notifyAutoAccumulate: true,
+  notifyMinDueCards: 5,
+  notifyTimes: ['08:00', '20:00'],
+  notifyMaxPerDay: 3,
+  usageStats: {},
+};
+
+function sanitizeTTSProvider(raw: any, hasAudioUrl: boolean): TTSProvider {
+  if (raw === 'elevenlabs' || raw === 'gemini-tts' || raw === 'web-speech') {
+    return raw;
+  }
+  return hasAudioUrl ? 'elevenlabs' : 'web-speech';
+}
+
+export function getStoredDecks(): Deck[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(DECKS_KEY);
+  return raw ? JSON.parse(raw) : [];
+}
+
+export function saveDecks(decks: Deck[]): void {
+  localStorage.setItem(DECKS_KEY, JSON.stringify(decks));
+}
+
+export function getStoredCards(): Flashcard[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(CARDS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed.map((card: any) => ({
+      ...card,
+      ttsProvider: sanitizeTTSProvider(
+        card.ttsProvider,
+        Boolean(card.frontAudioUrl || card.backAudioUrl)
+      ),
+      frontAudioUrl: card.frontAudioUrl,
+      backAudioUrl: card.backAudioUrl,
+      fsrs: {
+        ...card.fsrs,
+        due: new Date(card.fsrs.due),
+        last_review: card.fsrs.last_review ? new Date(card.fsrs.last_review) : undefined,
+      },
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveCards(cards: Flashcard[]): void {
+  localStorage.setItem(CARDS_KEY, JSON.stringify(cards));
+}
+
+export function getStoredSettings(): AppSettings {
+  if (typeof window === 'undefined') return DEFAULT_SETTINGS;
+  const raw = localStorage.getItem(SETTINGS_KEY);
+  if (!raw) return DEFAULT_SETTINGS;
+  try {
+    const parsed = JSON.parse(raw);
+    const savedVoiceId = parsed.elevenlabsVoiceId;
+    return {
+      elevenlabsApiKey: parsed.elevenlabsApiKey || '',
+      elevenlabsVoiceId:
+        !savedVoiceId || savedVoiceId === LEGACY_ELEVENLABS_VOICE_ID
+          ? DEFAULT_ELEVENLABS_VOICE_ID
+          : savedVoiceId,
+      llmProvider: 'gemini',
+      geminiApiKey: parsed.geminiApiKey || '',
+      speechRate: parsed.speechRate ?? 1.0,
+      autoPlayTTS: parsed.autoPlayTTS ?? true,
+      enableFrontTTS: parsed.enableFrontTTS ?? parsed.autoPlayTTS ?? true,
+      enableBackTTS: parsed.enableBackTTS ?? false,
+      requestRetention: parsed.requestRetention ?? 0.9,
+      maximumInterval: parsed.maximumInterval ?? 36500,
+      newCardsPerDay: parsed.newCardsPerDay !== undefined ? parsed.newCardsPerDay : 20,
+      notifyEnabled: parsed.notifyEnabled ?? false,
+      notifyAutoAccumulate: parsed.notifyAutoAccumulate ?? true,
+      notifyMinDueCards: parsed.notifyMinDueCards ?? 5,
+      notifyTimes: Array.isArray(parsed.notifyTimes)
+        ? parsed.notifyTimes
+        : ['08:00', '20:00'],
+      notifyMaxPerDay: parsed.notifyMaxPerDay ?? 3,
+      usageStats:
+        parsed.usageStats && typeof parsed.usageStats === 'object'
+          ? parsed.usageStats
+          : {},
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+export function saveSettings(settings: AppSettings): void {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+}
+
+// クラウドに保存する設定項目のみを抽出（APIキー等の機密情報は除外）
+export function extractCloudSettings(settings: AppSettings): Partial<AppSettings> {
+  return {
+    elevenlabsVoiceId: settings.elevenlabsVoiceId,
+    speechRate: settings.speechRate,
+    autoPlayTTS: settings.autoPlayTTS,
+    enableFrontTTS: settings.enableFrontTTS,
+    enableBackTTS: settings.enableBackTTS,
+    requestRetention: settings.requestRetention,
+    maximumInterval: settings.maximumInterval,
+    newCardsPerDay: settings.newCardsPerDay,
+    notifyEnabled: settings.notifyEnabled,
+    notifyAutoAccumulate: settings.notifyAutoAccumulate,
+    notifyMinDueCards: settings.notifyMinDueCards,
+    notifyTimes: settings.notifyTimes,
+    notifyMaxPerDay: settings.notifyMaxPerDay,
+    usageStats: settings.usageStats ?? {},
+  };
+}
+
+// クラウドの設定とローカルのAPIキー・利用統計を安全に統合
+export function mergeCloudSettings(
+  localSettings: AppSettings,
+  cloudSettings: Partial<AppSettings>
+): AppSettings {
+  const localUsage = localSettings.usageStats || {};
+  const cloudUsage = cloudSettings.usageStats || {};
+  const mergedUsage: Record<string, DailyUsageStat> = { ...cloudUsage };
+
+  Object.entries(localUsage).forEach(([dateKey, stat]) => {
+    const cStat = mergedUsage[dateKey];
+    if (!cStat) {
+      mergedUsage[dateKey] = stat;
+    } else {
+      mergedUsage[dateKey] = {
+        opens: Math.max(cStat.opens || 0, stat.opens || 0),
+        seconds: Math.max(cStat.seconds || 0, stat.seconds || 0),
+      };
+    }
+  });
+
+  const merged: AppSettings = {
+    ...localSettings,
+    elevenlabsVoiceId: cloudSettings.elevenlabsVoiceId ?? localSettings.elevenlabsVoiceId,
+    speechRate: cloudSettings.speechRate ?? localSettings.speechRate,
+    autoPlayTTS: cloudSettings.autoPlayTTS ?? localSettings.autoPlayTTS,
+    enableFrontTTS: cloudSettings.enableFrontTTS ?? localSettings.enableFrontTTS,
+    enableBackTTS: cloudSettings.enableBackTTS ?? localSettings.enableBackTTS,
+    requestRetention: cloudSettings.requestRetention ?? localSettings.requestRetention,
+    maximumInterval: cloudSettings.maximumInterval ?? localSettings.maximumInterval,
+    newCardsPerDay: cloudSettings.newCardsPerDay ?? localSettings.newCardsPerDay,
+    notifyEnabled: cloudSettings.notifyEnabled ?? localSettings.notifyEnabled,
+    notifyAutoAccumulate:
+      cloudSettings.notifyAutoAccumulate ?? localSettings.notifyAutoAccumulate,
+    notifyMinDueCards: cloudSettings.notifyMinDueCards ?? localSettings.notifyMinDueCards,
+    notifyTimes: cloudSettings.notifyTimes ?? localSettings.notifyTimes,
+    notifyMaxPerDay: cloudSettings.notifyMaxPerDay ?? localSettings.notifyMaxPerDay,
+    usageStats: mergedUsage,
+    elevenlabsApiKey: localSettings.elevenlabsApiKey,
+    geminiApiKey: localSettings.geminiApiKey,
+    llmProvider: 'gemini',
+  };
+
+  if (
+    !merged.elevenlabsVoiceId ||
+    merged.elevenlabsVoiceId === LEGACY_ELEVENLABS_VOICE_ID
+  ) {
+    merged.elevenlabsVoiceId = DEFAULT_ELEVENLABS_VOICE_ID;
+  }
+
+  return merged;
+}
+
+export function getReviewLogs(): ReviewHistory[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(LOGS_KEY);
+  return raw ? JSON.parse(raw) : [];
+}
+
+export function saveReviewLogs(logs: ReviewHistory[]): void {
+  const trimmed = logs.length > 10000 ? logs.slice(logs.length - 10000) : logs;
+  localStorage.setItem(LOGS_KEY, JSON.stringify(trimmed));
+}
+
+export function logReview(log: Omit<ReviewHistory, 'id' | 'reviewedAt'>): ReviewHistory {
+  const logs = getReviewLogs();
+  const entry: ReviewHistory = {
+    ...log,
+    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    reviewedAt: new Date().toISOString(),
+  };
+  logs.push(entry);
+  saveReviewLogs(logs);
+  return entry;
+}
+
+export function mapDBToDeck(row: any): Deck {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    color: row.color,
+    icon: row.icon,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapDBToCard(row: any): Flashcard {
+  const hasAudio = Boolean(row.front_audio_url || row.back_audio_url);
+  return {
+    id: row.id,
+    deckId: row.deck_id,
+    term: row.term,
+    definition: row.definition,
+    ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
+    frontAudioUrl: row.front_audio_url,
+    backAudioUrl: row.back_audio_url,
+    createdAt: row.created_at,
+    fsrs: {
+      ...row.fsrs,
+      due: new Date(row.fsrs.due),
+      last_review: row.fsrs.last_review ? new Date(row.fsrs.last_review) : undefined,
+    },
+  };
+}
+
+export function mapDBToReviewLog(row: any): ReviewHistory {
+  return {
+    id: row.id,
+    cardId: row.card_id,
+    deckId: row.deck_id,
+    rating: row.rating,
+    reviewedAt: row.reviewed_at || row.created_at || new Date().toISOString(),
+  };
+}
+
+export function getTodayNewCardsCount(
+  cards: Flashcard[],
+  customLogs?: ReviewHistory[]
+): number {
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const startOfTodayMs = startOfToday.getTime();
+
+  const logs = customLogs ?? getReviewLogs();
+  const firstReviewTimes = new Map<string, number>();
+  logs.forEach((log) => {
+    const time = new Date(log.reviewedAt).getTime();
+    const prev = firstReviewTimes.get(log.cardId);
+    if (prev === undefined || time < prev) {
+      firstReviewTimes.set(log.cardId, time);
+    }
+  });
+
+  let count = 0;
+  firstReviewTimes.forEach((firstTime) => {
+    if (firstTime >= startOfTodayMs) {
+      count++;
+    }
+  });
+
+  cards.forEach((card) => {
+    if (!firstReviewTimes.has(card.id) && card.fsrs.last_review) {
+      const lrTime = new Date(card.fsrs.last_review).getTime();
+      if (lrTime >= startOfTodayMs && card.fsrs.reps === 1) {
+        count++;
+      }
+    }
+  });
+
+  return count;
+}
+
+export interface StoredStudyTarget {
+  studyMode: StudyModeType;
+  selectedDeckId: string | null;
+}
+
+export function getStoredStudyTarget(): StoredStudyTarget {
+  if (typeof window === 'undefined') {
+    return { studyMode: 'passive', selectedDeckId: null };
+  }
+  const raw = localStorage.getItem(STUDY_TARGET_KEY);
+  if (!raw) {
+    return { studyMode: 'passive', selectedDeckId: null };
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      studyMode:
+        parsed.studyMode === 'active' ||
+        parsed.studyMode === 'loop' ||
+        parsed.studyMode === 'normal'
+          ? 'active'
+          : 'passive',
+      selectedDeckId:
+        typeof parsed.selectedDeckId === 'string' ? parsed.selectedDeckId : null,
+    };
+  } catch {
+    return { studyMode: 'passive', selectedDeckId: null };
+  }
+}
+
+export function saveStudyTarget(studyMode: StudyModeType, selectedDeckId: string | null): void {
+  localStorage.setItem(STUDY_TARGET_KEY, JSON.stringify({ studyMode, selectedDeckId }));
+}
+
+export function getStoredStories(): GeneratedStory[] {
+  if (typeof window === 'undefined') return [];
+  const raw = localStorage.getItem(STORIES_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed.map((s: any) => ({
+      ...s,
+      cefrLevel: sanitizeCefrLevel(s.cefrLevel),
+      ttsProvider: sanitizeTTSProvider(s.ttsProvider, Boolean(s.audioUrl)),
+      lookedUpWords: Array.isArray(s.lookedUpWords) ? s.lookedUpWords : [],
+      wpmMode: Boolean(s.wpmMode),
+      measuredWpm: typeof s.measuredWpm === 'number' ? s.measuredWpm : undefined,
+      readingSeconds: typeof s.readingSeconds === 'number' ? s.readingSeconds : undefined,
+      quizCorrectCount: typeof s.quizCorrectCount === 'number' ? s.quizCorrectCount : undefined,
+      comprehensionQuestions: Array.isArray(s.comprehensionQuestions)
+        ? s.comprehensionQuestions
+        : undefined,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveStories(stories: GeneratedStory[]): void {
+  localStorage.setItem(STORIES_KEY, JSON.stringify(stories));
+}
+
+export function mapDBToStory(row: any): GeneratedStory {
+  const hasAudio = Boolean(row.audio_url);
+  const sentences = Array.isArray(row.sentences) ? row.sentences : [];
+  return {
+    id: row.id,
+    titleEn: row.title_en,
+    titleJa: row.title_ja,
+    sentences,
+    usedTerms: Array.isArray(row.used_terms) ? row.used_terms : [],
+    model: row.model,
+    length: row.length,
+    cefrLevel: sanitizeCefrLevel(row.cefr_level),
+    ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
+    audioUrl: row.audio_url ?? undefined,
+    wordTimings: Array.isArray(row.word_timings) ? row.word_timings : undefined,
+    lookedUpWords: Array.isArray(row.looked_up_words) ? row.looked_up_words : [],
+    totalWordCount:
+      typeof row.total_word_count === 'number' && row.total_word_count > 0
+        ? row.total_word_count
+        : undefined,
+    uniqueWordCount:
+      typeof row.unique_word_count === 'number' && row.unique_word_count > 0
+        ? row.unique_word_count
+        : undefined,
+    comprehensionRate:
+      typeof row.comprehension_rate === 'number'
+        ? row.comprehension_rate
+        : undefined,
+    wpmMode: Boolean(row.wpm_mode),
+    measuredWpm:
+      typeof row.measured_wpm === 'number' ? row.measured_wpm : undefined,
+    readingSeconds:
+      typeof row.reading_seconds === 'number' ? row.reading_seconds : undefined,
+    quizCorrectCount:
+      typeof row.quiz_correct_count === 'number' ? row.quiz_correct_count : undefined,
+    comprehensionQuestions: Array.isArray(row.comprehension_questions)
+      ? row.comprehension_questions
+      : undefined,
+      readAt: row.read_at ?? undefined,
+    createdAt: row.created_at,
+  };
+}
+</file>
+
 <file path="src/types/index.ts">
 import type { Card as FSRSCard, Grade } from 'ts-fsrs';
 
@@ -6553,7 +6582,7 @@ export interface AppSettings {
 }
 
 export type TabType = 'study' | 'story' | 'library' | 'add' | 'settings' | 'calendar';
-export type StudyModeType = 'fsrs' | 'normal';
+export type StudyModeType = 'passive' | 'active';
 
 export type StoryLengthType = number;
 export type StoryThemeType =
@@ -6688,7 +6717,6 @@ import { Rating } from 'ts-fsrs';
 import {
   Volume2,
   Shuffle,
-  ArrowLeftRight,
   Layers,
   Plus,
   ChevronDown,
@@ -6708,8 +6736,12 @@ import {
   reviewCard,
   getNextIntervalPreviews,
   getFSRSDueCards,
+  getTodayReviewedCards,
 } from '../services/fsrsService';
-import { getTodayNewCardsCount } from '../services/storageService';
+import {
+  getTodayNewCardsCount,
+  getReviewLogs,
+} from '../services/storageService';
 import { playCardAudio } from '../services/ttsService';
 import {
   generateClozeCard,
@@ -6717,7 +6749,6 @@ import {
 } from '../services/clozeService';
 
 export type { StudyModeType };
-export type StudyDirectionType = 'en-to-ja' | 'ja-to-en';
 
 interface FlashcardStudyProps {
   cards: Flashcard[];
@@ -6735,7 +6766,6 @@ interface FlashcardStudyProps {
 }
 
 const SHUFFLE_PREF_KEY = 'tangoist_shuffle_enabled';
-const DIRECTION_PREF_KEY = 'tangoist_study_direction';
 
 function triggerHaptic(pattern: number | number[]) {
   if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
@@ -6776,23 +6806,16 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   onSelectTarget,
   onNavigateToAdd,
 }) => {
-  const isNormalMode = studyMode === 'normal';
+  const isActiveMode = studyMode === 'active';
 
   const [isShuffleEnabled, setIsShuffleEnabled] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return localStorage.getItem(SHUFFLE_PREF_KEY) === 'true';
   });
 
-  const [studyDirection, setStudyDirection] = useState<StudyDirectionType>(() => {
-    if (typeof window === 'undefined') return 'en-to-ja';
-    return localStorage.getItem(DIRECTION_PREF_KEY) === 'ja-to-en'
-      ? 'ja-to-en'
-      : 'en-to-ja';
-  });
-
-  // 通常モードのときだけシャッフル・逆順（穴埋め＋英語言い換え）を有効化
-  const effectiveShuffle = isNormalMode && isShuffleEnabled;
-  const isReverseDirection = isNormalMode && studyDirection === 'ja-to-en';
+  // Active mode はシャッフル可・常に日→英（穴埋め＋英語言い換え）
+  const effectiveShuffle = isActiveMode && isShuffleEnabled;
+  const isReverseDirection = isActiveMode;
 
   const [studyQueue, setStudyQueue] = useState<Flashcard[]>(() =>
     effectiveShuffle ? shuffleCards(cards) : sortByAddedOrder(cards)
@@ -6861,8 +6884,13 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       .dueCards.length;
   }, [allCards, settings.newCardsPerDay, todayNewCount]);
 
+  const allTodayReviewedCount = useMemo(() => {
+    return getTodayReviewedCards(allCards, getReviewLogs()).length;
+  }, [allCards, studyMode, isModeMenuOpen]);
+
   const deckCountsMap = useMemo(() => {
-    const map: Record<string, { total: number; fsrsDue: number }> = {};
+    const logs = getReviewLogs();
+    const map: Record<string, { activeCount: number; fsrsDue: number }> = {};
     for (const d of decks) {
       const dCards = allCards.filter((c) => c.deckId === d.id);
       const fsrsDue = getFSRSDueCards(
@@ -6870,19 +6898,22 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         settings.newCardsPerDay,
         todayNewCount
       ).dueCards.length;
-      map[d.id] = { total: dCards.length, fsrsDue };
+      const activeCount = getTodayReviewedCards(dCards, logs).length;
+      map[d.id] = { activeCount, fsrsDue };
     }
     return map;
-  }, [decks, allCards, settings.newCardsPerDay, todayNewCount]);
+  }, [decks, allCards, settings.newCardsPerDay, todayNewCount, studyMode, isModeMenuOpen]);
 
   const currentCard = studyQueue[currentIndex];
   const isCompleted = currentIndex >= studyQueue.length || !currentCard;
-  const isFsrsCompletedCard =
-    isCompleted && !isNormalMode && allCards.length > 0;
+  const isPassiveCompletedCard =
+    isCompleted && !isActiveMode && allCards.length > 0;
+  const isActiveEmpty =
+    isCompleted && isActiveMode && cards.length === 0 && allCards.length > 0;
 
   const currentCloze = currentCard ? clozeCache[currentCard.id] : undefined;
 
-  // 通常モードの日→英：現在のカード＋3枚先までをバックグラウンドでプリフェッチ
+  // Active mode（日→英）：現在のカード＋3枚先までをバックグラウンドでプリフェッチ
   useEffect(() => {
     if (!isReverseDirection || studyQueue.length === 0 || isCompleted) return;
     if (!settings.geminiApiKey?.trim()) {
@@ -6932,9 +6963,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     settings,
   ]);
 
-  // 通常モード限定：シャッフル切り替え
+  // Active mode 限定：シャッフル切り替え
   const handleToggleShuffle = useCallback(() => {
-    if (!isNormalMode) return;
+    if (!isActiveMode) return;
     const nextEnabled = !isShuffleEnabled;
     setIsShuffleEnabled(nextEnabled);
     localStorage.setItem(SHUFFLE_PREF_KEY, String(nextEnabled));
@@ -6951,23 +6982,9 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       setDragOffset({ x: 0, y: 0 });
       lastAutoPlayedKeyRef.current = null;
     }
-  }, [isNormalMode, isShuffleEnabled, studyQueue, currentIndex]);
+  }, [isActiveMode, isShuffleEnabled, studyQueue, currentIndex]);
 
-  // 通常モード限定：英→日 / 日→英 トグル切り替え（切り替え時にキャッシュをクリアして毎回新規例文を生成）
-  const handleToggleDirection = useCallback(() => {
-    if (!isNormalMode) return;
-    const nextDirection: StudyDirectionType =
-      studyDirection === 'en-to-ja' ? 'ja-to-en' : 'en-to-ja';
-    setStudyDirection(nextDirection);
-    localStorage.setItem(DIRECTION_PREF_KEY, nextDirection);
-    setClozeCache({});
-    inFlightClozeIdsRef.current.clear();
-    setIsFlipped(false);
-    setDragOffset({ x: 0, y: 0 });
-    lastAutoPlayedKeyRef.current = null;
-  }, [isNormalMode, studyDirection]);
-
-  // 音声再生（visualSide: 画面上の表面/裏面。日→英モード時は元のデータ側を反転して渡す）
+  // 音声再生（visualSide: 画面上の表面/裏面。Active mode 時は元のデータ側を反転して渡す）
   const handlePlayAudio = useCallback(
     async (cardToPlay: Flashcard, visualSide: 'front' | 'back') => {
       const actualDataSide: 'front' | 'back' = isReverseDirection
@@ -6993,7 +7010,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     lastAutoPlayedKeyRef.current = null;
   }, [currentCard?.id, currentIndex, isReverseDirection]);
 
-  // 各画面面でのTTS有効判定（日→英穴埋めモードの表面では日本語定義の誤読上げを防ぐため無効化）
+  // 各画面面でのTTS有効判定（Active mode の表面では日本語定義の誤読上げを防ぐため無効化）
   const canPlayVisualFront = isReverseDirection
     ? false
     : settings.enableFrontTTS;
@@ -7004,7 +7021,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   // 表面表示時の自動再生（同一カード・同一面につき1回のみ）
   useEffect(() => {
     if (!currentCard || !settings.autoPlayTTS || !canPlayVisualFront) return;
-    const playKey = `${currentCard.id}-${currentIndex}-${studyDirection}-front`;
+    const playKey = `${currentCard.id}-${currentIndex}-${studyMode}-front`;
     if (lastAutoPlayedKeyRef.current === playKey) return;
 
     lastAutoPlayedKeyRef.current = playKey;
@@ -7012,7 +7029,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   }, [
     currentCard,
     currentIndex,
-    studyDirection,
+    studyMode,
     settings.autoPlayTTS,
     canPlayVisualFront,
     handlePlayAudio,
@@ -7028,7 +7045,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     ) {
       return;
     }
-    const playKey = `${currentCard.id}-${currentIndex}-${studyDirection}-back`;
+    const playKey = `${currentCard.id}-${currentIndex}-${studyMode}-back`;
     if (lastAutoPlayedKeyRef.current === playKey) return;
 
     lastAutoPlayedKeyRef.current = playKey;
@@ -7037,7 +7054,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     isFlipped,
     currentCard,
     currentIndex,
-    studyDirection,
+    studyMode,
     settings.autoPlayTTS,
     canPlayVisualBack,
     handlePlayAudio,
@@ -7047,7 +7064,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     (rating: ReviewRating) => {
       if (!currentCard) return;
 
-      if (isNormalMode) {
+      if (isActiveMode) {
         setIsFlipped(false);
         setDragOffset({ x: 0, y: 0 });
         setCurrentIndex(currentIndex + 1);
@@ -7082,7 +7099,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       currentIndex,
       onCardReviewed,
       settings.requestRetention,
-      isNormalMode,
+      isActiveMode,
     ]
   );
 
@@ -7111,11 +7128,11 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
         }
       } else if (e.key === '1') {
         handleRate(Rating.Again);
-      } else if (e.key === '2' && !isNormalMode) {
+      } else if (e.key === '2' && !isActiveMode) {
         handleRate(Rating.Hard);
       } else if (e.key === '3') {
         handleRate(Rating.Good);
-      } else if (e.key === '4' && !isNormalMode) {
+      } else if (e.key === '4' && !isActiveMode) {
         handleRate(Rating.Easy);
       }
     };
@@ -7127,14 +7144,14 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     isExiting,
     isModeMenuOpen,
     isFlipped,
-    isNormalMode,
+    isActiveMode,
     isReverseDirection,
     handlePlayAudio,
     handleRate,
   ]);
 
   const getSwipeRating = (dx: number): ReviewRating | null => {
-    if (isNormalMode) {
+    if (isActiveMode) {
       if (dx <= -80) return Rating.Again;
       if (dx >= 80) return Rating.Good;
       return null;
@@ -7254,7 +7271,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       setTimeout(() => {
         setIsExiting(false);
         setDragOffset({ x: 0, y: 0 });
-        onSelectTarget('normal', selectedDeckId);
+        onSelectTarget('active', selectedDeckId);
       }, 220);
     } else {
       setDragOffset({ x: 0, y: 0 });
@@ -7265,7 +7282,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
   };
 
   const isCompleteSwipeReady =
-    isFsrsCompletedCard &&
+    isPassiveCompletedCard &&
     (isExiting || Math.hypot(dragOffset.x, dragOffset.y) >= 80);
 
   const intervals = currentCard
@@ -7277,7 +7294,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     : null;
 
   const getRatingCardConfig = (rating: ReviewRating | null) => {
-    if (isNormalMode) {
+    if (isActiveMode) {
       switch (rating) {
         case Rating.Again:
           return {
@@ -7417,7 +7434,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 {deck ? deck.name : 'すべての単語帳'}
               </span>
               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md flex-shrink-0 bg-slate-200/80 text-slate-700">
-                {studyMode === 'fsrs' ? 'FSRS' : '通常'}
+                {studyMode === 'passive' ? 'Passive' : 'Active'}
               </span>
               <ChevronDown
                 className={`w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-200 ${
@@ -7427,55 +7444,29 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </button>
           </div>
 
-          {/* 右側ツールアイコン：通常モード時のみ「シャッフル」と「英→日 / 日→英（穴埋め）」を表示 */}
-          {isNormalMode && !isCompleted && studyQueue.length > 0 && (
+          {/* 右側ツールアイコン：Active mode 時のみシャッフルボタンを表示 */}
+          {isActiveMode && !isCompleted && studyQueue.length > 1 && (
             <div className="flex items-center space-x-1 flex-shrink-0 -mr-1.5">
-              {studyQueue.length > 1 && (
-                <button
-                  type="button"
-                  onClick={handleToggleShuffle}
-                  aria-pressed={isShuffleEnabled}
-                  title={
-                    isShuffleEnabled
-                      ? 'シャッフルON（タップで追加順に戻す）'
-                      : '追加順（タップでシャッフル）'
-                  }
-                  aria-label={isShuffleEnabled ? 'シャッフルON' : 'シャッフルOFF'}
-                  className={`relative p-2 rounded-xl transition active:scale-90 ${
-                    isShuffleEnabled
-                      ? 'text-slate-900 bg-slate-200/70'
-                      : 'text-slate-400 hover:text-slate-800 hover:bg-slate-200/60'
-                  }`}
-                >
-                  {isShuffleEnabled && (
-                    <span className="absolute top-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-slate-900" />
-                  )}
-                  <Shuffle className="w-4 h-4" />
-                </button>
-              )}
-
               <button
                 type="button"
-                onClick={handleToggleDirection}
-                aria-pressed={isReverseDirection}
+                onClick={handleToggleShuffle}
+                aria-pressed={isShuffleEnabled}
                 title={
-                  isReverseDirection
-                    ? '現在: 穴埋め → 英単語（タップで 英 → 日 に戻す）'
-                    : '現在: 英 → 日（タップで 穴埋め → 英単語 に切り替え）'
+                  isShuffleEnabled
+                    ? 'シャッフルON（タップで追加順に戻す）'
+                    : '追加順（タップでシャッフル）'
                 }
-                aria-label={
-                  isReverseDirection ? '出題方向: 穴埋めから英' : '出題方向: 英から日'
-                }
+                aria-label={isShuffleEnabled ? 'シャッフルON' : 'シャッフルOFF'}
                 className={`relative p-2 rounded-xl transition active:scale-90 ${
-                  isReverseDirection
+                  isShuffleEnabled
                     ? 'text-slate-900 bg-slate-200/70'
                     : 'text-slate-400 hover:text-slate-800 hover:bg-slate-200/60'
                 }`}
               >
-                {isReverseDirection && (
+                {isShuffleEnabled && (
                   <span className="absolute top-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-slate-900" />
                 )}
-                <ArrowLeftRight className="w-4 h-4" />
+                <Shuffle className="w-4 h-4" />
               </button>
             </div>
           )}
@@ -7485,40 +7476,40 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
               <div className="space-y-1">
                 <button
                   type="button"
-                  onClick={() => onSelectTarget('fsrs', selectedDeckId)}
+                  onClick={() => onSelectTarget('passive', selectedDeckId)}
                   className="w-full flex items-start space-x-3 px-3.5 py-3 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
                 >
                   <span className="w-5 flex items-center justify-center pt-0.5 flex-shrink-0">
-                    {studyMode === 'fsrs' && (
+                    {studyMode === 'passive' && (
                       <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
                     )}
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="text-[15px] font-bold text-slate-900 leading-snug">
-                      FSRSモード
+                      Passive mode
                     </div>
                     <div className="text-[10px] text-slate-500 mt-0.5 leading-tight whitespace-nowrap">
-                      忘却曲線に合わせて復習期日の単語を出題
+                      忘却曲線に合わせて意味をインプット
                     </div>
                   </div>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => onSelectTarget('normal', selectedDeckId)}
+                  onClick={() => onSelectTarget('active', selectedDeckId)}
                   className="w-full flex items-start space-x-3 px-3.5 py-3 rounded-2xl text-left hover:bg-slate-100/70 active:bg-slate-100 transition"
                 >
                   <span className="w-5 flex items-center justify-center pt-0.5 flex-shrink-0">
-                    {studyMode === 'normal' && (
+                    {studyMode === 'active' && (
                       <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
                     )}
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="text-[15px] font-bold text-slate-900 leading-snug">
-                      通常モード
+                      Active mode
                     </div>
                     <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">
-                      FSRSに反映せず自由に学習
+                      今日復習した単語を文脈からアウトプット
                     </div>
                   </div>
                 </button>
@@ -7567,20 +7558,22 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                     </div>
 
                     <span className="text-xs font-mono text-slate-400 flex-shrink-0">
-                      {studyMode === 'fsrs'
+                      {studyMode === 'passive'
                         ? `${allFsrsDueCount}語`
-                        : `${allCards.length}枚`}
+                        : `${allTodayReviewedCount}語`}
                     </span>
                   </button>
 
                   {decks.map((d) => {
                     const counts = deckCountsMap[d.id] || {
-                      total: 0,
+                      activeCount: 0,
                       fsrsDue: 0,
                     };
                     const isSelected = selectedDeckId === d.id;
                     const displayCount =
-                      studyMode === 'fsrs' ? counts.fsrsDue : counts.total;
+                      studyMode === 'passive'
+                        ? counts.fsrsDue
+                        : counts.activeCount;
 
                     return (
                       <button
@@ -7605,9 +7598,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         </div>
 
                         <span className="text-xs font-mono text-slate-400 flex-shrink-0">
-                          {studyMode === 'fsrs'
-                            ? `${displayCount}語`
-                            : `${displayCount}枚`}
+                          {displayCount}語
                         </span>
                       </button>
                     );
@@ -7618,10 +7609,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           )}
         </div>
 
-        {/* カウンター表示（通常モード時は進捗バーなし・数字中央配置 / FSRS時は進捗バーのみ） */}
+        {/* カウンター表示（Active mode 時は数字中央配置 / Passive mode 時は進捗バー） */}
         {studyQueue.length > 0 && (
           <div className="mt-4 max-w-xl mx-auto w-full">
-            {isNormalMode ? (
+            {isActiveMode ? (
               <div className="flex justify-center items-center">
                 <span className="text-xs font-bold text-slate-500 font-mono">
                   {Math.min(currentIndex + 1, studyQueue.length)} / {studyQueue.length}
@@ -7640,7 +7631,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
       </div>
 
       <div className="flex-1 flex items-center justify-center px-4 pb-4 pt-2 max-w-xl mx-auto w-full relative touch-none overflow-hidden">
-        {isFsrsCompletedCard ? (
+        {isPassiveCompletedCard ? (
           <div className="w-full h-full max-h-[720px] relative">
             <div
               className="w-full h-full cursor-grab active:cursor-grabbing relative z-10"
@@ -7670,7 +7661,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 {isCompleteSwipeReady ? (
                   <div className="flex flex-col items-center justify-center select-none">
                     <div className="text-3xl sm:text-4xl font-black tracking-tight text-blue-700 mb-2">
-                      通常モードへ
+                      Active modeへ
                     </div>
                     <div className="text-xs font-bold text-blue-500">
                       離すと切り替わります
@@ -7679,7 +7670,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 ) : (
                   <div className="flex flex-col items-center justify-center select-none">
                     <h2 className="text-2xl sm:text-3xl font-black text-slate-900 mb-3 tracking-tight">
-                      今日のFSRS復習は完了
+                      今日のPassive modeは完了
                     </h2>
                     <p className="text-xs sm:text-sm text-slate-500 max-w-xs leading-relaxed mb-10">
                       {deck
@@ -7687,7 +7678,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         : '復習期日のカードがすべて終わりました。'}
                     </p>
                     <div className="inline-flex items-center space-x-2 text-xs font-bold text-slate-400 bg-slate-100/80 px-4 py-2 rounded-full">
-                      <span>スワイプして通常モードへ</span>
+                      <span>スワイプしてActive modeへ</span>
                     </div>
                   </div>
                 )}
@@ -7699,15 +7690,19 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             <h2 className="text-2xl font-black text-slate-900 mb-2 tracking-tight">
               {allCards.length === 0
                 ? 'まずは単語を追加しましょう'
+                : isActiveEmpty
+                ? '今日復習した単語がまだありません'
                 : `全 ${cards.length} 枚の学習が完了しました！`}
             </h2>
 
             <p className="text-slate-500 max-w-xs mb-8 text-xs leading-relaxed">
               {allCards.length === 0
                 ? '「新規作成」タブから単語を作成すると、ここにフラッシュカードが表示されます。'
+                : isActiveEmpty
+                ? 'Passive modeで復習した単語が自動的にActive modeへ追加されます。'
                 : `${
                     deck ? `「${deck.name}」の` : ''
-                  }通常モードでの学習が完了しました。`}
+                  }Active modeでの学習が完了しました。`}
             </p>
 
             <div className="w-full max-w-xs space-y-2.5">
@@ -7719,6 +7714,14 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 >
                   <Plus className="w-4 h-4 stroke-[2.5]" />
                   <span>単語セットを作成する</span>
+                </button>
+              ) : isActiveEmpty ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectTarget('passive', selectedDeckId)}
+                  className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
+                >
+                  <span>Passive modeを始める</span>
                 </button>
               ) : (
                 <>
@@ -7732,10 +7735,10 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onSelectTarget('fsrs', selectedDeckId)}
+                    onClick={() => onSelectTarget('passive', selectedDeckId)}
                     className="w-full py-3 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 transition active:scale-95"
                   >
-                    FSRSモードに戻る
+                    Passive modeに戻る
                   </button>
                 </>
               )}
@@ -7783,7 +7786,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                       >
                         {ratingConfig.subLabel}
                       </div>
-                      {!isNormalMode && (
+                      {!isActiveMode && (
                         <div
                           className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}
                         >
@@ -7867,7 +7870,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                       >
                         {ratingConfig.subLabel}
                       </div>
-                      {!isNormalMode && (
+                      {!isActiveMode && (
                         <div
                           className={`text-sm sm:text-base font-bold font-mono px-4 py-1.5 rounded-full border shadow-xs ${ratingConfig.badge}`}
                         >
@@ -7891,7 +7894,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                         {visualBackText}
                       </h4>
 
-                      {/* 日→英（穴埋め）モード時：完成文と日本語訳を小さく添える */}
+                      {/* Active mode（日→英・穴埋め）時：完成文と日本語訳を小さく添える */}
                       {isReverseDirection && currentCloze && (
                         <div className="mb-6 space-y-1.5 max-w-md px-2">
                           <p className="text-xs sm:text-sm font-medium text-slate-600 leading-relaxed">
@@ -9881,1145 +9884,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
 };
 </file>
 
-<file path="src/App.tsx">
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import type { User } from '@supabase/supabase-js';
-import { Menu } from 'lucide-react';
-import { supabase } from './services/supabase';
-import type {
-  Deck,
-  Flashcard,
-  AppSettings,
-  TabType,
-  TTSProvider,
-  ReviewRating,
-  StudyModeType,
-  ReviewHistory,
-  GeneratedStory,
-} from './types';
-import {
-  getStoredDecks,
-  saveDecks,
-  getStoredCards,
-  saveCards,
-  getStoredSettings,
-  saveSettings,
-  extractCloudSettings,
-  mergeCloudSettings,
-  getReviewLogs,
-  saveReviewLogs,
-  logReview,
-  mapDBToDeck,
-  mapDBToCard,
-  mapDBToReviewLog,
-  getTodayNewCardsCount,
-  getStoredStudyTarget,
-  saveStudyTarget,
-  getStoredStories,
-  saveStories,
-  mapDBToStory,
-} from './services/storageService';
-import {
-  createNewFSRSCard,
-  getFSRSDueCards,
-  getTodayStoryTargetCards,
-} from './services/fsrsService';
-import {
-  calculateStoryComprehensionRate,
-  countTotalWordsInSentences,
-  generateStoryFromCards,
-  loadStoryGenPrefs,
-} from './services/storyService';
-import { Sidebar } from './components/Sidebar';
-import { FlashcardStudy } from './components/FlashcardStudy';
-import { StoryTab } from './components/StoryTab';
-import { LibraryTab } from './components/LibraryTab';
-import { AddModal } from './components/AddModal';
-import { SettingsTab } from './components/SettingsTab';
-import { CalendarTab } from './components/CalendarTab';
-import { clearActiveDueNotifications, syncAppBadge } from './services/pushService';
-
-const TAB_TITLES: Record<
-  Exclude<TabType, 'study' | 'story' | 'calendar'>,
-  string
-> = {
-  add: '新規作成',
-  library: 'ライブラリー',
-  settings: '設定',
-};
-
-async function fetchAllCards() {
-  const PAGE_SIZE = 1000;
-  let allRows: any[] = [];
-  let from = 0;
-
-  while (true) {
-    const { data, error } = await supabase
-      .from('cards')
-      .select('*')
-      .order('created_at', { ascending: true })
-      .order('id', { ascending: true })
-      .range(from, from + PAGE_SIZE - 1);
-
-    if (error) throw error;
-    if (!data || data.length === 0) break;
-
-    allRows = allRows.concat(data);
-    if (data.length < PAGE_SIZE) break;
-    from += PAGE_SIZE;
-  }
-
-  return allRows;
-}
-
-async function fetchAllReviewLogs() {
-  const PAGE_SIZE = 1000;
-  let allRows: any[] = [];
-  let from = 0;
-
-  while (true) {
-    const { data, error } = await supabase
-      .from('review_logs')
-      .select('*')
-      .order('reviewed_at', { ascending: true })
-      .order('id', { ascending: true })
-      .range(from, from + PAGE_SIZE - 1);
-
-    if (error) throw error;
-    if (!data || data.length === 0) break;
-
-    allRows = allRows.concat(data);
-    if (data.length < PAGE_SIZE) break;
-    from += PAGE_SIZE;
-  }
-
-  return allRows;
-}
-
-/**
- * カードのクラウド保存（カラム未作成環境でも400エラーで落ちないフォールバック付き）
- */
-async function upsertCardsToSupabase(
-  userId: string,
-  cardList: Flashcard[]
-) {
-  if (cardList.length === 0) return;
-
-  const fullPayload = cardList.map((c) => ({
-    id: c.id,
-    user_id: userId,
-    deck_id: c.deckId,
-    term: c.term,
-    definition: c.definition,
-    tts_provider: c.ttsProvider,
-    front_audio_url: c.frontAudioUrl ?? null,
-    back_audio_url: c.backAudioUrl ?? null,
-    fsrs: c.fsrs,
-    created_at: c.createdAt,
-  }));
-
-  const { error } = await supabase.from('cards').upsert(fullPayload);
-  if (!error) return;
-
-  console.warn('cards初回保存リトライ（拡張カラム除外）:', error.message);
-
-  // tts_provider / front_audio_url / back_audio_url がDBに無い場合のフォールバック
-  const minimalPayload = fullPayload.map(
-    ({ tts_provider, front_audio_url, back_audio_url, ...rest }) => rest
-  );
-
-  const { error: retryErr } = await supabase.from('cards').upsert(minimalPayload);
-  if (retryErr) {
-    console.error('カード保存エラー:', retryErr);
-  }
-}
-
-async function upsertStoriesToSupabase(
-  userId: string,
-  storyList: GeneratedStory[]
-) {
-  if (storyList.length === 0) return;
-
-  const fullPayload = storyList.map((s) => {
-    const comp = calculateStoryComprehensionRate(s);
-    const totalWords =
-      typeof s.totalWordCount === 'number' && s.totalWordCount > 0
-        ? s.totalWordCount
-        : countTotalWordsInSentences(s.sentences);
-
-    return {
-      id: s.id,
-      user_id: userId,
-      title_en: s.titleEn,
-      title_ja: s.titleJa,
-      sentences: s.sentences,
-      used_terms: s.usedTerms,
-      model: s.model,
-      length: s.length,
-      cefr_level: s.cefrLevel ?? null,
-      tts_provider: s.ttsProvider,
-      audio_url: s.audioUrl ?? null,
-      word_timings: s.wordTimings ?? null,
-      looked_up_words: s.lookedUpWords ?? [],
-      total_word_count: totalWords,
-      unique_word_count: comp.totalUnique,
-      comprehension_rate: comp.rate,
-      wpm_mode: Boolean(s.wpmMode),
-      measured_wpm: s.measuredWpm ?? null,
-      reading_seconds: s.readingSeconds ?? null,
-      comprehension_questions: s.comprehensionQuestions ?? null,
-      read_at: s.readAt ?? null,
-      created_at: s.createdAt,
-    };
-  });
-
-  const { error } = await supabase.from('stories').upsert(fullPayload);
-  if (!error) return;
-
-  console.warn('stories初回保存リトライ（拡張カラム除外）:', error.message);
-
-  const withoutOptional = fullPayload.map(
-    ({
-      cefr_level,
-      word_timings,
-      looked_up_words,
-      total_word_count,
-      unique_word_count,
-      comprehension_rate,
-      wpm_mode,
-      measured_wpm,
-      reading_seconds,
-      comprehension_questions,
-      read_at,
-      ...rest
-    }) => rest
-  );
-  const { error: retryErr1 } = await supabase
-    .from('stories')
-    .upsert(withoutOptional);
-  if (!retryErr1) return;
-
-  console.warn('stories第2リトライ（旧スキーマ互換）:', retryErr1.message);
-
-  const minimalPayload = withoutOptional.map(
-    ({ audio_url, tts_provider, ...minimal }) => minimal
-  );
-  const { error: retryErr2 } = await supabase
-    .from('stories')
-    .upsert(minimalPayload);
-
-  if (retryErr2) {
-    console.error('storiesのクラウド保存に完全に失敗:', retryErr2);
-  }
-}
-
-function getTodayDateKey(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
-    2,
-    '0'
-  )}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function resolveUniqueStoryTitle(
-  baseTitle: string,
-  existingStories: GeneratedStory[]
-): string {
-  const cleanTitle = baseTitle.trim() || 'Untitled Story';
-  const existingSet = new Set(
-    existingStories.map((s) => s.titleEn.trim().toLowerCase())
-  );
-
-  if (!existingSet.has(cleanTitle.toLowerCase())) {
-    return cleanTitle;
-  }
-
-  let suffix = 2;
-  while (existingSet.has(`${cleanTitle} (${suffix})`.toLowerCase())) {
-    suffix++;
-  }
-  return `${cleanTitle} (${suffix})`;
-}
-
-export default function App() {
-  const [user, setUser] = useState<User | null>(null);
-  const [decks, setDecks] = useState<Deck[]>(() => getStoredDecks());
-  const [cards, setCards] = useState<Flashcard[]>(() => getStoredCards());
-  const [reviewLogs, setReviewLogs] = useState<ReviewHistory[]>(() => getReviewLogs());
-  const [stories, setStories] = useState<GeneratedStory[]>(() => getStoredStories());
-  const [settings, setSettings] = useState<AppSettings>(() => getStoredSettings());
-
-  const [currentTab, setCurrentTab] = useState<TabType>('study');
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-
-  const initialTarget = useMemo(() => getStoredStudyTarget(), []);
-  const [studyMode, setStudyMode] = useState<StudyModeType>(initialTarget.studyMode);
-  const [studyDeckId, setStudyDeckId] = useState<string | null>(initialTarget.selectedDeckId);
-
-  const [libraryFilter, setLibraryFilter] = useState<{
-    deckId: string | null;
-    query: string;
-  }>({ deckId: null, query: '' });
-
-  const [selectedStoryId, setSelectedStoryId] = useState<string | null>(null);
-  const [addInitialSubTab, setAddInitialSubTab] = useState<'flashcard' | 'story'>('flashcard');
-  const [isGeneratingTodaysStory, setIsGeneratingTodaysStory] = useState(false);
-
-  const settingsRef = useRef<AppSettings>(settings);
-  settingsRef.current = settings;
-  const userRef = useRef<User | null>(user);
-  userRef.current = user;
-
-  // アプリのオープン回数とアクティブ利用時間を自動計測
-  useEffect(() => {
-    const recordOpen = () => {
-      const key = getTodayDateKey();
-      setSettings((prev) => {
-        const currentStats = prev.usageStats || {};
-        const todayStat = currentStats[key] || { opens: 0, seconds: 0 };
-        const next: AppSettings = {
-          ...prev,
-          usageStats: {
-            ...currentStats,
-            [key]: {
-              opens: todayStat.opens + 1,
-              seconds: todayStat.seconds,
-            },
-          },
-        };
-        saveSettings(next);
-        return next;
-      });
-    };
-
-    recordOpen();
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        recordOpen();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    const intervalId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        const key = getTodayDateKey();
-        setSettings((prev) => {
-          const currentStats = prev.usageStats || {};
-          const todayStat = currentStats[key] || { opens: 1, seconds: 0 };
-          const nextSeconds = todayStat.seconds + 5;
-          const next: AppSettings = {
-            ...prev,
-            usageStats: {
-              ...currentStats,
-              [key]: {
-                opens: todayStat.opens,
-                seconds: nextSeconds,
-              },
-            },
-          };
-          saveSettings(next);
-          if (userRef.current && nextSeconds % 30 === 0) {
-            supabase
-              .from('user_settings')
-              .upsert({
-                user_id: userRef.current.id,
-                settings: extractCloudSettings(next),
-                updated_at: new Date().toISOString(),
-              })
-              .then(({ error }) => {
-                if (error) console.warn('利用時間のクラウド同期スキップ:', error.message);
-              });
-          }
-          return next;
-        });
-      }
-    }, 5000);
-
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.clearInterval(intervalId);
-    };
-  }, []);
-
-  // Push通知タップ起動時の処理
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('study') === 'fsrs') {
-      setStudyMode('fsrs');
-      setStudyDeckId(null);
-      saveStudyTarget('fsrs', null);
-      setCurrentTab('study');
-      window.history.replaceState({}, '', window.location.pathname);
-    }
-
-    const handleSWMessage = (event: MessageEvent) => {
-      if (event.data?.type === 'OPEN_FSRS_STUDY') {
-        setStudyMode('fsrs');
-        setStudyDeckId(null);
-        saveStudyTarget('fsrs', null);
-        setCurrentTab('study');
-      }
-    };
-    navigator.serviceWorker?.addEventListener('message', handleSWMessage);
-    return () => {
-      navigator.serviceWorker?.removeEventListener('message', handleSWMessage);
-    };
-  }, []);
-
-  // クラウドデータ同期（すべてのテーブルでIDマージを行い、ローカルの未同期データを保護）
-  const syncFromCloud = useCallback(async (currentUser: User) => {
-    try {
-      const [decksRes, allCardsRows, allLogsRows, settingsRes, storiesRes] =
-        await Promise.all([
-          supabase.from('decks').select('*').order('created_at', { ascending: false }),
-          fetchAllCards(),
-          fetchAllReviewLogs(),
-          supabase
-            .from('user_settings')
-            .select('settings')
-            .eq('user_id', currentUser.id)
-            .maybeSingle(),
-          supabase
-            .from('stories')
-            .select('*')
-            .order('created_at', { ascending: false }),
-        ]);
-
-      if (decksRes.error) throw decksRes.error;
-
-      const cloudDecks = (decksRes.data || []).map(mapDBToDeck);
-      const cloudCards = allCardsRows.map(mapDBToCard);
-      const cloudLogs = allLogsRows.map(mapDBToReviewLog);
-      const cloudStories = (storiesRes.data || []).map(mapDBToStory);
-
-      if (settingsRes.data?.settings) {
-        const merged = mergeCloudSettings(
-          getStoredSettings(),
-          settingsRes.data.settings
-        );
-        setSettings(merged);
-        saveSettings(merged);
-      }
-
-      const localDecks = getStoredDecks();
-      const localCards = getStoredCards();
-      const localLogs = getReviewLogs();
-      const localStories = getStoredStories();
-
-      // デッキをIDでマージ
-      const cloudDeckIds = new Set(cloudDecks.map((d) => d.id));
-      const unsyncedDecks = localDecks.filter((d) => !cloudDeckIds.has(d.id));
-      const mergedDecks = [...cloudDecks, ...unsyncedDecks].sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      );
-      setDecks(mergedDecks);
-      saveDecks(mergedDecks);
-
-      if (unsyncedDecks.length > 0) {
-        const { error: deckSyncErr } = await supabase.from('decks').upsert(
-          unsyncedDecks.map((d) => ({
-            id: d.id,
-            user_id: currentUser.id,
-            name: d.name,
-            description: d.description,
-            color: d.color,
-            icon: d.icon,
-            created_at: d.createdAt,
-          }))
-        );
-        if (deckSyncErr) {
-          console.error('デッキの補完同期エラー:', deckSyncErr);
-        }
-      }
-
-      // カードをIDでマージ（クラウド側の件数が少なくてもローカルの未同期カードを消さない）
-      const cloudCardIds = new Set(cloudCards.map((c) => c.id));
-      const unsyncedCards = localCards.filter((c) => !cloudCardIds.has(c.id));
-      const mergedCards = [...cloudCards, ...unsyncedCards].sort(
-        (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
-      );
-      setCards(mergedCards);
-      saveCards(mergedCards);
-
-      if (unsyncedCards.length > 0) {
-        await upsertCardsToSupabase(currentUser.id, unsyncedCards);
-      }
-
-      // 復習ログ（ストリーク）をIDでマージし、未同期分はクラウドへ補完
-      const cloudLogIds = new Set(cloudLogs.map((l) => l.id));
-      const unsyncedLogs = localLogs.filter((l) => !cloudLogIds.has(l.id));
-      const mergedLogs = [...cloudLogs, ...unsyncedLogs].sort(
-        (a, b) => new Date(a.reviewedAt).getTime() - new Date(b.reviewedAt).getTime()
-      );
-      setReviewLogs(mergedLogs);
-      saveReviewLogs(mergedLogs);
-
-      if (unsyncedLogs.length > 0) {
-        const { error: logSyncErr } = await supabase.from('review_logs').upsert(
-          unsyncedLogs.map((l) => ({
-            id: l.id,
-            user_id: currentUser.id,
-            card_id: l.cardId,
-            deck_id: l.deckId,
-            rating: l.rating,
-            reviewed_at: l.reviewedAt,
-          }))
-        );
-        if (logSyncErr) {
-          console.error('復習ログの補完同期エラー:', logSyncErr);
-        }
-      }
-
-      // ストーリーをIDでマージし、未同期分はクラウドへ補完
-      const cloudStoryIds = new Set(cloudStories.map((s) => s.id));
-      const unsyncedStories = localStories.filter((s) => !cloudStoryIds.has(s.id));
-      const mergedStories = [...cloudStories, ...unsyncedStories].sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      );
-      setStories(mergedStories);
-      saveStories(mergedStories);
-
-      if (unsyncedStories.length > 0) {
-        await upsertStoriesToSupabase(currentUser.id, unsyncedStories);
-      }
-    } catch (err) {
-      console.error('クラウド同期エラー:', err);
-    }
-  }, []);
-
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      const currentUser = session?.user ?? null;
-      setUser(currentUser);
-      if (currentUser) syncFromCloud(currentUser);
-    });
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      const currentUser = session?.user ?? null;
-      setUser(currentUser);
-      if (currentUser) syncFromCloud(currentUser);
-    });
-
-    return () => subscription.unsubscribe();
-  }, [syncFromCloud]);
-
-  // 復習待ちカウント計算
-  const dueCount = useMemo(() => {
-    const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
-    return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount).dueCards.length;
-  }, [cards, reviewLogs, settings.newCardsPerDay]);
-
-  useEffect(() => {
-    syncAppBadge(dueCount);
-
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        clearActiveDueNotifications();
-        syncAppBadge(dueCount);
-      }
-    };
-    window.addEventListener('focus', handleVisibility);
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => {
-      window.removeEventListener('focus', handleVisibility);
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, [dueCount]);
-
-  // 学習対象カードの計算
-  const studyCards = useMemo(() => {
-    const filtered = studyDeckId
-      ? cards.filter((c) => c.deckId === studyDeckId)
-      : cards;
-
-    if (studyMode === 'fsrs') {
-      const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
-      return getFSRSDueCards(filtered, settings.newCardsPerDay, todayNewCount).dueCards;
-    }
-    return filtered;
-  }, [cards, reviewLogs, studyDeckId, studyMode, settings.newCardsPerDay]);
-
-  const activeDeck = useMemo(
-    () => decks.find((d) => d.id === studyDeckId),
-    [decks, studyDeckId]
-  );
-
-  // 学習モード・デッキ切り替えハンドラ
-  const handleSelectStudyTarget = useCallback(
-    (mode: StudyModeType, deckId: string | null) => {
-      setStudyMode(mode);
-      setStudyDeckId(deckId);
-      saveStudyTarget(mode, deckId);
-      setCurrentTab('study');
-    },
-    []
-  );
-
-  const handleUpdateSettings = async (newSettings: AppSettings) => {
-    setSettings(newSettings);
-    saveSettings(newSettings);
-
-    if (user) {
-      const { error } = await supabase.from('user_settings').upsert({
-        user_id: user.id,
-        settings: extractCloudSettings(newSettings),
-        updated_at: new Date().toISOString(),
-      });
-      if (error) console.error('設定のクラウド保存エラー:', error);
-    }
-  };
-
-  // 単語セット新規作成
-  const handleCreateSet = async (
-    deckInfo: { name: string; description: string; existingDeckId?: string },
-    newCardItems: { term: string; definition: string }[],
-    ttsProvider: TTSProvider = 'web-speech',
-    autoStudy = false
-  ) => {
-    let targetDeckId = deckInfo.existingDeckId;
-
-    if (!targetDeckId) {
-      const newDeck: Deck = {
-        id: `deck-${Date.now()}`,
-        name: deckInfo.name,
-        description: deckInfo.description,
-        color: '#2563eb',
-        icon: 'BookOpen',
-        createdAt: new Date().toISOString(),
-      };
-      const updatedDecks = [newDeck, ...decks];
-      setDecks(updatedDecks);
-      saveDecks(updatedDecks);
-      targetDeckId = newDeck.id;
-
-      if (user) {
-        const { error } = await supabase.from('decks').insert({
-          id: newDeck.id,
-          user_id: user.id,
-          name: newDeck.name,
-          description: newDeck.description,
-          color: newDeck.color,
-          icon: newDeck.icon,
-          created_at: newDeck.createdAt,
-        });
-        if (error) console.error('デッキ保存エラー:', error);
-      }
-    }
-
-    const baseTime = Date.now();
-    const createdCards: Flashcard[] = newCardItems.map((item, idx) => ({
-      id: `card-${baseTime}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-      deckId: targetDeckId!,
-      term: item.term,
-      definition: item.definition,
-      ttsProvider,
-      fsrs: createNewFSRSCard(),
-      createdAt: new Date(baseTime + idx).toISOString(),
-    }));
-
-    const updatedCards = [...cards, ...createdCards];
-    setCards(updatedCards);
-    saveCards(updatedCards);
-
-    if (user) {
-      await upsertCardsToSupabase(user.id, createdCards);
-    }
-
-    if (autoStudy && targetDeckId) {
-      handleSelectStudyTarget('normal', targetDeckId);
-    } else {
-      setLibraryFilter({ deckId: targetDeckId ?? null, query: '' });
-      setCurrentTab('library');
-    }
-  };
-
-  // AI辞書から1単語をデッキへ追加
-  const handleAddWordFromDictionary = async (
-    term: string,
-    definition: string,
-    deckId?: string
-  ) => {
-    let targetDeckId = deckId;
-
-    if (!targetDeckId || !decks.some((d) => d.id === targetDeckId)) {
-      if (decks.length > 0) {
-        targetDeckId = decks[0].id;
-      } else {
-        const newDeck: Deck = {
-          id: `deck-${Date.now()}`,
-          name: 'AI辞書から追加',
-          description: 'ストーリー・辞書から保存した英単語',
-          color: '#2563eb',
-          icon: 'BookOpen',
-          createdAt: new Date().toISOString(),
-        };
-        const updatedDecks = [newDeck, ...decks];
-        setDecks(updatedDecks);
-        saveDecks(updatedDecks);
-        targetDeckId = newDeck.id;
-
-        if (user) {
-          await supabase.from('decks').insert({
-            id: newDeck.id,
-            user_id: user.id,
-            name: newDeck.name,
-            description: newDeck.description,
-            color: newDeck.color,
-            icon: newDeck.icon,
-            created_at: newDeck.createdAt,
-          });
-        }
-      }
-    }
-
-    const newCard: Flashcard = {
-      id: `card-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      deckId: targetDeckId!,
-      term,
-      definition,
-      ttsProvider: 'web-speech',
-      fsrs: createNewFSRSCard(),
-      createdAt: new Date().toISOString(),
-    };
-
-    const updatedCards = [...cards, newCard];
-    setCards(updatedCards);
-    saveCards(updatedCards);
-
-    if (user) {
-      await upsertCardsToSupabase(user.id, [newCard]);
-    }
-  };
-
-  // ストーリー新規作成・更新・削除（タイトル重複時は自動連番）
-  const handleStoryCreated = async (newStory: GeneratedStory) => {
-    const uniqueTitleEn = resolveUniqueStoryTitle(newStory.titleEn, stories);
-    const finalizedStory: GeneratedStory =
-      uniqueTitleEn !== newStory.titleEn
-        ? { ...newStory, titleEn: uniqueTitleEn }
-        : newStory;
-
-    const updated = [finalizedStory, ...stories];
-    setStories(updated);
-    saveStories(updated);
-    setSelectedStoryId(finalizedStory.id);
-    setCurrentTab('story');
-
-    if (user) {
-      await upsertStoriesToSupabase(user.id, [finalizedStory]);
-    }
-  };
-
-  // Today's Story ワンタップ生成（前回保存した生成設定を使用）
-  const handleGenerateTodaysStory = useCallback(async () => {
-    if (isGeneratingTodaysStory) return;
-
-    if (!settings.geminiApiKey?.trim()) {
-      alert('設定画面で Gemini APIキーを登録してください。');
-      setCurrentTab('settings');
-      return;
-    }
-
-    const targetCards = getTodayStoryTargetCards(cards, reviewLogs);
-    if (targetCards.length === 0) {
-      alert('単語がまだ登録されていません。先に単語を追加してください。');
-      return;
-    }
-
-    const prefs = loadStoryGenPrefs();
-    const idealAutoWordCount = Math.max(1, Math.round(prefs.length * 0.04));
-    const resolvedWordCount = Math.min(targetCards.length, idealAutoWordCount);
-    const existingTitles = stories.map((s) => s.titleEn);
-
-    setIsGeneratingTodaysStory(true);
-    try {
-      const generated = await generateStoryFromCards(
-        targetCards,
-        prefs.model,
-        prefs.length,
-        resolvedWordCount,
-        'auto' as any,
-        prefs.cefrLevel,
-        'standard',
-        prefs.ttsProvider,
-        settings,
-        prefs.wpmMode,
-        existingTitles,
-        stories
-      );
-
-      await handleStoryCreated(generated);
-    } catch (err: any) {
-      alert(err?.message || "Today's Story の生成に失敗しました。");
-    } finally {
-      setIsGeneratingTodaysStory(false);
-    }
-  }, [
-    isGeneratingTodaysStory,
-    settings,
-    cards,
-    reviewLogs,
-    stories,
-    handleStoryCreated,
-  ]);
-
-  const handleStoryUpdated = async (updatedStory: GeneratedStory) => {
-    const updated = stories.map((s) =>
-      s.id === updatedStory.id ? updatedStory : s
-    );
-    setStories(updated);
-    saveStories(updated);
-
-    if (user) {
-      await upsertStoriesToSupabase(user.id, [updatedStory]);
-    }
-  };
-
-  const handleStoryDeleted = async (storyId: string) => {
-    const updated = stories.filter((s) => s.id !== storyId);
-    setStories(updated);
-    saveStories(updated);
-    if (selectedStoryId === storyId) {
-      setSelectedStoryId(updated[0]?.id ?? null);
-    }
-
-    if (user) {
-      await supabase
-        .from('stories')
-        .delete()
-        .eq('id', storyId)
-        .eq('user_id', user.id);
-    }
-  };
-
-  const handleEditDeck = async (
-    deckId: string,
-    updates: {
-      name: string;
-      description: string;
-    }
-  ) => {
-    const updatedDecks = decks.map((d) =>
-      d.id === deckId
-        ? { ...d, name: updates.name, description: updates.description }
-        : d
-    );
-    setDecks(updatedDecks);
-    saveDecks(updatedDecks);
-
-    if (user) {
-      const { error } = await supabase
-        .from('decks')
-        .update({ name: updates.name, description: updates.description })
-        .eq('id', deckId)
-        .eq('user_id', user.id);
-      if (error) console.error('デッキ更新エラー:', error);
-    }
-  };
-
-  const handleDeleteDeck = async (deckId: string) => {
-    const updatedDecks = decks.filter((d) => d.id !== deckId);
-    const updatedCards = cards.filter((c) => c.deckId !== deckId);
-    setDecks(updatedDecks);
-    saveDecks(updatedDecks);
-    setCards(updatedCards);
-    saveCards(updatedCards);
-
-    if (studyDeckId === deckId) {
-      setStudyDeckId(null);
-      saveStudyTarget(studyMode, null);
-    }
-
-    if (user) {
-      await supabase.from('decks').delete().eq('id', deckId).eq('user_id', user.id);
-    }
-  };
-
-  const handleDeleteCard = async (cardId: string) => {
-    const updatedCards = cards.filter((c) => c.id !== cardId);
-    setCards(updatedCards);
-    saveCards(updatedCards);
-
-    if (user) {
-      await supabase.from('cards').delete().eq('id', cardId).eq('user_id', user.id);
-    }
-  };
-
-  const handleEditCard = async (
-    cardId: string,
-    updates: { term: string; definition: string; ttsProvider: TTSProvider }
-  ) => {
-    const targetCard = cards.find((c) => c.id === cardId);
-    if (!targetCard) return;
-
-    const termChanged = targetCard.term !== updates.term;
-    const defChanged = targetCard.definition !== updates.definition;
-
-    const updatedCard: Flashcard = {
-      ...targetCard,
-      term: updates.term,
-      definition: updates.definition,
-      ttsProvider: 'web-speech',
-      frontAudioUrl: termChanged ? undefined : targetCard.frontAudioUrl,
-      backAudioUrl: defChanged ? undefined : targetCard.backAudioUrl,
-    };
-
-    const updatedCards = cards.map((c) => (c.id === cardId ? updatedCard : c));
-    setCards(updatedCards);
-    saveCards(updatedCards);
-
-    if (user) {
-      const { error } = await supabase
-        .from('cards')
-        .update({
-          term: updatedCard.term,
-          definition: updatedCard.definition,
-          tts_provider: 'web-speech',
-          front_audio_url: updatedCard.frontAudioUrl ?? null,
-          back_audio_url: updatedCard.backAudioUrl ?? null,
-        })
-        .eq('id', cardId)
-        .eq('user_id', user.id);
-
-      if (error) {
-        await supabase
-          .from('cards')
-          .update({
-            term: updatedCard.term,
-            definition: updatedCard.definition,
-          })
-          .eq('id', cardId)
-          .eq('user_id', user.id);
-      }
-    }
-  };
-
-  const handleResetDeck = async (deckId: string) => {
-    const updatedCards = cards.map((c) =>
-      c.deckId === deckId ? { ...c, fsrs: createNewFSRSCard() } : c
-    );
-    setCards(updatedCards);
-    saveCards(updatedCards);
-
-    if (user) {
-      const targetCards = updatedCards.filter((c) => c.deckId === deckId);
-      for (const card of targetCards) {
-        await supabase
-          .from('cards')
-          .update({ fsrs: card.fsrs })
-          .eq('id', card.id)
-          .eq('user_id', user.id);
-      }
-    }
-  };
-
-  const handleCardReviewed = async (
-    updatedCard: Flashcard,
-    rating: ReviewRating
-  ) => {
-    const updatedCards = cards.map((c) =>
-      c.id === updatedCard.id ? updatedCard : c
-    );
-    setCards(updatedCards);
-    saveCards(updatedCards);
-
-    const newLog = logReview({
-      cardId: updatedCard.id,
-      deckId: updatedCard.deckId,
-      rating,
-    });
-    setReviewLogs((prev) => [...prev, newLog]);
-
-    if (user) {
-      await Promise.all([
-        supabase
-          .from('cards')
-          .update({ fsrs: updatedCard.fsrs })
-          .eq('id', updatedCard.id)
-          .eq('user_id', user.id),
-        supabase.from('review_logs').insert({
-          id: newLog.id,
-          user_id: user.id,
-          card_id: newLog.cardId,
-          deck_id: newLog.deckId,
-          rating: newLog.rating,
-          reviewed_at: newLog.reviewedAt,
-        }),
-      ]);
-    }
-  };
-
-  const handleCardUpdated = async (updatedCard: Flashcard) => {
-    const updatedCards = cards.map((c) =>
-      c.id === updatedCard.id ? updatedCard : c
-    );
-    setCards(updatedCards);
-    saveCards(updatedCards);
-
-    if (user) {
-      await supabase
-        .from('cards')
-        .update({
-          front_audio_url: updatedCard.frontAudioUrl ?? null,
-          back_audio_url: updatedCard.backAudioUrl ?? null,
-        })
-        .eq('id', updatedCard.id)
-        .eq('user_id', user.id);
-    }
-  };
-
-  const handleSelectHistoryCard = (card: Flashcard) => {
-    setLibraryFilter({ deckId: card.deckId, query: card.term });
-    setCurrentTab('library');
-  };
-
-  const handleTabChange = (tab: TabType) => {
-    if (tab === 'library') {
-      setLibraryFilter({ deckId: null, query: '' });
-    }
-    if (tab === 'add') {
-      setAddInitialSubTab('flashcard');
-    }
-    setCurrentTab(tab);
-  };
-
-  return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col md:flex-row">
-      <Sidebar
-        isOpen={isSidebarOpen}
-        onClose={() => setIsSidebarOpen(false)}
-        currentTab={currentTab}
-        onTabChange={handleTabChange}
-        dueCount={dueCount}
-        totalDecks={decks.length}
-        cards={cards}
-        decks={decks}
-        onSelectHistoryCard={handleSelectHistoryCard}
-        user={user}
-      />
-
-      <div className="flex-1 flex flex-col min-w-0 min-h-screen">
-        {currentTab === 'study' ? (
-          <FlashcardStudy
-            cards={studyCards}
-            allCards={cards}
-            decks={decks}
-            deck={activeDeck}
-            studyMode={studyMode}
-            selectedDeckId={studyDeckId}
-            settings={settings}
-            onCardReviewed={handleCardReviewed}
-            onCardUpdated={handleCardUpdated}
-            onOpenSidebar={() => setIsSidebarOpen(true)}
-            onSelectTarget={handleSelectStudyTarget}
-            onNavigateToAdd={() => {
-              setAddInitialSubTab('flashcard');
-              setCurrentTab('add');
-            }}
-          />
-        ) : currentTab === 'story' ? (
-          <StoryTab
-            stories={stories}
-            decks={decks}
-            cards={cards}
-            settings={settings}
-            initialStoryId={selectedStoryId}
-            isGeneratingTodaysStory={isGeneratingTodaysStory}
-            onGenerateTodaysStory={handleGenerateTodaysStory}
-            onStoryUpdated={handleStoryUpdated}
-            onStoryDeleted={handleStoryDeleted}
-            onAddWordToDeck={handleAddWordFromDictionary}
-            onOpenSidebar={() => setIsSidebarOpen(true)}
-            onNavigateToCreateStory={() => {
-              setAddInitialSubTab('story');
-              setCurrentTab('add');
-            }}
-            onNavigateToSettings={() => setCurrentTab('settings')}
-          />
-        ) : currentTab === 'calendar' ? (
-          <CalendarTab
-            cards={cards}
-            reviewLogs={reviewLogs}
-            stories={stories}
-            onOpenSidebar={() => setIsSidebarOpen(true)}
-          />
-        ) : (
-
-
-          <>
-            <header className="md:hidden sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md px-4 py-2.5 flex items-center space-x-2 border-b border-slate-200/60">
-              <button
-                type="button"
-                onClick={() => setIsSidebarOpen(true)}
-                className="p-2 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
-                aria-label="サイドバーを開く"
-              >
-                <Menu className="w-5 h-5" />
-              </button>
-              <h1 className="text-base font-extrabold text-slate-900 tracking-tight truncate">
-                {TAB_TITLES[currentTab]}
-              </h1>
-            </header>
-
-            <main className="flex-1 max-w-3xl w-full mx-auto px-4 pt-3 md:pt-7">
-              {currentTab === 'add' && (
-                <AddModal
-                  decks={decks}
-                  cards={cards}
-                  stories={stories}
-                  settings={settings}
-                  initialSubTab={addInitialSubTab}
-                  onCreateSet={handleCreateSet}
-                  onStoryCreated={handleStoryCreated}
-                  onUpdateSettings={handleUpdateSettings}
-                  onNavigateToSettings={() => setCurrentTab('settings')}
-                />
-              )}
-
-              {currentTab === 'library' && (
-                <LibraryTab
-                  decks={decks}
-                  cards={cards}
-                  stories={stories}
-                  settings={settings}
-                  initialDeckId={libraryFilter.deckId}
-                  initialSearchQuery={libraryFilter.query}
-                  onStartStudy={(deckId) => {
-                    handleSelectStudyTarget('normal', deckId);
-                  }}
-                  onAddWordToDeck={handleAddWordFromDictionary}
-                  onEditDeck={handleEditDeck}
-                  onDeleteDeck={handleDeleteDeck}
-                  onDeleteCard={handleDeleteCard}
-                  onEditCard={handleEditCard}
-                  onResetDeck={handleResetDeck}
-                  onOpenStory={(storyId) => {
-                    setSelectedStoryId(storyId);
-                    setCurrentTab('story');
-                  }}
-                  onDeleteStory={handleStoryDeleted}
-                />
-              )}
-
-              {currentTab === 'settings' && (
-                <SettingsTab
-                  settings={settings}
-                  user={user}
-                  onUpdateSettings={handleUpdateSettings}
-                />
-              )}
-            </main>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-</file>
-
 <file path="src/services/storyService.ts">
 import type {
   AppSettings,
@@ -11974,6 +10838,1146 @@ export function calculateStoryComprehensionRate(story: GeneratedStory): {
   const rate = Math.max(0, Math.round(rawRate * 10) / 10);
 
   return { rate, unknownCount, totalUnique };
+}
+</file>
+
+<file path="src/App.tsx">
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import type { User } from '@supabase/supabase-js';
+import { Menu } from 'lucide-react';
+import { supabase } from './services/supabase';
+import type {
+  Deck,
+  Flashcard,
+  AppSettings,
+  TabType,
+  TTSProvider,
+  ReviewRating,
+  StudyModeType,
+  ReviewHistory,
+  GeneratedStory,
+} from './types';
+import {
+  getStoredDecks,
+  saveDecks,
+  getStoredCards,
+  saveCards,
+  getStoredSettings,
+  saveSettings,
+  extractCloudSettings,
+  mergeCloudSettings,
+  getReviewLogs,
+  saveReviewLogs,
+  logReview,
+  mapDBToDeck,
+  mapDBToCard,
+  mapDBToReviewLog,
+  getTodayNewCardsCount,
+  getStoredStudyTarget,
+  saveStudyTarget,
+  getStoredStories,
+  saveStories,
+  mapDBToStory,
+} from './services/storageService';
+import {
+  createNewFSRSCard,
+  getFSRSDueCards,
+  getTodayStoryTargetCards,
+  getTodayReviewedCards,
+} from './services/fsrsService';
+import {
+  calculateStoryComprehensionRate,
+  countTotalWordsInSentences,
+  generateStoryFromCards,
+  loadStoryGenPrefs,
+} from './services/storyService';
+import { Sidebar } from './components/Sidebar';
+import { FlashcardStudy } from './components/FlashcardStudy';
+import { StoryTab } from './components/StoryTab';
+import { LibraryTab } from './components/LibraryTab';
+import { AddModal } from './components/AddModal';
+import { SettingsTab } from './components/SettingsTab';
+import { CalendarTab } from './components/CalendarTab';
+import { clearActiveDueNotifications, syncAppBadge } from './services/pushService';
+
+const TAB_TITLES: Record<
+  Exclude<TabType, 'study' | 'story' | 'calendar'>,
+  string
+> = {
+  add: '新規作成',
+  library: 'ライブラリー',
+  settings: '設定',
+};
+
+async function fetchAllCards() {
+  const PAGE_SIZE = 1000;
+  let allRows: any[] = [];
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('cards')
+      .select('*')
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (error) throw error;
+    if (!data || data.length === 0) break;
+
+    allRows = allRows.concat(data);
+    if (data.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return allRows;
+}
+
+async function fetchAllReviewLogs() {
+  const PAGE_SIZE = 1000;
+  let allRows: any[] = [];
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('review_logs')
+      .select('*')
+      .order('reviewed_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (error) throw error;
+    if (!data || data.length === 0) break;
+
+    allRows = allRows.concat(data);
+    if (data.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return allRows;
+}
+
+/**
+ * カードのクラウド保存（カラム未作成環境でも400エラーで落ちないフォールバック付き）
+ */
+async function upsertCardsToSupabase(
+  userId: string,
+  cardList: Flashcard[]
+) {
+  if (cardList.length === 0) return;
+
+  const fullPayload = cardList.map((c) => ({
+    id: c.id,
+    user_id: userId,
+    deck_id: c.deckId,
+    term: c.term,
+    definition: c.definition,
+    tts_provider: c.ttsProvider,
+    front_audio_url: c.frontAudioUrl ?? null,
+    back_audio_url: c.backAudioUrl ?? null,
+    fsrs: c.fsrs,
+    created_at: c.createdAt,
+  }));
+
+  const { error } = await supabase.from('cards').upsert(fullPayload);
+  if (!error) return;
+
+  console.warn('cards初回保存リトライ（拡張カラム除外）:', error.message);
+
+  // tts_provider / front_audio_url / back_audio_url がDBに無い場合のフォールバック
+  const minimalPayload = fullPayload.map(
+    ({ tts_provider, front_audio_url, back_audio_url, ...rest }) => rest
+  );
+
+  const { error: retryErr } = await supabase.from('cards').upsert(minimalPayload);
+  if (retryErr) {
+    console.error('カード保存エラー:', retryErr);
+  }
+}
+
+async function upsertStoriesToSupabase(
+  userId: string,
+  storyList: GeneratedStory[]
+) {
+  if (storyList.length === 0) return;
+
+  const fullPayload = storyList.map((s) => {
+    const comp = calculateStoryComprehensionRate(s);
+    const totalWords =
+      typeof s.totalWordCount === 'number' && s.totalWordCount > 0
+        ? s.totalWordCount
+        : countTotalWordsInSentences(s.sentences);
+
+    return {
+      id: s.id,
+      user_id: userId,
+      title_en: s.titleEn,
+      title_ja: s.titleJa,
+      sentences: s.sentences,
+      used_terms: s.usedTerms,
+      model: s.model,
+      length: s.length,
+      cefr_level: s.cefrLevel ?? null,
+      tts_provider: s.ttsProvider,
+      audio_url: s.audioUrl ?? null,
+      word_timings: s.wordTimings ?? null,
+      looked_up_words: s.lookedUpWords ?? [],
+      total_word_count: totalWords,
+      unique_word_count: comp.totalUnique,
+      comprehension_rate: comp.rate,
+      wpm_mode: Boolean(s.wpmMode),
+      measured_wpm: s.measuredWpm ?? null,
+      reading_seconds: s.readingSeconds ?? null,
+      comprehension_questions: s.comprehensionQuestions ?? null,
+      read_at: s.readAt ?? null,
+      created_at: s.createdAt,
+    };
+  });
+
+  const { error } = await supabase.from('stories').upsert(fullPayload);
+  if (!error) return;
+
+  console.warn('stories初回保存リトライ（拡張カラム除外）:', error.message);
+
+  const withoutOptional = fullPayload.map(
+    ({
+      cefr_level,
+      word_timings,
+      looked_up_words,
+      total_word_count,
+      unique_word_count,
+      comprehension_rate,
+      wpm_mode,
+      measured_wpm,
+      reading_seconds,
+      comprehension_questions,
+      read_at,
+      ...rest
+    }) => rest
+  );
+  const { error: retryErr1 } = await supabase
+    .from('stories')
+    .upsert(withoutOptional);
+  if (!retryErr1) return;
+
+  console.warn('stories第2リトライ（旧スキーマ互換）:', retryErr1.message);
+
+  const minimalPayload = withoutOptional.map(
+    ({ audio_url, tts_provider, ...minimal }) => minimal
+  );
+  const { error: retryErr2 } = await supabase
+    .from('stories')
+    .upsert(minimalPayload);
+
+  if (retryErr2) {
+    console.error('storiesのクラウド保存に完全に失敗:', retryErr2);
+  }
+}
+
+function getTodayDateKey(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
+    2,
+    '0'
+  )}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function resolveUniqueStoryTitle(
+  baseTitle: string,
+  existingStories: GeneratedStory[]
+): string {
+  const cleanTitle = baseTitle.trim() || 'Untitled Story';
+  const existingSet = new Set(
+    existingStories.map((s) => s.titleEn.trim().toLowerCase())
+  );
+
+  if (!existingSet.has(cleanTitle.toLowerCase())) {
+    return cleanTitle;
+  }
+
+  let suffix = 2;
+  while (existingSet.has(`${cleanTitle} (${suffix})`.toLowerCase())) {
+    suffix++;
+  }
+  return `${cleanTitle} (${suffix})`;
+}
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [decks, setDecks] = useState<Deck[]>(() => getStoredDecks());
+  const [cards, setCards] = useState<Flashcard[]>(() => getStoredCards());
+  const [reviewLogs, setReviewLogs] = useState<ReviewHistory[]>(() => getReviewLogs());
+  const [stories, setStories] = useState<GeneratedStory[]>(() => getStoredStories());
+  const [settings, setSettings] = useState<AppSettings>(() => getStoredSettings());
+
+  const [currentTab, setCurrentTab] = useState<TabType>('study');
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+
+  const initialTarget = useMemo(() => getStoredStudyTarget(), []);
+  const [studyMode, setStudyMode] = useState<StudyModeType>(initialTarget.studyMode);
+  const [studyDeckId, setStudyDeckId] = useState<string | null>(initialTarget.selectedDeckId);
+
+  const [libraryFilter, setLibraryFilter] = useState<{
+    deckId: string | null;
+    query: string;
+  }>({ deckId: null, query: '' });
+
+  const [selectedStoryId, setSelectedStoryId] = useState<string | null>(null);
+  const [addInitialSubTab, setAddInitialSubTab] = useState<'flashcard' | 'story'>('flashcard');
+  const [isGeneratingTodaysStory, setIsGeneratingTodaysStory] = useState(false);
+
+  const settingsRef = useRef<AppSettings>(settings);
+  settingsRef.current = settings;
+  const userRef = useRef<User | null>(user);
+  userRef.current = user;
+
+  // アプリのオープン回数とアクティブ利用時間を自動計測
+  useEffect(() => {
+    const recordOpen = () => {
+      const key = getTodayDateKey();
+      setSettings((prev) => {
+        const currentStats = prev.usageStats || {};
+        const todayStat = currentStats[key] || { opens: 0, seconds: 0 };
+        const next: AppSettings = {
+          ...prev,
+          usageStats: {
+            ...currentStats,
+            [key]: {
+              opens: todayStat.opens + 1,
+              seconds: todayStat.seconds,
+            },
+          },
+        };
+        saveSettings(next);
+        return next;
+      });
+    };
+
+    recordOpen();
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        recordOpen();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        const key = getTodayDateKey();
+        setSettings((prev) => {
+          const currentStats = prev.usageStats || {};
+          const todayStat = currentStats[key] || { opens: 1, seconds: 0 };
+          const nextSeconds = todayStat.seconds + 5;
+          const next: AppSettings = {
+            ...prev,
+            usageStats: {
+              ...currentStats,
+              [key]: {
+                opens: todayStat.opens,
+                seconds: nextSeconds,
+              },
+            },
+          };
+          saveSettings(next);
+          if (userRef.current && nextSeconds % 30 === 0) {
+            supabase
+              .from('user_settings')
+              .upsert({
+                user_id: userRef.current.id,
+                settings: extractCloudSettings(next),
+                updated_at: new Date().toISOString(),
+              })
+              .then(({ error }) => {
+                if (error) console.warn('利用時間のクラウド同期スキップ:', error.message);
+              });
+          }
+          return next;
+        });
+      }
+    }, 5000);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.clearInterval(intervalId);
+    };
+  }, []);
+
+  // Push通知タップ起動時の処理
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('study') === 'fsrs') {
+      setStudyMode('passive');
+      setStudyDeckId(null);
+      saveStudyTarget('passive', null);
+      setCurrentTab('study');
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+
+    const handleSWMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'OPEN_FSRS_STUDY') {
+        setStudyMode('passive');
+        setStudyDeckId(null);
+        saveStudyTarget('passive', null);
+        setCurrentTab('study');
+      }
+    };
+    navigator.serviceWorker?.addEventListener('message', handleSWMessage);
+    return () => {
+      navigator.serviceWorker?.removeEventListener('message', handleSWMessage);
+    };
+  }, []);
+
+  // クラウドデータ同期（すべてのテーブルでIDマージを行い、ローカルの未同期データを保護）
+  const syncFromCloud = useCallback(async (currentUser: User) => {
+    try {
+      const [decksRes, allCardsRows, allLogsRows, settingsRes, storiesRes] =
+        await Promise.all([
+          supabase.from('decks').select('*').order('created_at', { ascending: false }),
+          fetchAllCards(),
+          fetchAllReviewLogs(),
+          supabase
+            .from('user_settings')
+            .select('settings')
+            .eq('user_id', currentUser.id)
+            .maybeSingle(),
+          supabase
+            .from('stories')
+            .select('*')
+            .order('created_at', { ascending: false }),
+        ]);
+
+      if (decksRes.error) throw decksRes.error;
+
+      const cloudDecks = (decksRes.data || []).map(mapDBToDeck);
+      const cloudCards = allCardsRows.map(mapDBToCard);
+      const cloudLogs = allLogsRows.map(mapDBToReviewLog);
+      const cloudStories = (storiesRes.data || []).map(mapDBToStory);
+
+      if (settingsRes.data?.settings) {
+        const merged = mergeCloudSettings(
+          getStoredSettings(),
+          settingsRes.data.settings
+        );
+        setSettings(merged);
+        saveSettings(merged);
+      }
+
+      const localDecks = getStoredDecks();
+      const localCards = getStoredCards();
+      const localLogs = getReviewLogs();
+      const localStories = getStoredStories();
+
+      // デッキをIDでマージ
+      const cloudDeckIds = new Set(cloudDecks.map((d) => d.id));
+      const unsyncedDecks = localDecks.filter((d) => !cloudDeckIds.has(d.id));
+      const mergedDecks = [...cloudDecks, ...unsyncedDecks].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      setDecks(mergedDecks);
+      saveDecks(mergedDecks);
+
+      if (unsyncedDecks.length > 0) {
+        const { error: deckSyncErr } = await supabase.from('decks').upsert(
+          unsyncedDecks.map((d) => ({
+            id: d.id,
+            user_id: currentUser.id,
+            name: d.name,
+            description: d.description,
+            color: d.color,
+            icon: d.icon,
+            created_at: d.createdAt,
+          }))
+        );
+        if (deckSyncErr) {
+          console.error('デッキの補完同期エラー:', deckSyncErr);
+        }
+      }
+
+      // カードをIDでマージ（クラウド側の件数が少なくてもローカルの未同期カードを消さない）
+      const cloudCardIds = new Set(cloudCards.map((c) => c.id));
+      const unsyncedCards = localCards.filter((c) => !cloudCardIds.has(c.id));
+      const mergedCards = [...cloudCards, ...unsyncedCards].sort(
+        (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+      );
+      setCards(mergedCards);
+      saveCards(mergedCards);
+
+      if (unsyncedCards.length > 0) {
+        await upsertCardsToSupabase(currentUser.id, unsyncedCards);
+      }
+
+      // 復習ログ（ストリーク）をIDでマージし、未同期分はクラウドへ補完
+      const cloudLogIds = new Set(cloudLogs.map((l) => l.id));
+      const unsyncedLogs = localLogs.filter((l) => !cloudLogIds.has(l.id));
+      const mergedLogs = [...cloudLogs, ...unsyncedLogs].sort(
+        (a, b) => new Date(a.reviewedAt).getTime() - new Date(b.reviewedAt).getTime()
+      );
+      setReviewLogs(mergedLogs);
+      saveReviewLogs(mergedLogs);
+
+      if (unsyncedLogs.length > 0) {
+        const { error: logSyncErr } = await supabase.from('review_logs').upsert(
+          unsyncedLogs.map((l) => ({
+            id: l.id,
+            user_id: currentUser.id,
+            card_id: l.cardId,
+            deck_id: l.deckId,
+            rating: l.rating,
+            reviewed_at: l.reviewedAt,
+          }))
+        );
+        if (logSyncErr) {
+          console.error('復習ログの補完同期エラー:', logSyncErr);
+        }
+      }
+
+      // ストーリーをIDでマージし、未同期分はクラウドへ補完
+      const cloudStoryIds = new Set(cloudStories.map((s) => s.id));
+      const unsyncedStories = localStories.filter((s) => !cloudStoryIds.has(s.id));
+      const mergedStories = [...cloudStories, ...unsyncedStories].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      setStories(mergedStories);
+      saveStories(mergedStories);
+
+      if (unsyncedStories.length > 0) {
+        await upsertStoriesToSupabase(currentUser.id, unsyncedStories);
+      }
+    } catch (err) {
+      console.error('クラウド同期エラー:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      const currentUser = session?.user ?? null;
+      setUser(currentUser);
+      if (currentUser) syncFromCloud(currentUser);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      const currentUser = session?.user ?? null;
+      setUser(currentUser);
+      if (currentUser) syncFromCloud(currentUser);
+    });
+
+    return () => subscription.unsubscribe();
+  }, [syncFromCloud]);
+
+  // 復習待ちカウント計算
+  const dueCount = useMemo(() => {
+    const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
+    return getFSRSDueCards(cards, settings.newCardsPerDay, todayNewCount).dueCards.length;
+  }, [cards, reviewLogs, settings.newCardsPerDay]);
+
+  useEffect(() => {
+    syncAppBadge(dueCount);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        clearActiveDueNotifications();
+        syncAppBadge(dueCount);
+      }
+    };
+    window.addEventListener('focus', handleVisibility);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', handleVisibility);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [dueCount]);
+
+  // 学習対象カードの計算
+  const studyCards = useMemo(() => {
+    const filtered = studyDeckId
+      ? cards.filter((c) => c.deckId === studyDeckId)
+      : cards;
+
+    if (studyMode === 'passive') {
+      const todayNewCount = getTodayNewCardsCount(cards, reviewLogs);
+      return getFSRSDueCards(filtered, settings.newCardsPerDay, todayNewCount).dueCards;
+    }
+    return filtered;
+  }, [cards, reviewLogs, studyDeckId, studyMode, settings.newCardsPerDay]);
+
+  const activeDeck = useMemo(
+    () => decks.find((d) => d.id === studyDeckId),
+    [decks, studyDeckId]
+  );
+
+  // 学習モード・デッキ切り替えハンドラ
+  const handleSelectStudyTarget = useCallback(
+    (mode: StudyModeType, deckId: string | null) => {
+      setStudyMode(mode);
+      setStudyDeckId(deckId);
+      saveStudyTarget(mode, deckId);
+      setCurrentTab('study');
+    },
+    []
+  );
+
+  const handleUpdateSettings = async (newSettings: AppSettings) => {
+    setSettings(newSettings);
+    saveSettings(newSettings);
+
+    if (user) {
+      const { error } = await supabase.from('user_settings').upsert({
+        user_id: user.id,
+        settings: extractCloudSettings(newSettings),
+        updated_at: new Date().toISOString(),
+      });
+      if (error) console.error('設定のクラウド保存エラー:', error);
+    }
+  };
+
+  // 単語セット新規作成
+  const handleCreateSet = async (
+    deckInfo: { name: string; description: string; existingDeckId?: string },
+    newCardItems: { term: string; definition: string }[],
+    ttsProvider: TTSProvider = 'web-speech',
+    autoStudy = false
+  ) => {
+    let targetDeckId = deckInfo.existingDeckId;
+
+    if (!targetDeckId) {
+      const newDeck: Deck = {
+        id: `deck-${Date.now()}`,
+        name: deckInfo.name,
+        description: deckInfo.description,
+        color: '#2563eb',
+        icon: 'BookOpen',
+        createdAt: new Date().toISOString(),
+      };
+      const updatedDecks = [newDeck, ...decks];
+      setDecks(updatedDecks);
+      saveDecks(updatedDecks);
+      targetDeckId = newDeck.id;
+
+      if (user) {
+        const { error } = await supabase.from('decks').insert({
+          id: newDeck.id,
+          user_id: user.id,
+          name: newDeck.name,
+          description: newDeck.description,
+          color: newDeck.color,
+          icon: newDeck.icon,
+          created_at: newDeck.createdAt,
+        });
+        if (error) console.error('デッキ保存エラー:', error);
+      }
+    }
+
+    const baseTime = Date.now();
+    const createdCards: Flashcard[] = newCardItems.map((item, idx) => ({
+      id: `card-${baseTime}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      deckId: targetDeckId!,
+      term: item.term,
+      definition: item.definition,
+      ttsProvider,
+      fsrs: createNewFSRSCard(),
+      createdAt: new Date(baseTime + idx).toISOString(),
+    }));
+
+    const updatedCards = [...cards, ...createdCards];
+    setCards(updatedCards);
+    saveCards(updatedCards);
+
+    if (user) {
+      await upsertCardsToSupabase(user.id, createdCards);
+    }
+
+    if (autoStudy && targetDeckId) {
+      handleSelectStudyTarget('passive', targetDeckId);
+    } else {
+      setLibraryFilter({ deckId: targetDeckId ?? null, query: '' });
+      setCurrentTab('library');
+    }
+  };
+
+  // AI辞書から1単語をデッキへ追加
+  const handleAddWordFromDictionary = async (
+    term: string,
+    definition: string,
+    deckId?: string
+  ) => {
+    let targetDeckId = deckId;
+
+    if (!targetDeckId || !decks.some((d) => d.id === targetDeckId)) {
+      if (decks.length > 0) {
+        targetDeckId = decks[0].id;
+      } else {
+        const newDeck: Deck = {
+          id: `deck-${Date.now()}`,
+          name: 'AI辞書から追加',
+          description: 'ストーリー・辞書から保存した英単語',
+          color: '#2563eb',
+          icon: 'BookOpen',
+          createdAt: new Date().toISOString(),
+        };
+        const updatedDecks = [newDeck, ...decks];
+        setDecks(updatedDecks);
+        saveDecks(updatedDecks);
+        targetDeckId = newDeck.id;
+
+        if (user) {
+          await supabase.from('decks').insert({
+            id: newDeck.id,
+            user_id: user.id,
+            name: newDeck.name,
+            description: newDeck.description,
+            color: newDeck.color,
+            icon: newDeck.icon,
+            created_at: newDeck.createdAt,
+          });
+        }
+      }
+    }
+
+    const newCard: Flashcard = {
+      id: `card-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      deckId: targetDeckId!,
+      term,
+      definition,
+      ttsProvider: 'web-speech',
+      fsrs: createNewFSRSCard(),
+      createdAt: new Date().toISOString(),
+    };
+
+    const updatedCards = [...cards, newCard];
+    setCards(updatedCards);
+    saveCards(updatedCards);
+
+    if (user) {
+      await upsertCardsToSupabase(user.id, [newCard]);
+    }
+  };
+
+  // ストーリー新規作成・更新・削除（タイトル重複時は自動連番）
+  const handleStoryCreated = async (newStory: GeneratedStory) => {
+    const uniqueTitleEn = resolveUniqueStoryTitle(newStory.titleEn, stories);
+    const finalizedStory: GeneratedStory =
+      uniqueTitleEn !== newStory.titleEn
+        ? { ...newStory, titleEn: uniqueTitleEn }
+        : newStory;
+
+    const updated = [finalizedStory, ...stories];
+    setStories(updated);
+    saveStories(updated);
+    setSelectedStoryId(finalizedStory.id);
+    setCurrentTab('story');
+
+    if (user) {
+      await upsertStoriesToSupabase(user.id, [finalizedStory]);
+    }
+  };
+
+  // Today's Story ワンタップ生成（前回保存した生成設定を使用）
+  const handleGenerateTodaysStory = useCallback(async () => {
+    if (isGeneratingTodaysStory) return;
+
+    if (!settings.geminiApiKey?.trim()) {
+      alert('設定画面で Gemini APIキーを登録してください。');
+      setCurrentTab('settings');
+      return;
+    }
+
+    const targetCards = getTodayStoryTargetCards(cards, reviewLogs);
+    if (targetCards.length === 0) {
+      alert('単語がまだ登録されていません。先に単語を追加してください。');
+      return;
+    }
+
+    const prefs = loadStoryGenPrefs();
+    const idealAutoWordCount = Math.max(1, Math.round(prefs.length * 0.04));
+    const resolvedWordCount = Math.min(targetCards.length, idealAutoWordCount);
+    const existingTitles = stories.map((s) => s.titleEn);
+
+    setIsGeneratingTodaysStory(true);
+    try {
+      const generated = await generateStoryFromCards(
+        targetCards,
+        prefs.model,
+        prefs.length,
+        resolvedWordCount,
+        'auto' as any,
+        prefs.cefrLevel,
+        'standard',
+        prefs.ttsProvider,
+        settings,
+        prefs.wpmMode,
+        existingTitles,
+        stories
+      );
+
+      await handleStoryCreated(generated);
+    } catch (err: any) {
+      alert(err?.message || "Today's Story の生成に失敗しました。");
+    } finally {
+      setIsGeneratingTodaysStory(false);
+    }
+  }, [
+    isGeneratingTodaysStory,
+    settings,
+    cards,
+    reviewLogs,
+    stories,
+    handleStoryCreated,
+  ]);
+
+  const handleStoryUpdated = async (updatedStory: GeneratedStory) => {
+    const updated = stories.map((s) =>
+      s.id === updatedStory.id ? updatedStory : s
+    );
+    setStories(updated);
+    saveStories(updated);
+
+    if (user) {
+      await upsertStoriesToSupabase(user.id, [updatedStory]);
+    }
+  };
+
+  const handleStoryDeleted = async (storyId: string) => {
+    const updated = stories.filter((s) => s.id !== storyId);
+    setStories(updated);
+    saveStories(updated);
+    if (selectedStoryId === storyId) {
+      setSelectedStoryId(updated[0]?.id ?? null);
+    }
+
+    if (user) {
+      await supabase
+        .from('stories')
+        .delete()
+        .eq('id', storyId)
+        .eq('user_id', user.id);
+    }
+  };
+
+  const handleEditDeck = async (
+    deckId: string,
+    updates: {
+      name: string;
+      description: string;
+    }
+  ) => {
+    const updatedDecks = decks.map((d) =>
+      d.id === deckId
+        ? { ...d, name: updates.name, description: updates.description }
+        : d
+    );
+    setDecks(updatedDecks);
+    saveDecks(updatedDecks);
+
+    if (user) {
+      const { error } = await supabase
+        .from('decks')
+        .update({ name: updates.name, description: updates.description })
+        .eq('id', deckId)
+        .eq('user_id', user.id);
+      if (error) console.error('デッキ更新エラー:', error);
+    }
+  };
+
+  const handleDeleteDeck = async (deckId: string) => {
+    const updatedDecks = decks.filter((d) => d.id !== deckId);
+    const updatedCards = cards.filter((c) => c.deckId !== deckId);
+    setDecks(updatedDecks);
+    saveDecks(updatedDecks);
+    setCards(updatedCards);
+    saveCards(updatedCards);
+
+    if (studyDeckId === deckId) {
+      setStudyDeckId(null);
+      saveStudyTarget(studyMode, null);
+    }
+
+    if (user) {
+      await supabase.from('decks').delete().eq('id', deckId).eq('user_id', user.id);
+    }
+  };
+
+  const handleDeleteCard = async (cardId: string) => {
+    const updatedCards = cards.filter((c) => c.id !== cardId);
+    setCards(updatedCards);
+    saveCards(updatedCards);
+
+    if (user) {
+      await supabase.from('cards').delete().eq('id', cardId).eq('user_id', user.id);
+    }
+  };
+
+  const handleEditCard = async (
+    cardId: string,
+    updates: { term: string; definition: string; ttsProvider: TTSProvider }
+  ) => {
+    const targetCard = cards.find((c) => c.id === cardId);
+    if (!targetCard) return;
+
+    const termChanged = targetCard.term !== updates.term;
+    const defChanged = targetCard.definition !== updates.definition;
+
+    const updatedCard: Flashcard = {
+      ...targetCard,
+      term: updates.term,
+      definition: updates.definition,
+      ttsProvider: 'web-speech',
+      frontAudioUrl: termChanged ? undefined : targetCard.frontAudioUrl,
+      backAudioUrl: defChanged ? undefined : targetCard.backAudioUrl,
+    };
+
+    const updatedCards = cards.map((c) => (c.id === cardId ? updatedCard : c));
+    setCards(updatedCards);
+    saveCards(updatedCards);
+
+    if (user) {
+      const { error } = await supabase
+        .from('cards')
+        .update({
+          term: updatedCard.term,
+          definition: updatedCard.definition,
+          tts_provider: 'web-speech',
+          front_audio_url: updatedCard.frontAudioUrl ?? null,
+          back_audio_url: updatedCard.backAudioUrl ?? null,
+        })
+        .eq('id', cardId)
+        .eq('user_id', user.id);
+
+      if (error) {
+        await supabase
+          .from('cards')
+          .update({
+            term: updatedCard.term,
+            definition: updatedCard.definition,
+          })
+          .eq('id', cardId)
+          .eq('user_id', user.id);
+      }
+    }
+  };
+
+  const handleResetDeck = async (deckId: string) => {
+    const updatedCards = cards.map((c) =>
+      c.deckId === deckId ? { ...c, fsrs: createNewFSRSCard() } : c
+    );
+    setCards(updatedCards);
+    saveCards(updatedCards);
+
+    if (user) {
+      const targetCards = updatedCards.filter((c) => c.deckId === deckId);
+      for (const card of targetCards) {
+        await supabase
+          .from('cards')
+          .update({ fsrs: card.fsrs })
+          .eq('id', card.id)
+          .eq('user_id', user.id);
+      }
+    }
+  };
+
+  const handleCardReviewed = async (
+    updatedCard: Flashcard,
+    rating: ReviewRating
+  ) => {
+    const updatedCards = cards.map((c) =>
+      c.id === updatedCard.id ? updatedCard : c
+    );
+    setCards(updatedCards);
+    saveCards(updatedCards);
+
+    const newLog = logReview({
+      cardId: updatedCard.id,
+      deckId: updatedCard.deckId,
+      rating,
+    });
+    setReviewLogs((prev) => [...prev, newLog]);
+
+    if (user) {
+      await Promise.all([
+        supabase
+          .from('cards')
+          .update({ fsrs: updatedCard.fsrs })
+          .eq('id', updatedCard.id)
+          .eq('user_id', user.id),
+        supabase.from('review_logs').insert({
+          id: newLog.id,
+          user_id: user.id,
+          card_id: newLog.cardId,
+          deck_id: newLog.deckId,
+          rating: newLog.rating,
+          reviewed_at: newLog.reviewedAt,
+        }),
+      ]);
+    }
+  };
+
+  const handleCardUpdated = async (updatedCard: Flashcard) => {
+    const updatedCards = cards.map((c) =>
+      c.id === updatedCard.id ? updatedCard : c
+    );
+    setCards(updatedCards);
+    saveCards(updatedCards);
+
+    if (user) {
+      await supabase
+        .from('cards')
+        .update({
+          front_audio_url: updatedCard.frontAudioUrl ?? null,
+          back_audio_url: updatedCard.backAudioUrl ?? null,
+        })
+        .eq('id', updatedCard.id)
+        .eq('user_id', user.id);
+    }
+  };
+
+  const handleSelectHistoryCard = (card: Flashcard) => {
+    setLibraryFilter({ deckId: card.deckId, query: card.term });
+    setCurrentTab('library');
+  };
+
+  const handleTabChange = (tab: TabType) => {
+    if (tab === 'library') {
+      setLibraryFilter({ deckId: null, query: '' });
+    }
+    if (tab === 'add') {
+      setAddInitialSubTab('flashcard');
+    }
+    setCurrentTab(tab);
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col md:flex-row">
+      <Sidebar
+        isOpen={isSidebarOpen}
+        onClose={() => setIsSidebarOpen(false)}
+        currentTab={currentTab}
+        onTabChange={handleTabChange}
+        dueCount={dueCount}
+        totalDecks={decks.length}
+        cards={cards}
+        decks={decks}
+        onSelectHistoryCard={handleSelectHistoryCard}
+        user={user}
+      />
+
+      <div className="flex-1 flex flex-col min-w-0 min-h-screen">
+        {currentTab === 'study' ? (
+          <FlashcardStudy
+            cards={studyCards}
+            allCards={cards}
+            decks={decks}
+            deck={activeDeck}
+            studyMode={studyMode}
+            selectedDeckId={studyDeckId}
+            settings={settings}
+            onCardReviewed={handleCardReviewed}
+            onCardUpdated={handleCardUpdated}
+            onOpenSidebar={() => setIsSidebarOpen(true)}
+            onSelectTarget={handleSelectStudyTarget}
+            onNavigateToAdd={() => {
+              setAddInitialSubTab('flashcard');
+              setCurrentTab('add');
+            }}
+          />
+        ) : currentTab === 'story' ? (
+          <StoryTab
+            stories={stories}
+            decks={decks}
+            cards={cards}
+            settings={settings}
+            initialStoryId={selectedStoryId}
+            isGeneratingTodaysStory={isGeneratingTodaysStory}
+            onGenerateTodaysStory={handleGenerateTodaysStory}
+            onStoryUpdated={handleStoryUpdated}
+            onStoryDeleted={handleStoryDeleted}
+            onAddWordToDeck={handleAddWordFromDictionary}
+            onOpenSidebar={() => setIsSidebarOpen(true)}
+            onNavigateToCreateStory={() => {
+              setAddInitialSubTab('story');
+              setCurrentTab('add');
+            }}
+            onNavigateToSettings={() => setCurrentTab('settings')}
+          />
+        ) : currentTab === 'calendar' ? (
+          <CalendarTab
+            cards={cards}
+            reviewLogs={reviewLogs}
+            stories={stories}
+            onOpenSidebar={() => setIsSidebarOpen(true)}
+          />
+        ) : (
+
+
+          <>
+            <header className="md:hidden sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md px-4 py-2.5 flex items-center space-x-2 border-b border-slate-200/60">
+              <button
+                type="button"
+                onClick={() => setIsSidebarOpen(true)}
+                className="p-2 -ml-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95 flex-shrink-0"
+                aria-label="サイドバーを開く"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+              <h1 className="text-base font-extrabold text-slate-900 tracking-tight truncate">
+                {TAB_TITLES[currentTab]}
+              </h1>
+            </header>
+
+            <main className="flex-1 max-w-3xl w-full mx-auto px-4 pt-3 md:pt-7">
+              {currentTab === 'add' && (
+                <AddModal
+                  decks={decks}
+                  cards={cards}
+                  stories={stories}
+                  settings={settings}
+                  initialSubTab={addInitialSubTab}
+                  onCreateSet={handleCreateSet}
+                  onStoryCreated={handleStoryCreated}
+                  onUpdateSettings={handleUpdateSettings}
+                  onNavigateToSettings={() => setCurrentTab('settings')}
+                />
+              )}
+
+              {currentTab === 'library' && (
+                <LibraryTab
+                  decks={decks}
+                  cards={cards}
+                  stories={stories}
+                  settings={settings}
+                  initialDeckId={libraryFilter.deckId}
+                  initialSearchQuery={libraryFilter.query}
+                  onStartStudy={(deckId) => {
+                    handleSelectStudyTarget('active', deckId);
+                  }}
+                  onAddWordToDeck={handleAddWordFromDictionary}
+                  onEditDeck={handleEditDeck}
+                  onDeleteDeck={handleDeleteDeck}
+                  onDeleteCard={handleDeleteCard}
+                  onEditCard={handleEditCard}
+                  onResetDeck={handleResetDeck}
+                  onOpenStory={(storyId) => {
+                    setSelectedStoryId(storyId);
+                    setCurrentTab('story');
+                  }}
+                  onDeleteStory={handleStoryDeleted}
+                />
+              )}
+
+              {currentTab === 'settings' && (
+                <SettingsTab
+                  settings={settings}
+                  user={user}
+                  onUpdateSettings={handleUpdateSettings}
+                />
+              )}
+            </main>
+          </>
+        )}
+      </div>
+    </div>
+  );
 }
 </file>
 
