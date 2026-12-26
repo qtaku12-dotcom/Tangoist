@@ -241,7 +241,7 @@ function getToeflSeedsByCefr(cefr: StoryCefrLevelType): {
       domains: [
         'Animal adaptation: migration, camouflage, or desert/arctic survival',
         'Botany & Ecology: seed dispersal, coral reefs, or how forests recover after fires',
-        'Ancient history: early farming, silk/spice trade routes, or ancient aqueducts',
+        'Ancient history: early farming, silk/spice trade routes, or ancient water systems',
         'Food & Agriculture history: how crops like potatoes or spices spread across continents',
         'Psychology & Perception: optical illusions, memory tricks, or how babies learn language',
         'Linguistics: how alphabets developed, why dialects change, or how sign languages work',
@@ -535,8 +535,8 @@ export async function generateStoryFromCards(
     30,
     Math.min(4000, Math.round(Number(length) || 200))
   );
-  const minWords = Math.round(targetWords * 0.9);
-  const maxWords = Math.round(targetWords * 1.15);
+  const minWords = targetWords;
+  const maxWords = Math.round(targetWords * 1.3);
 
   const targetPickCount = Math.max(
     1,
@@ -592,7 +592,7 @@ export async function generateStoryFromCards(
 - Anti-Cliché Domains: Strictly avoid modern pop-science or tech-blog clichés (e.g., social media attention spans, smartphones, remote work, generic AI taking jobs, honeybee decline, urban heat islands, Roman concrete, generic climate-change activism).
 - Academic Tone & CEFR Calibration: Strictly adapt all English language difficulty to CEFR ${targetCefr}. ${cefrProfile.toneRule} ${toeflSeeds.hedgingRule}`;
 
-  const cefrCalibrationInstruction = `Surrounding Vocabulary Level (Strict CEFR ${targetCefr}): Write ALL surrounding non-target prose strictly within CEFR ${targetCefr} vocabulary so the reader can read comfortably without needing a dictionary for non-target words. Even though the topic is academic (TOEFL-style), do NOT use advanced or obscure words above CEFR ${targetCefr} outside the provided target words—paraphrase complex concepts using simpler CEFR ${targetCefr} words. Frame each target word with clear contextual clues (appositives, contrast, or cause-and-effect).`;
+  const cefrCalibrationInstruction = `Surrounding Vocabulary Level (Strict CEFR ${targetCefr}): Write ALL surrounding non-target prose strictly within CEFR ${targetCefr} vocabulary so the reader can read comfortably without needing a dictionary for non-target words. Never introduce specialized, technical, or rare domain-specific terms unless they are in the target word list—always explain specialized concepts using plain CEFR ${targetCefr} words instead. Frame each target word with clear contextual clues (appositives, contrast, or cause-and-effect).`;
 
   const cleanExistingTitles = existingTitles
     .map((t) => t.trim())
@@ -725,8 +725,8 @@ Select the best-fitting TOEFL-style academic topic for these words, write the En
 
   const totalWordCount = countTotalWordsInSentences(sentences);
 
-  // 極端に短い出力（目標語数の60%未満）が返ってきた場合、1回だけ自動リトライする
-  if (totalWordCount < Math.round(targetWords * 0.6) && retryCount < 1) {
+  // 極端に短い出力（目標語数の85%未満）が返ってきた場合、1回だけ自動リトライする
+  if (totalWordCount < Math.round(targetWords * 0.85) && retryCount < 1) {
     return generateStoryFromCards(
       cards,
       model,
