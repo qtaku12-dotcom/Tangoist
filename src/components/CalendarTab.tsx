@@ -6,6 +6,7 @@ import {
   BookOpen,
   CheckCircle2,
   Zap,
+  Gauge,
 } from 'lucide-react';
 import type { Flashcard, ReviewHistory, GeneratedStory } from '../types';
 import { getReviewLogs } from '../services/storageService';
@@ -66,6 +67,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
 
   const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
   const [xpPeriod, setXpPeriod] = useState<XpComparePeriod>('week');
+  const [wpmRange, setWpmRange] = useState<10 | 20>(10);
 
   // 日別XP・累計XPの集計
   const { dailyXp, totalXp } = useMemo(() => {
@@ -78,6 +80,47 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
     () => buildXpComparison(dailyXp, xpPeriod, today),
     [dailyXp, xpPeriod, today]
   );
+
+  // WPM測定済みストーリーを時系列（古い順）に並べる
+  const wpmHistory = useMemo(() => {
+    return stories
+      .filter((s) => typeof s.measuredWpm === 'number' && s.measuredWpm > 0)
+      .sort((a, b) => {
+        const timeA = new Date(a.readAt ?? a.createdAt).getTime();
+        const timeB = new Date(b.readAt ?? b.createdAt).getTime();
+        return timeA - timeB;
+      })
+      .map((s) => {
+        const d = new Date(s.readAt ?? s.createdAt);
+        return {
+          id: s.id,
+          wpm: s.measuredWpm as number,
+          label: `${d.getMonth() + 1}/${d.getDate()}`,
+          title: s.titleEn,
+        };
+      });
+  }, [stories]);
+
+  // 直近5件の平均WPM・直近の推移データ・最高WPM
+  const { recentAvgWpm, maxWpm, displayedWpmPoints } = useMemo(() => {
+    if (wpmHistory.length === 0) {
+      return {
+        recentAvgWpm: null as number | null,
+        maxWpm: null as number | null,
+        displayedWpmPoints: [] as typeof wpmHistory,
+      };
+    }
+    const last5 = wpmHistory.slice(-5);
+    const avg = Math.round(
+      last5.reduce((acc, item) => acc + item.wpm, 0) / last5.length
+    );
+    const max = Math.max(...wpmHistory.map((item) => item.wpm));
+    return {
+      recentAvgWpm: avg,
+      maxWpm: max,
+      displayedWpmPoints: wpmHistory.slice(-wpmRange),
+    };
+  }, [wpmHistory, wpmRange]);
 
   // 日別の復習回数（カードスワイプ回数）を集計
   const reviewCountByDate = useMemo(() => {
@@ -95,36 +138,32 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
   }, [reviewLogs]);
 
   // 日別のストーリー読解語数・本数と、累計読解語数を集計（読了ボタンが押されたもののみ）
-  const { wordsByDate, storiesCountByDate, totalStoryWords, readStoriesCount } =
-    useMemo(() => {
-      const wMap: Record<string, number> = {};
-      const sMap: Record<string, number> = {};
-      let total = 0;
-      let readCount = 0;
+  const { wordsByDate, storiesCountByDate, totalStoryWords } = useMemo(() => {
+    const wMap: Record<string, number> = {};
+    const sMap: Record<string, number> = {};
+    let total = 0;
 
-      stories.forEach((story) => {
-        if (!story.readAt) return; // 未読了のストーリーは集計から除外
+    stories.forEach((story) => {
+      if (!story.readAt) return; // 未読了のストーリーは集計から除外
 
-        const wordCount =
-          typeof story.totalWordCount === 'number' && story.totalWordCount > 0
-            ? story.totalWordCount
-            : countTotalWordsInSentences(story.sentences);
+      const wordCount =
+        typeof story.totalWordCount === 'number' && story.totalWordCount > 0
+          ? story.totalWordCount
+          : countTotalWordsInSentences(story.sentences);
 
-        total += wordCount;
-        readCount++;
+      total += wordCount;
 
-        const key = formatDateKey(new Date(story.readAt));
-        wMap[key] = (wMap[key] || 0) + wordCount;
-        sMap[key] = (sMap[key] || 0) + 1;
-      });
+      const key = formatDateKey(new Date(story.readAt));
+      wMap[key] = (wMap[key] || 0) + wordCount;
+      sMap[key] = (sMap[key] || 0) + 1;
+    });
 
-      return {
-        wordsByDate: wMap,
-        storiesCountByDate: sMap,
-        totalStoryWords: total,
-        readStoriesCount: readCount,
-      };
-    }, [stories]);
+    return {
+      wordsByDate: wMap,
+      storiesCountByDate: sMap,
+      totalStoryWords: total,
+    };
+  }, [stories]);
 
   // 初回表示時、両方のヒートマップの右端（最新日）へ自動スクロール
   useEffect(() => {
@@ -333,10 +372,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
           </div>
         </section>
 
-        {/* 2. 統計カードグリッド（コンパクト版：累計XP / 習得した単語 / 累計読解語数） */}
-        <section className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+        {/* 2. 統計カードグリッド（2×2：累計XP / 習得した単語 / 累計読解語数 / 平均WPM） */}
+        <section className="grid grid-cols-2 gap-2.5">
           {/* 累計XP */}
-          <div className="col-span-2 sm:col-span-1 bg-white border border-slate-200/80 rounded-2xl px-3.5 py-2.5 shadow-2xs flex items-start gap-2.5">
+          <div className="bg-white border border-slate-200/80 rounded-2xl px-3.5 py-2.5 shadow-2xs flex items-start gap-2.5">
             <Zap className="w-5 h-5 text-amber-500 fill-amber-400 flex-shrink-0 mt-0.5" />
             <div className="min-w-0 leading-tight">
               <div className="text-lg font-black font-mono text-slate-900 tracking-tight truncate">
@@ -372,6 +411,28 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
               </div>
               <div className="text-[11px] font-bold text-slate-500 mt-0.5">
                 累計読解語数
+              </div>
+            </div>
+          </div>
+
+          {/* 平均WPM（直近5件） */}
+          <div className="bg-white border border-slate-200/80 rounded-2xl px-3.5 py-2.5 shadow-2xs flex items-start gap-2.5">
+            <Gauge className="w-5 h-5 text-violet-600 flex-shrink-0 mt-0.5" />
+            <div className="min-w-0 leading-tight">
+              <div className="text-lg font-black font-mono text-slate-900 tracking-tight truncate">
+                {recentAvgWpm !== null ? (
+                  <>
+                    {recentAvgWpm}
+                    <span className="text-xs font-bold text-slate-500 ml-0.5">
+                      WPM
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-slate-300">--</span>
+                )}
+              </div>
+              <div className="text-[11px] font-bold text-slate-500 mt-0.5">
+                平均WPM（直近5件）
               </div>
             </div>
           </div>
@@ -780,7 +841,169 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
             );
           })()}
         </section>
+
+        {/* 6. WPM 推移折れ線グラフ */}
+        <section className="bg-white border border-slate-200/80 rounded-3xl p-4 sm:p-6 shadow-2xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center space-x-2">
+              <Gauge className="w-4 h-4 text-violet-600" />
+              <h3 className="text-sm font-extrabold text-slate-900">WPM 推移</h3>
+            </div>
+
+            {/* 件数切り替えセグメント */}
+            <div className="flex bg-slate-100 p-0.5 rounded-xl text-[11px] font-bold">
+              {([10, 20] as const).map((count) => (
+                <button
+                  key={count}
+                  type="button"
+                  onClick={() => setWpmRange(count)}
+                  className={`px-2.5 py-1 rounded-lg transition ${
+                    wpmRange === count
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  直近{count}件
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* サマリー */}
+          <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center space-x-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-violet-500" />
+              <span className="font-bold text-violet-600">
+                直近5件平均: {recentAvgWpm !== null ? `${recentAvgWpm} WPM` : '--'}
+              </span>
+            </div>
+            <span className="font-mono font-bold text-slate-500">
+              最高: {maxWpm !== null ? `${maxWpm} WPM` : '--'}
+            </span>
+          </div>
+
+          {/* カスタムSVG折れ線グラフ */}
+          {displayedWpmPoints.length === 0 ? (
+            <div className="py-10 text-center text-xs font-bold text-slate-400">
+              WPM測定済みのストーリーがまだありません
+            </div>
+          ) : (
+            (() => {
+              const pts = displayedWpmPoints;
+              const rawMax = Math.max(...pts.map((p) => p.wpm), 100);
+              const rawMin = Math.min(...pts.map((p) => p.wpm), 0);
+              const yMin = Math.max(0, Math.floor((rawMin - 20) / 20) * 20);
+              const step = Math.max(
+                20,
+                Math.ceil((rawMax + 20 - yMin) / 4 / 10) * 10
+              );
+              const yMax = yMin + step * 4;
+
+              const width = 360;
+              const height = 150;
+              const padL = 34;
+              const padR = 14;
+              const padT = 14;
+              const padB = 24;
+              const chartW = width - padL - padR;
+              const chartH = height - padT - padB;
+
+              const getX = (idx: number) =>
+                pts.length <= 1
+                  ? padL + chartW / 2
+                  : padL + (idx / (pts.length - 1)) * chartW;
+              const getY = (val: number) =>
+                padT + chartH - ((val - yMin) / (yMax - yMin)) * chartH;
+
+              const polyline = pts
+                .map((p, i) => `${getX(i)},${getY(p.wpm)}`)
+                .join(' ');
+
+              const labelInterval = pts.length > 10 ? 3 : pts.length > 6 ? 2 : 1;
+
+              return (
+                <div className="w-full overflow-hidden">
+                  <svg
+                    viewBox={`0 0 ${width} ${height}`}
+                    className="w-full h-auto"
+                  >
+                    {/* 横グリッド線 ＆ Y軸ラベル */}
+                    {[0, 1, 2, 3, 4].map((i) => {
+                      const val = yMin + step * i;
+                      const y = getY(val);
+                      return (
+                        <g key={i}>
+                          <line
+                            x1={padL}
+                            y1={y}
+                            x2={width - padR}
+                            y2={y}
+                            stroke="#e2e8f0"
+                            strokeWidth="1"
+                          />
+                          <text
+                            x={padL - 6}
+                            y={y + 3}
+                            textAnchor="end"
+                            className="fill-slate-400 text-[9px] font-mono"
+                          >
+                            {val}
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    {/* WPMライン（紫） */}
+                    {pts.length > 1 && (
+                      <polyline
+                        fill="none"
+                        stroke="#8b5cf6"
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        points={polyline}
+                      />
+                    )}
+
+                    {/* データポイント ＆ X軸ラベル */}
+                    {pts.map((p, i) => {
+                      const x = getX(i);
+                      const y = getY(p.wpm);
+                      const showLabel =
+                        i === 0 ||
+                        i === pts.length - 1 ||
+                        i % labelInterval === 0;
+                      return (
+                        <g key={p.id}>
+                          <circle
+                            cx={x}
+                            cy={y}
+                            r={pts.length > 12 ? 3 : 4}
+                            fill="#8b5cf6"
+                          >
+                            <title>{`${p.label} ${p.title}: ${p.wpm} WPM`}</title>
+                          </circle>
+                          {showLabel && (
+                            <text
+                              x={x}
+                              y={height - 6}
+                              textAnchor="middle"
+                              className="fill-slate-400 text-[9px] font-bold"
+                            >
+                              {p.label}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })}
+                  </svg>
+                </div>
+              );
+            })()
+          )}
+        </section>
       </div>
     </div>
   );
 };
+
