@@ -55,6 +55,12 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
   const [isClosing, setIsClosing] = useState(false);
   const dragStartYRef = useRef<number | null>(null);
 
+  // 最新の settings を ref で保持（5秒ごとの利用時間更新による再生成を防止）
+  const settingsRef = useRef(settings);
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
   const dismissWithFade = useCallback(() => {
     if (isClosing) return;
     setIsClosing(true);
@@ -124,7 +130,6 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
       html.style.overflow = prevHtmlOverflow;
       body.style.overflow = prevBodyOverflow;
     };
-
   }, [targetWord]);
 
   // decksの同期完了・削除・追加時に、selectedDeckIdが常に有効なデッキを指すよう同期
@@ -154,7 +159,7 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
     setError(null);
     setJustAdded(false);
 
-    lookupWordWithGemini(targetWord, contextSentence, settings)
+    lookupWordWithGemini(targetWord, contextSentence, settingsRef.current)
       .then((res) => {
         if (cancelled) return;
         setEntry(res.entry);
@@ -173,7 +178,7 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [targetWord, contextSentence, settings]);
+  }, [targetWord, contextSentence, settings.geminiApiKey]);
 
   const existingCardInfo = useMemo(() => {
     if (!targetWord) return null;
@@ -426,4 +431,3 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
     </div>
   );
 };
-
