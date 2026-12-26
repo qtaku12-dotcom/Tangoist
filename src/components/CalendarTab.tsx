@@ -413,7 +413,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
             </div>
           </div>
 
-          {/* 平均WPM（直近5件） */}
+          {/* 平均WPM　*/}
           <div className="bg-white border border-slate-200/80 rounded-2xl px-3.5 py-2.5 shadow-2xs flex items-start gap-2.5">
             <Gauge className="w-5 h-5 text-violet-600 flex-shrink-0 mt-0.5" />
             <div className="min-w-0 leading-tight">
@@ -430,7 +430,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
                 )}
               </div>
               <div className="text-[11px] font-bold text-slate-500 mt-0.5">
-                平均WPM（直近5件）
+                平均WPM
               </div>
             </div>
           </div>
