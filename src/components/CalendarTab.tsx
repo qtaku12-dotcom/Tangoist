@@ -343,9 +343,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
 
           <div className="relative flex items-center justify-between gap-4">
             <div className="space-y-2">
-              <span className="inline-flex items-center rounded-md bg-white/90 px-2.5 py-0.5 text-xs font-extrabold tracking-wide text-orange-600 shadow-xs">
-                連続記録
-              </span>
               <div className="flex items-baseline gap-2">
                 <span className="text-6xl sm:text-7xl font-black leading-none tracking-tight font-mono drop-shadow-sm">
                   {currentStreak}
