@@ -253,15 +253,18 @@ function getToeflSeedsByCefr(cefr: StoryCefrLevelType): {
     return {
       domains: [
         'Animal adaptation: migration, camouflage, or desert/arctic survival',
-        'Botany & Ecology: how seeds travel, coral reefs, or how forests recover after fires',
-        'Ancient daily life: early farming, ancient trade routes, or early water systems',
-        'Everyday science: optical illusions, how sound travels, or volcanic soil',
-        'History of inventions: early clocks, paper making, or sea navigation',
+        'Botany & Ecology: seed dispersal, coral reefs, or how forests recover after fires',
+        'Ancient history: early farming, silk/spice trade routes, or ancient aqueducts',
+        'Psychology & Perception: optical illusions, memory tricks, or how babies learn language',
+        'History of technology: early clocks, printing press, paper making, or sea navigation',
+        'Economic history: how early coins, postal systems, or railroads changed trade',
+        'Architecture & Cities: how ancient domes, bridges, or desert houses stayed cool',
+        'Earth & Space: volcanic soil, river deltas, meteorites, or how tides work',
       ],
       patterns: [
-        'Problem and Adaptation: Describe a difficult environmental challenge and how a species or group of people adapted to it.',
-        'Causal Chain: Explain how one change in nature or history led to a clear series of results.',
-        'Comparison and Contrast: Compare two species, regions, or historical methods to show why they are different.',
+        'Problem and Adaptation: Describe a real-world physical or historical challenge and how a species or society solved it.',
+        'Causal Chain: Explain how one real change in nature or history led to a clear series of results.',
+        'Comparison and Contrast: Compare two real species, historical regions, or methods to show why they developed differently.',
       ],
       hedgingRule: '',
     };
@@ -597,6 +600,7 @@ export async function generateStoryFromCards(
 
   const themeAndCraftRule = isAutoToeflTheme
     ? `Analyze the candidate vocabulary first, then choose ONE narrow, concrete subject that naturally fits the selected words. Strongly prefer one of these domains if it fits: (${pickedDomains.join(' / ')}). If none fit, pick an equally specific, non-generic university textbook subject.
+- Nonfiction Only: Write strictly as an objective textbook or encyclopedia article about real-world phenomena, mechanisms, or history. NEVER write a fictional story (no "Long ago, a group of scientists...", no invented characters, and no moral/happy endings where people feel proud, ashamed, or live peacefully).
 - Anchor Subject: Focus the entire passage on ONE specific species, historical era, geographical region, or physical mechanism rather than surveying a broad topic generally.
 - Mandatory Rhetorical Structure: ${pickedPattern}
 - Anti-Cliché Domains: Strictly avoid modern pop-science or tech-blog clichés (e.g., social media attention spans, smartphones, remote work, generic AI taking jobs, honeybee decline, urban heat islands, Roman concrete, generic climate-change activism).
