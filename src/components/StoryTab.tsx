@@ -1225,7 +1225,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   : 'hover:bg-slate-50 text-slate-900'
               }`}
             >
-              <BookOpen className="w-4 h-4 text-slate-700 flex-shrink-0" />
               <span className="truncate max-w-[190px] sm:max-w-[340px]">
                 {story ? story.titleEn : 'ストーリー'}
               </span>
