@@ -380,6 +380,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
             <div className="min-w-0 leading-tight">
               <div className="text-lg font-black font-mono text-slate-900 tracking-tight truncate">
                 {totalXp.toLocaleString()}
+                <span className="text-xs font-bold text-slate-500 ml-0.5">XP</span>
               </div>
               <div className="text-[11px] font-bold text-slate-500 mt-0.5">
                 累計XP
