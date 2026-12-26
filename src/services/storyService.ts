@@ -114,26 +114,6 @@ export function loadStoryGenPrefs(): StoryGeneratorPrefs {
   }
 }
 
-const THEME_LABEL_MAP: Record<string, string> = {
-  auto: 'TOEFL-style academic passage (biology, astronomy, geology, psychology, sociology, economics, archaeology, art history, technology, public health) or authentic university campus/research communication autonomously tailored to fit the target vocabulary',
-  daily: 'Daily life / Realistic slice-of-life short story or personal essay',
-  business: 'Business / Workplace communication (announcement, memo, report, or case article)',
-  dialogue: 'Realistic two-person conversation or podcast discussion (natural spoken English)',
-  mystery: 'Mystery fiction / Detective & suspense short story with clues, investigation, and a clever twist',
-  technology: 'Technology / AI / Digital innovation (tech news or analytical article)',
-  medicine: 'Medicine / Public health / Neuroscience (science report or health article)',
-  biology: 'Biology / Ecology / Evolution (academic passage)',
-  earth_space: 'Geology / Astronomy / Environmental science (academic passage)',
-  social_science: 'Psychology / Sociology / Economics (academic passage)',
-  humanities: 'History / Archaeology / Art & Architecture (academic passage)',
-  law_politics: 'Law / Public policy / International relations (editorial or analytical report)',
-  news_opinion: 'Current affairs / Newspaper op-ed or investigative journalism article',
-  culture_media: 'Film / Music / Literature & Pop culture (critical review or feature essay)',
-  urban_design: 'Urban planning / Architecture / Modern lifestyle (design magazine article)',
-};
-
-const NARRATIVE_THEMES = new Set<string>(['daily', 'dialogue', 'mystery']);
-
 const VALID_ROLES = new Set<SyntaxRole>(['S', 'V', 'O', 'C', 'M']);
 
 /**
@@ -193,21 +173,28 @@ const CEFR_PROFILES: Record<
 };
 
 /**
- * TOEFL本番準拠の具体ドメイン（B2〜C2用）
+ * TOEFL本番準拠の具体ドメイン（B2〜C2用・全20分野）
  */
 const TOEFL_ACADEMIC_DOMAINS = [
   'Paleontology: fossil formation, extinction events, or evolutionary transitions',
   'Geology & Glaciology: plate tectonics, volcanic soil, river deltas, or ice-age landforms',
   'Astronomy: planetary formation, meteorites, lunar craters, or early telescopes',
+  'Meteorology & Atmospheric Science: monsoons, El Niño, jet streams, or cloud and lightning formation',
   'Animal Behavior & Ecology: bird migration, symbiotic relationships, camouflage, or extreme-environment adaptation',
   'Botany: seed dispersal mechanisms, forest succession, or plant chemical defenses',
   'Marine Biology: coral reef ecosystems, hydrothermal vents, or ocean current nutrients',
   'Archaeology & Anthropology: early agriculture, ancient trade routes, pottery analysis, or early writing systems',
+  'Agricultural & Food History: crop domestication, crop rotation, spice preservation, or the spread of New World crops',
   'Economic History: medieval guilds, canal/railroad expansion, early banking, or spice/silk trade',
+  'Sociology & Demographics: urbanization during the Industrial Revolution, migration patterns, or shifts in family structure',
   'Cognitive & Developmental Psychology: infant perception, visual illusions, memory biases, or language acquisition',
+  'Linguistics: language divergence, dialect formation, deciphering ancient scripts, or sign language grammar',
   'Urban & Environmental History: ancient aqueducts, historical city planning, or desert irrigation systems',
   'Art History: Renaissance perspective, pigment chemistry, cave paintings, or the impact of photography on painting',
+  'Music & Theater History: evolution of musical instruments, rise of the orchestra, ancient Greek theater, or early opera',
   'Architecture: Gothic arches, Roman/Islamic domes, acoustic theater design, or early steel skyscrapers',
+  'History of Medicine & Public Health: discovery of germ theory, early vaccines, ancient sanitation, or origins of quarantine',
+  'History of Physics & Chemistry: optics and lenses, early electromagnetism, glass and ceramic chemistry, or thermodynamics',
   'History of Science & Technology: early timekeeping, navigation instruments, printing press, or ancient metallurgy',
 ] as const;
 
@@ -238,7 +225,7 @@ function getToeflSeedsByCefr(cefr: StoryCefrLevelType): {
         'how people in the past built houses, kept food fresh, or traveled by sea',
         'interesting facts about trees, seeds, volcanoes, or rivers',
         'simple facts about the moon, stars, seasons, or weather',
-        'how early people made tools, clothes, or simple maps',
+        'how early people made tools, clothes, musical instruments, or simple maps',
       ],
       patterns: [
         'Simple Cause and Effect: Explain one clear reason why something in nature or history happens, using basic words like "because" and "so".',
@@ -255,11 +242,15 @@ function getToeflSeedsByCefr(cefr: StoryCefrLevelType): {
         'Animal adaptation: migration, camouflage, or desert/arctic survival',
         'Botany & Ecology: seed dispersal, coral reefs, or how forests recover after fires',
         'Ancient history: early farming, silk/spice trade routes, or ancient aqueducts',
+        'Food & Agriculture history: how crops like potatoes or spices spread across continents',
         'Psychology & Perception: optical illusions, memory tricks, or how babies learn language',
+        'Linguistics: how alphabets developed, why dialects change, or how sign languages work',
+        'Music & Art history: how early instruments, pigments, or theaters were designed',
         'History of technology: early clocks, printing press, paper making, or sea navigation',
+        'History of medicine: how clean water systems, early vaccines, or quarantine reduced disease',
         'Economic history: how early coins, postal systems, or railroads changed trade',
         'Architecture & Cities: how ancient domes, bridges, or desert houses stayed cool',
-        'Earth & Space: volcanic soil, river deltas, meteorites, or how tides work',
+        'Earth, Weather & Space: volcanic soil, monsoons, river deltas, meteorites, or tides',
       ],
       patterns: [
         'Problem and Adaptation: Describe a real-world physical or historical challenge and how a species or society solved it.',
@@ -518,7 +509,7 @@ export async function generateStoryFromCards(
   model: StoryModelType,
   length: StoryLengthType,
   wordCount: number,
-  theme: StoryThemeType,
+  _theme: StoryThemeType,
   cefrLevel: StoryCefrLevelType,
   _syntax: StorySyntaxType,
   ttsProvider: StoryTTSProviderType,
@@ -588,28 +579,18 @@ export async function generateStoryFromCards(
     Math.round(approxTotalSentences / approxParagraphs)
   );
 
-  const resolvedThemeKey = String(theme || 'auto');
-  const isAutoToeflTheme =
-    resolvedThemeKey === 'auto' || !(resolvedThemeKey in THEME_LABEL_MAP);
-
   // CEFRレベルに応じたドメイン候補（3つ）と論理展開（1つ）をランダム抽選
   const toeflSeeds = getToeflSeedsByCefr(targetCefr);
   const pickedDomains = shuffleArray(toeflSeeds.domains).slice(0, 3);
   const pickedPattern =
     toeflSeeds.patterns[Math.floor(Math.random() * toeflSeeds.patterns.length)];
 
-  const themeAndCraftRule = isAutoToeflTheme
-    ? `Analyze the candidate vocabulary first, then choose ONE narrow, concrete subject that naturally fits the selected words. Strongly prefer one of these domains if it fits: (${pickedDomains.join(' / ')}). If none fit, pick an equally specific, non-generic university textbook subject.
+  const themeAndCraftRule = `Analyze the candidate vocabulary first, then choose ONE narrow, concrete subject that naturally fits the selected words. Strongly prefer one of these domains if it fits: (${pickedDomains.join(' / ')}). If none fit, pick an equally specific, non-generic university textbook subject.
 - Nonfiction Only: Write strictly as an objective textbook or encyclopedia article about real-world phenomena, mechanisms, or history. NEVER write a fictional story (no "Long ago, a group of scientists...", no invented characters, and no moral/happy endings where people feel proud, ashamed, or live peacefully).
 - Anchor Subject: Focus the entire passage on ONE specific species, historical era, geographical region, or physical mechanism rather than surveying a broad topic generally.
 - Mandatory Rhetorical Structure: ${pickedPattern}
 - Anti-Cliché Domains: Strictly avoid modern pop-science or tech-blog clichés (e.g., social media attention spans, smartphones, remote work, generic AI taking jobs, honeybee decline, urban heat islands, Roman concrete, generic climate-change activism).
-- Academic Tone & CEFR Calibration: Strictly adapt all English language difficulty to CEFR ${targetCefr}. ${cefrProfile.toneRule} ${toeflSeeds.hedgingRule}`
-    : NARRATIVE_THEMES.has(resolvedThemeKey)
-    ? resolvedThemeKey === 'dialogue'
-      ? `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Write natural, dynamic spoken English with realistic back-and-forth exchanges and distinct speaker voices, strictly calibrated to CEFR ${targetCefr}.`
-      : `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Start in media res (jump directly into a concrete scene, action, or tension). Use "show, don't tell" with vivid sensory details and believable human behavior. End with a resonant moment—NEVER a preachy moral lesson. Strictly calibrate all language to CEFR ${targetCefr}.`
-    : `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Use an objective, TOEFL-style expository structure (grounding ideas in concrete mechanisms, examples, or contrasting perspectives), strictly adapted to CEFR ${targetCefr}. ${cefrProfile.toneRule}`;
+- Academic Tone & CEFR Calibration: Strictly adapt all English language difficulty to CEFR ${targetCefr}. ${cefrProfile.toneRule} ${toeflSeeds.hedgingRule}`;
 
   const cefrCalibrationInstruction = `Surrounding Vocabulary Level (Strict CEFR ${targetCefr}): Write ALL surrounding non-target prose strictly within CEFR ${targetCefr} vocabulary so the reader can read comfortably without needing a dictionary for non-target words. Even though the topic is academic (TOEFL-style), do NOT use advanced or obscure words above CEFR ${targetCefr} outside the provided target words—paraphrase complex concepts using simpler CEFR ${targetCefr} words. Frame each target word with clear contextual clues (appositives, contrast, or cause-and-effect).`;
 
@@ -640,7 +621,7 @@ Write in PLAIN TEXT (NO JSON, NO Markdown, NO bolding/asterisks, NO Japanese).
 3. Syntactic Complexity (Strict CEFR ${targetCefr}): Aim for an average of ~${avgWordsPerSentence} words per sentence. ${cefrProfile.syntaxRule}
 4. Target Vocabulary: ${vocabRequirementRule}
 5. Domain & Craft: ${themeAndCraftRule}
-6. Anti-Cliché Rule: Ban generic AI throat-clearing openings ("In today's fast-paced world...", "Throughout human history...", "Have you ever wondered...", "In a bustling city...") and ban preachy summary endings ("Ultimately, this reminds us that...", "In conclusion, it is clear that...").
+6. Anti-Cliché Rule: Ban generic AI throat-clearing openings ("Long ago...", "In today's fast-paced world...", "Throughout human history...", "Have you ever wondered...", "In a bustling city...") and ban preachy summary endings ("Ultimately, this reminds us that...", "In conclusion, it is clear that...").
 7. NO Preamble / NO Word Lists: Do NOT output your topic analysis, word selection, numbered lists, or any planning notes. Start directly with the passage inside <passage> tags.
 8. Metadata Last: AFTER closing the </passage> tag, output a single metadata line at the very end:
    - \`TITLE: <Your Specific English Title reflecting the exact subject or mechanism>\`${duplicateTitleRule}
@@ -751,7 +732,7 @@ Select the best-fitting TOEFL-style academic topic for these words, write the En
       model,
       length,
       wordCount,
-      theme,
+      _theme,
       targetCefr,
       _syntax,
       ttsProvider,
@@ -810,7 +791,7 @@ export async function translateStorySentences(
 Translate the given English title and numbered English sentences into natural, accurate, readable Japanese that matches the tone and register of the passage.
 
 【Rules】
-1. Translate every numbered sentence 1-to-1 while preserving natural context flow and consistent style (e.g., だ・である調 for academic/expository passages, natural spoken style for dialogue) across sentences.
+1. Translate every numbered sentence 1-to-1 while preserving natural context flow and consistent style (e.g., だ・である調 for academic/expository passages) across sentences.
 2. Output strictly valid JSON matching this schema:
 {
   "titleJa": "タイトルの自然な日本語訳",
