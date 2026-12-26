@@ -39,6 +39,15 @@ const DEFAULT_STORY_PREFS: StoryGeneratorPrefs = {
   wpmMode: false,
 };
 
+const RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
+
+// 混雑時に自動で切り替える無料モデルのフォールバック順
+const FREE_FALLBACK_MODELS: readonly string[] = [
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+];
+
 export function loadStoryGenPrefs(): StoryGeneratorPrefs {
   if (typeof window === 'undefined') return DEFAULT_STORY_PREFS;
   try {
@@ -46,12 +55,12 @@ export function loadStoryGenPrefs(): StoryGeneratorPrefs {
     if (!raw) return DEFAULT_STORY_PREFS;
     const parsed = JSON.parse(raw);
 
-    const validModels: StoryModelType[] = [
+        const validModels: StoryModelType[] = [
       'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
       'gemini-4-hydrogen',
-      'gemini-4-neon',
-      'gemini-4-carbon',
     ];
+
     const validProviders: StoryTTSProviderType[] = [
       'web-speech',
       'gemini-tts',
@@ -233,7 +242,7 @@ function sanitizeSyntaxNodes(rawNodes: any): SyntaxNode[] {
  * タスクに応じた思考レベルを返す（ストーリー生成・高難度問題生成時は一段階引き上げ）
  */
 function getThinkingLevel(
-  model: StoryModelType,
+  model: string,
   forStoryGeneration = false
 ): 'minimal' | 'low' | 'medium' {
   if (forStoryGeneration) {
@@ -241,8 +250,88 @@ function getThinkingLevel(
     return 'medium';
   }
   if (model === 'gemini-3.5-flash-lite') return 'minimal';
-  if (model === 'gemini-4-carbon') return 'medium';
   return 'low';
+}
+
+/**
+ * 混雑時（429 / 503等）に自動で待機リトライ＆無料3モデルへ順番にフォールバックする Gemini API 呼び出しヘルパー
+ */
+async function fetchGeminiWithRetry(
+  primaryModel: StoryModelType,
+  apiKey: string,
+  payload: Record<string, any>,
+  errorPrefix: string,
+  forStoryGeneration = false
+): Promise<any> {
+  const candidateModels = Array.from(
+    new Set<string>([primaryModel, ...FREE_FALLBACK_MODELS])
+  );
+
+  let lastStatus = 0;
+  let lastErrText = '';
+
+  for (let mIdx = 0; mIdx < candidateModels.length; mIdx++) {
+    const currentModel = candidateModels[mIdx];
+    const maxAttempts = mIdx === 0 ? 2 : 2;
+
+    const requestBody = {
+      ...payload,
+      generationConfig: {
+        ...(payload.generationConfig || {}),
+        thinkingConfig: {
+          thinkingLevel: getThinkingLevel(currentModel, forStoryGeneration),
+        },
+      },
+    };
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${currentModel}:generateContent?key=${apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody),
+          }
+        );
+
+        if (res.ok) {
+          return await res.json();
+        }
+
+        lastStatus = res.status;
+        lastErrText = await res.text();
+
+        // APIキー不正などのリトライ不可能なエラーは即座に終了
+        if (!RETRYABLE_STATUS_CODES.has(res.status)) {
+          throw new Error(`${errorPrefix}: ${lastErrText}`);
+        }
+      } catch (err: any) {
+        if (err?.message?.startsWith(errorPrefix)) {
+          throw err;
+        }
+        lastErrText = err?.message || 'ネットワークエラー';
+      }
+
+      if (attempt < maxAttempts) {
+        const waitMs = 1200 * attempt + Math.floor(Math.random() * 400);
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+      }
+    }
+
+    if (mIdx < candidateModels.length - 1) {
+      console.warn(
+        `[Gemini] ${currentModel} が混雑のため ${candidateModels[mIdx + 1]} へフォールバックします (status: ${lastStatus})`
+      );
+    }
+  }
+
+  if (lastStatus === 429 || lastStatus === 503) {
+    throw new Error(
+      `${errorPrefix}: 無料モデルにアクセスが集中しています。数秒待ってからもう一度お試しください。`
+    );
+  }
+  throw new Error(`${errorPrefix}: ${lastErrText}`);
 }
 
 /**
@@ -475,29 +564,21 @@ ${wordListStr}
 
 Select the best-fitting TOEFL-style academic topic for these words, write the English passage strictly at CEFR ${targetCefr} inside <passage>...</passage> tags with NO preamble or word lists, and put the "TITLE: ..." line at the very end.`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+  const data = await fetchGeminiWithRetry(
+    model,
+    apiKey,
     {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature: 0.8,
-          maxOutputTokens: 8192,
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model, true) },
-        },
-      }),
-    }
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+      generationConfig: {
+        temperature: 0.8,
+        maxOutputTokens: 8192,
+      },
+    },
+    'Gemini API エラー',
+    true
   );
 
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
   const rawText = extractNonThoughtText(data);
 
   // <passage>...</passage> タグがある場合は中身だけを確実に抽出する
@@ -644,37 +725,29 @@ Translate the given English title and numbered English sentences into natural, a
     .map((s, idx) => `[${idx}] ${s.en}`)
     .join('\n');
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+  const data = await fetchGeminiWithRetry(
+    model,
+    apiKey,
     {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: `Title: ${titleEn}\n\nSentences:\n${numberedText}`,
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: `Title: ${titleEn}\n\nSentences:\n${numberedText}`,
+            },
+          ],
         },
-      }),
-    }
+      ],
+      generationConfig: {
+        responseMimeType: 'application/json',
+      },
+    },
+    '翻訳 API エラー',
+    false
   );
 
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`翻訳 API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
   const rawJsonText = extractNonThoughtText(data) || '{}';
 
   const parsed = JSON.parse(rawJsonText);
@@ -756,33 +829,25 @@ Analyze the clause-level syntactic structure (S, V, O, C, M) of each given Engli
     .map((s, idx) => `[${idx}] ${s.en}`)
     .join('\n');
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+  const data = await fetchGeminiWithRetry(
+    model,
+    apiKey,
     {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: `Sentences:\n${numberedSentences}` }],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: `Sentences:\n${numberedSentences}` }],
         },
-      }),
-    }
+      ],
+      generationConfig: {
+        responseMimeType: 'application/json',
+      },
+    },
+    'SVOC解析 API エラー',
+    false
   );
 
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`SVOC解析 API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
   const rawJsonText = extractNonThoughtText(data) || '{}';
 
   const parsed = JSON.parse(rawJsonText);
@@ -859,32 +924,25 @@ Output strictly valid JSON matching this schema:
   ]
 }`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+  const data = await fetchGeminiWithRetry(
+    model,
+    apiKey,
     {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: `Title: ${titleEn}\n\nPassage:\n${fullText}` }],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model, true) },
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: `Title: ${titleEn}\n\nPassage:\n${fullText}` }],
         },
-      }),
-    }
+      ],
+      generationConfig: {
+        responseMimeType: 'application/json',
+      },
+    },
+    '確認問題の生成に失敗しました',
+    true
   );
 
-  if (!res.ok) {
-    throw new Error('確認問題の生成に失敗しました');
-  }
-
-  const data = await res.json();
   const rawJson = extractNonThoughtText(data) || '{}';
   const parsed = JSON.parse(rawJson);
 

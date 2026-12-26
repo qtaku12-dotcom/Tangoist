@@ -82,9 +82,8 @@ export type StorySyntaxType = 'simple' | 'standard' | 'complex';
 
 export type StoryModelType =
   | 'gemini-3.5-flash-lite'
+  | 'gemini-3.8-flash'
   | 'gemini-4-hydrogen'
-  | 'gemini-4-neon'
-  | 'gemini-4-carbon';
 
 export type StoryTTSProviderType = TTSProvider;
 
@@ -186,3 +185,4 @@ export interface WritingFeedback {
   modelAnswerEn: string;
   modelAnswerJa: string;
 }
+

@@ -800,14 +800,12 @@ export const AddModal: React.FC<AddModalProps> = ({
                 onChange={(e) => setStoryModel(e.target.value as StoryModelType)}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-800"
               >
-                <option value="gemini-3.5-flash-lite">
-                  Gemini 3.5 Flash-Lite
-                </option>
                 <option value="gemini-4-hydrogen">Gemini 4 Hydrogen</option>
-                <option value="gemini-4-neon">Gemini 4 Neon</option>
-                <option value="gemini-4-carbon">Gemini 4 Carbon</option>
+                <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
+                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite</option>
               </select>
             </div>
+
 
             {/* 2. 発音モデル */}
             <div>

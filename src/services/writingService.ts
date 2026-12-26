@@ -38,7 +38,7 @@ export const WORD_LIMIT_LABELS: Record<
 
 function getThinkingLevel(model: StoryModelType): 'minimal' | 'low' | 'medium' {
   if (model === 'gemini-3.5-flash-lite') return 'minimal';
-  if (model === 'gemini-4-carbon') return 'medium';
+  if (model === 'gemini-3.8-flash') return 'medium';
   return 'low';
 }
 
