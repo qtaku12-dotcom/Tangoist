@@ -67,10 +67,10 @@ function matchesStatusFilter(
 }
 
 /**
- * 総語数の4%（25語に1語、最小1語）で挿入単語数を自動決定
+ * 総語数の2%（50語に1語、最小1語）で挿入単語数を自動決定
  */
 function calculateAutoTargetWordCount(totalLength: number): number {
-  return Math.max(1, Math.round(totalLength * 0.04));
+  return Math.max(1, Math.round(totalLength * 0.02));
 }
 
 interface AddModalProps {
@@ -375,7 +375,7 @@ export const AddModal: React.FC<AddModalProps> = ({
     }
   }, [storyStatusFilter]);
 
-  // 総語数の4%から自動決定されるターゲット単語数（対象単語の登録数が上限）
+  // 総語数の2%から自動決定されるターゲット単語数（対象単語の登録数が上限）
   const idealAutoWordCount = calculateAutoTargetWordCount(storyLength);
   const resolvedWordCount =
     targetStoryCards.length === 0
@@ -1038,7 +1038,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               )}
             </div>
 
-            {/* 5. 総語数スライダー（挿入単語数は4%で自動決定） */}
+            {/* 5. 総語数スライダー（挿入単語数は2%で自動決定） */}
             <div className="bg-slate-50 border border-slate-200/80 rounded-2xl px-4 py-3.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label
