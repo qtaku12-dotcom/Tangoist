@@ -433,7 +433,7 @@ export async function generateStoryFromCards(
 
   const duplicateTitleRule =
     cleanExistingTitles.length > 0
-      ? `\n8. NEVER reuse, slightly modify, or closely imitate any of these already-used titles: ${cleanExistingTitles
+      ? `\n9. NEVER reuse, slightly modify, or closely imitate any of these already-used titles: ${cleanExistingTitles
           .map((t) => `"${t}"`)
           .join(', ')}.`
       : '';
@@ -454,13 +454,16 @@ Write in PLAIN TEXT (NO JSON, NO Markdown, NO bolding/asterisks, NO Japanese).
 4. Target Vocabulary: ${vocabRequirementRule}
 5. Domain & Craft: ${themeAndCraftRule}
 6. Anti-Cliché Rule: Ban generic AI throat-clearing openings ("In today's fast-paced world...", "Throughout human history...", "Have you ever wondered...", "In a bustling city...") and ban preachy summary endings ("Ultimately, this reminds us that...", "In conclusion, it is clear that...").
-7. Metadata Last: AFTER finishing the entire passage, output a single metadata line at the very end:
+7. NO Preamble / NO Word Lists: Do NOT output your topic analysis, word selection, numbered lists, or any planning notes. Start directly with the passage inside <passage> tags.
+8. Metadata Last: AFTER closing the </passage> tag, output a single metadata line at the very end:
    - \`TITLE: <Your Specific English Title reflecting the exact subject or mechanism>\`${duplicateTitleRule}
 
 【Output Format】
+<passage>
 <Paragraph 1 of English passage>
 
 <Paragraph 2+ of English passage if multi-paragraph>
+</passage>
 
 TITLE: <Your Specific English Title>`;
 
@@ -470,7 +473,7 @@ Strict language level: CEFR ${targetCefr} (~${avgWordsPerSentence} words/sentenc
 Candidate target words:
 ${wordListStr}
 
-Select the best-fitting TOEFL-style academic topic for these words, write the English passage strictly at CEFR ${targetCefr} first, and put the "TITLE: ..." line at the very end.`;
+Select the best-fitting TOEFL-style academic topic for these words, write the English passage strictly at CEFR ${targetCefr} inside <passage>...</passage> tags with NO preamble or word lists, and put the "TITLE: ..." line at the very end.`;
 
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
@@ -497,7 +500,11 @@ Select the best-fitting TOEFL-style academic topic for these words, write the En
   const data = await res.json();
   const rawText = extractNonThoughtText(data);
 
-  const lines = rawText
+  // <passage>...</passage> タグがある場合は中身だけを確実に抽出する
+  const passageMatch = rawText.match(/<passage>([\s\S]*?)<\/passage>/i);
+  const targetRawText = passageMatch ? passageMatch[1] : rawText;
+
+  const lines = targetRawText
     .split(/\r?\n/)
     .map((l: string) => l.replace(/^\*\*|\*\*$/g, '').trim())
     .filter(Boolean);
@@ -509,7 +516,13 @@ Select the best-fitting TOEFL-style academic topic for these words, write the En
   let titleEn = 'Untitled Story';
   let bodyLines = [...lines];
 
-  // 末尾付近にある TITLE: 行を優先的に探す
+  // TITLE: 行はタグ外の rawText 全体から探す
+  const titleMatch = rawText.match(/^TITLE\s*:\s*(.+)$/im);
+  if (titleMatch) {
+    titleEn = titleMatch[1].trim() || 'Untitled Story';
+  }
+
+  // 万が一 <passage> タグが出なかった場合でも TITLE: 行を本文から除外する
   let titleLineIdx = -1;
   for (let i = bodyLines.length - 1; i >= 0; i--) {
     if (/^TITLE\s*:/i.test(bodyLines[i])) {
@@ -519,11 +532,14 @@ Select the best-fitting TOEFL-style academic topic for these words, write the En
   }
 
   if (titleLineIdx !== -1) {
-    titleEn =
-      bodyLines[titleLineIdx].replace(/^TITLE\s*:/i, '').trim() ||
-      'Untitled Story';
+    if (!titleMatch) {
+      titleEn =
+        bodyLines[titleLineIdx].replace(/^TITLE\s*:/i, '').trim() ||
+        'Untitled Story';
+    }
     bodyLines.splice(titleLineIdx, 1);
   } else if (
+    !passageMatch &&
     bodyLines.length > 1 &&
     bodyLines[0].split(/\s+/).length <= 12 &&
     !/[.!?]["']?$/.test(bodyLines[0])
