@@ -55,7 +55,7 @@ export function loadStoryGenPrefs(): StoryGeneratorPrefs {
     if (!raw) return DEFAULT_STORY_PREFS;
     const parsed = JSON.parse(raw);
 
-        const validModels: StoryModelType[] = [
+    const validModels: StoryModelType[] = [
       'gemini-3.5-flash-lite',
       'gemini-3.8-flash',
       'gemini-4-hydrogen',
@@ -191,6 +191,90 @@ const CEFR_PROFILES: Record<
       'Write at graduate-level / Scientific American or The Economist analytical depth.',
   },
 };
+
+/**
+ * TOEFL本番準拠の具体ドメイン（B2〜C2用）
+ */
+const TOEFL_ACADEMIC_DOMAINS = [
+  'Paleontology: fossil formation, extinction events, or evolutionary transitions',
+  'Geology & Glaciology: plate tectonics, volcanic soil, river deltas, or ice-age landforms',
+  'Astronomy: planetary formation, meteorites, lunar craters, or early telescopes',
+  'Animal Behavior & Ecology: bird migration, symbiotic relationships, camouflage, or extreme-environment adaptation',
+  'Botany: seed dispersal mechanisms, forest succession, or plant chemical defenses',
+  'Marine Biology: coral reef ecosystems, hydrothermal vents, or ocean current nutrients',
+  'Archaeology & Anthropology: early agriculture, ancient trade routes, pottery analysis, or early writing systems',
+  'Economic History: medieval guilds, canal/railroad expansion, early banking, or spice/silk trade',
+  'Cognitive & Developmental Psychology: infant perception, visual illusions, memory biases, or language acquisition',
+  'Urban & Environmental History: ancient aqueducts, historical city planning, or desert irrigation systems',
+  'Art History: Renaissance perspective, pigment chemistry, cave paintings, or the impact of photography on painting',
+  'Architecture: Gothic arches, Roman/Islamic domes, acoustic theater design, or early steel skyscrapers',
+  'History of Science & Technology: early timekeeping, navigation instruments, printing press, or ancient metallurgy',
+] as const;
+
+/**
+ * TOEFL本番準拠の論理展開パターン（B2〜C2用）
+ */
+const TOEFL_RHETORICAL_PATTERNS = [
+  'Theory and Refutation: Present an older, widely accepted scientific or historical theory, introduce specific new evidence that contradicted it, and explain the revised model.',
+  'Causal Chain: Explain how a single environmental shift, geographical feature, or technical innovation triggered a multi-step chain reaction of biological or social changes.',
+  'Comparison and Contrast: Compare two specific species, historical regions, or competing hypotheses to highlight why one succeeded or developed differently from the other.',
+  'Problem and Adaptation: Describe a severe physical constraint or environmental challenge, and analyze the specific biological or engineering mechanisms developed to overcome it.',
+  'Multiple Factors: Analyze a well-defined phenomenon by breaking down two or three distinct contributing factors and clarifying which factor researchers consider most decisive.',
+] as const;
+
+/**
+ * CEFRレベルに応じて、言語難度と衝突しないドメインと論理展開のプールを返す
+ */
+function getToeflSeedsByCefr(cefr: StoryCefrLevelType): {
+  domains: readonly string[];
+  patterns: readonly string[];
+  hedgingRule: string;
+} {
+  if (cefr === 'A1' || cefr === 'A2') {
+    return {
+      domains: [
+        'how animals survive in very hot deserts or freezing cold places',
+        'how birds, whales, or fish travel long distances every year',
+        'how people in the past built houses, kept food fresh, or traveled by sea',
+        'interesting facts about trees, seeds, volcanoes, or rivers',
+        'simple facts about the moon, stars, seasons, or weather',
+        'how early people made tools, clothes, or simple maps',
+      ],
+      patterns: [
+        'Simple Cause and Effect: Explain one clear reason why something in nature or history happens, using basic words like "because" and "so".',
+        'Simple Comparison: Compare two familiar animals, places, or past-vs-present ways of life.',
+        'Step-by-Step Process: Explain how something works or happens from start to finish in simple chronological order.',
+      ],
+      hedgingRule: '',
+    };
+  }
+
+  if (cefr === 'B1') {
+    return {
+      domains: [
+        'Animal adaptation: migration, camouflage, or desert/arctic survival',
+        'Botany & Ecology: how seeds travel, coral reefs, or how forests recover after fires',
+        'Ancient daily life: early farming, ancient trade routes, or early water systems',
+        'Everyday science: optical illusions, how sound travels, or volcanic soil',
+        'History of inventions: early clocks, paper making, or sea navigation',
+      ],
+      patterns: [
+        'Problem and Adaptation: Describe a difficult environmental challenge and how a species or group of people adapted to it.',
+        'Causal Chain: Explain how one change in nature or history led to a clear series of results.',
+        'Comparison and Contrast: Compare two species, regions, or historical methods to show why they are different.',
+      ],
+      hedgingRule: '',
+    };
+  }
+
+  // B2, C1, C2
+  return {
+    domains: TOEFL_ACADEMIC_DOMAINS,
+    patterns: TOEFL_RHETORICAL_PATTERNS,
+    hedgingRule:
+      'Use authentic academic framing and hedging where appropriate (e.g., "Researchers initially assumed...", "Evidence suggests...", "One limitation of this view is...").',
+  };
+}
 
 /**
  * 偏りのないランダムシャッフル（Fisher-Yates）
@@ -505,8 +589,18 @@ export async function generateStoryFromCards(
   const isAutoToeflTheme =
     resolvedThemeKey === 'auto' || !(resolvedThemeKey in THEME_LABEL_MAP);
 
+  // CEFRレベルに応じたドメイン候補（3つ）と論理展開（1つ）をランダム抽選
+  const toeflSeeds = getToeflSeedsByCefr(targetCefr);
+  const pickedDomains = shuffleArray(toeflSeeds.domains).slice(0, 3);
+  const pickedPattern =
+    toeflSeeds.patterns[Math.floor(Math.random() * toeflSeeds.patterns.length)];
+
   const themeAndCraftRule = isAutoToeflTheme
-    ? `Analyze the provided vocabulary first, then autonomously choose the single most fitting TOEFL iBT academic domain (biology, ecology, astronomy, geology, psychology, sociology, economics, archaeology, art history, technology, public health, or university research) where these words naturally belong. Follow TOEFL's objective, logical structure (introducing a phenomenon, explaining concrete mechanisms/examples, or contrasting viewpoints), BUT strictly adapt the English language difficulty to CEFR ${targetCefr}. ${cefrProfile.toneRule}`
+    ? `Analyze the candidate vocabulary first, then choose ONE narrow, concrete subject that naturally fits the selected words. Strongly prefer one of these domains if it fits: (${pickedDomains.join(' / ')}). If none fit, pick an equally specific, non-generic university textbook subject.
+- Anchor Subject: Focus the entire passage on ONE specific species, historical era, geographical region, or physical mechanism rather than surveying a broad topic generally.
+- Mandatory Rhetorical Structure: ${pickedPattern}
+- Anti-Cliché Domains: Strictly avoid modern pop-science or tech-blog clichés (e.g., social media attention spans, smartphones, remote work, generic AI taking jobs, honeybee decline, urban heat islands, Roman concrete, generic climate-change activism).
+- Academic Tone & CEFR Calibration: Strictly adapt all English language difficulty to CEFR ${targetCefr}. ${cefrProfile.toneRule} ${toeflSeeds.hedgingRule}`
     : NARRATIVE_THEMES.has(resolvedThemeKey)
     ? resolvedThemeKey === 'dialogue'
       ? `Strictly write within: ${THEME_LABEL_MAP[resolvedThemeKey]}. Write natural, dynamic spoken English with realistic back-and-forth exchanges and distinct speaker voices, strictly calibrated to CEFR ${targetCefr}.`
@@ -522,7 +616,7 @@ export async function generateStoryFromCards(
 
   const duplicateTitleRule =
     cleanExistingTitles.length > 0
-      ? `\n9. NEVER reuse, slightly modify, or closely imitate any of these already-used titles: ${cleanExistingTitles
+      ? `\n9. NEVER reuse, modify, or write about the SAME underlying subject matter as any of these already-used passages: ${cleanExistingTitles
           .map((t) => `"${t}"`)
           .join(', ')}.`
       : '';
