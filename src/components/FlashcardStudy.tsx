@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { Rating } from 'ts-fsrs';
 import {
   Volume2,
-  Shuffle,
   Layers,
   Plus,
   ChevronDown,
@@ -91,10 +90,8 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 }) => {
   const isActiveMode = studyMode === 'active';
 
-  const [isShuffleEnabled, setIsShuffleEnabled] = useState<boolean>(false);
-
-  // Active mode はシャッフル可・常に日→英（穴埋め＋英語言い換え）
-  const effectiveShuffle = isActiveMode && isShuffleEnabled;
+  // Active mode は常に自動シャッフル・常に日→英（穴埋め＋英語言い換え）
+  const effectiveShuffle = isActiveMode;
   const isReverseDirection = isActiveMode;
 
   const [studyQueue, setStudyQueue] = useState<Flashcard[]>(() =>
@@ -244,26 +241,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     clozeCache,
     settings,
   ]);
-
-  // Active mode 限定：シャッフル切り替え
-  const handleToggleShuffle = useCallback(() => {
-    if (!isActiveMode) return;
-    const nextEnabled = !isShuffleEnabled;
-    setIsShuffleEnabled(nextEnabled);
-
-    if (studyQueue.length > 0 && currentIndex < studyQueue.length) {
-      const done = studyQueue.slice(0, currentIndex);
-      const remaining = studyQueue.slice(currentIndex);
-      const reordered = nextEnabled
-        ? shuffleCards(remaining)
-        : sortByAddedOrder(remaining);
-
-      setStudyQueue([...done, ...reordered]);
-      setIsFlipped(false);
-      setDragOffset({ x: 0, y: 0 });
-      lastAutoPlayedKeyRef.current = null;
-    }
-  }, [isActiveMode, isShuffleEnabled, studyQueue, currentIndex]);
 
   // 音声再生（visualSide: 画面上の表面/裏面。Active mode 時は元のデータ側を反転して渡す）
   const handlePlayAudio = useCallback(
@@ -723,32 +700,6 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
             </button>
           </div>
 
-          {isActiveMode && !isCompleted && studyQueue.length > 1 && (
-            <div className="flex items-center space-x-1 flex-shrink-0 -mr-1.5">
-              <button
-                type="button"
-                onClick={handleToggleShuffle}
-                aria-pressed={isShuffleEnabled}
-                title={
-                  isShuffleEnabled
-                    ? 'シャッフルON（タップで追加順に戻す）'
-                    : '追加順（タップでシャッフル）'
-                }
-                aria-label={isShuffleEnabled ? 'シャッフルON' : 'シャッフルOFF'}
-                className={`relative p-2 rounded-xl transition active:scale-90 ${
-                  isShuffleEnabled
-                    ? 'text-slate-900 bg-slate-200/70'
-                    : 'text-slate-400 hover:text-slate-800 hover:bg-slate-200/60'
-                }`}
-              >
-                {isShuffleEnabled && (
-                  <span className="absolute top-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-slate-900" />
-                )}
-                <Shuffle className="w-4 h-4" />
-              </button>
-            </div>
-          )}
-
           {isModeMenuOpen && (
             <div className="absolute left-1/2 -translate-x-1/2 top-full mt-1.5 w-[290px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
               <div className="space-y-1">
@@ -889,20 +840,12 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 
         {studyQueue.length > 0 && (
           <div className="mt-4 max-w-xl mx-auto w-full">
-            {isActiveMode ? (
-              <div className="flex justify-center items-center">
-                <span className="text-xs font-bold text-slate-500 font-mono">
-                  {Math.min(currentIndex + 1, studyQueue.length)} / {studyQueue.length}
-                </span>
-              </div>
-            ) : (
-              <div className="w-full bg-slate-200/80 h-3.5 sm:h-3 rounded-full overflow-hidden">
-                <div
-                  className="bg-blue-600 h-full rounded-full transition-all duration-300"
-                  style={{ width: `${progressPercent}%` }}
-                />
-              </div>
-            )}
+            <div className="w-full bg-slate-200/80 h-3.5 sm:h-3 rounded-full overflow-hidden">
+              <div
+                className="bg-blue-600 h-full rounded-full transition-all duration-300"
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
           </div>
         )}
       </div>
@@ -1209,4 +1152,3 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     </div>
   );
 };
-
