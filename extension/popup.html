@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>Tangoist Clipper</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- ヘッダー -->
+    <header class="header">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <h1 class="brand-title">Tangoist Clipper</h1>
+      </div>
+      <div class="header-actions">
+        <span id="knownBadge" class="known-badge" title="クリックで既習語を再同期">既習 0語</span>
+        <button id="toggleSettingsBtn" class="icon-btn" title="連携設定">⚙️</button>
+      </div>
+    </header>
+
+    <!-- 設定ビュー -->
+    <section id="settingsView" class="panel hidden">
+      <div class="section-title">Tangoist 連携設定</div>
+      <p class="help-text">
+        ブラウザの別タブでログイン済みの <strong>Tangoist</strong> を開いた状態で下のボタンを押すと、認証情報とGemini APIキーを自動取得できます。
+      </p>
+      <button id="autoSyncBtn" class="btn btn-dark btn-full">
+        🔄 開いている Tangoist タブから自動取得
+      </button>
+
+      <div id="syncStatusMsg" class="status-msg hidden"></div>
+
+      <div class="divider"></div>
+
+      <div class="field">
+        <label for="supabaseUrlInput">Supabase URL</label>
+        <input id="supabaseUrlInput" type="text" placeholder="https://xxxx.supabase.co" />
+      </div>
+
+      <div class="field">
+        <label for="supabaseAnonKeyInput">Supabase Anon Key (.env の値)</label>
+        <input id="supabaseAnonKeyInput" type="password" placeholder="eyJhbGci... または sb_publishable_..." />
+      </div>
+
+      <div class="field">
+        <label for="geminiKeyInput">Gemini API Key</label>
+        <input id="geminiKeyInput" type="password" placeholder="AIzaSy..." />
+      </div>
+
+      <div class="field">
+        <label for="geminiModelSelect">抽出モデル</label>
+        <select id="geminiModelSelect">
+          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (高速・推奨)</option>
+          <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+          <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+          <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+        </select>
+      </div>
+
+      <div class="account-box" id="accountBox">未ログイン（Tangoistタブから自動取得してください）</div>
+
+      <div class="row-actions">
+        <button id="closeSettingsBtn" class="btn btn-outline">戻る</button>
+        <button id="saveSettingsBtn" class="btn btn-primary">設定を保存して同期</button>
+      </div>
+    </section>
+
+    <!-- メインビュー -->
+    <main id="mainView" class="main-view">
+      <!-- 保存先デッキ選択 & レベル選択 -->
+      <div class="toolbar-card">
+        <div class="toolbar-row">
+          <label class="mini-label" for="deckSelect">追加先デッキ</label>
+          <button id="newDeckBtn" class="link-btn" type="button">＋新規デッキ</button>
+        </div>
+        <select id="deckSelect" class="select-input">
+          <option value="">デッキを読み込み中...</option>
+        </select>
+
+        <div class="toolbar-row mt-8">
+          <select id="levelFilterSelect" class="select-compact" title="抽出対象レベル">
+            <option value="toefl">TOEFL頻出・学術語 (B2–C1)</option>
+            <option value="broad">中級〜上級すべて (B1–C2)</option>
+          </select>
+          <select id="maxCountSelect" class="select-compact" title="抽出する最大語数">
+            <option value="10">最大 10語</option>
+            <option value="15" selected>最大 15語</option>
+            <option value="20">最大 20語</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- スキャン実行ボタン -->
+      <button id="scanPageBtn" class="btn btn-primary btn-full scan-btn">
+        ✨ このページから未知のTOEFL語を抽出
+      </button>
+      <p class="sub-hint">※ページ上で単語や段落を選択している場合は、選択範囲を優先します</p>
+
+      <!-- エラー / ステータス表示 -->
+      <div id="mainErrorBox" class="error-box hidden"></div>
+
+      <!-- ローディング -->
+      <div id="loadingBox" class="loading-box hidden">
+        <div class="spinner"></div>
+        <p id="loadingText">Tangoistの登録単語を除外して解析中...</p>
+      </div>
+
+      <!-- 抽出結果ヘッダー -->
+      <div id="resultsHeader" class="results-header hidden">
+        <span id="resultsCountText" class="results-count">抽出結果: 0語</span>
+        <button id="addAllBtn" class="btn-mini-primary" type="button">すべて追加</button>
+      </div>
+
+      <!-- 単語リスト -->
+      <div id="resultsList" class="results-list"></div>
+    </main>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
