@@ -58,29 +58,12 @@
     <main id="mainView" class="main-view">
       <!-- 上部固定コントロールエリア -->
       <div class="main-controls">
-        <!-- 1. 追加先デッキ -->
-        <div class="toolbar-card">
-          <div class="toolbar-row">
-            <select id="deckSelect" class="select-input flex-1" title="追加先デッキ">
-              <option value="">デッキを読み込み中...</option>
-            </select>
-            <button id="newDeckBtn" class="icon-btn" type="button" title="新規デッキ作成">＋</button>
-            <button id="toggleSettingsBtn" class="icon-btn" type="button" title="連携設定">⚙️</button>
-          </div>
-
-          <div class="toolbar-row mt-6">
-            <select id="levelFilterSelect" class="select-compact" title="抽出対象レベル">
-              <option value="toefl">TOEFL頻出・学術語 (B2–C1)</option>
-              <option value="broad">中級〜上級すべて (B1–C2)</option>
-            </select>
-            <select id="maxCountSelect" class="select-compact max-w-count" title="抽出する最大語数">
-              <option value="10">最大 10語</option>
-              <option value="15">最大 15語</option>
-              <option value="20">最大 20語</option>
-              <option value="30">最大 30語</option>
-              <option value="50" selected>最大 50語</option>
-            </select>
-          </div>
+        <!-- 1. フォルダ選択ドロップダウン ＋ 設定ボタン（カード枠なし・1行） -->
+        <div class="top-row">
+          <select id="deckSelect" class="select-input flex-1" title="追加先フォルダ">
+            <option value="">デッキを読み込み中...</option>
+          </select>
+          <button id="toggleSettingsBtn" class="icon-btn" type="button" title="連携設定">⚙️</button>
         </div>
 
         <!-- 2. 対象ページ(URL) -->
@@ -91,11 +74,20 @@
 
         <!-- 3. 抽出ボタン -->
         <button id="scanPageBtn" class="btn btn-primary btn-full scan-btn">
-          ✨ 未知のTOEFL語を抽出
+          ✨ 未知の重要語を抽出
         </button>
 
         <!-- エラー表示 -->
         <div id="mainErrorBox" class="error-box hidden"></div>
+
+        <!-- CEFR フィルタリングボタン（抽出後に表示） -->
+        <div id="filterBar" class="filter-bar hidden">
+          <button type="button" class="filter-btn active" data-cefr="ALL">すべて</button>
+          <button type="button" class="filter-btn" data-cefr="B1">B1</button>
+          <button type="button" class="filter-btn" data-cefr="B2">B2</button>
+          <button type="button" class="filter-btn" data-cefr="C1">C1</button>
+          <button type="button" class="filter-btn" data-cefr="C2">C2</button>
+        </div>
 
         <!-- 抽出結果ヘッダー（固定） -->
         <div id="resultsHeader" class="results-header hidden">

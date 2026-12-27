@@ -1,6 +1,8 @@
 // Tangoist Clipper - Side Panel Script (Manifest V3 / Vanilla JS)
 
 const STORAGE_KEY = 'tangoist_clipper_config_v1';
+const FIXED_MAX_WORDS = 50;
+const NEW_DECK_OPTION_VALUE = '__new_deck__';
 
 let state = {
   supabaseUrl: '',
@@ -16,6 +18,8 @@ let state = {
   decks: [],
   extractedItems: [],
 };
+
+let activeCefrFilter = 'ALL';
 
 function normalizeWord(raw) {
   return String(raw || '')
@@ -54,11 +58,9 @@ const els = {
   activeTabTitle: document.getElementById('activeTabTitle'),
   activeTabUrl: document.getElementById('activeTabUrl'),
   deckSelect: document.getElementById('deckSelect'),
-  newDeckBtn: document.getElementById('newDeckBtn'),
-  levelFilterSelect: document.getElementById('levelFilterSelect'),
-  maxCountSelect: document.getElementById('maxCountSelect'),
   scanPageBtn: document.getElementById('scanPageBtn'),
   mainErrorBox: document.getElementById('mainErrorBox'),
+  filterBar: document.getElementById('filterBar'),
   loadingBox: document.getElementById('loadingBox'),
   loadingText: document.getElementById('loadingText'),
   resultsHeader: document.getElementById('resultsHeader'),
@@ -105,26 +107,34 @@ function renderAccountBox() {
 
 function renderDecks() {
   els.deckSelect.innerHTML = '';
-  if (!state.decks || state.decks.length === 0) {
+
+  if (state.decks && state.decks.length > 0) {
+    state.decks.forEach((d) => {
+      const opt = document.createElement('option');
+      opt.value = d.id;
+      opt.textContent = d.name;
+      els.deckSelect.appendChild(opt);
+    });
+  } else {
     const opt = document.createElement('option');
     opt.value = '__auto_create__';
     opt.textContent = 'Web多読 (自動作成)';
     els.deckSelect.appendChild(opt);
-    return;
   }
 
-  state.decks.forEach((d) => {
-    const opt = document.createElement('option');
-    opt.value = d.id;
-    opt.textContent = d.name;
-    els.deckSelect.appendChild(opt);
-  });
+  // ドロップダウン内に新規デッキ作成オプションを追加
+  const newOpt = document.createElement('option');
+  newOpt.value = NEW_DECK_OPTION_VALUE;
+  newOpt.textContent = '＋ 新規デッキを作成...';
+  els.deckSelect.appendChild(newOpt);
 
   if (state.selectedDeckId && state.decks.some((d) => d.id === state.selectedDeckId)) {
     els.deckSelect.value = state.selectedDeckId;
-  } else {
+  } else if (state.decks.length > 0) {
     state.selectedDeckId = state.decks[0].id;
     els.deckSelect.value = state.selectedDeckId;
+  } else {
+    els.deckSelect.value = '__auto_create__';
   }
 }
 
@@ -432,6 +442,7 @@ async function callGeminiJson(systemPrompt, userPrompt) {
 
 async function handleScanPage() {
   setMainError('');
+  els.filterBar.classList.add('hidden');
   els.resultsHeader.classList.add('hidden');
   els.resultsList.innerHTML = '';
 
@@ -493,34 +504,29 @@ async function handleScanPage() {
       const items = Array.isArray(parsed.items) ? parsed.items : [];
       state.extractedItems = items.map((it) => ({
         ...it,
+        cefr: String(it.cefr || 'B2').trim().toUpperCase(),
         alreadyKnown: knownSet.has(normalizeWord(it.displayWord)),
       }));
+      activeCefrFilter = 'ALL';
       renderExtractedItems();
       return;
     }
 
-    const maxCount = Number(els.maxCountSelect.value) || 50;
-    const levelMode = els.levelFilterSelect.value;
     const relevantKnown = collectRelevantKnownWords(pageData.text, state.knownWords);
+    els.loadingText.textContent = '既習語を除外して重要語を抽出中...';
 
-    els.loadingText.textContent = '既習語を除外してTOEFL重要語を抽出中...';
-
-    const levelInstruction =
-      levelMode === 'toefl'
-        ? 'CEFR B2〜C1 レベルを中心とした、TOEFL iBT Reading / Listening で頻出のアカデミック語彙・重要動詞・形容詞・熟語を優先して選んでください。簡単すぎる基礎語（A1〜B1前半）や固有名詞、専門的すぎるマイナー用語は除外してください。'
-        : 'CEFR B1後半〜C2 レベルの学習価値が高い重要語彙・熟語を幅広く選んでください。固有名詞や基礎語（A1〜A2）は除外してください。';
-
-    const systemPrompt = `あなたはTOEFL対策と英語語彙習得の専門家です。
-与えられた英語記事のテキストから、学習者が覚えるべき重要英単語（または重要熟語）を最大 ${maxCount} 個ピックアップし、Tangoist単語帳用のJSONデータを生成してください。
+    const systemPrompt = `あなたは英語語彙習得の専門家です。
+与えられた英語記事のテキストから、学習価値のある未知語・重要語彙・熟語（CEFR B1〜C2）を最大 ${FIXED_MAX_WORDS} 個まで幅広くピックアップし、Tangoist単語帳用のJSONデータを生成してください。
 
 【厳守ルール】
-1. ${levelInstruction}
+1. 簡単すぎる基礎語（A1〜A2レベル）や固有名詞は除外し、B1〜C2の重要語・学術語・熟語を漏れなく選んでください。
 2. "displayWord" は必ず辞書の見出し語（動詞・名詞・形容詞などの原形）にしてください。
 3. 以下の【除外リスト（すでに単語帳に登録済みの単語）】に含まれる単語（およびその活用形）は絶対に選ばないでください。
-4. "meaningJa" は日本の学習者が暗記しやすい簡潔な日本語訳（2〜3個まで・カンマ区切り、最重要義を先頭）にしてください。
-5. "nuanceJa" はコアイメージや語法・ニュアンスの超簡潔な解説（40文字以内目安）にしてください。
-6. "contextSnippet" には記事内でその単語が実際に使われている短いフレーズ（8〜16語程度）を抜粋してください。
-7. 出力は以下のJSONスキーマのみとしてください:
+4. "cefr" は "B1", "B2", "C1", "C2" のいずれかを正確に判定して入れてください。
+5. "meaningJa" は日本の学習者が暗記しやすい簡潔な日本語訳（2〜3個まで・カンマ区切り、最重要義を先頭）にしてください。
+6. "nuanceJa" はコアイメージや語法・ニュアンスの超簡潔な解説（40文字以内目安）にしてください。
+7. "contextSnippet" には記事内でその単語が実際に使われている短いフレーズ（8〜16語程度）を抜粋してください。
+8. 出力は以下のJSONスキーマのみとしてください:
 {
   "items": [
     {
@@ -553,7 +559,7 @@ async function handleScanPage() {
       filtered.push({
         displayWord: String(item.displayWord || norm).trim(),
         partOfSpeech: String(item.partOfSpeech || '').trim(),
-        cefr: String(item.cefr || 'B2').trim(),
+        cefr: String(item.cefr || 'B2').trim().toUpperCase(),
         meaningJa: String(item.meaningJa || '').trim(),
         nuanceJa: String(item.nuanceJa || '').trim(),
         contextSnippet: String(item.contextSnippet || '').trim(),
@@ -562,6 +568,7 @@ async function handleScanPage() {
     }
 
     state.extractedItems = filtered;
+    activeCefrFilter = 'ALL';
     renderExtractedItems();
   } catch (err) {
     setMainError(err.message || '抽出中にエラーが発生しました。');
@@ -573,7 +580,12 @@ async function handleScanPage() {
 
 async function ensureTargetDeckId() {
   const selected = els.deckSelect.value;
-  if (selected && selected !== '__auto_create__' && state.decks.some((d) => d.id === selected)) {
+  if (
+    selected &&
+    selected !== '__auto_create__' &&
+    selected !== NEW_DECK_OPTION_VALUE &&
+    state.decks.some((d) => d.id === selected)
+  ) {
     state.selectedDeckId = selected;
     await saveState();
     return selected;
@@ -685,11 +697,25 @@ async function addWordsToTangoist(itemsToAdd) {
   await saveState();
 }
 
+function getFilteredItems() {
+  const all = state.extractedItems || [];
+  if (activeCefrFilter === 'ALL') return all;
+  return all.filter((item) => (item.cefr || '').toUpperCase().startsWith(activeCefrFilter));
+}
+
+function updateFilterButtonsUI() {
+  const btns = els.filterBar.querySelectorAll('.filter-btn');
+  btns.forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.cefr === activeCefrFilter);
+  });
+}
+
 function renderExtractedItems() {
   els.resultsList.innerHTML = '';
-  const items = state.extractedItems || [];
+  const allItems = state.extractedItems || [];
 
-  if (items.length === 0) {
+  if (allItems.length === 0) {
+    els.filterBar.classList.add('hidden');
     els.resultsHeader.classList.add('hidden');
     const emptyDiv = document.createElement('div');
     emptyDiv.className = 'loading-box';
@@ -698,14 +724,27 @@ function renderExtractedItems() {
     return;
   }
 
+  els.filterBar.classList.remove('hidden');
+  updateFilterButtonsUI();
+
+  const visibleItems = getFilteredItems();
   els.resultsHeader.classList.remove('hidden');
-  const remainingCount = items.filter((i) => !i.alreadyKnown).length;
-  els.resultsCountText.textContent = `抽出結果: ${items.length}語（未登録 ${remainingCount}語）`;
+
+  const remainingCount = visibleItems.filter((i) => !i.alreadyKnown).length;
+  els.resultsCountText.textContent = `表示: ${visibleItems.length}語（未登録 ${remainingCount}語）`;
   els.addAllBtn.disabled = remainingCount === 0;
   els.addAllBtn.textContent =
-    remainingCount === 0 ? 'すべて追加済み ✓' : `未登録 ${remainingCount}語を一括追加`;
+    remainingCount === 0 ? '追加済み ✓' : `${remainingCount}語を一括追加`;
 
-  items.forEach((item) => {
+  if (visibleItems.length === 0) {
+    const emptyDiv = document.createElement('div');
+    emptyDiv.className = 'loading-box';
+    emptyDiv.textContent = `${activeCefrFilter} に該当する単語はありません`;
+    els.resultsList.appendChild(emptyDiv);
+    return;
+  }
+
+  visibleItems.forEach((item) => {
     const card = document.createElement('div');
     card.className = 'word-card';
 
@@ -809,6 +848,14 @@ chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
   }
 });
 
+// フィルタボタンのクリック
+els.filterBar.addEventListener('click', (e) => {
+  const btn = e.target.closest('.filter-btn');
+  if (!btn) return;
+  activeCefrFilter = btn.dataset.cefr || 'ALL';
+  renderExtractedItems();
+});
+
 els.toggleSettingsBtn.addEventListener('click', () => {
   const isHidden = els.settingsView.classList.contains('hidden');
   showView(isHidden ? 'settings' : 'main');
@@ -840,25 +887,31 @@ els.saveSettingsBtn.addEventListener('click', async () => {
   }
 });
 
+// ドロップダウン内の「＋ 新規デッキを作成...」を選択したときの処理
 els.deckSelect.addEventListener('change', async () => {
+  if (els.deckSelect.value === NEW_DECK_OPTION_VALUE) {
+    const name = prompt('新しく作成するデッキ名を入力してください:', 'OpenStax / Web多読');
+    if (name && name.trim()) {
+      try {
+        await createNewDeck(name.trim(), 'Chrome拡張機能から追加');
+      } catch (err) {
+        setMainError(err.message);
+        renderDecks();
+      }
+    } else {
+      renderDecks();
+    }
+    return;
+  }
   state.selectedDeckId = els.deckSelect.value;
   await saveState();
 });
 
-els.newDeckBtn.addEventListener('click', async () => {
-  const name = prompt('新しく作成するデッキ名を入力してください:', 'OpenStax / Web多読');
-  if (!name || !name.trim()) return;
-  try {
-    await createNewDeck(name.trim(), 'Chrome拡張機能から追加');
-  } catch (err) {
-    setMainError(err.message);
-  }
-});
-
 els.scanPageBtn.addEventListener('click', handleScanPage);
 
+// 現在フィルタで表示されている未登録語のみを一括追加
 els.addAllBtn.addEventListener('click', async () => {
-  const targets = (state.extractedItems || []).filter((i) => !i.alreadyKnown);
+  const targets = getFilteredItems().filter((i) => !i.alreadyKnown);
   if (targets.length === 0) return;
   els.addAllBtn.disabled = true;
   els.addAllBtn.textContent = '一括保存中...';
@@ -883,3 +936,4 @@ els.addAllBtn.addEventListener('click', async () => {
     syncSupabaseData().catch(() => {});
   }
 })();
+
