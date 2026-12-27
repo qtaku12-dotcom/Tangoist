@@ -60,7 +60,7 @@ const els = {
   deckSelect: document.getElementById('deckSelect'),
   scanPageBtn: document.getElementById('scanPageBtn'),
   mainErrorBox: document.getElementById('mainErrorBox'),
-  filterBar: document.getElementById('filterBar'),
+  cefrFilterSelect: document.getElementById('cefrFilterSelect'),
   loadingBox: document.getElementById('loadingBox'),
   loadingText: document.getElementById('loadingText'),
   resultsHeader: document.getElementById('resultsHeader'),
@@ -122,7 +122,6 @@ function renderDecks() {
     els.deckSelect.appendChild(opt);
   }
 
-  // ドロップダウン内に新規デッキ作成オプションを追加
   const newOpt = document.createElement('option');
   newOpt.value = NEW_DECK_OPTION_VALUE;
   newOpt.textContent = '＋ 新規デッキを作成...';
@@ -442,7 +441,6 @@ async function callGeminiJson(systemPrompt, userPrompt) {
 
 async function handleScanPage() {
   setMainError('');
-  els.filterBar.classList.add('hidden');
   els.resultsHeader.classList.add('hidden');
   els.resultsList.innerHTML = '';
 
@@ -508,6 +506,7 @@ async function handleScanPage() {
         alreadyKnown: knownSet.has(normalizeWord(it.displayWord)),
       }));
       activeCefrFilter = 'ALL';
+      els.cefrFilterSelect.value = 'ALL';
       renderExtractedItems();
       return;
     }
@@ -569,6 +568,7 @@ async function handleScanPage() {
 
     state.extractedItems = filtered;
     activeCefrFilter = 'ALL';
+    els.cefrFilterSelect.value = 'ALL';
     renderExtractedItems();
   } catch (err) {
     setMainError(err.message || '抽出中にエラーが発生しました。');
@@ -703,19 +703,11 @@ function getFilteredItems() {
   return all.filter((item) => (item.cefr || '').toUpperCase().startsWith(activeCefrFilter));
 }
 
-function updateFilterButtonsUI() {
-  const btns = els.filterBar.querySelectorAll('.filter-btn');
-  btns.forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.cefr === activeCefrFilter);
-  });
-}
-
 function renderExtractedItems() {
   els.resultsList.innerHTML = '';
   const allItems = state.extractedItems || [];
 
   if (allItems.length === 0) {
-    els.filterBar.classList.add('hidden');
     els.resultsHeader.classList.add('hidden');
     const emptyDiv = document.createElement('div');
     emptyDiv.className = 'loading-box';
@@ -724,14 +716,11 @@ function renderExtractedItems() {
     return;
   }
 
-  els.filterBar.classList.remove('hidden');
-  updateFilterButtonsUI();
-
   const visibleItems = getFilteredItems();
   els.resultsHeader.classList.remove('hidden');
 
   const remainingCount = visibleItems.filter((i) => !i.alreadyKnown).length;
-  els.resultsCountText.textContent = `表示: ${visibleItems.length}語（未登録 ${remainingCount}語）`;
+  els.resultsCountText.textContent = `${visibleItems.length}語`;
   els.addAllBtn.disabled = remainingCount === 0;
   els.addAllBtn.textContent =
     remainingCount === 0 ? '追加済み ✓' : `${remainingCount}語を一括追加`;
@@ -848,11 +837,9 @@ chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
   }
 });
 
-// フィルタボタンのクリック
-els.filterBar.addEventListener('click', (e) => {
-  const btn = e.target.closest('.filter-btn');
-  if (!btn) return;
-  activeCefrFilter = btn.dataset.cefr || 'ALL';
+// フィルタードロップダウン変更
+els.cefrFilterSelect.addEventListener('change', () => {
+  activeCefrFilter = els.cefrFilterSelect.value || 'ALL';
   renderExtractedItems();
 });
 
@@ -887,7 +874,6 @@ els.saveSettingsBtn.addEventListener('click', async () => {
   }
 });
 
-// ドロップダウン内の「＋ 新規デッキを作成...」を選択したときの処理
 els.deckSelect.addEventListener('change', async () => {
   if (els.deckSelect.value === NEW_DECK_OPTION_VALUE) {
     const name = prompt('新しく作成するデッキ名を入力してください:', 'OpenStax / Web多読');
@@ -909,7 +895,6 @@ els.deckSelect.addEventListener('change', async () => {
 
 els.scanPageBtn.addEventListener('click', handleScanPage);
 
-// 現在フィルタで表示されている未登録語のみを一括追加
 els.addAllBtn.addEventListener('click', async () => {
   const targets = getFilteredItems().filter((i) => !i.alreadyKnown);
   if (targets.length === 0) return;
@@ -936,4 +921,3 @@ els.addAllBtn.addEventListener('click', async () => {
     syncSupabaseData().catch(() => {});
   }
 })();
-

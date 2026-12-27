@@ -219,36 +219,6 @@ body {
   box-shadow: 0 2px 6px rgba(37, 99, 235, 0.18);
 }
 
-/* CEFR フィルタリングボタン */
-.filter-bar {
-  display: flex;
-  gap: 4px;
-  padding-top: 2px;
-}
-
-.filter-btn {
-  flex: 1;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #475569;
-  border-radius: 999px;
-  padding: 4px 0;
-  font-size: 11px;
-  font-weight: 800;
-  cursor: pointer;
-  transition: all 0.12s ease;
-}
-
-.filter-btn:hover {
-  background: #f1f5f9;
-}
-
-.filter-btn.active {
-  background: #0f172a;
-  color: #ffffff;
-  border-color: #0f172a;
-}
-
 .account-box {
   font-size: 11px;
   background: #f1f5f9;
@@ -321,11 +291,13 @@ body {
   to { transform: rotate(360deg); }
 }
 
+/* 抽出結果ヘッダー（1行：件数 ＋ フィルター ＋ 一括追加） */
 .results-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 2px 4px;
+  gap: 6px;
+  padding: 2px 2px 5px;
   border-bottom: 1px solid #e2e8f0;
 }
 
@@ -333,6 +305,46 @@ body {
   font-size: 11px;
   font-weight: 800;
   color: #475569;
+  white-space: nowrap;
+}
+
+.results-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.filter-select-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.filter-icon {
+  position: absolute;
+  left: 7px;
+  width: 12px;
+  height: 12px;
+  color: #475569;
+  pointer-events: none;
+}
+
+.filter-select {
+  appearance: auto;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  padding: 3px 6px 3px 22px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #334155;
+  outline: none;
+  cursor: pointer;
+}
+
+.filter-select:focus {
+  border-color: #2563eb;
 }
 
 .btn-mini-primary {
@@ -345,6 +357,7 @@ body {
   padding: 3px 9px;
   border-radius: 999px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .btn-mini-primary:hover:not(:disabled) {
@@ -457,3 +470,4 @@ body {
   font-style: italic;
   line-height: 1.35;
 }
+

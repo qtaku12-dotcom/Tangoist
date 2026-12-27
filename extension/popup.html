@@ -58,7 +58,7 @@
     <main id="mainView" class="main-view">
       <!-- 上部固定コントロールエリア -->
       <div class="main-controls">
-        <!-- 1. フォルダ選択ドロップダウン ＋ 設定ボタン（カード枠なし・1行） -->
+        <!-- 1. フォルダ選択ドロップダウン ＋ 設定ボタン -->
         <div class="top-row">
           <select id="deckSelect" class="select-input flex-1" title="追加先フォルダ">
             <option value="">デッキを読み込み中...</option>
@@ -80,19 +80,24 @@
         <!-- エラー表示 -->
         <div id="mainErrorBox" class="error-box hidden"></div>
 
-        <!-- CEFR フィルタリングボタン（抽出後に表示） -->
-        <div id="filterBar" class="filter-bar hidden">
-          <button type="button" class="filter-btn active" data-cefr="ALL">すべて</button>
-          <button type="button" class="filter-btn" data-cefr="B1">B1</button>
-          <button type="button" class="filter-btn" data-cefr="B2">B2</button>
-          <button type="button" class="filter-btn" data-cefr="C1">C1</button>
-          <button type="button" class="filter-btn" data-cefr="C2">C2</button>
-        </div>
-
-        <!-- 抽出結果ヘッダー（固定） -->
+        <!-- 抽出結果ヘッダー：件数・フィルタードロップダウン・一括追加を1行に配置 -->
         <div id="resultsHeader" class="results-header hidden">
-          <span id="resultsCountText" class="results-count">抽出結果: 0語</span>
-          <button id="addAllBtn" class="btn-mini-primary" type="button">すべて追加</button>
+          <span id="resultsCountText" class="results-count">0語</span>
+          <div class="results-actions">
+            <div class="filter-select-wrap" title="CEFRレベルで絞り込み">
+              <svg class="filter-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+              </svg>
+              <select id="cefrFilterSelect" class="filter-select" aria-label="CEFRフィルター">
+                <option value="ALL">すべて</option>
+                <option value="B1">B1</option>
+                <option value="B2">B2</option>
+                <option value="C1">C1</option>
+                <option value="C2">C2</option>
+              </select>
+            </div>
+            <button id="addAllBtn" class="btn-mini-primary" type="button">すべて追加</button>
+          </div>
         </div>
       </div>
 
