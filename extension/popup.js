@@ -1,4 +1,4 @@
-// Tangoist Clipper - Popup Script (Manifest V3 / Vanilla JS)
+// Tangoist Clipper - Popup / Side Panel Script (Manifest V3 / Vanilla JS)
 
 const STORAGE_KEY = 'tangoist_clipper_config_v1';
 
@@ -55,6 +55,8 @@ const els = {
   accountBox: document.getElementById('accountBox'),
   closeSettingsBtn: document.getElementById('closeSettingsBtn'),
   saveSettingsBtn: document.getElementById('saveSettingsBtn'),
+  activeTabTitle: document.getElementById('activeTabTitle'),
+  activeTabUrl: document.getElementById('activeTabUrl'),
   deckSelect: document.getElementById('deckSelect'),
   newDeckBtn: document.getElementById('newDeckBtn'),
   levelFilterSelect: document.getElementById('levelFilterSelect'),
@@ -159,7 +161,6 @@ async function autoSyncFromTangoistTab() {
 
   try {
     const tabs = await chrome.tabs.query({});
-    // Tangoistらしいタブ（vercel / localhost / アクティブタブ）を優先順に検査
     const candidateTabs = tabs.filter(
       (t) => t.url && /^https?:\/\//.test(t.url)
     );
@@ -190,7 +191,6 @@ async function autoSyncFromTangoistTab() {
             const byok = byokRaw ? JSON.parse(byokRaw) : {};
             const authObj = authKey ? JSON.parse(localStorage.getItem(authKey) || '{}') : null;
 
-            // 同一オリジンのビルド済みJSバンドルから Supabase Anon Key (role: anon のJWT) の自動検出を試みる
             let detectedAnonKey = '';
             try {
               const scripts = Array.from(document.querySelectorAll('script[src]'));
@@ -226,11 +226,9 @@ async function autoSyncFromTangoistTab() {
         const res = results && results[0] && results[0].result;
         if (res && (res.authObj || res.geminiApiKey)) {
           foundData = res;
-          if (res.authObj) break; // ログイン済みタブが見つかれば即確定
+          if (res.authObj) break;
         }
-      } catch (_) {
-        // 権限外のタブはスキップ
-      }
+      } catch (_) {}
     }
 
     if (!foundData) {
@@ -241,16 +239,12 @@ async function autoSyncFromTangoistTab() {
       return;
     }
 
-    if (foundData.projectRef && !els.supabaseUrlInput.value.trim()) {
-      els.supabaseUrlInput.value = `https://${foundData.projectRef}.supabase.co`;
-    } else if (foundData.projectRef) {
+    if (foundData.projectRef) {
       els.supabaseUrlInput.value = `https://${foundData.projectRef}.supabase.co`;
     }
-
     if (foundData.detectedAnonKey) {
       els.supabaseAnonKeyInput.value = foundData.detectedAnonKey;
     }
-
     if (foundData.geminiApiKey) {
       els.geminiKeyInput.value = foundData.geminiApiKey;
     }
@@ -342,7 +336,6 @@ async function supabaseFetch(path, options = {}) {
 
 // デッキ一覧と既習単語をすべて同期（1000件超ページネーション対応）
 async function syncSupabaseData() {
-  // ユーザー情報確認
   if (!state.user || !state.user.id) {
     const userRes = await supabaseFetch('/auth/v1/user', { method: 'GET' });
     if (userRes.ok) {
@@ -350,7 +343,6 @@ async function syncSupabaseData() {
     }
   }
 
-  // デッキ取得
   const decksRes = await supabaseFetch(
     '/rest/v1/decks?select=id,name,description,created_at&order=created_at.desc',
     { method: 'GET' }
@@ -361,7 +353,6 @@ async function syncSupabaseData() {
   }
   state.decks = await decksRes.json();
 
-  // 既習カード全件取得
   const PAGE_SIZE = 1000;
   let offset = 0;
   const wordSet = new Set();
@@ -394,7 +385,6 @@ async function syncSupabaseData() {
 // 3. ページスキャン ＆ Gemini 未知語抽出
 // =====================================================
 function collectRelevantKnownWords(pageText, knownWords) {
-  // ページ内に出現する英単語の先頭4文字プレフィックスを集め、関連する既習語だけをプロンプトに渡す（トークン節約＋派生形除外）
   const prefixes = new Set();
   const matches = pageText.toLowerCase().match(/[a-z]{3,}/g) || [];
   for (const w of matches) {
@@ -439,7 +429,6 @@ async function callGeminiJson(systemPrompt, userPrompt) {
     body: makeBody(true),
   });
 
-  // モデルが thinkingConfig 非対応だった場合の自動フォールバック
   if (!res.ok && res.status === 400) {
     res = await fetch(endpoint, {
       method: 'POST',
@@ -476,7 +465,6 @@ async function handleScanPage() {
   els.loadingText.textContent = 'ページ本文とTangoistの既習語を照合中...';
 
   try {
-    // 最新デッキ＆既習語を軽く同期（失敗してもキャッシュがあれば続行）
     if (state.knownWords.length === 0 || state.decks.length === 0) {
       await syncSupabaseData();
     }
@@ -520,8 +508,7 @@ async function handleScanPage() {
     }
   ]
 }`;
-      const userPrompt = `対象語: ${pageData.text}
-文脈: ${pageData.contextSentence || ''}`;
+      const userPrompt = `対象語: ${pageData.text}\n文脈: ${pageData.contextSentence || ''}`;
       const parsed = await callGeminiJson(systemPrompt, userPrompt);
       const items = Array.isArray(parsed.items) ? parsed.items : [];
       state.extractedItems = items.map((it) => ({
@@ -532,8 +519,8 @@ async function handleScanPage() {
       return;
     }
 
-    // モード分岐 B: ページ全体または選択段落から TOEFL 重要未知語を抽出
-    const maxCount = Number(els.maxCountSelect.value) || 15;
+    // モード分岐 B: 表示範囲または選択段落から TOEFL 重要未知語を抽出
+    const maxCount = Number(els.maxCountSelect.value) || 50;
     const levelMode = els.levelFilterSelect.value;
     const relevantKnown = collectRelevantKnownWords(pageData.text, state.knownWords);
 
@@ -570,21 +557,14 @@ async function handleScanPage() {
 
     const exclusionText =
       relevantKnown.length > 0
-        ? `
-
-【除外リスト（すでに単語帳に登録済みの単語）】
-${relevantKnown.join(', ')}`
+        ? `\n\n【除外リスト（すでに単語帳に登録済みの単語）】\n${relevantKnown.join(', ')}`
         : '';
 
-    const userPrompt = `記事タイトル: ${pageData.title}
-
-記事テキスト:
-${pageData.text}${exclusionText}`;
+    const userPrompt = `記事タイトル: ${pageData.title}\n\n記事テキスト:\n${pageData.text}${exclusionText}`;
 
     const parsed = await callGeminiJson(systemPrompt, userPrompt);
     const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
 
-    // 原形化した後にもう一度 Tangoist の既習セットと厳密照合して重複・既習語を完全除外
     const seen = new Set();
     const filtered = [];
     for (const item of rawItems) {
@@ -684,7 +664,6 @@ async function addWordsToTangoist(itemsToAdd) {
     };
   });
 
-  // 1. cards テーブルへ保存（旧スキーマ環境向けフォールバック付き）
   let cardRes = await supabaseFetch('/rest/v1/cards', {
     method: 'POST',
     headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
@@ -706,7 +685,6 @@ async function addWordsToTangoist(itemsToAdd) {
     }
   }
 
-  // 2. dictionary_entries キャッシュテーブルへも同時保存（アプリ側でのAI辞書再生成コストをゼロにする）
   const dictPayload = itemsToAdd.map((item) => ({
     word: normalizeWord(item.displayWord),
     display_word: item.displayWord,
@@ -721,7 +699,6 @@ async function addWordsToTangoist(itemsToAdd) {
     body: JSON.stringify(dictPayload),
   }).catch(() => {});
 
-  // 3. ローカルの既習語リストにも即反映
   const knownSet = new Set(state.knownWords);
   itemsToAdd.forEach((item) => {
     item.alreadyKnown = true;
@@ -750,7 +727,8 @@ function renderExtractedItems() {
   const remainingCount = items.filter((i) => !i.alreadyKnown).length;
   els.resultsCountText.textContent = `抽出結果: ${items.length}語（未登録 ${remainingCount}語）`;
   els.addAllBtn.disabled = remainingCount === 0;
-  els.addAllBtn.textContent = remainingCount === 0 ? 'すべて追加済み ✓' : `未登録 ${remainingCount}語を一括追加`;
+  els.addAllBtn.textContent =
+    remainingCount === 0 ? 'すべて追加済み ✓' : `未登録 ${remainingCount}語を一括追加`;
 
   items.forEach((item) => {
     const card = document.createElement('div');
@@ -829,6 +807,37 @@ function renderExtractedItems() {
 }
 
 // =====================================================
+// 対象タブ（URL）のリアルタイム連動表示
+// =====================================================
+async function updateActiveTabDisplay() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab) {
+      els.activeTabTitle.textContent = 'タブが見つかりません';
+      els.activeTabUrl.textContent = '-';
+      return;
+    }
+    const url = tab.url || '';
+    els.activeTabTitle.textContent = tab.title || '（タイトルなし）';
+    els.activeTabUrl.textContent = url || '-';
+    els.activeTabUrl.title = url;
+  } catch {
+    els.activeTabTitle.textContent = '取得エラー';
+    els.activeTabUrl.textContent = '-';
+  }
+}
+
+chrome.tabs.onActivated.addListener(() => {
+  updateActiveTabDisplay();
+});
+
+chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+  if (tab?.active && (changeInfo.url || changeInfo.title || changeInfo.status === 'complete')) {
+    updateActiveTabDisplay();
+  }
+});
+
+// =====================================================
 // イベント登録・初期化
 // =====================================================
 els.toggleSettingsBtn.addEventListener('click', () => {
@@ -851,7 +860,10 @@ els.saveSettingsBtn.addEventListener('click', async () => {
   setSyncMessage('Supabaseと同期しています...', false);
   try {
     await syncSupabaseData();
-    setSyncMessage(`同期完了！既習 ${state.knownWords.length}語・デッキ ${state.decks.length}件を読み込みました。`, false);
+    setSyncMessage(
+      `同期完了！既習 ${state.knownWords.length}語・デッキ ${state.decks.length}件を読み込みました。`,
+      false
+    );
     setTimeout(() => showView('main'), 700);
   } catch (err) {
     setSyncMessage(err.message || '同期に失敗しました。', true);
@@ -910,12 +922,12 @@ els.addAllBtn.addEventListener('click', async () => {
   await loadState();
   renderKnownBadge();
   renderDecks();
+  updateActiveTabDisplay();
 
   if (!state.supabaseUrl || !state.supabaseAnonKey || !state.geminiApiKey || !state.accessToken) {
     showView('settings');
   } else {
     showView('main');
-    // バックグラウンドでデッキと既習語を最新化
     syncSupabaseData().catch(() => {});
   }
 })();
