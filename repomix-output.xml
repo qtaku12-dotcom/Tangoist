@@ -42,6 +42,7 @@ The content is organized as follows:
 <directory_structure>
 extension/
   background.js
+  click_lookup.js
   content.js
   manifest.json
   popup.css
@@ -4128,19 +4129,6 @@ export function buildXpComparison(
 }
 </file>
 
-<file path="extension/background.js">
-const enableSidePanel = () => {
-  chrome.sidePanel
-    .setPanelBehavior({ openPanelOnActionClick: true })
-    .catch((error) => console.error('SidePanel error:', error));
-};
-
-// 初回読み込み・更新時・起動時に必ず実行
-enableSidePanel();
-chrome.runtime.onInstalled.addListener(enableSidePanel);
-chrome.runtime.onStartup.addListener(enableSidePanel);
-</file>
-
 <file path="src/index.css">
 @import "tailwindcss";
 
@@ -4199,33 +4187,437 @@ chrome.runtime.onStartup.addListener(enableSidePanel);
 }
 </file>
 
-<file path="extension/manifest.json">
+<file path="extension/background.js">
+const STORAGE_KEY = 'tangoist_clipper_config_v1';
+
+const enableSidePanel = () => {
+  chrome.sidePanel
+    .setPanelBehavior({ openPanelOnActionClick: true })
+    .catch((error) => console.error('SidePanel error:', error));
+};
+
+enableSidePanel();
+chrome.runtime.onInstalled.addListener(enableSidePanel);
+chrome.runtime.onStartup.addListener(enableSidePanel);
+
+function normalizeWord(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '')
+    .toLowerCase();
+}
+
+function createInitialFSRS(nowIso) {
+  return {
+    due: nowIso,
+    stability: 0,
+    difficulty: 0,
+    elapsed_days: 0,
+    scheduled_days: 0,
+    learning_steps: 0,
+    reps: 0,
+    lapses: 0,
+    state: 0,
+  };
+}
+
+async function loadConfig() {
+  const stored = await chrome.storage.local.get(STORAGE_KEY);
+  return stored?.[STORAGE_KEY] || {};
+}
+
+async function saveConfig(config) {
+  await chrome.storage.local.set({ [STORAGE_KEY]: config });
+}
+
+async function ensureValidToken(config) {
+  const cleanUrl = (config.supabaseUrl || '').replace(/\/+$/, '');
+  if (!cleanUrl || !config.supabaseAnonKey || !config.accessToken) {
+    throw new Error('サイドパネルの設定画面で Tangoist と連携してください。');
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (config.expiresAt && nowSec > config.expiresAt - 60 && config.refreshToken) {
+    const res = await fetch(`${cleanUrl}/auth/v1/token?grant_type=refresh_token`, {
+      method: 'POST',
+      headers: {
+        apikey: config.supabaseAnonKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ refresh_token: config.refreshToken }),
+    });
+    if (!res.ok) {
+      throw new Error('セッション期限切れです。サイドパネルから再取得してください。');
+    }
+    const refreshed = await res.json();
+    config.accessToken = refreshed.access_token;
+    config.refreshToken = refreshed.refresh_token || config.refreshToken;
+    config.expiresAt = refreshed.expires_at || nowSec + 3600;
+    config.user = refreshed.user || config.user;
+    await saveConfig(config);
+  }
+  return config.accessToken;
+}
+
+// Gemini API で1単語を辞書検索
+async function lookupWordWithGemini(word, contextSentence = '') {
+  const config = await loadConfig();
+  const apiKey = (config.geminiApiKey || '').trim();
+  if (!apiKey) {
+    throw new Error('Gemini API Key が未設定です。サイドパネルで設定してください。');
+  }
+
+  const model = config.geminiModel || 'gemini-3.5-flash-lite';
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+
+  const systemPrompt = `あなたは英語学習者向けの優れた英和辞典編集者です。
+指定された英単語・熟語について、文脈に即した辞書データをJSON形式で返してください。
+出力スキーマ:
 {
-  "manifest_version": 3,
-  "name": "Tangoist Clipper - TOEFL未知語抽出",
-  "version": "1.1.1",
-  "description": "Web記事からTangoist登録済みの単語を除外してTOEFL重要語を抽出し、ワンタップで単語帳に追加します。",
-  "permissions": [
-    "activeTab",
-    "scripting",
-    "storage",
-    "tabs",
-    "sidePanel"
-  ],
-  "host_permissions": [
-    "https://*/*",
-    "http://*/*"
-  ],
-  "background": {
-    "service_worker": "background.js"
-  },
-  "side_panel": {
-    "default_path": "popup.html"
-  },
-  "action": {
-    "default_title": "Tangoist 単語抽出"
+  "items": [
+    {
+      "displayWord": "見出し語（原形または標準表記）",
+      "partOfSpeech": "品詞（例: 名詞 / 動詞）",
+      "cefr": "CEFRレベル（A2/B1/B2/C1/C2）",
+      "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
+      "nuanceJa": "コアイメージや使い分けの簡潔な解説（40文字以内目安）"
+    }
+  ]
+}`;
+  const userPrompt = `対象語: ${word}\n文脈: ${contextSentence}`;
+
+  const makeBody = (withThinking) => {
+    const generationConfig = { responseMimeType: 'application/json' };
+    if (withThinking) {
+      generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
+    }
+    return JSON.stringify({
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+      generationConfig,
+    });
+  };
+
+  let res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: makeBody(true),
+  });
+  if (!res.ok && res.status === 400) {
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: makeBody(false),
+    });
+  }
+  if (!res.ok) {
+    throw new Error(`Gemini API エラー (${res.status})`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJson = parts.find((p) => !p.thought && typeof p.text === 'string')?.text || '{}';
+  const parsed = JSON.parse(rawJson);
+  const item = Array.isArray(parsed.items) ? parsed.items[0] : null;
+  if (!item) {
+    throw new Error('意味が見つかりませんでした。');
+  }
+
+  const knownSet = new Set(config.knownWords || []);
+  const norm = normalizeWord(item.displayWord || word);
+
+  return {
+    displayWord: String(item.displayWord || word).trim(),
+    partOfSpeech: String(item.partOfSpeech || '').trim(),
+    cefr: String(item.cefr || 'B2').trim().toUpperCase(),
+    meaningJa: String(item.meaningJa || '').trim(),
+    nuanceJa: String(item.nuanceJa || '').trim(),
+    alreadyKnown: knownSet.has(norm),
+  };
+}
+
+// Supabase（Tangoist）に単語を追加
+async function addWordToSupabase(item) {
+  const config = await loadConfig();
+  const token = await ensureValidToken(config);
+  const cleanUrl = config.supabaseUrl.replace(/\/+$/, '');
+  const headers = {
+    apikey: config.supabaseAnonKey,
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  };
+
+  if (!config.user || !config.user.id) {
+    const userRes = await fetch(`${cleanUrl}/auth/v1/user`, { headers });
+    if (userRes.ok) {
+      config.user = await userRes.json();
+    }
+  }
+
+  let deckId = config.selectedDeckId;
+  if (!deckId || deckId === '__auto_create__' || deckId === '__new_deck__') {
+    if (config.decks && config.decks.length > 0) {
+      deckId = config.decks[0].id;
+    } else {
+      throw new Error('保存先のデッキが見つかりません。サイドパネルを開いて同期してください。');
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const cardPayload = [
+    {
+      id: `card-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      user_id: config.user.id,
+      deck_id: deckId,
+      term: item.displayWord,
+      definition: item.meaningJa,
+      tts_provider: 'web-speech',
+      front_audio_url: null,
+      back_audio_url: null,
+      fsrs: createInitialFSRS(nowIso),
+      created_at: nowIso,
+    },
+  ];
+
+  let cardRes = await fetch(`${cleanUrl}/rest/v1/cards`, {
+    method: 'POST',
+    headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify(cardPayload),
+  });
+
+  if (!cardRes.ok) {
+    const minimalPayload = cardPayload.map(
+      ({ tts_provider, front_audio_url, back_audio_url, ...rest }) => rest
+    );
+    cardRes = await fetch(`${cleanUrl}/rest/v1/cards`, {
+      method: 'POST',
+      headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(minimalPayload),
+    });
+    if (!cardRes.ok) {
+      const errTxt = await cardRes.text();
+      throw new Error(`保存失敗: ${errTxt}`);
+    }
+  }
+
+  // dictionary_entries にも保存
+  await fetch(`${cleanUrl}/rest/v1/dictionary_entries?on_conflict=word`, {
+    method: 'POST',
+    headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify([
+      {
+        word: normalizeWord(item.displayWord),
+        display_word: item.displayWord,
+        part_of_speech: item.partOfSpeech || '',
+        meaning_ja: item.meaningJa || '',
+        nuance_ja: item.nuanceJa || '',
+      },
+    ]),
+  }).catch(() => {});
+
+  // ローカルの既習語リストにも反映
+  const knownSet = new Set(config.knownWords || []);
+  const norm = normalizeWord(item.displayWord);
+  if (norm) knownSet.add(norm);
+  config.knownWords = Array.from(knownSet);
+  await saveConfig(config);
+
+  return { ok: true };
+}
+
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.action === 'lookupWord' && message.word) {
+    lookupWordWithGemini(message.word, message.contextSentence || '')
+      .then((item) => sendResponse({ ok: true, item }))
+      .catch((err) => sendResponse({ ok: false, error: err.message || '検索エラー' }));
+    return true; // 非同期レスポンスのために必須
+  }
+
+  if (message?.action === 'addWord' && message.item) {
+    addWordToSupabase(message.item)
+      .then(() => sendResponse({ ok: true }))
+      .catch((err) => sendResponse({ ok: false, error: err.message || '保存エラー' }));
+    return true;
+  }
+});
+</file>
+
+<file path="extension/click_lookup.js">
+let forcePopup = null;
+
+function removePopup() {
+  if (forcePopup) {
+    forcePopup.remove();
+    forcePopup = null;
   }
 }
+
+function getWordAndContextAtPoint(x, y) {
+  // 1. テキストがドラッグ選択されている場合は、その熟語・フレーズを優先して取得する
+  const selection = window.getSelection();
+  const selectedText = selection ? selection.toString().trim() : '';
+  if (selectedText && /[A-Za-z]/.test(selectedText) && selectedText.length <= 80) {
+    const contextNode = selection.anchorNode;
+    const contextSentence = (contextNode?.textContent || '').trim().slice(0, 200);
+    return { word: selectedText, contextSentence };
+  }
+
+  // 2. 選択されていない場合は、クリック位置の1単語を取得する（従来どおり）
+  let range;
+  if (document.caretRangeFromPoint) {
+    range = document.caretRangeFromPoint(x, y);
+  } else if (document.caretPositionFromPoint) {
+    const pos = document.caretPositionFromPoint(x, y);
+    if (!pos) return null;
+    range = document.createRange();
+    range.setStart(pos.offsetNode, pos.offset);
+  }
+  if (!range || !range.startContainer || range.startContainer.nodeType !== Node.TEXT_NODE) {
+    return null;
+  }
+
+  const contextSentence = (range.startContainer.textContent || '').trim().slice(0, 200);
+  range.expand('word');
+  const word = range.toString().trim().replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '');
+  if (!word || !/[A-Za-z]/.test(word)) return null;
+
+  return { word, contextSentence };
+}
+
+function showLookupPopup(event) {
+  const data = getWordAndContextAtPoint(event.clientX, event.clientY);
+  if (!data) return;
+
+  event.preventDefault();
+  event.stopPropagation();
+  removePopup();
+
+  forcePopup = document.createElement('div');
+  const left = Math.min(event.clientX + 10, window.innerWidth - 280);
+  const top = Math.min(event.clientY + 12, window.innerHeight - 190);
+
+  forcePopup.style.cssText = `
+    position: fixed;
+    left: ${Math.max(8, left)}px;
+    top: ${Math.max(8, top)}px;
+    z-index: 2147483647;
+    background: #ffffff;
+    color: #1f2937;
+    border: 1px solid #d1d5db;
+    border-radius: 10px;
+    padding: 12px 14px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.18);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    width: 260px;
+    line-height: 1.45;
+  `;
+
+  forcePopup.innerHTML = `
+    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+      <span id="ext-dict-word" style="font-weight:700;font-size:16px;color:#111827;">${data.word}</span>
+      <span id="ext-dict-pos" style="font-size:11px;padding:1px 6px;border-radius:4px;background:#f3f4f6;color:#4b5563;display:none;"></span>
+      <span id="ext-dict-cefr" style="font-size:11px;padding:1px 6px;border-radius:4px;background:#dbeafe;color:#1d4ed8;font-weight:600;display:none;"></span>
+    </div>
+    <div id="ext-dict-meaning" style="font-size:13px;color:#374151;margin-bottom:4px;">辞書を検索中...</div>
+    <div id="ext-dict-nuance" style="font-size:11px;color:#6b7280;margin-bottom:10px;display:none;"></div>
+    <button id="ext-add-word-btn" disabled style="
+      width: 100%;
+      padding: 7px 12px;
+      background: #9ca3af;
+      color: #ffffff;
+      border: none;
+      border-radius: 6px;
+      cursor: not-allowed;
+      font-size: 13px;
+      font-weight: 600;
+    ">＋ 単語帳に追加</button>
+  `;
+
+  document.body.appendChild(forcePopup);
+
+  const wordEl = forcePopup.querySelector('#ext-dict-word');
+  const posEl = forcePopup.querySelector('#ext-dict-pos');
+  const cefrEl = forcePopup.querySelector('#ext-dict-cefr');
+  const meaningEl = forcePopup.querySelector('#ext-dict-meaning');
+  const nuanceEl = forcePopup.querySelector('#ext-dict-nuance');
+  const addBtn = forcePopup.querySelector('#ext-add-word-btn');
+
+  let currentItem = null;
+
+  chrome.runtime.sendMessage(
+    { action: 'lookupWord', word: data.word, contextSentence: data.contextSentence },
+    (response) => {
+      if (!forcePopup) return;
+      if (chrome.runtime.lastError || !response?.ok || !response?.item) {
+        meaningEl.textContent = response?.error || '意味を取得できませんでした。';
+        return;
+      }
+
+      currentItem = response.item;
+      wordEl.textContent = currentItem.displayWord;
+      meaningEl.textContent = currentItem.meaningJa || '（意味なし）';
+
+      if (currentItem.partOfSpeech) {
+        posEl.textContent = currentItem.partOfSpeech;
+        posEl.style.display = 'inline-block';
+      }
+      if (currentItem.cefr) {
+        cefrEl.textContent = currentItem.cefr;
+        cefrEl.style.display = 'inline-block';
+      }
+      if (currentItem.nuanceJa) {
+        nuanceEl.textContent = currentItem.nuanceJa;
+        nuanceEl.style.display = 'block';
+      }
+
+      if (currentItem.alreadyKnown) {
+        addBtn.textContent = '✓ 登録済み';
+        addBtn.style.background = '#16a34a';
+        addBtn.disabled = true;
+        addBtn.style.cursor = 'default';
+      } else {
+        addBtn.disabled = false;
+        addBtn.style.background = '#2563eb';
+        addBtn.style.cursor = 'pointer';
+      }
+    }
+  );
+
+  addBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!currentItem || addBtn.disabled) return;
+
+    addBtn.disabled = true;
+    addBtn.textContent = '保存中...';
+
+    chrome.runtime.sendMessage({ action: 'addWord', item: currentItem }, (res) => {
+      if (chrome.runtime.lastError || !res?.ok) {
+        addBtn.disabled = false;
+        addBtn.textContent = '＋ 単語帳に追加';
+        nuanceEl.textContent = res?.error || '保存に失敗しました。';
+        nuanceEl.style.color = '#dc2626';
+        nuanceEl.style.display = 'block';
+        return;
+      }
+      addBtn.textContent = '✓ 追加しました！';
+      addBtn.style.background = '#16a34a';
+      addBtn.style.cursor = 'default';
+    });
+  });
+}
+
+// 1. 強めのクリック（Force Click）
+document.addEventListener('webkitmouseforcedown', showLookupPopup);
+
+// 2. Option (Alt) + クリックでも同じポップアップを表示（Chrome向けフォールバック）
+document.addEventListener('click', (event) => {
+  if (forcePopup && !forcePopup.contains(event.target)) {
+    removePopup();
+  }
+  if (event.altKey) {
+    showLookupPopup(event);
+  }
+});
 </file>
 
 <file path="src/services/fsrsService.ts">
@@ -4462,6 +4854,42 @@ export function getTodayReviewedCards(
   }
 
   return cards.filter((c) => reviewedTodayIds.has(c.id));
+}
+</file>
+
+<file path="extension/manifest.json">
+{
+  "manifest_version": 3,
+  "name": "Tangoist Clipper - TOEFL未知語抽出",
+  "version": "1.2.0",
+  "description": "Web記事からTangoist登録済みの単語を除外してTOEFL重要語を抽出し、ワンタップで単語帳に追加します。",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "tabs",
+    "sidePanel"
+  ],
+  "host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://*/*", "http://*/*"],
+      "js": ["click_lookup.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "side_panel": {
+    "default_path": "popup.html"
+  },
+  "action": {
+    "default_title": "Tangoist 単語抽出"
+  }
 }
 </file>
 
@@ -5834,932 +6262,6 @@ Given a target English word/phrase and its Japanese meaning, create a concise, n
 </html>
 </file>
 
-<file path="extension/popup.js">
-// Tangoist Clipper - Side Panel Script (Manifest V3 / Vanilla JS)
-
-const STORAGE_KEY = 'tangoist_clipper_config_v1';
-const FIXED_MAX_WORDS = 50;
-const NEW_DECK_OPTION_VALUE = '__new_deck__';
-
-let state = {
-  supabaseUrl: '',
-  supabaseAnonKey: '',
-  geminiApiKey: '',
-  geminiModel: 'gemini-3.5-flash-lite',
-  accessToken: '',
-  refreshToken: '',
-  expiresAt: 0,
-  user: null,
-  selectedDeckId: '',
-  knownWords: [],
-  decks: [],
-  extractedItems: [],
-};
-
-let activeCefrFilter = 'ALL';
-
-function normalizeWord(raw) {
-  return String(raw || '')
-    .trim()
-    .replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '')
-    .toLowerCase();
-}
-
-function createInitialFSRS(nowIso) {
-  return {
-    due: nowIso,
-    stability: 0,
-    difficulty: 0,
-    elapsed_days: 0,
-    scheduled_days: 0,
-    learning_steps: 0,
-    reps: 0,
-    lapses: 0,
-    state: 0,
-  };
-}
-
-const els = {
-  toggleSettingsBtn: document.getElementById('toggleSettingsBtn'),
-  settingsView: document.getElementById('settingsView'),
-  mainView: document.getElementById('mainView'),
-  autoSyncBtn: document.getElementById('autoSyncBtn'),
-  syncStatusMsg: document.getElementById('syncStatusMsg'),
-  supabaseUrlInput: document.getElementById('supabaseUrlInput'),
-  supabaseAnonKeyInput: document.getElementById('supabaseAnonKeyInput'),
-  geminiKeyInput: document.getElementById('geminiKeyInput'),
-  geminiModelSelect: document.getElementById('geminiModelSelect'),
-  accountBox: document.getElementById('accountBox'),
-  closeSettingsBtn: document.getElementById('closeSettingsBtn'),
-  saveSettingsBtn: document.getElementById('saveSettingsBtn'),
-  activeTabTitle: document.getElementById('activeTabTitle'),
-  activeTabUrl: document.getElementById('activeTabUrl'),
-  deckSelect: document.getElementById('deckSelect'),
-  scanPageBtn: document.getElementById('scanPageBtn'),
-  mainErrorBox: document.getElementById('mainErrorBox'),
-  cefrFilterSelect: document.getElementById('cefrFilterSelect'),
-  loadingBox: document.getElementById('loadingBox'),
-  loadingText: document.getElementById('loadingText'),
-  resultsHeader: document.getElementById('resultsHeader'),
-  resultsCountText: document.getElementById('resultsCountText'),
-  addAllBtn: document.getElementById('addAllBtn'),
-  resultsList: document.getElementById('resultsList'),
-};
-
-async function loadState() {
-  const stored = await chrome.storage.local.get(STORAGE_KEY);
-  if (stored && stored[STORAGE_KEY]) {
-    state = { ...state, ...stored[STORAGE_KEY] };
-  }
-}
-
-async function saveState() {
-  await chrome.storage.local.set({ [STORAGE_KEY]: state });
-}
-
-function showView(viewName) {
-  if (viewName === 'settings') {
-    els.settingsView.classList.remove('hidden');
-    els.mainView.classList.add('hidden');
-    els.supabaseUrlInput.value = state.supabaseUrl || '';
-    els.supabaseAnonKeyInput.value = state.supabaseAnonKey || '';
-    els.geminiKeyInput.value = state.geminiApiKey || '';
-    els.geminiModelSelect.value = state.geminiModel || 'gemini-3.5-flash-lite';
-    renderAccountBox();
-  } else {
-    els.settingsView.classList.add('hidden');
-    els.mainView.classList.remove('hidden');
-  }
-}
-
-function renderAccountBox() {
-  if (state.user && state.user.email) {
-    els.accountBox.textContent = `ログイン中: ${state.user.email}`;
-  } else if (state.accessToken) {
-    els.accountBox.textContent = 'セッション取得済み（保存して同期を押してください）';
-  } else {
-    els.accountBox.textContent = '未ログイン（Tangoistタブから自動取得してください）';
-  }
-}
-
-function renderDecks() {
-  els.deckSelect.innerHTML = '';
-
-  if (state.decks && state.decks.length > 0) {
-    state.decks.forEach((d) => {
-      const opt = document.createElement('option');
-      opt.value = d.id;
-      opt.textContent = d.name;
-      els.deckSelect.appendChild(opt);
-    });
-  } else {
-    const opt = document.createElement('option');
-    opt.value = '__auto_create__';
-    opt.textContent = 'Web多読 (自動作成)';
-    els.deckSelect.appendChild(opt);
-  }
-
-  const newOpt = document.createElement('option');
-  newOpt.value = NEW_DECK_OPTION_VALUE;
-  newOpt.textContent = '＋ 新規デッキを作成...';
-  els.deckSelect.appendChild(newOpt);
-
-  if (state.selectedDeckId && state.decks.some((d) => d.id === state.selectedDeckId)) {
-    els.deckSelect.value = state.selectedDeckId;
-  } else if (state.decks.length > 0) {
-    state.selectedDeckId = state.decks[0].id;
-    els.deckSelect.value = state.selectedDeckId;
-  } else {
-    els.deckSelect.value = '__auto_create__';
-  }
-}
-
-function setSyncMessage(msg, isError = false) {
-  els.syncStatusMsg.textContent = msg;
-  els.syncStatusMsg.className = `status-msg ${isError ? 'status-err' : 'status-ok'}`;
-  els.syncStatusMsg.classList.remove('hidden');
-}
-
-function setMainError(msg) {
-  if (!msg) {
-    els.mainErrorBox.classList.add('hidden');
-    els.mainErrorBox.textContent = '';
-    return;
-  }
-  els.mainErrorBox.textContent = msg;
-  els.mainErrorBox.classList.remove('hidden');
-}
-
-async function autoSyncFromTangoistTab() {
-  els.autoSyncBtn.disabled = true;
-  setSyncMessage('Tangoist のタブを探しています...', false);
-
-  try {
-    const tabs = await chrome.tabs.query({});
-    const candidateTabs = tabs.filter(
-      (t) => t.url && /^https?:\/\//.test(t.url)
-    );
-
-    let foundData = null;
-
-    for (const tab of candidateTabs) {
-      try {
-        const results = await chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          func: async () => {
-            const byokRaw = localStorage.getItem('tangoist_byok_keys');
-            let authKey = null;
-            let projectRef = null;
-
-            for (let i = 0; i < localStorage.length; i++) {
-              const k = localStorage.key(i);
-              const m = k && k.match(/^sb-([a-z0-9]+)-auth-token$/);
-              if (m) {
-                authKey = k;
-                projectRef = m[1];
-                break;
-              }
-            }
-
-            if (!byokRaw && !authKey) return null;
-
-            const byok = byokRaw ? JSON.parse(byokRaw) : {};
-            const authObj = authKey ? JSON.parse(localStorage.getItem(authKey) || '{}') : null;
-
-            let detectedAnonKey = '';
-            try {
-              const scripts = Array.from(document.querySelectorAll('script[src]'));
-              for (const s of scripts) {
-                if (!s.src || !s.src.startsWith(location.origin)) continue;
-                const txt = await fetch(s.src).then((r) => r.text());
-                const jwtMatches = txt.match(/eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g) || [];
-                for (const token of jwtMatches) {
-                  try {
-                    const payloadPart = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-                    const payload = JSON.parse(atob(payloadPart));
-                    if (payload && payload.role === 'anon') {
-                      detectedAnonKey = token;
-                      if (!projectRef && payload.ref) projectRef = payload.ref;
-                      break;
-                    }
-                  } catch (_) {}
-                }
-                if (detectedAnonKey) break;
-              }
-            } catch (_) {}
-
-            return {
-              geminiApiKey: byok.geminiApiKey || '',
-              projectRef,
-              detectedAnonKey,
-              authObj,
-              tabUrl: location.href,
-            };
-          },
-        });
-
-        const res = results && results[0] && results[0].result;
-        if (res && (res.authObj || res.geminiApiKey)) {
-          foundData = res;
-          if (res.authObj) break;
-        }
-      } catch (_) {}
-    }
-
-    if (!foundData) {
-      setSyncMessage(
-        'Tangoist のタブが見つかりませんでした。別タブで Tangoist を開いてGoogleログインした状態で再度お試しください。',
-        true
-      );
-      return;
-    }
-
-    if (foundData.projectRef) {
-      els.supabaseUrlInput.value = `https://${foundData.projectRef}.supabase.co`;
-    }
-    if (foundData.detectedAnonKey) {
-      els.supabaseAnonKeyInput.value = foundData.detectedAnonKey;
-    }
-    if (foundData.geminiApiKey) {
-      els.geminiKeyInput.value = foundData.geminiApiKey;
-    }
-
-    if (foundData.authObj) {
-      const session = foundData.authObj.access_token
-        ? foundData.authObj
-        : foundData.authObj.currentSession || {};
-      state.accessToken = session.access_token || '';
-      state.refreshToken = session.refresh_token || '';
-      state.expiresAt = session.expires_at || 0;
-      state.user = session.user || null;
-      renderAccountBox();
-    }
-
-    const missingAnon = !els.supabaseAnonKeyInput.value.trim();
-    if (missingAnon) {
-      setSyncMessage(
-        '認証情報とGeminiキーを取得しました！Supabase Anon Key のみ .env から貼り付けて「設定を保存して同期」を押してください。',
-        false
-      );
-    } else {
-      setSyncMessage(
-        'すべての認証情報・APIキーを自動取得しました！「設定を保存して同期」を押してください。',
-        false
-      );
-    }
-  } catch (err) {
-    setSyncMessage(`自動取得エラー: ${err.message || err}`, true);
-  } finally {
-    els.autoSyncBtn.disabled = false;
-  }
-}
-
-async function ensureValidAccessToken() {
-  const cleanUrl = state.supabaseUrl.replace(/\/+$/, '');
-  if (!cleanUrl || !state.supabaseAnonKey) {
-    throw new Error('設定画面で Supabase URL と Anon Key を設定してください。');
-  }
-  if (!state.accessToken) {
-    throw new Error('Tangoist のログインセッションがありません。設定画面から自動取得してください。');
-  }
-
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (state.expiresAt && nowSec > state.expiresAt - 60 && state.refreshToken) {
-    const res = await fetch(`${cleanUrl}/auth/v1/token?grant_type=refresh_token`, {
-      method: 'POST',
-      headers: {
-        apikey: state.supabaseAnonKey,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ refresh_token: state.refreshToken }),
-    });
-
-    if (!res.ok) {
-      throw new Error('セッションの有効期限が切れました。設定画面で Tangoist タブから再取得してください。');
-    }
-
-    const refreshed = await res.json();
-    state.accessToken = refreshed.access_token;
-    state.refreshToken = refreshed.refresh_token || state.refreshToken;
-    state.expiresAt = refreshed.expires_at || nowSec + 3600;
-    state.user = refreshed.user || state.user;
-    await saveState();
-  }
-
-  return state.accessToken;
-}
-
-async function supabaseFetch(path, options = {}) {
-  const token = await ensureValidAccessToken();
-  const cleanUrl = state.supabaseUrl.replace(/\/+$/, '');
-
-  const headers = {
-    apikey: state.supabaseAnonKey,
-    Authorization: `Bearer ${token}`,
-    'Content-Type': 'application/json',
-    ...(options.headers || {}),
-  };
-
-  return fetch(`${cleanUrl}${path}`, {
-    ...options,
-    headers,
-  });
-}
-
-async function syncSupabaseData() {
-  if (!state.user || !state.user.id) {
-    const userRes = await supabaseFetch('/auth/v1/user', { method: 'GET' });
-    if (userRes.ok) {
-      state.user = await userRes.json();
-    }
-  }
-
-  const decksRes = await supabaseFetch(
-    '/rest/v1/decks?select=id,name,description,created_at&order=created_at.desc',
-    { method: 'GET' }
-  );
-  if (!decksRes.ok) {
-    const txt = await decksRes.text();
-    throw new Error(`デッキ取得失敗: ${txt}`);
-  }
-  state.decks = await decksRes.json();
-
-  const PAGE_SIZE = 1000;
-  let offset = 0;
-  const wordSet = new Set();
-
-  while (true) {
-    const cardsRes = await supabaseFetch(
-      `/rest/v1/cards?select=term&order=created_at.asc&limit=${PAGE_SIZE}&offset=${offset}`,
-      { method: 'GET' }
-    );
-    if (!cardsRes.ok) {
-      const txt = await cardsRes.text();
-      throw new Error(`単語取得失敗: ${txt}`);
-    }
-    const rows = await cardsRes.json();
-    rows.forEach((r) => {
-      const norm = normalizeWord(r.term);
-      if (norm) wordSet.add(norm);
-    });
-    if (rows.length < PAGE_SIZE) break;
-    offset += PAGE_SIZE;
-  }
-
-  state.knownWords = Array.from(wordSet);
-  await saveState();
-  renderDecks();
-}
-
-function collectRelevantKnownWords(pageText, knownWords) {
-  const prefixes = new Set();
-  const matches = pageText.toLowerCase().match(/[a-z]{3,}/g) || [];
-  for (const w of matches) {
-    prefixes.add(w.slice(0, 4));
-  }
-
-  const relevant = [];
-  for (const kw of knownWords) {
-    const p = kw.slice(0, 4);
-    if (prefixes.has(p)) {
-      relevant.push(kw);
-    }
-  }
-  return relevant.slice(0, 400);
-}
-
-async function callGeminiJson(systemPrompt, userPrompt) {
-  const apiKey = (state.geminiApiKey || '').trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini API Key を設定してください。');
-  }
-  const model = state.geminiModel || 'gemini-3.5-flash-lite';
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
-  const makeBody = (withThinking) => {
-    const generationConfig = {
-      responseMimeType: 'application/json',
-    };
-    if (withThinking) {
-      generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
-    }
-    return JSON.stringify({
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-      generationConfig,
-    });
-  };
-
-  let res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: makeBody(true),
-  });
-
-  if (!res.ok && res.status === 400) {
-    res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: makeBody(false),
-    });
-  }
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー (${res.status}): ${errText.slice(0, 180)}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson =
-    parts.find((p) => !p.thought && typeof p.text === 'string')?.text || '{}';
-  return JSON.parse(rawJson);
-}
-
-async function handleScanPage() {
-  setMainError('');
-  els.resultsHeader.classList.add('hidden');
-  els.resultsList.innerHTML = '';
-
-  if (!state.geminiApiKey || !state.supabaseUrl || !state.accessToken) {
-    showView('settings');
-    setSyncMessage('先に Tangoist タブとの連携設定を完了してください。', true);
-    return;
-  }
-
-  els.scanPageBtn.disabled = true;
-  els.loadingBox.classList.remove('hidden');
-  els.loadingText.textContent = 'ページ本文とTangoistの既習語を照合中...';
-
-  try {
-    if (state.knownWords.length === 0 || state.decks.length === 0) {
-      await syncSupabaseData();
-    }
-
-    const [activeTab] = await chrome.tabs.query({
-      active: true,
-      currentWindow: true,
-    });
-
-    if (!activeTab || !activeTab.id || !/^https?:\/\//.test(activeTab.url || '')) {
-      throw new Error('このページではテキストを抽出できません。英語のWeb記事を開いて実行してください。');
-    }
-
-    const injected = await chrome.scripting.executeScript({
-      target: { tabId: activeTab.id },
-      files: ['content.js'],
-    });
-
-    const pageData = injected && injected[0] && injected[0].result;
-    if (!pageData || !pageData.text || pageData.text.trim().length < 2) {
-      throw new Error('ページから英文テキストを取得できませんでした。');
-    }
-
-    const knownSet = new Set(state.knownWords);
-
-    if (pageData.mode === 'word') {
-      els.loadingText.textContent = `選択中の「${pageData.text}」をAI辞書で解析中...`;
-      const systemPrompt = `あなたは英語学習者向けの優れた英和辞典編集者です。
-指定された英単語・熟語について、文脈に即した辞書データをJSON形式で返してください。
-出力スキーマ:
-{
-  "items": [
-    {
-      "displayWord": "見出し語（原形または標準表記）",
-      "partOfSpeech": "品詞（例: 名詞 / 動詞）",
-      "cefr": "CEFRレベル（A2/B1/B2/C1/C2）",
-      "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
-      "nuanceJa": "コアイメージや使い分けの簡潔な解説（40文字以内目安）",
-      "contextSnippet": "文脈フレーズ"
-    }
-  ]
-}`;
-      const userPrompt = `対象語: ${pageData.text}\n文脈: ${pageData.contextSentence || ''}`;
-      const parsed = await callGeminiJson(systemPrompt, userPrompt);
-      const items = Array.isArray(parsed.items) ? parsed.items : [];
-      state.extractedItems = items.map((it) => ({
-        ...it,
-        cefr: String(it.cefr || 'B2').trim().toUpperCase(),
-        alreadyKnown: knownSet.has(normalizeWord(it.displayWord)),
-      }));
-      activeCefrFilter = 'ALL';
-      els.cefrFilterSelect.value = 'ALL';
-      renderExtractedItems();
-      return;
-    }
-
-    const relevantKnown = collectRelevantKnownWords(pageData.text, state.knownWords);
-    els.loadingText.textContent = '既習語を除外して重要語を抽出中...';
-
-    const systemPrompt = `あなたは英語語彙習得の専門家です。
-与えられた英語記事のテキストから、学習価値のある未知語・重要語彙・熟語（CEFR B1〜C2）を最大 ${FIXED_MAX_WORDS} 個まで幅広くピックアップし、Tangoist単語帳用のJSONデータを生成してください。
-
-【厳守ルール】
-1. 簡単すぎる基礎語（A1〜A2レベル）や固有名詞は除外し、B1〜C2の重要語・学術語・熟語を漏れなく選んでください。
-2. "displayWord" は必ず辞書の見出し語（動詞・名詞・形容詞などの原形）にしてください。
-3. 以下の【除外リスト（すでに単語帳に登録済みの単語）】に含まれる単語（およびその活用形）は絶対に選ばないでください。
-4. "cefr" は "B1", "B2", "C1", "C2" のいずれかを正確に判定して入れてください。
-5. "meaningJa" は日本の学習者が暗記しやすい簡潔な日本語訳（2〜3個まで・カンマ区切り、最重要義を先頭）にしてください。
-6. "nuanceJa" はコアイメージや語法・ニュアンスの超簡潔な解説（40文字以内目安）にしてください。
-7. "contextSnippet" には記事内でその単語が実際に使われている短いフレーズ（8〜16語程度）を抜粋してください。
-8. 出力は以下のJSONスキーマのみとしてください:
-{
-  "items": [
-    {
-      "displayWord": "conjecture",
-      "partOfSpeech": "名詞",
-      "cefr": "C1",
-      "meaningJa": "推測, 予想, 仮説",
-      "nuanceJa": "確証はないが正しいと推測される命題",
-      "contextSnippet": "Most of them are expressed as conjectures..."
-    }
-  ]
-}`;
-
-    const exclusionText =
-      relevantKnown.length > 0
-        ? `\n\n【除外リスト（すでに単語帳に登録済みの単語）】\n${relevantKnown.join(', ')}`
-        : '';
-
-    const userPrompt = `記事タイトル: ${pageData.title}\n\n記事テキスト:\n${pageData.text}${exclusionText}`;
-
-    const parsed = await callGeminiJson(systemPrompt, userPrompt);
-    const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
-
-    const seen = new Set();
-    const filtered = [];
-    for (const item of rawItems) {
-      const norm = normalizeWord(item.displayWord);
-      if (!norm || seen.has(norm) || knownSet.has(norm)) continue;
-      seen.add(norm);
-      filtered.push({
-        displayWord: String(item.displayWord || norm).trim(),
-        partOfSpeech: String(item.partOfSpeech || '').trim(),
-        cefr: String(item.cefr || 'B2').trim().toUpperCase(),
-        meaningJa: String(item.meaningJa || '').trim(),
-        nuanceJa: String(item.nuanceJa || '').trim(),
-        contextSnippet: String(item.contextSnippet || '').trim(),
-        alreadyKnown: false,
-      });
-    }
-
-    state.extractedItems = filtered;
-    activeCefrFilter = 'ALL';
-    els.cefrFilterSelect.value = 'ALL';
-    renderExtractedItems();
-  } catch (err) {
-    setMainError(err.message || '抽出中にエラーが発生しました。');
-  } finally {
-    els.loadingBox.classList.add('hidden');
-    els.scanPageBtn.disabled = false;
-  }
-}
-
-async function ensureTargetDeckId() {
-  const selected = els.deckSelect.value;
-  if (
-    selected &&
-    selected !== '__auto_create__' &&
-    selected !== NEW_DECK_OPTION_VALUE &&
-    state.decks.some((d) => d.id === selected)
-  ) {
-    state.selectedDeckId = selected;
-    await saveState();
-    return selected;
-  }
-  return await createNewDeck('Web多読 (Clipper)', 'Chrome拡張機能から追加した英単語');
-}
-
-async function createNewDeck(name, description = '') {
-  if (!state.user || !state.user.id) {
-    await syncSupabaseData();
-  }
-  const nowIso = new Date().toISOString();
-  const newDeck = {
-    id: `deck-${Date.now()}`,
-    user_id: state.user.id,
-    name,
-    description,
-    color: '#2563eb',
-    icon: 'BookOpen',
-    created_at: nowIso,
-  };
-
-  const res = await supabaseFetch('/rest/v1/decks', {
-    method: 'POST',
-    headers: { Prefer: 'return=minimal' },
-    body: JSON.stringify(newDeck),
-  });
-
-  if (!res.ok) {
-    const txt = await res.text();
-    throw new Error(`デッキ作成失敗: ${txt}`);
-  }
-
-  state.decks = [newDeck, ...state.decks];
-  state.selectedDeckId = newDeck.id;
-  await saveState();
-  renderDecks();
-  return newDeck.id;
-}
-
-async function addWordsToTangoist(itemsToAdd) {
-  if (!itemsToAdd || itemsToAdd.length === 0) return;
-  const deckId = await ensureTargetDeckId();
-
-  if (!state.user || !state.user.id) {
-    const userRes = await supabaseFetch('/auth/v1/user', { method: 'GET' });
-    if (userRes.ok) state.user = await userRes.json();
-  }
-
-  const baseTime = Date.now();
-  const cardsPayload = itemsToAdd.map((item, idx) => {
-    const createdIso = new Date(baseTime + idx).toISOString();
-    return {
-      id: `card-${baseTime}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-      user_id: state.user.id,
-      deck_id: deckId,
-      term: item.displayWord,
-      definition: item.meaningJa,
-      tts_provider: 'web-speech',
-      front_audio_url: null,
-      back_audio_url: null,
-      fsrs: createInitialFSRS(createdIso),
-      created_at: createdIso,
-    };
-  });
-
-  let cardRes = await supabaseFetch('/rest/v1/cards', {
-    method: 'POST',
-    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify(cardsPayload),
-  });
-
-  if (!cardRes.ok) {
-    const minimalPayload = cardsPayload.map(
-      ({ tts_provider, front_audio_url, back_audio_url, ...rest }) => rest
-    );
-    cardRes = await supabaseFetch('/rest/v1/cards', {
-      method: 'POST',
-      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify(minimalPayload),
-    });
-    if (!cardRes.ok) {
-      const errTxt = await cardRes.text();
-      throw new Error(`カード保存失敗: ${errTxt}`);
-    }
-  }
-
-  const dictPayload = itemsToAdd.map((item) => ({
-    word: normalizeWord(item.displayWord),
-    display_word: item.displayWord,
-    part_of_speech: item.partOfSpeech,
-    meaning_ja: item.meaningJa,
-    nuance_ja: item.nuanceJa,
-  }));
-
-  await supabaseFetch('/rest/v1/dictionary_entries?on_conflict=word', {
-    method: 'POST',
-    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify(dictPayload),
-  }).catch(() => {});
-
-  const knownSet = new Set(state.knownWords);
-  itemsToAdd.forEach((item) => {
-    item.alreadyKnown = true;
-    const norm = normalizeWord(item.displayWord);
-    if (norm) knownSet.add(norm);
-  });
-  state.knownWords = Array.from(knownSet);
-  await saveState();
-}
-
-function getFilteredItems() {
-  const all = state.extractedItems || [];
-  if (activeCefrFilter === 'ALL') return all;
-  return all.filter((item) => (item.cefr || '').toUpperCase().startsWith(activeCefrFilter));
-}
-
-function renderExtractedItems() {
-  els.resultsList.innerHTML = '';
-  const allItems = state.extractedItems || [];
-
-  if (allItems.length === 0) {
-    els.resultsHeader.classList.add('hidden');
-    const emptyDiv = document.createElement('div');
-    emptyDiv.className = 'loading-box';
-    emptyDiv.textContent = '新しい未知の重要語は見つかりませんでした！';
-    els.resultsList.appendChild(emptyDiv);
-    return;
-  }
-
-  const visibleItems = getFilteredItems();
-  els.resultsHeader.classList.remove('hidden');
-
-  const remainingCount = visibleItems.filter((i) => !i.alreadyKnown).length;
-  els.resultsCountText.textContent = `${visibleItems.length}語`;
-  els.addAllBtn.disabled = remainingCount === 0;
-  els.addAllBtn.textContent =
-    remainingCount === 0 ? '追加済み ✓' : `${remainingCount}語を一括追加`;
-
-  if (visibleItems.length === 0) {
-    const emptyDiv = document.createElement('div');
-    emptyDiv.className = 'loading-box';
-    emptyDiv.textContent = `${activeCefrFilter} に該当する単語はありません`;
-    els.resultsList.appendChild(emptyDiv);
-    return;
-  }
-
-  visibleItems.forEach((item) => {
-    const card = document.createElement('div');
-    card.className = 'word-card';
-
-    const top = document.createElement('div');
-    top.className = 'word-top';
-
-    const titleWrap = document.createElement('div');
-    titleWrap.className = 'word-title-wrap';
-
-    const termSpan = document.createElement('span');
-    termSpan.className = 'word-term';
-    termSpan.textContent = item.displayWord;
-    titleWrap.appendChild(termSpan);
-
-    if (item.partOfSpeech) {
-      const posSpan = document.createElement('span');
-      posSpan.className = 'badge-pos';
-      posSpan.textContent = item.partOfSpeech;
-      titleWrap.appendChild(posSpan);
-    }
-
-    if (item.cefr) {
-      const cefrSpan = document.createElement('span');
-      cefrSpan.className = 'badge-cefr';
-      cefrSpan.textContent = item.cefr;
-      titleWrap.appendChild(cefrSpan);
-    }
-
-    const addBtn = document.createElement('button');
-    addBtn.type = 'button';
-    addBtn.className = `add-word-btn ${item.alreadyKnown ? 'added' : ''}`;
-    addBtn.disabled = Boolean(item.alreadyKnown);
-    addBtn.textContent = item.alreadyKnown ? '✓ 登録済み' : '＋ 追加';
-
-    addBtn.addEventListener('click', async () => {
-      if (item.alreadyKnown) return;
-      addBtn.disabled = true;
-      addBtn.textContent = '保存中...';
-      try {
-        await addWordsToTangoist([item]);
-        renderExtractedItems();
-      } catch (err) {
-        addBtn.disabled = false;
-        addBtn.textContent = '＋ 追加';
-        setMainError(err.message || '保存に失敗しました。');
-      }
-    });
-
-    top.appendChild(titleWrap);
-    top.appendChild(addBtn);
-    card.appendChild(top);
-
-    const meaningP = document.createElement('div');
-    meaningP.className = 'word-meaning';
-    meaningP.textContent = item.meaningJa;
-    card.appendChild(meaningP);
-
-    if (item.nuanceJa) {
-      const nuanceP = document.createElement('div');
-      nuanceP.className = 'word-nuance';
-      nuanceP.textContent = item.nuanceJa;
-      card.appendChild(nuanceP);
-    }
-
-    if (item.contextSnippet) {
-      const snippetP = document.createElement('div');
-      snippetP.className = 'word-snippet';
-      snippetP.textContent = `"${item.contextSnippet}"`;
-      card.appendChild(snippetP);
-    }
-
-    els.resultsList.appendChild(card);
-  });
-}
-
-async function updateActiveTabDisplay() {
-  try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab) {
-      els.activeTabTitle.textContent = 'タブが見つかりません';
-      els.activeTabUrl.textContent = '-';
-      return;
-    }
-    const url = tab.url || '';
-    els.activeTabTitle.textContent = tab.title || '（タイトルなし）';
-    els.activeTabUrl.textContent = url || '-';
-    els.activeTabUrl.title = url;
-  } catch {
-    els.activeTabTitle.textContent = '取得エラー';
-    els.activeTabUrl.textContent = '-';
-  }
-}
-
-chrome.tabs.onActivated.addListener(() => {
-  updateActiveTabDisplay();
-});
-
-chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
-  if (tab?.active && (changeInfo.url || changeInfo.title || changeInfo.status === 'complete')) {
-    updateActiveTabDisplay();
-  }
-});
-
-// フィルタードロップダウン変更
-els.cefrFilterSelect.addEventListener('change', () => {
-  activeCefrFilter = els.cefrFilterSelect.value || 'ALL';
-  renderExtractedItems();
-});
-
-els.toggleSettingsBtn.addEventListener('click', () => {
-  const isHidden = els.settingsView.classList.contains('hidden');
-  showView(isHidden ? 'settings' : 'main');
-});
-
-els.closeSettingsBtn.addEventListener('click', () => showView('main'));
-els.autoSyncBtn.addEventListener('click', autoSyncFromTangoistTab);
-
-els.saveSettingsBtn.addEventListener('click', async () => {
-  state.supabaseUrl = els.supabaseUrlInput.value.trim();
-  state.supabaseAnonKey = els.supabaseAnonKeyInput.value.trim();
-  state.geminiApiKey = els.geminiKeyInput.value.trim();
-  state.geminiModel = els.geminiModelSelect.value;
-  await saveState();
-
-  els.saveSettingsBtn.disabled = true;
-  setSyncMessage('Supabaseと同期しています...', false);
-  try {
-    await syncSupabaseData();
-    setSyncMessage(
-      `同期完了！既習 ${state.knownWords.length}語・デッキ ${state.decks.length}件を読み込みました。`,
-      false
-    );
-    setTimeout(() => showView('main'), 700);
-  } catch (err) {
-    setSyncMessage(err.message || '同期に失敗しました。', true);
-  } finally {
-    els.saveSettingsBtn.disabled = false;
-  }
-});
-
-els.deckSelect.addEventListener('change', async () => {
-  if (els.deckSelect.value === NEW_DECK_OPTION_VALUE) {
-    const name = prompt('新しく作成するデッキ名を入力してください:', 'OpenStax / Web多読');
-    if (name && name.trim()) {
-      try {
-        await createNewDeck(name.trim(), 'Chrome拡張機能から追加');
-      } catch (err) {
-        setMainError(err.message);
-        renderDecks();
-      }
-    } else {
-      renderDecks();
-    }
-    return;
-  }
-  state.selectedDeckId = els.deckSelect.value;
-  await saveState();
-});
-
-els.scanPageBtn.addEventListener('click', handleScanPage);
-
-els.addAllBtn.addEventListener('click', async () => {
-  const targets = getFilteredItems().filter((i) => !i.alreadyKnown);
-  if (targets.length === 0) return;
-  els.addAllBtn.disabled = true;
-  els.addAllBtn.textContent = '一括保存中...';
-  try {
-    await addWordsToTangoist(targets);
-    renderExtractedItems();
-  } catch (err) {
-    setMainError(err.message || '一括保存に失敗しました。');
-    renderExtractedItems();
-  }
-});
-
-(async () => {
-  await loadState();
-  renderDecks();
-  updateActiveTabDisplay();
-
-  if (!state.supabaseUrl || !state.supabaseAnonKey || !state.geminiApiKey || !state.accessToken) {
-    showView('settings');
-  } else {
-    showView('main');
-    syncSupabaseData().catch(() => {});
-  }
-})();
-</file>
-
 <file path="src/components/DictionarySheet.tsx">
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
@@ -8091,6 +7593,1014 @@ body {
   font-style: italic;
   line-height: 1.35;
 }
+</file>
+
+<file path="extension/popup.js">
+// Tangoist Clipper - Side Panel Script (Manifest V3 / Vanilla JS)
+
+const STORAGE_KEY = 'tangoist_clipper_config_v1';
+const FIXED_MAX_WORDS = 50;
+const NEW_DECK_OPTION_VALUE = '__new_deck__';
+
+let state = {
+  supabaseUrl: '',
+  supabaseAnonKey: '',
+  geminiApiKey: '',
+  geminiModel: 'gemini-3.5-flash-lite',
+  accessToken: '',
+  refreshToken: '',
+  expiresAt: 0,
+  user: null,
+  selectedDeckId: '',
+  knownWords: [],
+  decks: [],
+  extractedItems: [],
+};
+
+let activeCefrFilter = 'ALL';
+
+function normalizeWord(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '')
+    .toLowerCase();
+}
+
+function createInitialFSRS(nowIso) {
+  return {
+    due: nowIso,
+    stability: 0,
+    difficulty: 0,
+    elapsed_days: 0,
+    scheduled_days: 0,
+    learning_steps: 0,
+    reps: 0,
+    lapses: 0,
+    state: 0,
+  };
+}
+
+const els = {
+  toggleSettingsBtn: document.getElementById('toggleSettingsBtn'),
+  settingsView: document.getElementById('settingsView'),
+  mainView: document.getElementById('mainView'),
+  autoSyncBtn: document.getElementById('autoSyncBtn'),
+  syncStatusMsg: document.getElementById('syncStatusMsg'),
+  supabaseUrlInput: document.getElementById('supabaseUrlInput'),
+  supabaseAnonKeyInput: document.getElementById('supabaseAnonKeyInput'),
+  geminiKeyInput: document.getElementById('geminiKeyInput'),
+  geminiModelSelect: document.getElementById('geminiModelSelect'),
+  accountBox: document.getElementById('accountBox'),
+  closeSettingsBtn: document.getElementById('closeSettingsBtn'),
+  saveSettingsBtn: document.getElementById('saveSettingsBtn'),
+  activeTabTitle: document.getElementById('activeTabTitle'),
+  activeTabUrl: document.getElementById('activeTabUrl'),
+  deckSelect: document.getElementById('deckSelect'),
+  scanPageBtn: document.getElementById('scanPageBtn'),
+  mainErrorBox: document.getElementById('mainErrorBox'),
+  cefrFilterSelect: document.getElementById('cefrFilterSelect'),
+  loadingBox: document.getElementById('loadingBox'),
+  loadingText: document.getElementById('loadingText'),
+  resultsHeader: document.getElementById('resultsHeader'),
+  resultsCountText: document.getElementById('resultsCountText'),
+  addAllBtn: document.getElementById('addAllBtn'),
+  resultsList: document.getElementById('resultsList'),
+};
+
+async function loadState() {
+  const stored = await chrome.storage.local.get(STORAGE_KEY);
+  if (stored && stored[STORAGE_KEY]) {
+    state = { ...state, ...stored[STORAGE_KEY] };
+  }
+}
+
+async function saveState() {
+  await chrome.storage.local.set({ [STORAGE_KEY]: state });
+}
+
+function showView(viewName) {
+  if (viewName === 'settings') {
+    els.settingsView.classList.remove('hidden');
+    els.mainView.classList.add('hidden');
+    els.supabaseUrlInput.value = state.supabaseUrl || '';
+    els.supabaseAnonKeyInput.value = state.supabaseAnonKey || '';
+    els.geminiKeyInput.value = state.geminiApiKey || '';
+    els.geminiModelSelect.value = state.geminiModel || 'gemini-3.5-flash-lite';
+    renderAccountBox();
+  } else {
+    els.settingsView.classList.add('hidden');
+    els.mainView.classList.remove('hidden');
+  }
+}
+
+function renderAccountBox() {
+  if (state.user && state.user.email) {
+    els.accountBox.textContent = `ログイン中: ${state.user.email}`;
+  } else if (state.accessToken) {
+    els.accountBox.textContent = 'セッション取得済み（保存して同期を押してください）';
+  } else {
+    els.accountBox.textContent = '未ログイン（Tangoistタブから自動取得してください）';
+  }
+}
+
+function renderDecks() {
+  els.deckSelect.innerHTML = '';
+
+  if (state.decks && state.decks.length > 0) {
+    state.decks.forEach((d) => {
+      const opt = document.createElement('option');
+      opt.value = d.id;
+      opt.textContent = d.name;
+      els.deckSelect.appendChild(opt);
+    });
+  } else {
+    const opt = document.createElement('option');
+    opt.value = '__auto_create__';
+    opt.textContent = 'Web多読 (自動作成)';
+    els.deckSelect.appendChild(opt);
+  }
+
+  const newOpt = document.createElement('option');
+  newOpt.value = NEW_DECK_OPTION_VALUE;
+  newOpt.textContent = '＋ 新規デッキを作成...';
+  els.deckSelect.appendChild(newOpt);
+
+  if (state.selectedDeckId && state.decks.some((d) => d.id === state.selectedDeckId)) {
+    els.deckSelect.value = state.selectedDeckId;
+  } else if (state.decks.length > 0) {
+    state.selectedDeckId = state.decks[0].id;
+    els.deckSelect.value = state.selectedDeckId;
+  } else {
+    els.deckSelect.value = '__auto_create__';
+  }
+}
+
+function setSyncMessage(msg, isError = false) {
+  els.syncStatusMsg.textContent = msg;
+  els.syncStatusMsg.className = `status-msg ${isError ? 'status-err' : 'status-ok'}`;
+  els.syncStatusMsg.classList.remove('hidden');
+}
+
+function setMainError(msg) {
+  if (!msg) {
+    els.mainErrorBox.classList.add('hidden');
+    els.mainErrorBox.textContent = '';
+    return;
+  }
+  els.mainErrorBox.textContent = msg;
+  els.mainErrorBox.classList.remove('hidden');
+}
+
+async function autoSyncFromTangoistTab() {
+  els.autoSyncBtn.disabled = true;
+  setSyncMessage('Tangoist のタブを探しています...', false);
+
+  try {
+    const tabs = await chrome.tabs.query({});
+    const candidateTabs = tabs.filter(
+      (t) => t.url && /^https?:\/\//.test(t.url)
+    );
+
+    let foundData = null;
+
+    for (const tab of candidateTabs) {
+      try {
+        const results = await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: async () => {
+            const byokRaw = localStorage.getItem('tangoist_byok_keys');
+            let authKey = null;
+            let projectRef = null;
+
+            for (let i = 0; i < localStorage.length; i++) {
+              const k = localStorage.key(i);
+              const m = k && k.match(/^sb-([a-z0-9]+)-auth-token$/);
+              if (m) {
+                authKey = k;
+                projectRef = m[1];
+                break;
+              }
+            }
+
+            if (!byokRaw && !authKey) return null;
+
+            const byok = byokRaw ? JSON.parse(byokRaw) : {};
+            const authObj = authKey ? JSON.parse(localStorage.getItem(authKey) || '{}') : null;
+
+            let detectedAnonKey = '';
+            try {
+              const scripts = Array.from(document.querySelectorAll('script[src]'));
+              for (const s of scripts) {
+                if (!s.src || !s.src.startsWith(location.origin)) continue;
+                const txt = await fetch(s.src).then((r) => r.text());
+                const jwtMatches = txt.match(/eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g) || [];
+                for (const token of jwtMatches) {
+                  try {
+                    const payloadPart = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+                    const payload = JSON.parse(atob(payloadPart));
+                    if (payload && payload.role === 'anon') {
+                      detectedAnonKey = token;
+                      if (!projectRef && payload.ref) projectRef = payload.ref;
+                      break;
+                    }
+                  } catch (_) {}
+                }
+                if (detectedAnonKey) break;
+              }
+            } catch (_) {}
+
+            return {
+              geminiApiKey: byok.geminiApiKey || '',
+              projectRef,
+              detectedAnonKey,
+              authObj,
+              tabUrl: location.href,
+            };
+          },
+        });
+
+        const res = results && results[0] && results[0].result;
+        if (res && (res.authObj || res.geminiApiKey)) {
+          foundData = res;
+          if (res.authObj) break;
+        }
+      } catch (_) {}
+    }
+
+    if (!foundData) {
+      setSyncMessage(
+        'Tangoist のタブが見つかりませんでした。別タブで Tangoist を開いてGoogleログインした状態で再度お試しください。',
+        true
+      );
+      return;
+    }
+
+    if (foundData.projectRef) {
+      els.supabaseUrlInput.value = `https://${foundData.projectRef}.supabase.co`;
+    }
+    if (foundData.detectedAnonKey) {
+      els.supabaseAnonKeyInput.value = foundData.detectedAnonKey;
+    }
+    if (foundData.geminiApiKey) {
+      els.geminiKeyInput.value = foundData.geminiApiKey;
+    }
+
+    if (foundData.authObj) {
+      const session = foundData.authObj.access_token
+        ? foundData.authObj
+        : foundData.authObj.currentSession || {};
+      state.accessToken = session.access_token || '';
+      state.refreshToken = session.refresh_token || '';
+      state.expiresAt = session.expires_at || 0;
+      state.user = session.user || null;
+      renderAccountBox();
+    }
+
+    const missingAnon = !els.supabaseAnonKeyInput.value.trim();
+    if (missingAnon) {
+      setSyncMessage(
+        '認証情報とGeminiキーを取得しました！Supabase Anon Key のみ .env から貼り付けて「設定を保存して同期」を押してください。',
+        false
+      );
+    } else {
+      setSyncMessage(
+        'すべての認証情報・APIキーを自動取得しました！「設定を保存して同期」を押してください。',
+        false
+      );
+    }
+  } catch (err) {
+    setSyncMessage(`自動取得エラー: ${err.message || err}`, true);
+  } finally {
+    els.autoSyncBtn.disabled = false;
+  }
+}
+
+async function ensureValidAccessToken() {
+  const cleanUrl = state.supabaseUrl.replace(/\/+$/, '');
+  if (!cleanUrl || !state.supabaseAnonKey) {
+    throw new Error('設定画面で Supabase URL と Anon Key を設定してください。');
+  }
+  if (!state.accessToken) {
+    throw new Error('Tangoist のログインセッションがありません。設定画面から自動取得してください。');
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (state.expiresAt && nowSec > state.expiresAt - 60 && state.refreshToken) {
+    const res = await fetch(`${cleanUrl}/auth/v1/token?grant_type=refresh_token`, {
+      method: 'POST',
+      headers: {
+        apikey: state.supabaseAnonKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ refresh_token: state.refreshToken }),
+    });
+
+    if (!res.ok) {
+      throw new Error('セッションの有効期限が切れました。設定画面で Tangoist タブから再取得してください。');
+    }
+
+    const refreshed = await res.json();
+    state.accessToken = refreshed.access_token;
+    state.refreshToken = refreshed.refresh_token || state.refreshToken;
+    state.expiresAt = refreshed.expires_at || nowSec + 3600;
+    state.user = refreshed.user || state.user;
+    await saveState();
+  }
+
+  return state.accessToken;
+}
+
+async function supabaseFetch(path, options = {}) {
+  const token = await ensureValidAccessToken();
+  const cleanUrl = state.supabaseUrl.replace(/\/+$/, '');
+
+  const headers = {
+    apikey: state.supabaseAnonKey,
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+    ...(options.headers || {}),
+  };
+
+  return fetch(`${cleanUrl}${path}`, {
+    ...options,
+    headers,
+  });
+}
+
+async function syncSupabaseData() {
+  if (!state.user || !state.user.id) {
+    const userRes = await supabaseFetch('/auth/v1/user', { method: 'GET' });
+    if (userRes.ok) {
+      state.user = await userRes.json();
+    }
+  }
+
+  const decksRes = await supabaseFetch(
+    '/rest/v1/decks?select=id,name,description,created_at&order=created_at.desc',
+    { method: 'GET' }
+  );
+  if (!decksRes.ok) {
+    const txt = await decksRes.text();
+    throw new Error(`デッキ取得失敗: ${txt}`);
+  }
+  state.decks = await decksRes.json();
+
+  const PAGE_SIZE = 1000;
+  let offset = 0;
+  const wordSet = new Set();
+
+  while (true) {
+    const cardsRes = await supabaseFetch(
+      `/rest/v1/cards?select=term&order=created_at.asc&limit=${PAGE_SIZE}&offset=${offset}`,
+      { method: 'GET' }
+    );
+    if (!cardsRes.ok) {
+      const txt = await cardsRes.text();
+      throw new Error(`単語取得失敗: ${txt}`);
+    }
+    const rows = await cardsRes.json();
+    rows.forEach((r) => {
+      const norm = normalizeWord(r.term);
+      if (norm) wordSet.add(norm);
+    });
+    if (rows.length < PAGE_SIZE) break;
+    offset += PAGE_SIZE;
+  }
+
+  state.knownWords = Array.from(wordSet);
+  await saveState();
+  renderDecks();
+}
+
+function collectRelevantKnownWords(pageText, knownWords) {
+  const prefixes = new Set();
+  const matches = pageText.toLowerCase().match(/[a-z]{3,}/g) || [];
+  for (const w of matches) {
+    prefixes.add(w.slice(0, 4));
+  }
+
+  const relevant = [];
+  for (const kw of knownWords) {
+    const p = kw.slice(0, 4);
+    if (prefixes.has(p)) {
+      relevant.push(kw);
+    }
+  }
+  return relevant.slice(0, 400);
+}
+
+async function callGeminiJson(systemPrompt, userPrompt) {
+  const apiKey = (state.geminiApiKey || '').trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini API Key を設定してください。');
+  }
+  const model = state.geminiModel || 'gemini-3.5-flash-lite';
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+
+  const makeBody = (withThinking) => {
+    const generationConfig = {
+      responseMimeType: 'application/json',
+    };
+    if (withThinking) {
+      generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
+    }
+    return JSON.stringify({
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+      generationConfig,
+    });
+  };
+
+  let res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: makeBody(true),
+  });
+
+  if (!res.ok && res.status === 400) {
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: makeBody(false),
+    });
+  }
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini API エラー (${res.status}): ${errText.slice(0, 180)}`);
+  }
+
+  const data = await res.json();
+  const parts = data.candidates?.[0]?.content?.parts || [];
+  const rawJson =
+    parts.find((p) => !p.thought && typeof p.text === 'string')?.text || '{}';
+  return JSON.parse(rawJson);
+}
+
+async function handleScanPage() {
+  setMainError('');
+  els.resultsHeader.classList.add('hidden');
+  els.resultsList.innerHTML = '';
+
+  if (!state.geminiApiKey || !state.supabaseUrl || !state.accessToken) {
+    showView('settings');
+    setSyncMessage('先に Tangoist タブとの連携設定を完了してください。', true);
+    return;
+  }
+
+  els.scanPageBtn.disabled = true;
+  els.loadingBox.classList.remove('hidden');
+  els.loadingText.textContent = 'ページ本文とTangoistの既習語を照合中...';
+
+  try {
+    if (state.knownWords.length === 0 || state.decks.length === 0) {
+      await syncSupabaseData();
+    }
+
+    const [activeTab] = await chrome.tabs.query({
+      active: true,
+      currentWindow: true,
+    });
+
+    if (!activeTab || !activeTab.id || !/^https?:\/\//.test(activeTab.url || '')) {
+      throw new Error('このページではテキストを抽出できません。英語のWeb記事を開いて実行してください。');
+    }
+
+    const injected = await chrome.scripting.executeScript({
+      target: { tabId: activeTab.id },
+      files: ['content.js'],
+    });
+
+    const pageData = injected && injected[0] && injected[0].result;
+    if (!pageData || !pageData.text || pageData.text.trim().length < 2) {
+      throw new Error('ページから英文テキストを取得できませんでした。');
+    }
+
+    const knownSet = new Set(state.knownWords);
+
+    if (pageData.mode === 'word') {
+      els.loadingText.textContent = `選択中の「${pageData.text}」をAI辞書で解析中...`;
+      const systemPrompt = `あなたは英語学習者向けの優れた英和辞典編集者です。
+指定された英単語・熟語について、文脈に即した辞書データをJSON形式で返してください。
+出力スキーマ:
+{
+  "items": [
+    {
+      "displayWord": "見出し語（原形または標準表記）",
+      "partOfSpeech": "品詞（例: 名詞 / 動詞）",
+      "cefr": "CEFRレベル（A2/B1/B2/C1/C2）",
+      "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
+      "nuanceJa": "コアイメージや使い分けの簡潔な解説（40文字以内目安）",
+      "contextSnippet": "文脈フレーズ"
+    }
+  ]
+}`;
+      const userPrompt = `対象語: ${pageData.text}\n文脈: ${pageData.contextSentence || ''}`;
+      const parsed = await callGeminiJson(systemPrompt, userPrompt);
+      const items = Array.isArray(parsed.items) ? parsed.items : [];
+      state.extractedItems = items.map((it) => ({
+        ...it,
+        cefr: String(it.cefr || 'B2').trim().toUpperCase(),
+        alreadyKnown: knownSet.has(normalizeWord(it.displayWord)),
+      }));
+      activeCefrFilter = 'ALL';
+      els.cefrFilterSelect.value = 'ALL';
+      renderExtractedItems();
+      return;
+    }
+
+    const relevantKnown = collectRelevantKnownWords(pageData.text, state.knownWords);
+    els.loadingText.textContent = '既習語を除外して重要語を抽出中...';
+
+    const systemPrompt = `あなたは英語語彙習得の専門家です。
+与えられた英語記事のテキストから、学習価値のある未知語・重要語彙・熟語（CEFR B1〜C2）を最大 ${FIXED_MAX_WORDS} 個まで幅広くピックアップし、Tangoist単語帳用のJSONデータを生成してください。
+
+【厳守ルール】
+1. 簡単すぎる基礎語（A1〜A2レベル）や固有名詞は除外し、B1〜C2の重要語・学術語・熟語を漏れなく選んでください。
+2. "displayWord" は必ず辞書の見出し語（動詞・名詞・形容詞などの原形）にしてください。
+3. 以下の【除外リスト（すでに単語帳に登録済みの単語）】に含まれる単語（およびその活用形）は絶対に選ばないでください。
+4. "cefr" は "B1", "B2", "C1", "C2" のいずれかを正確に判定して入れてください。
+5. "meaningJa" は日本の学習者が暗記しやすい簡潔な日本語訳（2〜3個まで・カンマ区切り、最重要義を先頭）にしてください。
+6. "nuanceJa" はコアイメージや語法・ニュアンスの超簡潔な解説（40文字以内目安）にしてください。
+7. "contextSnippet" には記事内でその単語が実際に使われている短いフレーズ（8〜16語程度）を抜粋してください。
+8. 出力は以下のJSONスキーマのみとしてください:
+{
+  "items": [
+    {
+      "displayWord": "conjecture",
+      "partOfSpeech": "名詞",
+      "cefr": "C1",
+      "meaningJa": "推測, 予想, 仮説",
+      "nuanceJa": "確証はないが正しいと推測される命題",
+      "contextSnippet": "Most of them are expressed as conjectures..."
+    }
+  ]
+}`;
+
+    const exclusionText =
+      relevantKnown.length > 0
+        ? `\n\n【除外リスト（すでに単語帳に登録済みの単語）】\n${relevantKnown.join(', ')}`
+        : '';
+
+    const userPrompt = `記事タイトル: ${pageData.title}\n\n記事テキスト:\n${pageData.text}${exclusionText}`;
+
+    const parsed = await callGeminiJson(systemPrompt, userPrompt);
+    const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+
+    const seen = new Set();
+    const filtered = [];
+    for (const item of rawItems) {
+      const norm = normalizeWord(item.displayWord);
+      if (!norm || seen.has(norm) || knownSet.has(norm)) continue;
+      seen.add(norm);
+      filtered.push({
+        displayWord: String(item.displayWord || norm).trim(),
+        partOfSpeech: String(item.partOfSpeech || '').trim(),
+        cefr: String(item.cefr || 'B2').trim().toUpperCase(),
+        meaningJa: String(item.meaningJa || '').trim(),
+        nuanceJa: String(item.nuanceJa || '').trim(),
+        contextSnippet: String(item.contextSnippet || '').trim(),
+        alreadyKnown: false,
+      });
+    }
+
+    state.extractedItems = filtered;
+    activeCefrFilter = 'ALL';
+    els.cefrFilterSelect.value = 'ALL';
+    renderExtractedItems();
+  } catch (err) {
+    setMainError(err.message || '抽出中にエラーが発生しました。');
+  } finally {
+    els.loadingBox.classList.add('hidden');
+    els.scanPageBtn.disabled = false;
+  }
+}
+
+async function ensureTargetDeckId() {
+  const selected = els.deckSelect.value;
+  if (
+    selected &&
+    selected !== '__auto_create__' &&
+    selected !== NEW_DECK_OPTION_VALUE &&
+    state.decks.some((d) => d.id === selected)
+  ) {
+    state.selectedDeckId = selected;
+    await saveState();
+    return selected;
+  }
+  return await createNewDeck('Web多読 (Clipper)', 'Chrome拡張機能から追加した英単語');
+}
+
+async function createNewDeck(name, description = '') {
+  if (!state.user || !state.user.id) {
+    await syncSupabaseData();
+  }
+  const nowIso = new Date().toISOString();
+  const newDeck = {
+    id: `deck-${Date.now()}`,
+    user_id: state.user.id,
+    name,
+    description,
+    color: '#2563eb',
+    icon: 'BookOpen',
+    created_at: nowIso,
+  };
+
+  const res = await supabaseFetch('/rest/v1/decks', {
+    method: 'POST',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify(newDeck),
+  });
+
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new Error(`デッキ作成失敗: ${txt}`);
+  }
+
+  state.decks = [newDeck, ...state.decks];
+  state.selectedDeckId = newDeck.id;
+  await saveState();
+  renderDecks();
+  return newDeck.id;
+}
+
+async function addWordsToTangoist(itemsToAdd) {
+  if (!itemsToAdd || itemsToAdd.length === 0) return;
+  const deckId = await ensureTargetDeckId();
+
+  if (!state.user || !state.user.id) {
+    const userRes = await supabaseFetch('/auth/v1/user', { method: 'GET' });
+    if (userRes.ok) state.user = await userRes.json();
+  }
+
+  const baseTime = Date.now();
+  const cardsPayload = itemsToAdd.map((item, idx) => {
+    const createdIso = new Date(baseTime + idx).toISOString();
+    return {
+      id: `card-${baseTime}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      user_id: state.user.id,
+      deck_id: deckId,
+      term: item.displayWord,
+      definition: item.meaningJa,
+      tts_provider: 'web-speech',
+      front_audio_url: null,
+      back_audio_url: null,
+      fsrs: createInitialFSRS(createdIso),
+      created_at: createdIso,
+    };
+  });
+
+  let cardRes = await supabaseFetch('/rest/v1/cards', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify(cardsPayload),
+  });
+
+  if (!cardRes.ok) {
+    const minimalPayload = cardsPayload.map(
+      ({ tts_provider, front_audio_url, back_audio_url, ...rest }) => rest
+    );
+    cardRes = await supabaseFetch('/rest/v1/cards', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(minimalPayload),
+    });
+    if (!cardRes.ok) {
+      const errTxt = await cardRes.text();
+      throw new Error(`カード保存失敗: ${errTxt}`);
+    }
+  }
+
+  const dictPayload = itemsToAdd.map((item) => ({
+    word: normalizeWord(item.displayWord),
+    display_word: item.displayWord,
+    part_of_speech: item.partOfSpeech,
+    meaning_ja: item.meaningJa,
+    nuance_ja: item.nuanceJa,
+  }));
+
+  await supabaseFetch('/rest/v1/dictionary_entries?on_conflict=word', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify(dictPayload),
+  }).catch(() => {});
+
+  const knownSet = new Set(state.knownWords);
+  itemsToAdd.forEach((item) => {
+    item.alreadyKnown = true;
+    const norm = normalizeWord(item.displayWord);
+    if (norm) knownSet.add(norm);
+  });
+  state.knownWords = Array.from(knownSet);
+  await saveState();
+}
+
+function getFilteredItems() {
+  const all = state.extractedItems || [];
+  if (activeCefrFilter === 'ALL') return all;
+  return all.filter((item) => (item.cefr || '').toUpperCase().startsWith(activeCefrFilter));
+}
+
+function renderExtractedItems() {
+  els.resultsList.innerHTML = '';
+  const allItems = state.extractedItems || [];
+
+  if (allItems.length === 0) {
+    els.resultsHeader.classList.add('hidden');
+    const emptyDiv = document.createElement('div');
+    emptyDiv.className = 'loading-box';
+    emptyDiv.textContent = '新しい未知の重要語は見つかりませんでした！';
+    els.resultsList.appendChild(emptyDiv);
+    return;
+  }
+
+  const visibleItems = getFilteredItems();
+  els.resultsHeader.classList.remove('hidden');
+
+  const remainingCount = visibleItems.filter((i) => !i.alreadyKnown).length;
+  els.resultsCountText.textContent = `${visibleItems.length}語`;
+  els.addAllBtn.disabled = remainingCount === 0;
+  els.addAllBtn.textContent =
+    remainingCount === 0 ? '追加済み ✓' : `${remainingCount}語を一括追加`;
+
+  if (visibleItems.length === 0) {
+    const emptyDiv = document.createElement('div');
+    emptyDiv.className = 'loading-box';
+    emptyDiv.textContent = `${activeCefrFilter} に該当する単語はありません`;
+    els.resultsList.appendChild(emptyDiv);
+    return;
+  }
+
+  visibleItems.forEach((item) => {
+    const card = document.createElement('div');
+    card.className = 'word-card';
+
+    const top = document.createElement('div');
+    top.className = 'word-top';
+
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'word-title-wrap';
+
+    const termSpan = document.createElement('span');
+    termSpan.className = 'word-term';
+    termSpan.textContent = item.displayWord;
+    titleWrap.appendChild(termSpan);
+
+    if (item.partOfSpeech) {
+      const posSpan = document.createElement('span');
+      posSpan.className = 'badge-pos';
+      posSpan.textContent = item.partOfSpeech;
+      titleWrap.appendChild(posSpan);
+    }
+
+    if (item.cefr) {
+      const cefrSpan = document.createElement('span');
+      cefrSpan.className = 'badge-cefr';
+      cefrSpan.textContent = item.cefr;
+      titleWrap.appendChild(cefrSpan);
+    }
+
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = `add-word-btn ${item.alreadyKnown ? 'added' : ''}`;
+    addBtn.disabled = Boolean(item.alreadyKnown);
+    addBtn.textContent = item.alreadyKnown ? '✓ 登録済み' : '＋ 追加';
+
+    addBtn.addEventListener('click', async () => {
+      if (item.alreadyKnown) return;
+      addBtn.disabled = true;
+      addBtn.textContent = '保存中...';
+      try {
+        await addWordsToTangoist([item]);
+        renderExtractedItems();
+      } catch (err) {
+        addBtn.disabled = false;
+        addBtn.textContent = '＋ 追加';
+        setMainError(err.message || '保存に失敗しました。');
+      }
+    });
+
+    top.appendChild(titleWrap);
+    top.appendChild(addBtn);
+    card.appendChild(top);
+
+    const meaningP = document.createElement('div');
+    meaningP.className = 'word-meaning';
+    meaningP.textContent = item.meaningJa;
+    card.appendChild(meaningP);
+
+    if (item.nuanceJa) {
+      const nuanceP = document.createElement('div');
+      nuanceP.className = 'word-nuance';
+      nuanceP.textContent = item.nuanceJa;
+      card.appendChild(nuanceP);
+    }
+
+    if (item.contextSnippet) {
+      const snippetP = document.createElement('div');
+      snippetP.className = 'word-snippet';
+      snippetP.textContent = `"${item.contextSnippet}"`;
+      card.appendChild(snippetP);
+    }
+
+    els.resultsList.appendChild(card);
+  });
+}
+
+async function updateActiveTabDisplay() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab) {
+      els.activeTabTitle.textContent = 'タブが見つかりません';
+      els.activeTabUrl.textContent = '-';
+      return;
+    }
+    const url = tab.url || '';
+    els.activeTabTitle.textContent = tab.title || '（タイトルなし）';
+    els.activeTabUrl.textContent = url || '-';
+    els.activeTabUrl.title = url;
+  } catch {
+    els.activeTabTitle.textContent = '取得エラー';
+    els.activeTabUrl.textContent = '-';
+  }
+}
+
+chrome.tabs.onActivated.addListener(() => {
+  updateActiveTabDisplay();
+});
+
+chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
+  if (tab?.active && (changeInfo.url || changeInfo.title || changeInfo.status === 'complete')) {
+    updateActiveTabDisplay();
+  }
+});
+
+// フィルタードロップダウン変更
+els.cefrFilterSelect.addEventListener('change', () => {
+  activeCefrFilter = els.cefrFilterSelect.value || 'ALL';
+  renderExtractedItems();
+});
+
+els.toggleSettingsBtn.addEventListener('click', () => {
+  const isHidden = els.settingsView.classList.contains('hidden');
+  showView(isHidden ? 'settings' : 'main');
+});
+
+els.closeSettingsBtn.addEventListener('click', () => showView('main'));
+els.autoSyncBtn.addEventListener('click', autoSyncFromTangoistTab);
+
+els.saveSettingsBtn.addEventListener('click', async () => {
+  state.supabaseUrl = els.supabaseUrlInput.value.trim();
+  state.supabaseAnonKey = els.supabaseAnonKeyInput.value.trim();
+  state.geminiApiKey = els.geminiKeyInput.value.trim();
+  state.geminiModel = els.geminiModelSelect.value;
+  await saveState();
+
+  els.saveSettingsBtn.disabled = true;
+  setSyncMessage('Supabaseと同期しています...', false);
+  try {
+    await syncSupabaseData();
+    setSyncMessage(
+      `同期完了！既習 ${state.knownWords.length}語・デッキ ${state.decks.length}件を読み込みました。`,
+      false
+    );
+    setTimeout(() => showView('main'), 700);
+  } catch (err) {
+    setSyncMessage(err.message || '同期に失敗しました。', true);
+  } finally {
+    els.saveSettingsBtn.disabled = false;
+  }
+});
+
+els.deckSelect.addEventListener('change', async () => {
+  if (els.deckSelect.value === NEW_DECK_OPTION_VALUE) {
+    const name = prompt('新しく作成するデッキ名を入力してください:', 'OpenStax / Web多読');
+    if (name && name.trim()) {
+      try {
+        await createNewDeck(name.trim(), 'Chrome拡張機能から追加');
+      } catch (err) {
+        setMainError(err.message);
+        renderDecks();
+      }
+    } else {
+      renderDecks();
+    }
+    return;
+  }
+  state.selectedDeckId = els.deckSelect.value;
+  await saveState();
+});
+
+els.scanPageBtn.addEventListener('click', handleScanPage);
+
+els.addAllBtn.addEventListener('click', async () => {
+  const targets = getFilteredItems().filter((i) => !i.alreadyKnown);
+  if (targets.length === 0) return;
+  els.addAllBtn.disabled = true;
+  els.addAllBtn.textContent = '一括保存中...';
+  try {
+    await addWordsToTangoist(targets);
+    renderExtractedItems();
+  } catch (err) {
+    setMainError(err.message || '一括保存に失敗しました。');
+    renderExtractedItems();
+  }
+});
+
+(async () => {
+  await loadState();
+  renderDecks();
+  updateActiveTabDisplay();
+
+  if (!state.supabaseUrl || !state.supabaseAnonKey || !state.geminiApiKey || !state.accessToken) {
+    showView('settings');
+  } else {
+    showView('main');
+    syncSupabaseData().catch(() => {});
+  }
+})();
+
+// =====================================================
+// ページ上の単語クリック（ダブルクリック / Alt+クリック）受信
+// =====================================================
+let isLookingUpSingleWord = false;
+
+async function lookupSingleWord(rawWord, contextSentence = '') {
+  if (isLookingUpSingleWord) return;
+  setMainError('');
+
+  if (!state.geminiApiKey || !state.supabaseUrl || !state.accessToken) {
+    showView('settings');
+    setSyncMessage('先に Tangoist タブとの連携設定を完了してください。', true);
+    return;
+  }
+
+  isLookingUpSingleWord = true;
+  els.loadingBox.classList.remove('hidden');
+  els.loadingText.textContent = `「${rawWord}」をAI辞書で解析中...`;
+
+  try {
+    if (state.knownWords.length === 0 || state.decks.length === 0) {
+      await syncSupabaseData();
+    }
+
+    const systemPrompt = `あなたは英語学習者向けの優れた英和辞典編集者です。
+指定された英単語・熟語について、文脈に即した辞書データをJSON形式で返してください。
+出力スキーマ:
+{
+  "items": [
+    {
+      "displayWord": "見出し語（原形または標準表記）",
+      "partOfSpeech": "品詞（例: 名詞 / 動詞）",
+      "cefr": "CEFRレベル（A2/B1/B2/C1/C2）",
+      "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
+      "nuanceJa": "コアイメージや使い分けの簡潔な解説（40文字以内目安）",
+      "contextSnippet": "文脈フレーズ"
+    }
+  ]
+}`;
+    const userPrompt = `対象語: ${rawWord}\n文脈: ${contextSentence}`;
+    const parsed = await callGeminiJson(systemPrompt, userPrompt);
+    const items = Array.isArray(parsed.items) ? parsed.items : [];
+    if (items.length === 0) return;
+
+    const knownSet = new Set(state.knownWords);
+    const item = items[0];
+    const norm = normalizeWord(item.displayWord || rawWord);
+
+    const newEntry = {
+      displayWord: String(item.displayWord || rawWord).trim(),
+      partOfSpeech: String(item.partOfSpeech || '').trim(),
+      cefr: String(item.cefr || 'B2').trim().toUpperCase(),
+      meaningJa: String(item.meaningJa || '').trim(),
+      nuanceJa: String(item.nuanceJa || '').trim(),
+      contextSnippet: String(item.contextSnippet || '').trim(),
+      alreadyKnown: knownSet.has(norm),
+    };
+
+    // すでにリストにある場合は重複を除いて先頭へ移動
+    const filteredExisting = (state.extractedItems || []).filter(
+      (existing) => normalizeWord(existing.displayWord) !== norm
+    );
+    state.extractedItems = [newEntry, ...filteredExisting];
+
+    // フィルターで隠れないように「すべて」へ戻して先頭に表示
+    activeCefrFilter = 'ALL';
+    els.cefrFilterSelect.value = 'ALL';
+    renderExtractedItems();
+  } catch (err) {
+    setMainError(err.message || '単語の解析に失敗しました。');
+  } finally {
+    els.loadingBox.classList.add('hidden');
+    isLookingUpSingleWord = false;
+  }
+}
+
+chrome.runtime.onMessage.addListener((message) => {
+  if (message?.type === 'LOOKUP_WORD' && message.word) {
+    lookupSingleWord(message.word, message.contextSentence || '');
+  }
+});
 </file>
 
 <file path="src/types/index.ts">
@@ -12624,1117 +13134,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
 };
 </file>
 
-<file path="src/services/storyService.ts">
-import type {
-  AppSettings,
-  Flashcard,
-  GeneratedStory,
-  StoryCefrLevelType,
-  StoryComprehensionQuestion,
-  StoryLengthType,
-  StoryModelType,
-  StorySentence,
-  StorySyntaxType,
-  StoryThemeType,
-  StoryTTSProviderType,
-  SyntaxNode,
-  SyntaxRole,
-} from '../types';
-import { normalizeDictionaryWord } from './dictionaryService';
-
-export type StoryCardStatusFilter = 'all' | 'new' | 'learning' | 'review';
-
-export interface StoryGeneratorPrefs {
-  deckId: string;
-  statusFilter: StoryCardStatusFilter;
-  model: StoryModelType;
-  ttsProvider: StoryTTSProviderType;
-  length: StoryLengthType;
-  cefrLevel: StoryCefrLevelType;
-  wpmMode: boolean;
-}
-
-export const STORY_GEN_PREFS_KEY = 'tangoist_story_gen_prefs';
-
-const DEFAULT_STORY_PREFS: StoryGeneratorPrefs = {
-  deckId: 'all',
-  statusFilter: 'all',
-  model: 'gemini-4-hydrogen',
-  ttsProvider: 'web-speech',
-  length: 200,
-  cefrLevel: 'B2',
-  wpmMode: false,
-};
-
-const RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
-
-// 混雑時に自動で切り替える無料モデルのフォールバック順
-const FREE_FALLBACK_MODELS: readonly string[] = [
-  'gemini-4-hydrogen',
-  'gemini-3.8-flash',
-  'gemini-3.5-flash-lite',
-];
-
-export function loadStoryGenPrefs(): StoryGeneratorPrefs {
-  if (typeof window === 'undefined') return DEFAULT_STORY_PREFS;
-  try {
-    const raw = localStorage.getItem(STORY_GEN_PREFS_KEY);
-    if (!raw) return DEFAULT_STORY_PREFS;
-    const parsed = JSON.parse(raw);
-
-    const validModels: StoryModelType[] = [
-      'gemini-3.5-flash-lite',
-      'gemini-3.8-flash',
-      'gemini-4-hydrogen',
-    ];
-
-    const validProviders: StoryTTSProviderType[] = [
-      'web-speech',
-      'gemini-tts',
-      'elevenlabs',
-    ];
-    const validStatuses: StoryCardStatusFilter[] = [
-      'all',
-      'new',
-      'learning',
-      'review',
-    ];
-    const validCefrLevels: StoryCefrLevelType[] = [
-      'A1',
-      'A2',
-      'B1',
-      'B2',
-      'C1',
-      'C2',
-    ];
-
-    let resolvedLength = DEFAULT_STORY_PREFS.length;
-    if (typeof parsed.length === 'number' && parsed.length > 0) {
-      resolvedLength = Math.max(30, Math.min(1000, Math.round(parsed.length)));
-    } else if (parsed.length === 'short') {
-      resolvedLength = 80;
-    } else if (parsed.length === 'medium') {
-      resolvedLength = 200;
-    } else if (parsed.length === 'long') {
-      resolvedLength = 300;
-    }
-
-    return {
-      deckId: typeof parsed.deckId === 'string' ? parsed.deckId : 'all',
-      statusFilter: validStatuses.includes(parsed.statusFilter)
-        ? parsed.statusFilter
-        : 'all',
-      model: validModels.includes(parsed.model)
-        ? parsed.model
-        : DEFAULT_STORY_PREFS.model,
-      ttsProvider: validProviders.includes(parsed.ttsProvider)
-        ? parsed.ttsProvider
-        : DEFAULT_STORY_PREFS.ttsProvider,
-      length: resolvedLength,
-      cefrLevel: validCefrLevels.includes(parsed.cefrLevel)
-        ? parsed.cefrLevel
-        : DEFAULT_STORY_PREFS.cefrLevel,
-      wpmMode: Boolean(parsed.wpmMode),
-    };
-  } catch {
-    return DEFAULT_STORY_PREFS;
-  }
-}
-
-const VALID_ROLES = new Set<SyntaxRole>(['S', 'V', 'O', 'C', 'M']);
-
-/**
- * CEFRレベル別の文長・構文・文体制御プロファイル
- * TOEFL風のトピックや論理構成を保ちつつ、言語難度だけをCEFRに厳密に合わせるために使用
- */
-const CEFR_PROFILES: Record<
-  StoryCefrLevelType,
-  {
-    avgWordsPerSentence: number;
-    syntaxRule: string;
-    toneRule: string;
-  }
-> = {
-  A1: {
-    avgWordsPerSentence: 8,
-    syntaxRule:
-      'Use only short, simple sentences (SVO/SVC) in present or simple past tense. Avoid relative clauses, passive voice, and participles. Connect ideas with basic words (and, but, because, so).',
-    toneRule:
-      'Explain the academic topic as if introducing it to a complete beginner using very basic everyday words.',
-  },
-  A2: {
-    avgWordsPerSentence: 10,
-    syntaxRule:
-      'Use simple and basic compound sentences. Keep clauses short. Limit passive voice and avoid nested relative clauses or participial phrases.',
-    toneRule:
-      'Explain the academic topic clearly using high-frequency foundational English, avoiding academic jargon outside the target words.',
-  },
-  B1: {
-    avgWordsPerSentence: 13,
-    syntaxRule:
-      'Use clear sentences with basic subordination (when, if, because, although) and simple relative clauses (who, which, that). Avoid heavy nominalization, nested clauses, or participial modifiers.',
-    toneRule:
-      'Write an accessible introductory academic article (like a graded reader for intermediate learners) with straightforward cause-and-effect explanations.',
-  },
-  B2: {
-    avgWordsPerSentence: 16,
-    syntaxRule:
-      'Use varied sentence structures including relative clauses, passive voice, and clear transitions, while keeping each sentence easy to parse on the first read.',
-    toneRule:
-      'Write a standard university-prep academic passage with clear mechanisms, concrete examples, and contrasting viewpoints.',
-  },
-  C1: {
-    avgWordsPerSentence: 19,
-    syntaxRule:
-      'Use sophisticated academic syntax including participial phrases, appositives, concessive clauses, and cohesive academic transitions.',
-    toneRule:
-      'Write at full official TOEFL iBT / university textbook rigor with nuanced analytical reasoning.',
-  },
-  C2: {
-    avgWordsPerSentence: 21,
-    syntaxRule:
-      'Use nuanced, publication-grade academic syntax with layered subordination, precise hedging, and varied rhetorical pacing.',
-    toneRule:
-      'Write at graduate-level / Scientific American or The Economist analytical depth.',
-  },
-};
-
-/**
- * TOEFL本番準拠の具体ドメイン（B2〜C2用・全20分野）
- */
-const TOEFL_ACADEMIC_DOMAINS = [
-  'Paleontology: fossil formation, extinction events, or evolutionary transitions',
-  'Geology & Glaciology: plate tectonics, volcanic soil, river deltas, or ice-age landforms',
-  'Astronomy: planetary formation, meteorites, lunar craters, or early telescopes',
-  'Meteorology & Atmospheric Science: monsoons, El Niño, jet streams, or cloud and lightning formation',
-  'Animal Behavior & Ecology: bird migration, symbiotic relationships, camouflage, or extreme-environment adaptation',
-  'Botany: seed dispersal mechanisms, forest succession, or plant chemical defenses',
-  'Marine Biology: coral reef ecosystems, hydrothermal vents, or ocean current nutrients',
-  'Archaeology & Anthropology: early agriculture, ancient trade routes, pottery analysis, or early writing systems',
-  'Agricultural & Food History: crop domestication, crop rotation, spice preservation, or the spread of New World crops',
-  'Economic History: medieval guilds, canal/railroad expansion, early banking, or spice/silk trade',
-  'Sociology & Demographics: urbanization during the Industrial Revolution, migration patterns, or shifts in family structure',
-  'Cognitive & Developmental Psychology: infant perception, visual illusions, memory biases, or language acquisition',
-  'Linguistics: language divergence, dialect formation, deciphering ancient scripts, or sign language grammar',
-  'Urban & Environmental History: ancient aqueducts, historical city planning, or desert irrigation systems',
-  'Art History: Renaissance perspective, pigment chemistry, cave paintings, or the impact of photography on painting',
-  'Music & Theater History: evolution of musical instruments, rise of the orchestra, ancient Greek theater, or early opera',
-  'Architecture: Gothic arches, Roman/Islamic domes, acoustic theater design, or early steel skyscrapers',
-  'History of Medicine & Public Health: discovery of germ theory, early vaccines, ancient sanitation, or origins of quarantine',
-  'History of Physics & Chemistry: optics and lenses, early electromagnetism, glass and ceramic chemistry, or thermodynamics',
-  'History of Science & Technology: early timekeeping, navigation instruments, printing press, or ancient metallurgy',
-] as const;
-
-/**
- * TOEFL本番準拠の論理展開パターン（B2〜C2用）
- */
-const TOEFL_RHETORICAL_PATTERNS = [
-  'Theory and Refutation: Present an older, widely accepted scientific or historical theory, introduce specific new evidence that contradicted it, and explain the revised model.',
-  'Causal Chain: Explain how a single environmental shift, geographical feature, or technical innovation triggered a multi-step chain reaction of biological or social changes.',
-  'Comparison and Contrast: Compare two specific species, historical regions, or competing hypotheses to highlight why one succeeded or developed differently from the other.',
-  'Problem and Adaptation: Describe a severe physical constraint or environmental challenge, and analyze the specific biological or engineering mechanisms developed to overcome it.',
-  'Multiple Factors: Analyze a well-defined phenomenon by breaking down two or three distinct contributing factors and clarifying which factor researchers consider most decisive.',
-] as const;
-
-/**
- * CEFRレベルに応じて、言語難度と衝突しないドメインと論理展開のプールを返す
- */
-function getToeflSeedsByCefr(cefr: StoryCefrLevelType): {
-  domains: readonly string[];
-  patterns: readonly string[];
-  hedgingRule: string;
-} {
-  if (cefr === 'A1' || cefr === 'A2') {
-    return {
-      domains: [
-        'how animals survive in very hot deserts or freezing cold places',
-        'how birds, whales, or fish travel long distances every year',
-        'how people in the past built houses, kept food fresh, or traveled by sea',
-        'interesting facts about trees, seeds, volcanoes, or rivers',
-        'simple facts about the moon, stars, seasons, or weather',
-        'how early people made tools, clothes, musical instruments, or simple maps',
-      ],
-      patterns: [
-        'Simple Cause and Effect: Explain one clear reason why something in nature or history happens, using basic words like "because" and "so".',
-        'Simple Comparison: Compare two familiar animals, places, or past-vs-present ways of life.',
-        'Step-by-Step Process: Explain how something works or happens from start to finish in simple chronological order.',
-      ],
-      hedgingRule: '',
-    };
-  }
-
-  if (cefr === 'B1') {
-    return {
-      domains: [
-        'Animal adaptation: migration, camouflage, or desert/arctic survival',
-        'Botany & Ecology: seed dispersal, coral reefs, or how forests recover after fires',
-        'Ancient history: early farming, silk/spice trade routes, or ancient water systems',
-        'Food & Agriculture history: how crops like potatoes or spices spread across continents',
-        'Psychology & Perception: optical illusions, memory tricks, or how babies learn language',
-        'Linguistics: how alphabets developed, why dialects change, or how sign languages work',
-        'Music & Art history: how early instruments, pigments, or theaters were designed',
-        'History of technology: early clocks, printing press, paper making, or sea navigation',
-        'History of medicine: how clean water systems, early vaccines, or quarantine reduced disease',
-        'Economic history: how early coins, postal systems, or railroads changed trade',
-        'Architecture & Cities: how ancient domes, bridges, or desert houses stayed cool',
-        'Earth, Weather & Space: volcanic soil, monsoons, river deltas, meteorites, or tides',
-      ],
-      patterns: [
-        'Problem and Adaptation: Describe a real-world physical or historical challenge and how a species or society solved it.',
-        'Causal Chain: Explain how one real change in nature or history led to a clear series of results.',
-        'Comparison and Contrast: Compare two real species, historical regions, or methods to show why they developed differently.',
-      ],
-      hedgingRule: '',
-    };
-  }
-
-  // B2, C1, C2
-  return {
-    domains: TOEFL_ACADEMIC_DOMAINS,
-    patterns: TOEFL_RHETORICAL_PATTERNS,
-    hedgingRule:
-      'Use authentic academic framing and hedging where appropriate (e.g., "Researchers initially assumed...", "Evidence suggests...", "One limitation of this view is...").',
-  };
-}
-
-/**
- * 偏りのないランダムシャッフル（Fisher-Yates）
- */
-function shuffleArray<T>(items: readonly T[]): T[] {
-  const arr = [...items];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
-
-/**
- * Gemini API レスポンスから thought パートを除外し、分割されたすべてのテキストパートを結合して取得する
- */
-function extractNonThoughtText(data: any): string {
-  const parts = data?.candidates?.[0]?.content?.parts;
-  if (!Array.isArray(parts)) return '';
-  return parts
-    .filter((p: any) => !p?.thought && typeof p?.text === 'string')
-    .map((p: any) => p.text)
-    .join('');
-}
-
-function sanitizeSyntaxNodes(rawNodes: any): SyntaxNode[] {
-  if (!Array.isArray(rawNodes)) return [];
-  const result: SyntaxNode[] = [];
-
-  for (const item of rawNodes) {
-    if (!item || typeof item !== 'object') continue;
-    const role: SyntaxRole | undefined = VALID_ROLES.has(item.role)
-      ? item.role
-      : undefined;
-
-    if (Array.isArray(item.children) && item.children.length > 0) {
-      const cleanedChildren = sanitizeSyntaxNodes(item.children);
-      if (cleanedChildren.length > 0) {
-        result.push({ role, children: cleanedChildren });
-      }
-    } else if (typeof item.text === 'string' && item.text.length > 0) {
-      result.push({ role, text: item.text });
-    }
-  }
-  return result;
-}
-
-/**
- * タスクに応じた思考レベルを返す（ストーリー生成・高難度問題生成時は一段階引き上げ）
- */
-function getThinkingLevel(
-  model: string,
-  forStoryGeneration = false
-): 'minimal' | 'low' | 'medium' {
-  if (forStoryGeneration) {
-    if (model === 'gemini-3.5-flash-lite') return 'low';
-    return 'medium';
-  }
-  if (model === 'gemini-3.5-flash-lite') return 'minimal';
-  return 'low';
-}
-
-/**
- * 混雑時（429 / 503等）に自動で待機リトライ＆無料3モデルへ順番にフォールバックする Gemini API 呼び出しヘルパー
- */
-async function fetchGeminiWithRetry(
-  primaryModel: StoryModelType,
-  apiKey: string,
-  payload: Record<string, any>,
-  errorPrefix: string,
-  forStoryGeneration = false
-): Promise<any> {
-  const candidateModels = Array.from(
-    new Set<string>([primaryModel, ...FREE_FALLBACK_MODELS])
-  );
-
-  let lastStatus = 0;
-  let lastErrText = '';
-
-  for (let mIdx = 0; mIdx < candidateModels.length; mIdx++) {
-    const currentModel = candidateModels[mIdx];
-    const maxAttempts = mIdx === 0 ? 2 : 2;
-
-    const requestBody = {
-      ...payload,
-      generationConfig: {
-        ...(payload.generationConfig || {}),
-        thinkingConfig: {
-          thinkingLevel: getThinkingLevel(currentModel, forStoryGeneration),
-        },
-      },
-    };
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${currentModel}:generateContent?key=${apiKey}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(requestBody),
-          }
-        );
-
-        if (res.ok) {
-          return await res.json();
-        }
-
-        lastStatus = res.status;
-        lastErrText = await res.text();
-
-        // APIキー不正などのリトライ不可能なエラーは即座に終了
-        if (!RETRYABLE_STATUS_CODES.has(res.status)) {
-          throw new Error(`${errorPrefix}: ${lastErrText}`);
-        }
-      } catch (err: any) {
-        if (err?.message?.startsWith(errorPrefix)) {
-          throw err;
-        }
-        lastErrText = err?.message || 'ネットワークエラー';
-      }
-
-      if (attempt < maxAttempts) {
-        const waitMs = 1200 * attempt + Math.floor(Math.random() * 400);
-        await new Promise((resolve) => setTimeout(resolve, waitMs));
-      }
-    }
-
-    if (mIdx < candidateModels.length - 1) {
-      console.warn(
-        `[Gemini] ${currentModel} が混雑のため ${candidateModels[mIdx + 1]} へフォールバックします (status: ${lastStatus})`
-      );
-    }
-  }
-
-  if (lastStatus === 429 || lastStatus === 503) {
-    throw new Error(
-      `${errorPrefix}: 無料モデルにアクセスが集中しています。数秒待ってからもう一度お試しください。`
-    );
-  }
-  throw new Error(`${errorPrefix}: ${lastErrText}`);
-}
-
-/**
- * 英文テキストを1文ずつの配列に自動分割する
- */
-function splitEnglishIntoSentences(bodyText: string): string[] {
-  const normalized = bodyText.replace(/\s+/g, ' ').trim();
-  if (!normalized) return [];
-
-  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
-    const segmenter = new (Intl as any).Segmenter('en', {
-      granularity: 'sentence',
-    });
-    const segments = Array.from(segmenter.segment(normalized))
-      .map((seg: any) => String(seg.segment).trim())
-      .filter(Boolean);
-    if (segments.length > 0) {
-      return segments;
-    }
-  }
-
-  return normalized
-    .split(/(?<=[.!?]["']?)\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
-/**
- * 渡されたターゲット単語のうち、実際に本文中に使われた単語を自動検出する
- */
-function detectUsedTargetTerms(
-  candidateCards: Flashcard[],
-  fullBodyText: string,
-  fallbackCards: Flashcard[]
-): string[] {
-  const lowerBody = fullBodyText.toLowerCase();
-  const used: string[] = [];
-
-  for (const card of candidateCards) {
-    const rawTerm = card.term.trim();
-    if (!rawTerm) continue;
-    const lowerTerm = rawTerm.toLowerCase();
-
-    if (lowerTerm.includes(' ')) {
-      if (lowerBody.includes(lowerTerm)) {
-        used.push(rawTerm);
-      }
-    } else {
-      const escaped = lowerTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      let stem = escaped;
-      if (lowerTerm.endsWith('y') && lowerTerm.length >= 3) {
-        stem = escaped.slice(0, -1);
-      } else if (lowerTerm.length > 4) {
-        stem = escaped.slice(0, -1);
-      }
-      const regex = new RegExp(`\\b${stem}[a-z'-]*\\b`, 'i');
-      if (regex.test(fullBodyText)) {
-        used.push(rawTerm);
-      }
-    }
-  }
-
-  return used.length > 0 ? used : fallbackCards.map((c) => c.term);
-}
-
-/**
- * 総語数（延べ語数）を数えるヘルパー
- */
-export function countTotalWordsInSentences(sentences: StorySentence[]): number {
-  return sentences
-    .map((s) => s.en)
-    .join(' ')
-    .split(/\s+/)
-    .filter(Boolean).length;
-}
-
-/**
- * ユニーク英単語数（異なり語数）を数えるヘルパー
- */
-export function countUniqueWordsInSentences(sentences: StorySentence[]): number {
-  const uniqueWords = new Set<string>();
-  for (const s of sentences) {
-    const tokens = s.en.split(/\s+/);
-    for (const token of tokens) {
-      const clean = normalizeDictionaryWord(token);
-      if (clean) uniqueWords.add(clean);
-    }
-  }
-  return uniqueWords.size;
-}
-
-/**
- * 1. プレーンテキストで英文ストーリーのみを生成（TOEFL特化トピック × 手動選択CEFR準拠）
- */
-export async function generateStoryFromCards(
-  cards: Flashcard[],
-  model: StoryModelType,
-  length: StoryLengthType,
-  wordCount: number,
-  _theme: StoryThemeType,
-  cefrLevel: StoryCefrLevelType,
-  _syntax: StorySyntaxType,
-  ttsProvider: StoryTTSProviderType,
-  settings: AppSettings,
-  wpmMode = false,
-  existingTitles: string[] = [],
-  _existingStories: GeneratedStory[] = [],
-  retryCount = 0
-): Promise<GeneratedStory> {
-  if (cards.length === 0) {
-    throw new Error('単語が登録されていません。先に単語を追加してください。');
-  }
-
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを設定してください。');
-  }
-
-  const targetCefr: StoryCefrLevelType = cefrLevel || 'B2';
-  const cefrProfile = CEFR_PROFILES[targetCefr];
-
-  const targetWords = Math.max(
-    30,
-    Math.min(4000, Math.round(Number(length) || 200))
-  );
-  // LLMは指定より2割ほど短く書く癖があるため、プロンプト上は少し多めに指示する
-  const promptTargetWords = Math.round(targetWords * 1.2);
-  const minWords = Math.round(targetWords * 1.15);
-  const maxWords = Math.round(targetWords * 1.45);
-
-  const targetPickCount = Math.max(
-    1,
-    Math.min(cards.length, Math.round(Number(wordCount) || 4))
-  );
-
-  const candidatePoolSize = Math.min(
-    cards.length,
-    Math.max(targetPickCount, Math.min(90, Math.round(targetPickCount * 1.8)))
-  );
-
-  const shuffled = shuffleArray(cards);
-  const candidateCards = shuffled.slice(0, candidatePoolSize);
-  const fallbackCards = candidateCards.slice(0, targetPickCount);
-
-  const wordListStr = candidateCards
-    .map((c) => `- ${c.term} (${c.definition})`)
-    .join('\n');
-
-  const vocabRequirementRule =
-    candidatePoolSize > targetPickCount
-      ? `From the ${candidatePoolSize} candidate words below, select the ${targetPickCount} words that fit together most naturally within your chosen topic, and weave ALL ${targetPickCount} selected words evenly across the paragraphs with authentic collocations. Never force incompatible words awkwardly.`
-      : `Naturally incorporate ALL ${targetPickCount} target words evenly across the paragraphs in authentic contexts with natural collocations.`;
-
-  const avgWordsPerSentence = cefrProfile.avgWordsPerSentence;
-  const approxTotalSentences = Math.max(
-    3,
-    Math.round(promptTargetWords / avgWordsPerSentence)
-  );
-  // 1段落あたり約90語を目安に段落数を決める（LLMが自然な長さで書きやすい段落数）
-  const approxParagraphs =
-    targetWords < 110
-      ? 1
-      : targetWords < 220
-      ? 2
-      : Math.min(10, Math.max(3, Math.round(promptTargetWords / 90)));
-  const sentencesPerParagraph = Math.max(
-    2,
-    Math.round(approxTotalSentences / approxParagraphs)
-  );
-
-  // CEFRレベルに応じたドメイン候補（3つ）と論理展開（1つ）をランダム抽選
-  const toeflSeeds = getToeflSeedsByCefr(targetCefr);
-  const pickedDomains = shuffleArray(toeflSeeds.domains).slice(0, 3);
-  const pickedPattern =
-    toeflSeeds.patterns[Math.floor(Math.random() * toeflSeeds.patterns.length)];
-
-  const themeAndCraftRule = `Analyze the candidate vocabulary first, then choose ONE narrow, concrete subject that naturally fits the selected words. Strongly prefer one of these domains if it fits: (${pickedDomains.join(' / ')}). If none fit, pick an equally specific, non-generic university textbook subject.
-- Nonfiction Only: Write strictly as an objective textbook or encyclopedia article about real-world phenomena, mechanisms, or history. NEVER write a fictional story (no "Long ago, a group of scientists...", no invented characters, and no moral/happy endings where people feel proud, ashamed, or live peacefully).
-- Anchor Subject: Focus the entire passage on ONE specific species, historical era, geographical region, or physical mechanism rather than surveying a broad topic generally.
-- Mandatory Rhetorical Structure: ${pickedPattern}
-- Anti-Cliché Domains: Strictly avoid modern pop-science or tech-blog clichés (e.g., social media attention spans, smartphones, remote work, generic AI taking jobs, honeybee decline, urban heat islands, Roman concrete, generic climate-change activism).
-- Academic Tone & CEFR Calibration: Strictly adapt all English language difficulty to CEFR ${targetCefr}. ${cefrProfile.toneRule} ${toeflSeeds.hedgingRule}`;
-
-  const cefrCalibrationInstruction = `Surrounding Vocabulary Level (Strict CEFR ${targetCefr}): Write ALL surrounding non-target prose strictly within CEFR ${targetCefr} vocabulary so the reader can read comfortably without needing a dictionary for non-target words. Never introduce specialized, technical, or rare domain-specific terms unless they are in the target word list—always explain specialized concepts using plain CEFR ${targetCefr} words instead. Frame each target word with clear contextual clues (appositives, contrast, or cause-and-effect).`;
-
-  const cleanExistingTitles = existingTitles
-    .map((t) => t.trim())
-    .filter(Boolean)
-    .slice(0, 25);
-
-  const duplicateTitleRule =
-    cleanExistingTitles.length > 0
-      ? `\n9. NEVER reuse, modify, or write about the SAME underlying subject matter as any of these already-used passages: ${cleanExistingTitles
-          .map((t) => `"${t}"`)
-          .join(', ')}.`
-      : '';
-
-  const retryLengthEmphasis =
-    retryCount > 0
-      ? `\nCRITICAL: Your previous attempt was far too short. Fully develop every paragraph with concrete explanations and examples so the body text reaches AT LEAST ${minWords} words (${approxTotalSentences} full sentences).`
-      : '';
-
-  const systemPrompt = `You are an expert English graded-reader author specializing in TOEFL-style academic topics.
-Your job is to write cohesive, informative, and genuinely engaging TOEFL-themed passages whose TOPIC and LOGIC are academic, while strictly controlling the English language difficulty (vocabulary, sentence length, and syntax) to CEFR ${targetCefr}.
-Write in PLAIN TEXT (NO JSON, NO Markdown, NO bolding/asterisks, NO Japanese).
-
-【Strict Constraints】
-1. Length & Structure: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${promptTargetWords} words). Structure it into ${approxParagraphs} well-developed paragraph(s) of roughly ${sentencesPerParagraph} full sentences each (around ${approxTotalSentences} sentences in total). Distribute the target vocabulary evenly from the first paragraph to the last—do NOT wrap up prematurely once you use the target words.${retryLengthEmphasis}
-2. ${cefrCalibrationInstruction}
-3. Syntactic Complexity (Strict CEFR ${targetCefr}): Aim for an average of ~${avgWordsPerSentence} words per sentence. ${cefrProfile.syntaxRule}
-4. Target Vocabulary: ${vocabRequirementRule}
-5. Domain & Craft: ${themeAndCraftRule}
-6. Anti-Cliché Rule: Ban generic AI throat-clearing openings ("Long ago...", "In today's fast-paced world...", "Throughout human history...", "Have you ever wondered...", "In a bustling city...") and ban preachy summary endings ("Ultimately, this reminds us that...", "In conclusion, it is clear that...").
-7. NO Preamble / NO Word Lists: Do NOT output your topic analysis, word selection, numbered lists, or any planning notes. Start directly with the passage inside <passage> tags.
-8. Metadata Last: AFTER closing the </passage> tag, output a single metadata line at the very end:
-   - \`TITLE: <Your Specific English Title reflecting the exact subject or mechanism>\`${duplicateTitleRule}
-
-【Output Format】
-<passage>
-<Paragraph 1 of English passage>
-
-<Paragraph 2+ of English passage if multi-paragraph>
-</passage>
-
-TITLE: <Your Specific English Title>`;
-
-  const userPrompt = `Target word count: ${promptTargetWords} words (${minWords}–${maxWords} words, ~${approxTotalSentences} sentences across ${approxParagraphs} paragraph(s))
-Strict language level: CEFR ${targetCefr} (~${avgWordsPerSentence} words/sentence)
-
-Candidate target words:
-${wordListStr}
-
-Select the best-fitting TOEFL-style academic topic for these words, write the English passage strictly at CEFR ${targetCefr} inside <passage>...</passage> tags with NO preamble or word lists, and put the "TITLE: ..." line at the very end.`;
-
-  const data = await fetchGeminiWithRetry(
-    model,
-    apiKey,
-    {
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-      generationConfig: {
-        temperature: 0.8,
-        maxOutputTokens: 8192,
-      },
-    },
-    'Gemini API エラー',
-    true
-  );
-
-  const rawText = extractNonThoughtText(data);
-
-  // <passage>...</passage> タグがある場合は中身だけを確実に抽出する
-  const passageMatch = rawText.match(/<passage>([\s\S]*?)<\/passage>/i);
-  const targetRawText = passageMatch ? passageMatch[1] : rawText;
-
-  const lines = targetRawText
-    .split(/\r?\n/)
-    .map((l: string) => l.replace(/^\*\*|\*\*$/g, '').trim())
-    .filter(Boolean);
-
-  if (lines.length === 0) {
-    throw new Error('ストーリーの生成結果が空でした。もう一度お試しください。');
-  }
-
-  let titleEn = 'Untitled Story';
-  let bodyLines = [...lines];
-
-  // TITLE: 行はタグ外の rawText 全体から探す
-  const titleMatch = rawText.match(/^TITLE\s*:\s*(.+)$/im);
-  if (titleMatch) {
-    titleEn = titleMatch[1].trim() || 'Untitled Story';
-  }
-
-  // 万が一 <passage> タグが出なかった場合でも TITLE: 行を本文から除外する
-  let titleLineIdx = -1;
-  for (let i = bodyLines.length - 1; i >= 0; i--) {
-    if (/^TITLE\s*:/i.test(bodyLines[i])) {
-      titleLineIdx = i;
-      break;
-    }
-  }
-
-  if (titleLineIdx !== -1) {
-    if (!titleMatch) {
-      titleEn =
-        bodyLines[titleLineIdx].replace(/^TITLE\s*:/i, '').trim() ||
-        'Untitled Story';
-    }
-    bodyLines.splice(titleLineIdx, 1);
-  } else if (
-    !passageMatch &&
-    bodyLines.length > 1 &&
-    bodyLines[0].split(/\s+/).length <= 12 &&
-    !/[.!?]["']?$/.test(bodyLines[0])
-  ) {
-    titleEn = bodyLines[0].replace(/^#+\s*/, '').trim() || 'Untitled Story';
-    bodyLines = bodyLines.slice(1);
-  }
-
-  titleEn =
-    titleEn.replace(/^["'#*\s]+|["'*\s]+$/g, '').trim() || 'Untitled Story';
-
-  const fullBodyText = bodyLines.join(' ');
-  const enSentences = splitEnglishIntoSentences(fullBodyText);
-
-  if (enSentences.length === 0) {
-    throw new Error('ストーリーの本文抽出に失敗しました。もう一度お試しください。');
-  }
-
-  const sentences: StorySentence[] = enSentences.map((en) => ({
-    en,
-    ja: '',
-  }));
-
-  const totalWordCount = countTotalWordsInSentences(sentences);
-
-  // 極端に短い出力（目標語数の85%未満）が返ってきた場合、1回だけ自動リトライする
-  if (totalWordCount < Math.round(targetWords * 0.85) && retryCount < 1) {
-    return generateStoryFromCards(
-      cards,
-      model,
-      length,
-      wordCount,
-      _theme,
-      targetCefr,
-      _syntax,
-      ttsProvider,
-      settings,
-      wpmMode,
-      existingTitles,
-      _existingStories,
-      retryCount + 1
-    );
-  }
-
-  const usedTerms = detectUsedTargetTerms(
-    candidateCards,
-    fullBodyText,
-    fallbackCards
-  );
-  const uniqueWordCount = countUniqueWordsInSentences(sentences);
-
-  return {
-    id: `story-${Date.now()}`,
-    titleEn,
-    titleJa: '',
-    sentences,
-    usedTerms,
-    model,
-    length: targetWords,
-    cefrLevel: targetCefr,
-    ttsProvider,
-    lookedUpWords: [],
-    totalWordCount,
-    uniqueWordCount,
-    comprehensionRate: 100,
-    wpmMode,
-    createdAt: new Date().toISOString(),
-  };
-}
-
-/**
- * 2. オンデマンド翻訳：ユーザーが「翻訳」ボタンを押したときに1文ずつの日本語訳を生成
- */
-export async function translateStorySentences(
-  titleEn: string,
-  sentences: StorySentence[],
-  model: StoryModelType,
-  settings: AppSettings
-): Promise<{ titleJa: string; sentences: StorySentence[] }> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを登録してください。');
-  }
-  if (sentences.length === 0) {
-    return { titleJa: '', sentences };
-  }
-
-  const systemPrompt = `You are a professional English-to-Japanese translator for language learners.
-Translate the given English title and numbered English sentences into natural, accurate, readable Japanese that matches the tone and register of the passage.
-
-【Rules】
-1. Translate every numbered sentence 1-to-1 while preserving natural context flow and consistent style (e.g., だ・である調 for academic/expository passages) across sentences.
-2. Output strictly valid JSON matching this schema:
-{
-  "titleJa": "タイトルの自然な日本語訳",
-  "translations": [
-    { "idx": 0, "ja": "0番目の文の日本語訳" }
-  ]
-}`;
-
-  const numberedText = sentences
-    .map((s, idx) => `[${idx}] ${s.en}`)
-    .join('\n');
-
-  const data = await fetchGeminiWithRetry(
-    model,
-    apiKey,
-    {
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text: `Title: ${titleEn}\n\nSentences:\n${numberedText}`,
-            },
-          ],
-        },
-      ],
-      generationConfig: {
-        responseMimeType: 'application/json',
-      },
-    },
-    '翻訳 API エラー',
-    false
-  );
-
-  const rawJsonText = extractNonThoughtText(data) || '{}';
-
-  const parsed = JSON.parse(rawJsonText);
-  const transList: any[] = Array.isArray(parsed.translations)
-    ? parsed.translations
-    : [];
-
-  const jaByIdx = new Map<number, string>();
-  transList.forEach((item, fallbackIdx) => {
-    const idx = typeof item?.idx === 'number' ? item.idx : fallbackIdx;
-    if (typeof item?.ja === 'string' && item.ja.trim()) {
-      jaByIdx.set(idx, item.ja.trim());
-    }
-  });
-
-  const updatedSentences = sentences.map((s, idx) => ({
-    ...s,
-    ja: jaByIdx.get(idx) || s.ja || '',
-  }));
-
-  return {
-    titleJa: String(parsed.titleJa || '').trim(),
-    sentences: updatedSentences,
-  };
-}
-
-/**
- * 3. オンデマンドSVOC解析：全文章の多重構造（入れ子）SVOC解析を行う
- */
-export async function analyzeStorySyntax(
-  sentences: StorySentence[],
-  model: StoryModelType,
-  settings: AppSettings
-): Promise<StorySentence[]> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey || sentences.length === 0) {
-    return sentences;
-  }
-
-  const systemPrompt = `You are an expert English syntax analyzer for Japanese learners.
-Analyze the clause-level syntactic structure (S, V, O, C, M) of each given English sentence, supporting nested (embedded) clauses such as relative clauses, noun clauses, adverbial clauses, and participial phrases.
-
-【Rules】
-1. Preserve the EXACT original text, spacing, and punctuation of every sentence. Concatenating all leaf "text" values in "nodes" must reproduce the exact input sentence.
-2. "role" must be one of "S" (Subject), "V" (Verb), "O" (Object), "C" (Complement), or "M" (Modifier / Conjunction / Prepositional phrase / Adverbial clause).
-3. Support nesting up to 2 levels: if a Subject ("S"), Object ("O"), Complement ("C"), or Modifier ("M") contains an embedded clause, nest its inner "S", "V", "O", "C", "M" inside "children".
-4. Keep plain connectors/punctuation without a syntactic role as leaf nodes \`{ "text": "..." }\` (omit "role").
-5. Output strictly valid JSON matching this schema:
-{
-  "results": [
-    {
-      "sentenceIdx": 0,
-      "nodes": [
-        {
-          "role": "S",
-          "children": [
-            { "text": "The book " },
-            {
-              "role": "M",
-              "children": [
-                { "text": "that " },
-                { "role": "S", "text": "they " },
-                { "role": "V", "text": "found " },
-                { "role": "M", "text": "yesterday" }
-              ]
-            }
-          ]
-        },
-        { "text": " " },
-        { "role": "V", "text": "was" },
-        { "text": " " },
-        { "role": "C", "text": "very interesting." }
-      ]
-    }
-  ]
-}`;
-
-  const numberedSentences = sentences
-    .map((s, idx) => `[${idx}] ${s.en}`)
-    .join('\n');
-
-  const data = await fetchGeminiWithRetry(
-    model,
-    apiKey,
-    {
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: `Sentences:\n${numberedSentences}` }],
-        },
-      ],
-      generationConfig: {
-        responseMimeType: 'application/json',
-      },
-    },
-    'SVOC解析 API エラー',
-    false
-  );
-
-  const rawJsonText = extractNonThoughtText(data) || '{}';
-
-  const parsed = JSON.parse(rawJsonText);
-  const resultsList: any[] = Array.isArray(parsed.results)
-    ? parsed.results
-    : [];
-
-  const nodesByIdx = new Map<number, SyntaxNode[]>();
-  resultsList.forEach((item, fallbackIdx) => {
-    const idx =
-      typeof item?.sentenceIdx === 'number' ? item.sentenceIdx : fallbackIdx;
-    const cleaned = sanitizeSyntaxNodes(item?.nodes);
-    if (cleaned.length > 0) {
-      nodesByIdx.set(idx, cleaned);
-    }
-  });
-
-  return sentences.map((s, idx) => ({
-    ...s,
-    syntaxNodes: nodesByIdx.get(idx) ?? s.syntaxNodes,
-  }));
-}
-
-/**
- * 4. WPM測定用：読んでいる最中にバックグラウンドで理解度確認問題（英語4択・4問・論理読解特化）を生成する
- */
-export async function generateStoryComprehensionQuestions(
-  titleEn: string,
-  sentences: StorySentence[],
-  model: StoryModelType,
-  settings: AppSettings
-): Promise<StoryComprehensionQuestion[]> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey || sentences.length === 0) return [];
-
-  const fullText = sentences.map((s) => s.en).join(' ');
-
-  const systemPrompt = `You are a senior test item writer for TOEFL iBT and GRE Reading Comprehension.
-Create EXACTLY 4 challenging multiple-choice questions ENTIRELY IN ENGLISH to rigorously verify that the reader grasped the passage's logical progression, underlying arguments, and implicit connections—not just surface-level vocabulary matching.
-
-【Question Design Requirements (4 Distinct Logical Angles)】
-Design 4 questions covering distinct higher-order comprehension skills suited to the passage:
-1. Causal / Mechanism Logic: Test how a specific cause, process, or condition leads to an outcome, or what would logically happen if a variable changed.
-2. Rhetorical Purpose / Logical Function: Ask WHY the author mentions a particular example, contrast, or detail in relation to the broader argument (e.g., "Why does the author mention X?", "How does the second part relate to the first?").
-3. Inference / Implication: Ask what can be logically inferred from the passage, even though it is not stated verbatim.
-4. Synthesis / Contrast / Exception (or Main Logical Claim): Test the overarching thesis, a subtle contrast between viewpoints, or an "All of the following EXCEPT" / nuance question.
-
-【Strict Quality Rules】
-1. Language: "questionEn" and ALL 4 "options" MUST be written strictly in natural, academic English. Write "explanationJa" in concise Japanese explaining the logical basis for the correct answer and why the distractors are flawed.
-2. Anti-Skimming & Paraphrasing: NEVER create questions answerable by simple keyword matching. The correct option MUST paraphrase the passage's logic rather than copying phrases verbatim.
-3. High-Quality Distractors: Make all 3 wrong options highly plausible to a superficial reader by using:
-   - Reversed cause-and-effect or misattributed relationships
-   - Overgeneralization / extreme claims not supported by the text
-   - True details from the passage that do NOT actually answer the specific question asked
-   - Subtle distortions of the author's tone or logical scope
-4. Balanced Options: All 4 options must be similar in length, grammatical structure, and specificity so the correct answer does not stand out visually.
-5. "correctIndex" must be an integer from 0 to 3.
-
-【Output Format】
-Output strictly valid JSON matching this schema:
-{
-  "questions": [
-    {
-      "questionEn": "English question stem...",
-      "options": [
-        "English option 1",
-        "English option 2",
-        "English option 3",
-        "English option 4"
-      ],
-      "correctIndex": 0,
-      "explanationJa": "正解の論理的根拠と、誤答選択肢がなぜ不適切かの簡潔な解説（日本語）"
-    }
-  ]
-}`;
-
-  const data = await fetchGeminiWithRetry(
-    model,
-    apiKey,
-    {
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: `Title: ${titleEn}\n\nPassage:\n${fullText}` }],
-        },
-      ],
-      generationConfig: {
-        responseMimeType: 'application/json',
-      },
-    },
-    '確認問題の生成に失敗しました',
-    true
-  );
-
-  const rawJson = extractNonThoughtText(data) || '{}';
-  const parsed = JSON.parse(rawJson);
-
-  if (!Array.isArray(parsed.questions)) return [];
-
-  return parsed.questions.slice(0, 4).map((q: any) => {
-    const questionText = String(
-      q.questionEn || q.question || q.questionJa || ''
-    ).trim();
-    const rawOptions: string[] = Array.isArray(q.options)
-      ? q.options.slice(0, 4).map((o: any) => String(o).trim())
-      : [];
-    const origCorrectIdx = Math.max(
-      0,
-      Math.min(Math.max(0, rawOptions.length - 1), Number(q.correctIndex) || 0)
-    );
-
-    if (rawOptions.length === 4) {
-      const indexedOptions = rawOptions.map((text, idx) => ({
-        text,
-        isCorrect: idx === origCorrectIdx,
-      }));
-      const shuffledOptions = shuffleArray(indexedOptions);
-      const newCorrectIdx = shuffledOptions.findIndex((item) => item.isCorrect);
-
-      return {
-        questionJa: questionText,
-        options: shuffledOptions.map((item) => item.text),
-        correctIndex: newCorrectIdx >= 0 ? newCorrectIdx : 0,
-        explanationJa: String(q.explanationJa || q.explanation || '').trim(),
-      };
-    }
-
-    return {
-      questionJa: questionText,
-      options: rawOptions,
-      correctIndex: origCorrectIdx,
-      explanationJa: String(q.explanationJa || q.explanation || '').trim(),
-    };
-  });
-}
-
-/**
- * ストーリー内のユニーク英単語数と、一度でも辞書を引いたユニーク単語数から理解率(%)を算出
- */
-export function calculateStoryComprehensionRate(story: GeneratedStory): {
-  rate: number;
-  unknownCount: number;
-  totalUnique: number;
-} {
-  const uniqueWordsInStory = new Set<string>();
-  for (const s of story.sentences) {
-    const tokens = s.en.split(/\s+/);
-    for (const token of tokens) {
-      const clean = normalizeDictionaryWord(token);
-      if (clean) uniqueWordsInStory.add(clean);
-    }
-  }
-
-  const totalUnique =
-    uniqueWordsInStory.size > 0
-      ? uniqueWordsInStory.size
-      : typeof story.uniqueWordCount === 'number'
-      ? story.uniqueWordCount
-      : 0;
-
-  if (totalUnique === 0) {
-    return { rate: 100, unknownCount: 0, totalUnique: 0 };
-  }
-
-  const lookedUpSet = new Set(story.lookedUpWords || []);
-  let unknownCount = 0;
-  for (const word of lookedUpSet) {
-    if (uniqueWordsInStory.size === 0 || uniqueWordsInStory.has(word)) {
-      unknownCount++;
-    }
-  }
-
-  const rawRate = ((totalUnique - unknownCount) / totalUnique) * 100;
-  const rate = Math.max(0, Math.round(rawRate * 10) / 10);
-
-  return { rate, unknownCount, totalUnique };
-}
-</file>
-
 <file path="src/components/StoryTab.tsx">
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
@@ -15778,6 +15177,1117 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     </div>
   );
 };
+</file>
+
+<file path="src/services/storyService.ts">
+import type {
+  AppSettings,
+  Flashcard,
+  GeneratedStory,
+  StoryCefrLevelType,
+  StoryComprehensionQuestion,
+  StoryLengthType,
+  StoryModelType,
+  StorySentence,
+  StorySyntaxType,
+  StoryThemeType,
+  StoryTTSProviderType,
+  SyntaxNode,
+  SyntaxRole,
+} from '../types';
+import { normalizeDictionaryWord } from './dictionaryService';
+
+export type StoryCardStatusFilter = 'all' | 'new' | 'learning' | 'review';
+
+export interface StoryGeneratorPrefs {
+  deckId: string;
+  statusFilter: StoryCardStatusFilter;
+  model: StoryModelType;
+  ttsProvider: StoryTTSProviderType;
+  length: StoryLengthType;
+  cefrLevel: StoryCefrLevelType;
+  wpmMode: boolean;
+}
+
+export const STORY_GEN_PREFS_KEY = 'tangoist_story_gen_prefs';
+
+const DEFAULT_STORY_PREFS: StoryGeneratorPrefs = {
+  deckId: 'all',
+  statusFilter: 'all',
+  model: 'gemini-4-hydrogen',
+  ttsProvider: 'web-speech',
+  length: 200,
+  cefrLevel: 'B2',
+  wpmMode: false,
+};
+
+const RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
+
+// 混雑時に自動で切り替える無料モデルのフォールバック順
+const FREE_FALLBACK_MODELS: readonly string[] = [
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+];
+
+export function loadStoryGenPrefs(): StoryGeneratorPrefs {
+  if (typeof window === 'undefined') return DEFAULT_STORY_PREFS;
+  try {
+    const raw = localStorage.getItem(STORY_GEN_PREFS_KEY);
+    if (!raw) return DEFAULT_STORY_PREFS;
+    const parsed = JSON.parse(raw);
+
+    const validModels: StoryModelType[] = [
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-4-hydrogen',
+    ];
+
+    const validProviders: StoryTTSProviderType[] = [
+      'web-speech',
+      'gemini-tts',
+      'elevenlabs',
+    ];
+    const validStatuses: StoryCardStatusFilter[] = [
+      'all',
+      'new',
+      'learning',
+      'review',
+    ];
+    const validCefrLevels: StoryCefrLevelType[] = [
+      'A1',
+      'A2',
+      'B1',
+      'B2',
+      'C1',
+      'C2',
+    ];
+
+    let resolvedLength = DEFAULT_STORY_PREFS.length;
+    if (typeof parsed.length === 'number' && parsed.length > 0) {
+      resolvedLength = Math.max(30, Math.min(1000, Math.round(parsed.length)));
+    } else if (parsed.length === 'short') {
+      resolvedLength = 80;
+    } else if (parsed.length === 'medium') {
+      resolvedLength = 200;
+    } else if (parsed.length === 'long') {
+      resolvedLength = 300;
+    }
+
+    return {
+      deckId: typeof parsed.deckId === 'string' ? parsed.deckId : 'all',
+      statusFilter: validStatuses.includes(parsed.statusFilter)
+        ? parsed.statusFilter
+        : 'all',
+      model: validModels.includes(parsed.model)
+        ? parsed.model
+        : DEFAULT_STORY_PREFS.model,
+      ttsProvider: validProviders.includes(parsed.ttsProvider)
+        ? parsed.ttsProvider
+        : DEFAULT_STORY_PREFS.ttsProvider,
+      length: resolvedLength,
+      cefrLevel: validCefrLevels.includes(parsed.cefrLevel)
+        ? parsed.cefrLevel
+        : DEFAULT_STORY_PREFS.cefrLevel,
+      wpmMode: Boolean(parsed.wpmMode),
+    };
+  } catch {
+    return DEFAULT_STORY_PREFS;
+  }
+}
+
+const VALID_ROLES = new Set<SyntaxRole>(['S', 'V', 'O', 'C', 'M']);
+
+/**
+ * CEFRレベル別の文長・構文・文体制御プロファイル
+ * TOEFL風のトピックや論理構成を保ちつつ、言語難度だけをCEFRに厳密に合わせるために使用
+ */
+const CEFR_PROFILES: Record<
+  StoryCefrLevelType,
+  {
+    avgWordsPerSentence: number;
+    syntaxRule: string;
+    toneRule: string;
+  }
+> = {
+  A1: {
+    avgWordsPerSentence: 8,
+    syntaxRule:
+      'Use only short, simple sentences (SVO/SVC) in present or simple past tense. Avoid relative clauses, passive voice, and participles. Connect ideas with basic words (and, but, because, so).',
+    toneRule:
+      'Explain the academic topic as if introducing it to a complete beginner using very basic everyday words.',
+  },
+  A2: {
+    avgWordsPerSentence: 10,
+    syntaxRule:
+      'Use simple and basic compound sentences. Keep clauses short. Limit passive voice and avoid nested relative clauses or participial phrases.',
+    toneRule:
+      'Explain the academic topic clearly using high-frequency foundational English, avoiding academic jargon outside the target words.',
+  },
+  B1: {
+    avgWordsPerSentence: 13,
+    syntaxRule:
+      'Use clear sentences with basic subordination (when, if, because, although) and simple relative clauses (who, which, that). Avoid heavy nominalization, nested clauses, or participial modifiers.',
+    toneRule:
+      'Write an accessible introductory academic article (like a graded reader for intermediate learners) with straightforward cause-and-effect explanations.',
+  },
+  B2: {
+    avgWordsPerSentence: 16,
+    syntaxRule:
+      'Use varied sentence structures including relative clauses, passive voice, and clear transitions, while keeping each sentence easy to parse on the first read.',
+    toneRule:
+      'Write a standard university-prep academic passage with clear mechanisms, concrete examples, and contrasting viewpoints.',
+  },
+  C1: {
+    avgWordsPerSentence: 19,
+    syntaxRule:
+      'Use sophisticated academic syntax including participial phrases, appositives, concessive clauses, and cohesive academic transitions.',
+    toneRule:
+      'Write at full official TOEFL iBT / university textbook rigor with nuanced analytical reasoning.',
+  },
+  C2: {
+    avgWordsPerSentence: 21,
+    syntaxRule:
+      'Use nuanced, publication-grade academic syntax with layered subordination, precise hedging, and varied rhetorical pacing.',
+    toneRule:
+      'Write at graduate-level / Scientific American or The Economist analytical depth.',
+  },
+};
+
+/**
+ * TOEFL本番準拠の具体ドメイン（B2〜C2用・全20分野）
+ */
+const TOEFL_ACADEMIC_DOMAINS = [
+  'Paleontology: fossil formation, extinction events, or evolutionary transitions',
+  'Geology & Glaciology: plate tectonics, volcanic soil, river deltas, or ice-age landforms',
+  'Astronomy: planetary formation, meteorites, lunar craters, or early telescopes',
+  'Meteorology & Atmospheric Science: monsoons, El Niño, jet streams, or cloud and lightning formation',
+  'Animal Behavior & Ecology: bird migration, symbiotic relationships, camouflage, or extreme-environment adaptation',
+  'Botany: seed dispersal mechanisms, forest succession, or plant chemical defenses',
+  'Marine Biology: coral reef ecosystems, hydrothermal vents, or ocean current nutrients',
+  'Archaeology & Anthropology: early agriculture, ancient trade routes, pottery analysis, or early writing systems',
+  'Agricultural & Food History: crop domestication, crop rotation, spice preservation, or the spread of New World crops',
+  'Economic History: medieval guilds, canal/railroad expansion, early banking, or spice/silk trade',
+  'Sociology & Demographics: urbanization during the Industrial Revolution, migration patterns, or shifts in family structure',
+  'Cognitive & Developmental Psychology: infant perception, visual illusions, memory biases, or language acquisition',
+  'Linguistics: language divergence, dialect formation, deciphering ancient scripts, or sign language grammar',
+  'Urban & Environmental History: ancient aqueducts, historical city planning, or desert irrigation systems',
+  'Art History: Renaissance perspective, pigment chemistry, cave paintings, or the impact of photography on painting',
+  'Music & Theater History: evolution of musical instruments, rise of the orchestra, ancient Greek theater, or early opera',
+  'Architecture: Gothic arches, Roman/Islamic domes, acoustic theater design, or early steel skyscrapers',
+  'History of Medicine & Public Health: discovery of germ theory, early vaccines, ancient sanitation, or origins of quarantine',
+  'History of Physics & Chemistry: optics and lenses, early electromagnetism, glass and ceramic chemistry, or thermodynamics',
+  'History of Science & Technology: early timekeeping, navigation instruments, printing press, or ancient metallurgy',
+] as const;
+
+/**
+ * TOEFL本番準拠の論理展開パターン（B2〜C2用）
+ */
+const TOEFL_RHETORICAL_PATTERNS = [
+  'Theory and Refutation: Present an older, widely accepted scientific or historical theory, introduce specific new evidence that contradicted it, and explain the revised model.',
+  'Causal Chain: Explain how a single environmental shift, geographical feature, or technical innovation triggered a multi-step chain reaction of biological or social changes.',
+  'Comparison and Contrast: Compare two specific species, historical regions, or competing hypotheses to highlight why one succeeded or developed differently from the other.',
+  'Problem and Adaptation: Describe a severe physical constraint or environmental challenge, and analyze the specific biological or engineering mechanisms developed to overcome it.',
+  'Multiple Factors: Analyze a well-defined phenomenon by breaking down two or three distinct contributing factors and clarifying which factor researchers consider most decisive.',
+] as const;
+
+/**
+ * CEFRレベルに応じて、言語難度と衝突しないドメインと論理展開のプールを返す
+ */
+function getToeflSeedsByCefr(cefr: StoryCefrLevelType): {
+  domains: readonly string[];
+  patterns: readonly string[];
+  hedgingRule: string;
+} {
+  if (cefr === 'A1' || cefr === 'A2') {
+    return {
+      domains: [
+        'how animals survive in very hot deserts or freezing cold places',
+        'how birds, whales, or fish travel long distances every year',
+        'how people in the past built houses, kept food fresh, or traveled by sea',
+        'interesting facts about trees, seeds, volcanoes, or rivers',
+        'simple facts about the moon, stars, seasons, or weather',
+        'how early people made tools, clothes, musical instruments, or simple maps',
+      ],
+      patterns: [
+        'Simple Cause and Effect: Explain one clear reason why something in nature or history happens, using basic words like "because" and "so".',
+        'Simple Comparison: Compare two familiar animals, places, or past-vs-present ways of life.',
+        'Step-by-Step Process: Explain how something works or happens from start to finish in simple chronological order.',
+      ],
+      hedgingRule: '',
+    };
+  }
+
+  if (cefr === 'B1') {
+    return {
+      domains: [
+        'Animal adaptation: migration, camouflage, or desert/arctic survival',
+        'Botany & Ecology: seed dispersal, coral reefs, or how forests recover after fires',
+        'Ancient history: early farming, silk/spice trade routes, or ancient water systems',
+        'Food & Agriculture history: how crops like potatoes or spices spread across continents',
+        'Psychology & Perception: optical illusions, memory tricks, or how babies learn language',
+        'Linguistics: how alphabets developed, why dialects change, or how sign languages work',
+        'Music & Art history: how early instruments, pigments, or theaters were designed',
+        'History of technology: early clocks, printing press, paper making, or sea navigation',
+        'History of medicine: how clean water systems, early vaccines, or quarantine reduced disease',
+        'Economic history: how early coins, postal systems, or railroads changed trade',
+        'Architecture & Cities: how ancient domes, bridges, or desert houses stayed cool',
+        'Earth, Weather & Space: volcanic soil, monsoons, river deltas, meteorites, or tides',
+      ],
+      patterns: [
+        'Problem and Adaptation: Describe a real-world physical or historical challenge and how a species or society solved it.',
+        'Causal Chain: Explain how one real change in nature or history led to a clear series of results.',
+        'Comparison and Contrast: Compare two real species, historical regions, or methods to show why they developed differently.',
+      ],
+      hedgingRule: '',
+    };
+  }
+
+  // B2, C1, C2
+  return {
+    domains: TOEFL_ACADEMIC_DOMAINS,
+    patterns: TOEFL_RHETORICAL_PATTERNS,
+    hedgingRule:
+      'Use authentic academic framing and hedging where appropriate (e.g., "Researchers initially assumed...", "Evidence suggests...", "One limitation of this view is...").',
+  };
+}
+
+/**
+ * 偏りのないランダムシャッフル（Fisher-Yates）
+ */
+function shuffleArray<T>(items: readonly T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+/**
+ * Gemini API レスポンスから thought パートを除外し、分割されたすべてのテキストパートを結合して取得する
+ */
+function extractNonThoughtText(data: any): string {
+  const parts = data?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  return parts
+    .filter((p: any) => !p?.thought && typeof p?.text === 'string')
+    .map((p: any) => p.text)
+    .join('');
+}
+
+function sanitizeSyntaxNodes(rawNodes: any): SyntaxNode[] {
+  if (!Array.isArray(rawNodes)) return [];
+  const result: SyntaxNode[] = [];
+
+  for (const item of rawNodes) {
+    if (!item || typeof item !== 'object') continue;
+    const role: SyntaxRole | undefined = VALID_ROLES.has(item.role)
+      ? item.role
+      : undefined;
+
+    if (Array.isArray(item.children) && item.children.length > 0) {
+      const cleanedChildren = sanitizeSyntaxNodes(item.children);
+      if (cleanedChildren.length > 0) {
+        result.push({ role, children: cleanedChildren });
+      }
+    } else if (typeof item.text === 'string' && item.text.length > 0) {
+      result.push({ role, text: item.text });
+    }
+  }
+  return result;
+}
+
+/**
+ * タスクに応じた思考レベルを返す（ストーリー生成・高難度問題生成時は一段階引き上げ）
+ */
+function getThinkingLevel(
+  model: string,
+  forStoryGeneration = false
+): 'minimal' | 'low' | 'medium' {
+  if (forStoryGeneration) {
+    if (model === 'gemini-3.5-flash-lite') return 'low';
+    return 'medium';
+  }
+  if (model === 'gemini-3.5-flash-lite') return 'minimal';
+  return 'low';
+}
+
+/**
+ * 混雑時（429 / 503等）に自動で待機リトライ＆無料3モデルへ順番にフォールバックする Gemini API 呼び出しヘルパー
+ */
+async function fetchGeminiWithRetry(
+  primaryModel: StoryModelType,
+  apiKey: string,
+  payload: Record<string, any>,
+  errorPrefix: string,
+  forStoryGeneration = false
+): Promise<any> {
+  const candidateModels = Array.from(
+    new Set<string>([primaryModel, ...FREE_FALLBACK_MODELS])
+  );
+
+  let lastStatus = 0;
+  let lastErrText = '';
+
+  for (let mIdx = 0; mIdx < candidateModels.length; mIdx++) {
+    const currentModel = candidateModels[mIdx];
+    const maxAttempts = mIdx === 0 ? 2 : 2;
+
+    const requestBody = {
+      ...payload,
+      generationConfig: {
+        ...(payload.generationConfig || {}),
+        thinkingConfig: {
+          thinkingLevel: getThinkingLevel(currentModel, forStoryGeneration),
+        },
+      },
+    };
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${currentModel}:generateContent?key=${apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody),
+          }
+        );
+
+        if (res.ok) {
+          return await res.json();
+        }
+
+        lastStatus = res.status;
+        lastErrText = await res.text();
+
+        // APIキー不正などのリトライ不可能なエラーは即座に終了
+        if (!RETRYABLE_STATUS_CODES.has(res.status)) {
+          throw new Error(`${errorPrefix}: ${lastErrText}`);
+        }
+      } catch (err: any) {
+        if (err?.message?.startsWith(errorPrefix)) {
+          throw err;
+        }
+        lastErrText = err?.message || 'ネットワークエラー';
+      }
+
+      if (attempt < maxAttempts) {
+        const waitMs = 1200 * attempt + Math.floor(Math.random() * 400);
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+      }
+    }
+
+    if (mIdx < candidateModels.length - 1) {
+      console.warn(
+        `[Gemini] ${currentModel} が混雑のため ${candidateModels[mIdx + 1]} へフォールバックします (status: ${lastStatus})`
+      );
+    }
+  }
+
+  if (lastStatus === 429 || lastStatus === 503) {
+    throw new Error(
+      `${errorPrefix}: 無料モデルにアクセスが集中しています。数秒待ってからもう一度お試しください。`
+    );
+  }
+  throw new Error(`${errorPrefix}: ${lastErrText}`);
+}
+
+/**
+ * 英文テキストを1文ずつの配列に自動分割する
+ */
+function splitEnglishIntoSentences(bodyText: string): string[] {
+  const normalized = bodyText.replace(/\s+/g, ' ').trim();
+  if (!normalized) return [];
+
+  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+    const segmenter = new (Intl as any).Segmenter('en', {
+      granularity: 'sentence',
+    });
+    const segments = Array.from(segmenter.segment(normalized))
+      .map((seg: any) => String(seg.segment).trim())
+      .filter(Boolean);
+    if (segments.length > 0) {
+      return segments;
+    }
+  }
+
+  return normalized
+    .split(/(?<=[.!?]["']?)\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * 渡されたターゲット単語のうち、実際に本文中に使われた単語を自動検出する
+ */
+function detectUsedTargetTerms(
+  candidateCards: Flashcard[],
+  fullBodyText: string,
+  fallbackCards: Flashcard[]
+): string[] {
+  const lowerBody = fullBodyText.toLowerCase();
+  const used: string[] = [];
+
+  for (const card of candidateCards) {
+    const rawTerm = card.term.trim();
+    if (!rawTerm) continue;
+    const lowerTerm = rawTerm.toLowerCase();
+
+    if (lowerTerm.includes(' ')) {
+      if (lowerBody.includes(lowerTerm)) {
+        used.push(rawTerm);
+      }
+    } else {
+      const escaped = lowerTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      let stem = escaped;
+      if (lowerTerm.endsWith('y') && lowerTerm.length >= 3) {
+        stem = escaped.slice(0, -1);
+      } else if (lowerTerm.length > 4) {
+        stem = escaped.slice(0, -1);
+      }
+      const regex = new RegExp(`\\b${stem}[a-z'-]*\\b`, 'i');
+      if (regex.test(fullBodyText)) {
+        used.push(rawTerm);
+      }
+    }
+  }
+
+  return used.length > 0 ? used : fallbackCards.map((c) => c.term);
+}
+
+/**
+ * 総語数（延べ語数）を数えるヘルパー
+ */
+export function countTotalWordsInSentences(sentences: StorySentence[]): number {
+  return sentences
+    .map((s) => s.en)
+    .join(' ')
+    .split(/\s+/)
+    .filter(Boolean).length;
+}
+
+/**
+ * ユニーク英単語数（異なり語数）を数えるヘルパー
+ */
+export function countUniqueWordsInSentences(sentences: StorySentence[]): number {
+  const uniqueWords = new Set<string>();
+  for (const s of sentences) {
+    const tokens = s.en.split(/\s+/);
+    for (const token of tokens) {
+      const clean = normalizeDictionaryWord(token);
+      if (clean) uniqueWords.add(clean);
+    }
+  }
+  return uniqueWords.size;
+}
+
+/**
+ * 1. プレーンテキストで英文ストーリーのみを生成（TOEFL特化トピック × 手動選択CEFR準拠）
+ */
+export async function generateStoryFromCards(
+  cards: Flashcard[],
+  model: StoryModelType,
+  length: StoryLengthType,
+  wordCount: number,
+  _theme: StoryThemeType,
+  cefrLevel: StoryCefrLevelType,
+  _syntax: StorySyntaxType,
+  ttsProvider: StoryTTSProviderType,
+  settings: AppSettings,
+  wpmMode = false,
+  existingTitles: string[] = [],
+  _existingStories: GeneratedStory[] = [],
+  retryCount = 0
+): Promise<GeneratedStory> {
+  if (cards.length === 0) {
+    throw new Error('単語が登録されていません。先に単語を追加してください。');
+  }
+
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを設定してください。');
+  }
+
+  const targetCefr: StoryCefrLevelType = cefrLevel || 'B2';
+  const cefrProfile = CEFR_PROFILES[targetCefr];
+
+  const targetWords = Math.max(
+    30,
+    Math.min(4000, Math.round(Number(length) || 200))
+  );
+  // LLMは指定より2割ほど短く書く癖があるため、プロンプト上は少し多めに指示する
+  const promptTargetWords = Math.round(targetWords * 1.2);
+  const minWords = Math.round(targetWords * 1.15);
+  const maxWords = Math.round(targetWords * 1.45);
+
+  const targetPickCount = Math.max(
+    1,
+    Math.min(cards.length, Math.round(Number(wordCount) || 4))
+  );
+
+  const candidatePoolSize = Math.min(
+    cards.length,
+    Math.max(targetPickCount, Math.min(90, Math.round(targetPickCount * 1.8)))
+  );
+
+  const shuffled = shuffleArray(cards);
+  const candidateCards = shuffled.slice(0, candidatePoolSize);
+  const fallbackCards = candidateCards.slice(0, targetPickCount);
+
+  const wordListStr = candidateCards
+    .map((c) => `- ${c.term} (${c.definition})`)
+    .join('\n');
+
+  const vocabRequirementRule =
+    candidatePoolSize > targetPickCount
+      ? `From the ${candidatePoolSize} candidate words below, select the ${targetPickCount} words that fit together most naturally within your chosen topic, and weave ALL ${targetPickCount} selected words evenly across the paragraphs with authentic collocations. Never force incompatible words awkwardly.`
+      : `Naturally incorporate ALL ${targetPickCount} target words evenly across the paragraphs in authentic contexts with natural collocations.`;
+
+  const avgWordsPerSentence = cefrProfile.avgWordsPerSentence;
+  const approxTotalSentences = Math.max(
+    3,
+    Math.round(promptTargetWords / avgWordsPerSentence)
+  );
+  // 1段落あたり約90語を目安に段落数を決める（LLMが自然な長さで書きやすい段落数）
+  const approxParagraphs =
+    targetWords < 110
+      ? 1
+      : targetWords < 220
+      ? 2
+      : Math.min(10, Math.max(3, Math.round(promptTargetWords / 90)));
+  const sentencesPerParagraph = Math.max(
+    2,
+    Math.round(approxTotalSentences / approxParagraphs)
+  );
+
+  // CEFRレベルに応じたドメイン候補（3つ）と論理展開（1つ）をランダム抽選
+  const toeflSeeds = getToeflSeedsByCefr(targetCefr);
+  const pickedDomains = shuffleArray(toeflSeeds.domains).slice(0, 3);
+  const pickedPattern =
+    toeflSeeds.patterns[Math.floor(Math.random() * toeflSeeds.patterns.length)];
+
+  const themeAndCraftRule = `Analyze the candidate vocabulary first, then choose ONE narrow, concrete subject that naturally fits the selected words. Strongly prefer one of these domains if it fits: (${pickedDomains.join(' / ')}). If none fit, pick an equally specific, non-generic university textbook subject.
+- Nonfiction Only: Write strictly as an objective textbook or encyclopedia article about real-world phenomena, mechanisms, or history. NEVER write a fictional story (no "Long ago, a group of scientists...", no invented characters, and no moral/happy endings where people feel proud, ashamed, or live peacefully).
+- Anchor Subject: Focus the entire passage on ONE specific species, historical era, geographical region, or physical mechanism rather than surveying a broad topic generally.
+- Mandatory Rhetorical Structure: ${pickedPattern}
+- Anti-Cliché Domains: Strictly avoid modern pop-science or tech-blog clichés (e.g., social media attention spans, smartphones, remote work, generic AI taking jobs, honeybee decline, urban heat islands, Roman concrete, generic climate-change activism).
+- Academic Tone & CEFR Calibration: Strictly adapt all English language difficulty to CEFR ${targetCefr}. ${cefrProfile.toneRule} ${toeflSeeds.hedgingRule}`;
+
+  const cefrCalibrationInstruction = `Surrounding Vocabulary Level (Strict CEFR ${targetCefr}): Write ALL surrounding non-target prose strictly within CEFR ${targetCefr} vocabulary so the reader can read comfortably without needing a dictionary for non-target words. Never introduce specialized, technical, or rare domain-specific terms unless they are in the target word list—always explain specialized concepts using plain CEFR ${targetCefr} words instead. Frame each target word with clear contextual clues (appositives, contrast, or cause-and-effect).`;
+
+  const cleanExistingTitles = existingTitles
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .slice(0, 25);
+
+  const duplicateTitleRule =
+    cleanExistingTitles.length > 0
+      ? `\n9. NEVER reuse, modify, or write about the SAME underlying subject matter as any of these already-used passages: ${cleanExistingTitles
+          .map((t) => `"${t}"`)
+          .join(', ')}.`
+      : '';
+
+  const retryLengthEmphasis =
+    retryCount > 0
+      ? `\nCRITICAL: Your previous attempt was far too short. Fully develop every paragraph with concrete explanations and examples so the body text reaches AT LEAST ${minWords} words (${approxTotalSentences} full sentences).`
+      : '';
+
+  const systemPrompt = `You are an expert English graded-reader author specializing in TOEFL-style academic topics.
+Your job is to write cohesive, informative, and genuinely engaging TOEFL-themed passages whose TOPIC and LOGIC are academic, while strictly controlling the English language difficulty (vocabulary, sentence length, and syntax) to CEFR ${targetCefr}.
+Write in PLAIN TEXT (NO JSON, NO Markdown, NO bolding/asterisks, NO Japanese).
+
+【Strict Constraints】
+1. Length & Structure: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${promptTargetWords} words). Structure it into ${approxParagraphs} well-developed paragraph(s) of roughly ${sentencesPerParagraph} full sentences each (around ${approxTotalSentences} sentences in total). Distribute the target vocabulary evenly from the first paragraph to the last—do NOT wrap up prematurely once you use the target words.${retryLengthEmphasis}
+2. ${cefrCalibrationInstruction}
+3. Syntactic Complexity (Strict CEFR ${targetCefr}): Aim for an average of ~${avgWordsPerSentence} words per sentence. ${cefrProfile.syntaxRule}
+4. Target Vocabulary: ${vocabRequirementRule}
+5. Domain & Craft: ${themeAndCraftRule}
+6. Anti-Cliché Rule: Ban generic AI throat-clearing openings ("Long ago...", "In today's fast-paced world...", "Throughout human history...", "Have you ever wondered...", "In a bustling city...") and ban preachy summary endings ("Ultimately, this reminds us that...", "In conclusion, it is clear that...").
+7. NO Preamble / NO Word Lists: Do NOT output your topic analysis, word selection, numbered lists, or any planning notes. Start directly with the passage inside <passage> tags.
+8. Metadata Last: AFTER closing the </passage> tag, output a single metadata line at the very end:
+   - \`TITLE: <Your Specific English Title reflecting the exact subject or mechanism>\`${duplicateTitleRule}
+
+【Output Format】
+<passage>
+<Paragraph 1 of English passage>
+
+<Paragraph 2+ of English passage if multi-paragraph>
+</passage>
+
+TITLE: <Your Specific English Title>`;
+
+  const userPrompt = `Target word count: ${promptTargetWords} words (${minWords}–${maxWords} words, ~${approxTotalSentences} sentences across ${approxParagraphs} paragraph(s))
+Strict language level: CEFR ${targetCefr} (~${avgWordsPerSentence} words/sentence)
+
+Candidate target words:
+${wordListStr}
+
+Select the best-fitting TOEFL-style academic topic for these words, write the English passage strictly at CEFR ${targetCefr} inside <passage>...</passage> tags with NO preamble or word lists, and put the "TITLE: ..." line at the very end.`;
+
+  const data = await fetchGeminiWithRetry(
+    model,
+    apiKey,
+    {
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+      generationConfig: {
+        temperature: 0.8,
+        maxOutputTokens: 8192,
+      },
+    },
+    'Gemini API エラー',
+    true
+  );
+
+  const rawText = extractNonThoughtText(data);
+
+  // <passage>...</passage> タグがある場合は中身だけを確実に抽出する
+  const passageMatch = rawText.match(/<passage>([\s\S]*?)<\/passage>/i);
+  const targetRawText = passageMatch ? passageMatch[1] : rawText;
+
+  const lines = targetRawText
+    .split(/\r?\n/)
+    .map((l: string) => l.replace(/^\*\*|\*\*$/g, '').trim())
+    .filter(Boolean);
+
+  if (lines.length === 0) {
+    throw new Error('ストーリーの生成結果が空でした。もう一度お試しください。');
+  }
+
+  let titleEn = 'Untitled Story';
+  let bodyLines = [...lines];
+
+  // TITLE: 行はタグ外の rawText 全体から探す
+  const titleMatch = rawText.match(/^TITLE\s*:\s*(.+)$/im);
+  if (titleMatch) {
+    titleEn = titleMatch[1].trim() || 'Untitled Story';
+  }
+
+  // 万が一 <passage> タグが出なかった場合でも TITLE: 行を本文から除外する
+  let titleLineIdx = -1;
+  for (let i = bodyLines.length - 1; i >= 0; i--) {
+    if (/^TITLE\s*:/i.test(bodyLines[i])) {
+      titleLineIdx = i;
+      break;
+    }
+  }
+
+  if (titleLineIdx !== -1) {
+    if (!titleMatch) {
+      titleEn =
+        bodyLines[titleLineIdx].replace(/^TITLE\s*:/i, '').trim() ||
+        'Untitled Story';
+    }
+    bodyLines.splice(titleLineIdx, 1);
+  } else if (
+    !passageMatch &&
+    bodyLines.length > 1 &&
+    bodyLines[0].split(/\s+/).length <= 12 &&
+    !/[.!?]["']?$/.test(bodyLines[0])
+  ) {
+    titleEn = bodyLines[0].replace(/^#+\s*/, '').trim() || 'Untitled Story';
+    bodyLines = bodyLines.slice(1);
+  }
+
+  titleEn =
+    titleEn.replace(/^["'#*\s]+|["'*\s]+$/g, '').trim() || 'Untitled Story';
+
+  const fullBodyText = bodyLines.join(' ');
+  const enSentences = splitEnglishIntoSentences(fullBodyText);
+
+  if (enSentences.length === 0) {
+    throw new Error('ストーリーの本文抽出に失敗しました。もう一度お試しください。');
+  }
+
+  const sentences: StorySentence[] = enSentences.map((en) => ({
+    en,
+    ja: '',
+  }));
+
+  const totalWordCount = countTotalWordsInSentences(sentences);
+
+  // 極端に短い出力（目標語数の85%未満）が返ってきた場合、1回だけ自動リトライする
+  if (totalWordCount < Math.round(targetWords * 0.85) && retryCount < 1) {
+    return generateStoryFromCards(
+      cards,
+      model,
+      length,
+      wordCount,
+      _theme,
+      targetCefr,
+      _syntax,
+      ttsProvider,
+      settings,
+      wpmMode,
+      existingTitles,
+      _existingStories,
+      retryCount + 1
+    );
+  }
+
+  const usedTerms = detectUsedTargetTerms(
+    candidateCards,
+    fullBodyText,
+    fallbackCards
+  );
+  const uniqueWordCount = countUniqueWordsInSentences(sentences);
+
+  return {
+    id: `story-${Date.now()}`,
+    titleEn,
+    titleJa: '',
+    sentences,
+    usedTerms,
+    model,
+    length: targetWords,
+    cefrLevel: targetCefr,
+    ttsProvider,
+    lookedUpWords: [],
+    totalWordCount,
+    uniqueWordCount,
+    comprehensionRate: 100,
+    wpmMode,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * 2. オンデマンド翻訳：ユーザーが「翻訳」ボタンを押したときに1文ずつの日本語訳を生成
+ */
+export async function translateStorySentences(
+  titleEn: string,
+  sentences: StorySentence[],
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<{ titleJa: string; sentences: StorySentence[] }> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey) {
+    throw new Error('設定画面で Gemini APIキーを登録してください。');
+  }
+  if (sentences.length === 0) {
+    return { titleJa: '', sentences };
+  }
+
+  const systemPrompt = `You are a professional English-to-Japanese translator for language learners.
+Translate the given English title and numbered English sentences into natural, accurate, readable Japanese that matches the tone and register of the passage.
+
+【Rules】
+1. Translate every numbered sentence 1-to-1 while preserving natural context flow and consistent style (e.g., だ・である調 for academic/expository passages) across sentences.
+2. Output strictly valid JSON matching this schema:
+{
+  "titleJa": "タイトルの自然な日本語訳",
+  "translations": [
+    { "idx": 0, "ja": "0番目の文の日本語訳" }
+  ]
+}`;
+
+  const numberedText = sentences
+    .map((s, idx) => `[${idx}] ${s.en}`)
+    .join('\n');
+
+  const data = await fetchGeminiWithRetry(
+    model,
+    apiKey,
+    {
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: `Title: ${titleEn}\n\nSentences:\n${numberedText}`,
+            },
+          ],
+        },
+      ],
+      generationConfig: {
+        responseMimeType: 'application/json',
+      },
+    },
+    '翻訳 API エラー',
+    false
+  );
+
+  const rawJsonText = extractNonThoughtText(data) || '{}';
+
+  const parsed = JSON.parse(rawJsonText);
+  const transList: any[] = Array.isArray(parsed.translations)
+    ? parsed.translations
+    : [];
+
+  const jaByIdx = new Map<number, string>();
+  transList.forEach((item, fallbackIdx) => {
+    const idx = typeof item?.idx === 'number' ? item.idx : fallbackIdx;
+    if (typeof item?.ja === 'string' && item.ja.trim()) {
+      jaByIdx.set(idx, item.ja.trim());
+    }
+  });
+
+  const updatedSentences = sentences.map((s, idx) => ({
+    ...s,
+    ja: jaByIdx.get(idx) || s.ja || '',
+  }));
+
+  return {
+    titleJa: String(parsed.titleJa || '').trim(),
+    sentences: updatedSentences,
+  };
+}
+
+/**
+ * 3. オンデマンドSVOC解析：全文章の多重構造（入れ子）SVOC解析を行う
+ */
+export async function analyzeStorySyntax(
+  sentences: StorySentence[],
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<StorySentence[]> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey || sentences.length === 0) {
+    return sentences;
+  }
+
+  const systemPrompt = `You are an expert English syntax analyzer for Japanese learners.
+Analyze the clause-level syntactic structure (S, V, O, C, M) of each given English sentence, supporting nested (embedded) clauses such as relative clauses, noun clauses, adverbial clauses, and participial phrases.
+
+【Rules】
+1. Preserve the EXACT original text, spacing, and punctuation of every sentence. Concatenating all leaf "text" values in "nodes" must reproduce the exact input sentence.
+2. "role" must be one of "S" (Subject), "V" (Verb), "O" (Object), "C" (Complement), or "M" (Modifier / Conjunction / Prepositional phrase / Adverbial clause).
+3. Support nesting up to 2 levels: if a Subject ("S"), Object ("O"), Complement ("C"), or Modifier ("M") contains an embedded clause, nest its inner "S", "V", "O", "C", "M" inside "children".
+4. Keep plain connectors/punctuation without a syntactic role as leaf nodes \`{ "text": "..." }\` (omit "role").
+5. Output strictly valid JSON matching this schema:
+{
+  "results": [
+    {
+      "sentenceIdx": 0,
+      "nodes": [
+        {
+          "role": "S",
+          "children": [
+            { "text": "The book " },
+            {
+              "role": "M",
+              "children": [
+                { "text": "that " },
+                { "role": "S", "text": "they " },
+                { "role": "V", "text": "found " },
+                { "role": "M", "text": "yesterday" }
+              ]
+            }
+          ]
+        },
+        { "text": " " },
+        { "role": "V", "text": "was" },
+        { "text": " " },
+        { "role": "C", "text": "very interesting." }
+      ]
+    }
+  ]
+}`;
+
+  const numberedSentences = sentences
+    .map((s, idx) => `[${idx}] ${s.en}`)
+    .join('\n');
+
+  const data = await fetchGeminiWithRetry(
+    model,
+    apiKey,
+    {
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: `Sentences:\n${numberedSentences}` }],
+        },
+      ],
+      generationConfig: {
+        responseMimeType: 'application/json',
+      },
+    },
+    'SVOC解析 API エラー',
+    false
+  );
+
+  const rawJsonText = extractNonThoughtText(data) || '{}';
+
+  const parsed = JSON.parse(rawJsonText);
+  const resultsList: any[] = Array.isArray(parsed.results)
+    ? parsed.results
+    : [];
+
+  const nodesByIdx = new Map<number, SyntaxNode[]>();
+  resultsList.forEach((item, fallbackIdx) => {
+    const idx =
+      typeof item?.sentenceIdx === 'number' ? item.sentenceIdx : fallbackIdx;
+    const cleaned = sanitizeSyntaxNodes(item?.nodes);
+    if (cleaned.length > 0) {
+      nodesByIdx.set(idx, cleaned);
+    }
+  });
+
+  return sentences.map((s, idx) => ({
+    ...s,
+    syntaxNodes: nodesByIdx.get(idx) ?? s.syntaxNodes,
+  }));
+}
+
+/**
+ * 4. WPM測定用：読んでいる最中にバックグラウンドで理解度確認問題（英語4択・4問・論理読解特化）を生成する
+ */
+export async function generateStoryComprehensionQuestions(
+  titleEn: string,
+  sentences: StorySentence[],
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<StoryComprehensionQuestion[]> {
+  const apiKey = settings.geminiApiKey?.trim();
+  if (!apiKey || sentences.length === 0) return [];
+
+  const fullText = sentences.map((s) => s.en).join(' ');
+
+  const systemPrompt = `You are a senior test item writer for TOEFL iBT and GRE Reading Comprehension.
+Create EXACTLY 4 challenging multiple-choice questions ENTIRELY IN ENGLISH to rigorously verify that the reader grasped the passage's logical progression, underlying arguments, and implicit connections—not just surface-level vocabulary matching.
+
+【Question Design Requirements (4 Distinct Logical Angles)】
+Design 4 questions covering distinct higher-order comprehension skills suited to the passage:
+1. Causal / Mechanism Logic: Test how a specific cause, process, or condition leads to an outcome, or what would logically happen if a variable changed.
+2. Rhetorical Purpose / Logical Function: Ask WHY the author mentions a particular example, contrast, or detail in relation to the broader argument (e.g., "Why does the author mention X?", "How does the second part relate to the first?").
+3. Inference / Implication: Ask what can be logically inferred from the passage, even though it is not stated verbatim.
+4. Synthesis / Contrast / Exception (or Main Logical Claim): Test the overarching thesis, a subtle contrast between viewpoints, or an "All of the following EXCEPT" / nuance question.
+
+【Strict Quality Rules】
+1. Language: "questionEn" and ALL 4 "options" MUST be written strictly in natural, academic English. Write "explanationJa" in concise Japanese explaining the logical basis for the correct answer and why the distractors are flawed.
+2. Anti-Skimming & Paraphrasing: NEVER create questions answerable by simple keyword matching. The correct option MUST paraphrase the passage's logic rather than copying phrases verbatim.
+3. High-Quality Distractors: Make all 3 wrong options highly plausible to a superficial reader by using:
+   - Reversed cause-and-effect or misattributed relationships
+   - Overgeneralization / extreme claims not supported by the text
+   - True details from the passage that do NOT actually answer the specific question asked
+   - Subtle distortions of the author's tone or logical scope
+4. Balanced Options: All 4 options must be similar in length, grammatical structure, and specificity so the correct answer does not stand out visually.
+5. "correctIndex" must be an integer from 0 to 3.
+
+【Output Format】
+Output strictly valid JSON matching this schema:
+{
+  "questions": [
+    {
+      "questionEn": "English question stem...",
+      "options": [
+        "English option 1",
+        "English option 2",
+        "English option 3",
+        "English option 4"
+      ],
+      "correctIndex": 0,
+      "explanationJa": "正解の論理的根拠と、誤答選択肢がなぜ不適切かの簡潔な解説（日本語）"
+    }
+  ]
+}`;
+
+  const data = await fetchGeminiWithRetry(
+    model,
+    apiKey,
+    {
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: `Title: ${titleEn}\n\nPassage:\n${fullText}` }],
+        },
+      ],
+      generationConfig: {
+        responseMimeType: 'application/json',
+      },
+    },
+    '確認問題の生成に失敗しました',
+    true
+  );
+
+  const rawJson = extractNonThoughtText(data) || '{}';
+  const parsed = JSON.parse(rawJson);
+
+  if (!Array.isArray(parsed.questions)) return [];
+
+  return parsed.questions.slice(0, 4).map((q: any) => {
+    const questionText = String(
+      q.questionEn || q.question || q.questionJa || ''
+    ).trim();
+    const rawOptions: string[] = Array.isArray(q.options)
+      ? q.options.slice(0, 4).map((o: any) => String(o).trim())
+      : [];
+    const origCorrectIdx = Math.max(
+      0,
+      Math.min(Math.max(0, rawOptions.length - 1), Number(q.correctIndex) || 0)
+    );
+
+    if (rawOptions.length === 4) {
+      const indexedOptions = rawOptions.map((text, idx) => ({
+        text,
+        isCorrect: idx === origCorrectIdx,
+      }));
+      const shuffledOptions = shuffleArray(indexedOptions);
+      const newCorrectIdx = shuffledOptions.findIndex((item) => item.isCorrect);
+
+      return {
+        questionJa: questionText,
+        options: shuffledOptions.map((item) => item.text),
+        correctIndex: newCorrectIdx >= 0 ? newCorrectIdx : 0,
+        explanationJa: String(q.explanationJa || q.explanation || '').trim(),
+      };
+    }
+
+    return {
+      questionJa: questionText,
+      options: rawOptions,
+      correctIndex: origCorrectIdx,
+      explanationJa: String(q.explanationJa || q.explanation || '').trim(),
+    };
+  });
+}
+
+/**
+ * ストーリー内のユニーク英単語数と、一度でも辞書を引いたユニーク単語数から理解率(%)を算出
+ */
+export function calculateStoryComprehensionRate(story: GeneratedStory): {
+  rate: number;
+  unknownCount: number;
+  totalUnique: number;
+} {
+  const uniqueWordsInStory = new Set<string>();
+  for (const s of story.sentences) {
+    const tokens = s.en.split(/\s+/);
+    for (const token of tokens) {
+      const clean = normalizeDictionaryWord(token);
+      if (clean) uniqueWordsInStory.add(clean);
+    }
+  }
+
+  const totalUnique =
+    uniqueWordsInStory.size > 0
+      ? uniqueWordsInStory.size
+      : typeof story.uniqueWordCount === 'number'
+      ? story.uniqueWordCount
+      : 0;
+
+  if (totalUnique === 0) {
+    return { rate: 100, unknownCount: 0, totalUnique: 0 };
+  }
+
+  const lookedUpSet = new Set(story.lookedUpWords || []);
+  let unknownCount = 0;
+  for (const word of lookedUpSet) {
+    if (uniqueWordsInStory.size === 0 || uniqueWordsInStory.has(word)) {
+      unknownCount++;
+    }
+  }
+
+  const rawRate = ((totalUnique - unknownCount) / totalUnique) * 100;
+  const rate = Math.max(0, Math.round(rawRate * 10) / 10);
+
+  return { rate, unknownCount, totalUnique };
+}
 </file>
 
 </files>
