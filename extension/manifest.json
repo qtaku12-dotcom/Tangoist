@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tangoist Clipper - TOEFL未知語抽出",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Web記事からTangoist登録済みの単語を除外してTOEFL重要語を抽出し、ワンタップで単語帳に追加します。",
   "permissions": [
     "activeTab",
@@ -17,6 +17,13 @@
   "background": {
     "service_worker": "background.js"
   },
+  "content_scripts": [
+    {
+      "matches": ["https://*/*", "http://*/*"],
+      "js": ["click_lookup.js"],
+      "run_at": "document_idle"
+    }
+  ],
   "side_panel": {
     "default_path": "popup.html"
   },
@@ -24,3 +31,4 @@
     "default_title": "Tangoist 単語抽出"
   }
 }
+

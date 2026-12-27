@@ -921,3 +921,86 @@ els.addAllBtn.addEventListener('click', async () => {
     syncSupabaseData().catch(() => {});
   }
 })();
+
+// =====================================================
+// ページ上の単語クリック（ダブルクリック / Alt+クリック）受信
+// =====================================================
+let isLookingUpSingleWord = false;
+
+async function lookupSingleWord(rawWord, contextSentence = '') {
+  if (isLookingUpSingleWord) return;
+  setMainError('');
+
+  if (!state.geminiApiKey || !state.supabaseUrl || !state.accessToken) {
+    showView('settings');
+    setSyncMessage('先に Tangoist タブとの連携設定を完了してください。', true);
+    return;
+  }
+
+  isLookingUpSingleWord = true;
+  els.loadingBox.classList.remove('hidden');
+  els.loadingText.textContent = `「${rawWord}」をAI辞書で解析中...`;
+
+  try {
+    if (state.knownWords.length === 0 || state.decks.length === 0) {
+      await syncSupabaseData();
+    }
+
+    const systemPrompt = `あなたは英語学習者向けの優れた英和辞典編集者です。
+指定された英単語・熟語について、文脈に即した辞書データをJSON形式で返してください。
+出力スキーマ:
+{
+  "items": [
+    {
+      "displayWord": "見出し語（原形または標準表記）",
+      "partOfSpeech": "品詞（例: 名詞 / 動詞）",
+      "cefr": "CEFRレベル（A2/B1/B2/C1/C2）",
+      "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
+      "nuanceJa": "コアイメージや使い分けの簡潔な解説（40文字以内目安）",
+      "contextSnippet": "文脈フレーズ"
+    }
+  ]
+}`;
+    const userPrompt = `対象語: ${rawWord}\n文脈: ${contextSentence}`;
+    const parsed = await callGeminiJson(systemPrompt, userPrompt);
+    const items = Array.isArray(parsed.items) ? parsed.items : [];
+    if (items.length === 0) return;
+
+    const knownSet = new Set(state.knownWords);
+    const item = items[0];
+    const norm = normalizeWord(item.displayWord || rawWord);
+
+    const newEntry = {
+      displayWord: String(item.displayWord || rawWord).trim(),
+      partOfSpeech: String(item.partOfSpeech || '').trim(),
+      cefr: String(item.cefr || 'B2').trim().toUpperCase(),
+      meaningJa: String(item.meaningJa || '').trim(),
+      nuanceJa: String(item.nuanceJa || '').trim(),
+      contextSnippet: String(item.contextSnippet || '').trim(),
+      alreadyKnown: knownSet.has(norm),
+    };
+
+    // すでにリストにある場合は重複を除いて先頭へ移動
+    const filteredExisting = (state.extractedItems || []).filter(
+      (existing) => normalizeWord(existing.displayWord) !== norm
+    );
+    state.extractedItems = [newEntry, ...filteredExisting];
+
+    // フィルターで隠れないように「すべて」へ戻して先頭に表示
+    activeCefrFilter = 'ALL';
+    els.cefrFilterSelect.value = 'ALL';
+    renderExtractedItems();
+  } catch (err) {
+    setMainError(err.message || '単語の解析に失敗しました。');
+  } finally {
+    els.loadingBox.classList.add('hidden');
+    isLookingUpSingleWord = false;
+  }
+}
+
+chrome.runtime.onMessage.addListener((message) => {
+  if (message?.type === 'LOOKUP_WORD' && message.word) {
+    lookupSingleWord(message.word, message.contextSentence || '');
+  }
+});
+
