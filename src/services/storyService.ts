@@ -951,7 +951,7 @@ Analyze the clause-level syntactic structure (S, V, O, C, M) of each given Engli
 }
 
 /**
- * 4. WPM測定用：読んでいる最中にバックグラウンドで理解度確認問題（英語4択・4問・論理読解特化）を生成する
+ * 4. WPM測定用：読んでいる最中にバックグラウンドで理解度確認問題（英語4択・4問）を生成する
  */
 export async function generateStoryComprehensionQuestions(
   titleEn: string,
