@@ -535,8 +535,10 @@ export async function generateStoryFromCards(
     30,
     Math.min(4000, Math.round(Number(length) || 200))
   );
-  const minWords = targetWords;
-  const maxWords = Math.round(targetWords * 1.3);
+  // LLMは指定より2割ほど短く書く癖があるため、プロンプト上は少し多めに指示する
+  const promptTargetWords = Math.round(targetWords * 1.2);
+  const minWords = Math.round(targetWords * 1.15);
+  const maxWords = Math.round(targetWords * 1.45);
 
   const targetPickCount = Math.max(
     1,
@@ -564,16 +566,15 @@ export async function generateStoryFromCards(
   const avgWordsPerSentence = cefrProfile.avgWordsPerSentence;
   const approxTotalSentences = Math.max(
     3,
-    Math.round(targetWords / avgWordsPerSentence)
+    Math.round(promptTargetWords / avgWordsPerSentence)
   );
+  // 1段落あたり約90語を目安に段落数を決める（LLMが自然な長さで書きやすい段落数）
   const approxParagraphs =
     targetWords < 110
       ? 1
-      : targetWords < 260
+      : targetWords < 220
       ? 2
-      : targetWords < 480
-      ? 3
-      : Math.min(8, Math.round(targetWords / 140));
+      : Math.min(10, Math.max(3, Math.round(promptTargetWords / 90)));
   const sentencesPerParagraph = Math.max(
     2,
     Math.round(approxTotalSentences / approxParagraphs)
@@ -616,7 +617,7 @@ Your job is to write cohesive, informative, and genuinely engaging TOEFL-themed 
 Write in PLAIN TEXT (NO JSON, NO Markdown, NO bolding/asterisks, NO Japanese).
 
 【Strict Constraints】
-1. Length & Structure: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${targetWords} words). Structure it into ${approxParagraphs} well-developed paragraph(s) of roughly ${sentencesPerParagraph} full sentences each (around ${approxTotalSentences} sentences in total). Distribute the target vocabulary evenly from the first paragraph to the last—do NOT wrap up prematurely once you use the target words.${retryLengthEmphasis}
+1. Length & Structure: The English body passage MUST be between ${minWords} and ${maxWords} words (target: ${promptTargetWords} words). Structure it into ${approxParagraphs} well-developed paragraph(s) of roughly ${sentencesPerParagraph} full sentences each (around ${approxTotalSentences} sentences in total). Distribute the target vocabulary evenly from the first paragraph to the last—do NOT wrap up prematurely once you use the target words.${retryLengthEmphasis}
 2. ${cefrCalibrationInstruction}
 3. Syntactic Complexity (Strict CEFR ${targetCefr}): Aim for an average of ~${avgWordsPerSentence} words per sentence. ${cefrProfile.syntaxRule}
 4. Target Vocabulary: ${vocabRequirementRule}
@@ -635,7 +636,7 @@ Write in PLAIN TEXT (NO JSON, NO Markdown, NO bolding/asterisks, NO Japanese).
 
 TITLE: <Your Specific English Title>`;
 
-  const userPrompt = `Target word count: ${targetWords} words (${minWords}–${maxWords} words, ~${approxTotalSentences} sentences across ${approxParagraphs} paragraph(s))
+  const userPrompt = `Target word count: ${promptTargetWords} words (${minWords}–${maxWords} words, ~${approxTotalSentences} sentences across ${approxParagraphs} paragraph(s))
 Strict language level: CEFR ${targetCefr} (~${avgWordsPerSentence} words/sentence)
 
 Candidate target words:
@@ -951,7 +952,7 @@ Analyze the clause-level syntactic structure (S, V, O, C, M) of each given Engli
 }
 
 /**
- * 4. WPM測定用：読んでいる最中にバックグラウンドで理解度確認問題（英語4択・4問）を生成する
+ * 4. WPM測定用：読んでいる最中にバックグラウンドで理解度確認問題（英語4択・4問・論理読解特化）を生成する
  */
 export async function generateStoryComprehensionQuestions(
   titleEn: string,
