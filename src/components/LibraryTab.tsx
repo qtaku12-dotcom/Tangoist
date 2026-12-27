@@ -23,6 +23,7 @@ import type {
   AppSettings,
   TTSProvider,
   GeneratedStory,
+  StoryCefrLevelType,
 } from '../types';
 import { isCardDue, getStateBadge } from '../services/fsrsService';
 import { playCardAudio, playWebSpeech } from '../services/ttsService';
@@ -30,6 +31,12 @@ import {
   calculateStoryComprehensionRate,
   countTotalWordsInSentences,
 } from '../services/storyService';
+import {
+  getCachedDictionaryCefrMap,
+  getCardCefr,
+  loadDictionaryCefrMap,
+  subscribeDictionaryCefrMap,
+} from '../services/dictionaryService';
 import { DictionarySheet } from './DictionarySheet';
 
 interface LibraryTabProps {
@@ -59,6 +66,17 @@ interface LibraryTabProps {
   onOpenStory: (storyId: string) => void;
   onDeleteStory: (storyId: string) => void;
 }
+
+const CEFR_LEVEL_ORDER: StoryCefrLevelType[] = [
+  'A1',
+  'A2',
+  'B1',
+  'B2',
+  'C1',
+  'C2',
+];
+
+type DeckCefrFilter = 'ALL' | StoryCefrLevelType | 'UNSET';
 
 const CEFR_SUB_LABEL: Record<string, string> = {
   A1: '初級レベル',
@@ -112,6 +130,12 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   const [highlightQuery, setHighlightQuery] = useState(initialSearchQuery ?? '');
   const [playingCardId, setPlayingCardId] = useState<string | null>(null);
 
+  // CEFRキャッシュ・フィルタ用ステート
+  const [cefrMap, setCefrMap] = useState<Record<string, StoryCefrLevelType>>(
+    () => getCachedDictionaryCefrMap()
+  );
+  const [cefrFilter, setCefrFilter] = useState<DeckCefrFilter>('ALL');
+
   // 辞書ポップアップ用ステート
   const [dictTarget, setDictTarget] = useState<{
     word: string;
@@ -135,6 +159,14 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   useEffect(() => {
+    const unsubscribe = subscribeDictionaryCefrMap(() => {
+      setCefrMap(getCachedDictionaryCefrMap());
+    });
+    loadDictionaryCefrMap().then((map) => setCefrMap(map));
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
     if (initialDeckId !== undefined) {
       setSelectedDeckId(initialDeckId);
       setSelectedStoryId(null);
@@ -142,12 +174,60 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
     }
   }, [initialDeckId, initialSearchQuery]);
 
+  useEffect(() => {
+    setCefrFilter('ALL');
+  }, [selectedDeckId]);
+
   const selectedDeck = decks.find((d) => d.id === selectedDeckId);
   const selectedStory = stories.find((s) => s.id === selectedStoryId);
 
-  const deckCards = selectedDeckId
-    ? cards.filter((c) => c.deckId === selectedDeckId)
-    : [];
+  const deckCards = useMemo(
+    () => (selectedDeckId ? cards.filter((c) => c.deckId === selectedDeckId) : []),
+    [selectedDeckId, cards]
+  );
+
+  const deckCefrCounts = useMemo(() => {
+    const counts: Record<StoryCefrLevelType | 'UNSET', number> = {
+      A1: 0,
+      A2: 0,
+      B1: 0,
+      B2: 0,
+      C1: 0,
+      C2: 0,
+      UNSET: 0,
+    };
+    for (const card of deckCards) {
+      const level = getCardCefr(card.term, cefrMap);
+      if (level) counts[level]++;
+      else counts.UNSET++;
+    }
+    return counts;
+  }, [deckCards, cefrMap]);
+
+  const visibleCefrLevels = useMemo(
+    () =>
+      CEFR_LEVEL_ORDER.filter(
+        (level) => deckCefrCounts[level] > 0 || cefrFilter === level
+      ),
+    [deckCefrCounts, cefrFilter]
+  );
+
+  const displayCards = useMemo(() => {
+    const q = highlightQuery.trim().toLowerCase();
+    return deckCards.filter((c) => {
+      if (
+        q &&
+        !c.term.toLowerCase().includes(q) &&
+        !c.definition.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      if (cefrFilter === 'ALL') return true;
+      const level = getCardCefr(c.term, cefrMap);
+      if (cefrFilter === 'UNSET') return !level;
+      return level === cefrFilter;
+    });
+  }, [deckCards, highlightQuery, cefrFilter, cefrMap]);
 
   const openDeckEditModal = () => {
     if (!selectedDeck) return;
@@ -343,11 +423,9 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           </button>
         </div>
 
-        {/* メタデータ統計グリッド（上段：語彙カバー率・CEFR / 下段：総合単語数・単語の種類・WPM・読んだ時間） */}
+        {/* メタデータ統計グリッド */}
         <section className="space-y-3">
-          {/* 上段：語彙カバー率 ＆ CEFR */}
           <div className="grid grid-cols-2 gap-3">
-            {/* 1. 語彙カバー率 */}
             <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
               <div className="flex items-center justify-between text-slate-400 mb-2">
                 <span className="text-xs font-bold text-slate-500">
@@ -373,7 +451,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
               </div>
             </div>
 
-            {/* 2. CEFR */}
             <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
               <div className="flex items-center justify-between text-slate-400 mb-2">
                 <span className="text-xs font-bold text-slate-500">CEFR</span>
@@ -403,9 +480,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
             </div>
           </div>
 
-          {/* 下段：総合単語数 ＆ 単語の種類 ＆ WPM ＆ 読んだ時間 */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {/* 3. 総合単語数 */}
             <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
               <div className="flex items-center justify-between text-slate-400 mb-2">
                 <span className="text-xs font-bold text-slate-500">
@@ -426,7 +501,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
               </div>
             </div>
 
-            {/* 4. 単語の種類 */}
             <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
               <div className="flex items-center justify-between text-slate-400 mb-2">
                 <span className="text-xs font-bold text-slate-500">
@@ -447,7 +521,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
               </div>
             </div>
 
-            {/* 5. WPM */}
             <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
               <div className="flex items-center justify-between text-slate-400 mb-2">
                 <span className="text-xs font-bold text-slate-500">WPM</span>
@@ -480,7 +553,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
               </div>
             </div>
 
-            {/* 6. 読んだ時間 */}
             <div className="bg-white border border-slate-200/80 rounded-3xl p-4 shadow-2xs flex flex-col justify-between">
               <div className="flex items-center justify-between text-slate-400 mb-2">
                 <span className="text-xs font-bold text-slate-500">
@@ -500,7 +572,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           </div>
         </section>
 
-        {/* 辞書を引いた単語（looked_up_words）リスト */}
+        {/* 辞書を引いた単語リスト */}
         <section className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-2xs space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center space-x-2">
@@ -561,7 +633,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           </section>
         )}
 
-        {/* Gemini独自AI辞書ボトムシート */}
         <DictionarySheet
           targetWord={dictTarget?.word ?? null}
           contextSentence={dictTarget?.sentence}
@@ -576,17 +647,11 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   }
 
   // ==========================================
-  // デッキ詳細（単語一覧・編集・AI辞書画面）
+  // デッキ詳細（単語一覧・CEFRフィルタ・編集・AI辞書画面）
   // ==========================================
   if (selectedDeck) {
     const dueCount = deckCards.filter((c) => isCardDue(c)).length;
-    const displayCards = highlightQuery.trim()
-      ? deckCards.filter(
-          (c) =>
-            c.term.toLowerCase().includes(highlightQuery.toLowerCase()) ||
-            c.definition.toLowerCase().includes(highlightQuery.toLowerCase())
-        )
-      : deckCards;
+    const isFiltering = Boolean(highlightQuery.trim()) || cefrFilter !== 'ALL';
 
     return (
       <div className="space-y-4 pb-28 pt-1">
@@ -595,6 +660,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
             onClick={() => {
               setSelectedDeckId(null);
               setHighlightQuery('');
+              setCefrFilter('ALL');
             }}
             className="flex items-center space-x-1 text-xs text-blue-600 hover:text-blue-700 font-bold py-1.5 px-2 -ml-2 rounded-xl transition hover:bg-blue-50"
           >
@@ -602,10 +668,13 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
             <span>ライブラリーに戻る</span>
           </button>
 
-          {highlightQuery.trim() && (
+          {isFiltering && (
             <button
               type="button"
-              onClick={() => setHighlightQuery('')}
+              onClick={() => {
+                setHighlightQuery('');
+                setCefrFilter('ALL');
+              }}
               className="text-xs font-bold text-slate-500 hover:text-slate-800 px-2.5 py-1 rounded-lg bg-slate-100"
             >
               全カードを表示 ({deckCards.length}語)
@@ -698,14 +767,78 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           </button>
         </div>
 
+        {/* CEFRフィルタバー */}
+        {deckCards.length > 0 && (
+          <div className="bg-white border border-slate-200/80 rounded-2xl px-3.5 py-2.5 shadow-2xs space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-slate-500">
+                CEFR 絞り込み
+              </span>
+              {visibleCefrLevels.length === 0 && (
+                <span className="text-[10px] text-slate-400">
+                  単語をタップして辞書を開くとCEFRが付与されます
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <button
+                type="button"
+                onClick={() => setCefrFilter('ALL')}
+                className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition flex-shrink-0 ${
+                  cefrFilter === 'ALL'
+                    ? 'bg-slate-900 text-white shadow-2xs'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                すべて{' '}
+                <span className="font-mono opacity-75">{deckCards.length}</span>
+              </button>
+
+              {visibleCefrLevels.map((level) => (
+                <button
+                  key={level}
+                  type="button"
+                  onClick={() => setCefrFilter(level)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-mono font-bold whitespace-nowrap transition flex-shrink-0 ${
+                    cefrFilter === level
+                      ? 'bg-blue-600 text-white shadow-2xs'
+                      : 'bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200/70'
+                  }`}
+                >
+                  {level}{' '}
+                  <span className="opacity-75">{deckCefrCounts[level]}</span>
+                </button>
+              ))}
+
+              {(deckCefrCounts.UNSET > 0 || cefrFilter === 'UNSET') && (
+                <button
+                  type="button"
+                  onClick={() => setCefrFilter('UNSET')}
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition flex-shrink-0 ${
+                    cefrFilter === 'UNSET'
+                      ? 'bg-slate-700 text-white shadow-2xs'
+                      : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                  }`}
+                >
+                  未設定{' '}
+                  <span className="font-mono opacity-75">
+                    {deckCefrCounts.UNSET}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         <div className="space-y-2">
           {displayCards.length === 0 ? (
             <div className="text-center py-12 text-slate-400 text-xs bg-white rounded-2xl border border-dashed border-slate-200">
-              カードがありません
+              {isFiltering ? '条件に一致するカードがありません' : 'カードがありません'}
             </div>
           ) : (
             displayCards.map((card) => {
               const stateBadge = getStateBadge(card.fsrs.state);
+              const cardCefr = getCardCefr(card.term, cefrMap);
 
               return (
                 <div
@@ -717,7 +850,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                   className="bg-white border border-slate-200/80 rounded-2xl p-3.5 flex items-center justify-between hover:border-blue-300 hover:shadow-xs cursor-pointer transition active:scale-[0.99]"
                 >
                   <div className="flex-1 min-w-0 pr-3">
-                    <div className="flex items-center space-x-2 mb-1">
+                    <div className="flex items-center flex-wrap gap-1.5 mb-1">
                       <span className="font-bold text-slate-900 text-sm">
                         {card.term}
                       </span>
@@ -726,6 +859,11 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                       >
                         {stateBadge.label}
                       </span>
+                      {cardCefr && (
+                        <span className="text-[10px] font-mono px-2 py-0.2 rounded-full border font-bold bg-blue-50 text-blue-700 border-blue-200">
+                          {cardCefr}
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-slate-500 truncate">
                       {card.definition}
@@ -775,7 +913,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           )}
         </div>
 
-        {/* Gemini独自AI辞書ボトムシート */}
         <DictionarySheet
           targetWord={dictTarget?.word ?? null}
           contextSentence={dictTarget?.sentence}

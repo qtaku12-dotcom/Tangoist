@@ -83,7 +83,7 @@ export type StorySyntaxType = 'simple' | 'standard' | 'complex';
 export type StoryModelType =
   | 'gemini-3.5-flash-lite'
   | 'gemini-3.8-flash'
-  | 'gemini-4-hydrogen'
+  | 'gemini-4-hydrogen';
 
 export type StoryTTSProviderType = TTSProvider;
 
@@ -144,6 +144,7 @@ export interface DictionaryEntry {
   word: string;
   displayWord: string;
   partOfSpeech: string;
+  cefr?: StoryCefrLevelType;
   meaningJa: string;
   nuanceJa: string;
   createdAt: string;
@@ -185,4 +186,3 @@ export interface WritingFeedback {
   modelAnswerEn: string;
   modelAnswerJa: string;
 }
-

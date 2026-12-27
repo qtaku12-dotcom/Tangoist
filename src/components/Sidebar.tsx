@@ -13,7 +13,13 @@ import {
   ListFilter,
   Check,
 } from 'lucide-react';
-import type { TabType, Flashcard, Deck } from '../types';
+import type {
+  TabType,
+  Flashcard,
+  Deck,
+  StoryCefrLevelType,
+} from '../types';
+import { normalizeDictionaryWord } from '../services/dictionaryService';
 import { FlashcardIcon } from './icons/FlashcardIcon';
 
 interface SidebarProps {
@@ -25,6 +31,7 @@ interface SidebarProps {
   totalDecks: number;
   cards: Flashcard[];
   decks: Deck[];
+  cefrMap?: Record<string, StoryCefrLevelType>;
   onSelectHistoryCard?: (card: Flashcard) => void;
   user?: User | null;
 }
@@ -36,14 +43,33 @@ const STATE_FILTER_OPTIONS: { value: State; label: string }[] = [
   { value: State.Relearning, label: '再学習' },
 ];
 
+const CEFR_FILTER_OPTIONS: StoryCefrLevelType[] = [
+  'A1',
+  'A2',
+  'B1',
+  'B2',
+  'C1',
+  'C2',
+];
+
 function formatRelativeDate(isoString: string): string {
   const date = new Date(isoString);
   if (isNaN(date.getTime())) return '';
 
   const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-  const diffDays = Math.floor((startOfToday - startOfTarget) / (1000 * 60 * 60 * 24));
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate()
+  ).getTime();
+  const startOfTarget = new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate()
+  ).getTime();
+  const diffDays = Math.floor(
+    (startOfToday - startOfTarget) / (1000 * 60 * 60 * 24)
+  );
 
   if (diffDays <= 0) return '今日';
   if (diffDays === 1) return '昨日';
@@ -61,12 +87,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onTabChange,
   dueCount,
   cards,
+  cefrMap = {},
   onSelectHistoryCard,
   user,
 }) => {
   const [isSearching, setIsSearching] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterState, setFilterState] = useState<State | null>(null);
+  const [filterCefr, setFilterCefr] = useState<StoryCefrLevelType | null>(null);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [viewportStyle, setViewportStyle] = useState<{
     height: number;
@@ -137,11 +165,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
           new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       )
       .filter((card) => {
-        if (filterState === null) return true;
-        const currentState = card.fsrs?.state ?? State.New;
-        return currentState === filterState;
+        if (filterState !== null) {
+          const currentState = card.fsrs?.state ?? State.New;
+          if (currentState !== filterState) return false;
+        }
+        if (filterCefr !== null) {
+          const cardCefr = cefrMap[normalizeDictionaryWord(card.term)];
+          if (cardCefr !== filterCefr) return false;
+        }
+        return true;
       });
-  }, [cards, filterState]);
+  }, [cards, filterState, filterCefr, cefrMap]);
 
   const searchResultCards = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -152,21 +186,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )
       .filter((card) => {
         if (!query) return true;
+        const cardCefr = cefrMap[normalizeDictionaryWord(card.term)] || '';
         return (
           card.term.toLowerCase().includes(query) ||
-          card.definition.toLowerCase().includes(query)
+          card.definition.toLowerCase().includes(query) ||
+          cardCefr.toLowerCase() === query
         );
       });
-  }, [cards, searchQuery]);
+  }, [cards, searchQuery, cefrMap]);
 
-  const selectedStateLabel = useMemo(() => {
-    if (filterState === null) return 'すべて';
-    return (
-      STATE_FILTER_OPTIONS.find((opt) => opt.value === filterState)?.label ??
-      'すべて'
-    );
-  }, [filterState]);
+  const selectedFilterLabel = useMemo(() => {
+    const stateLabel =
+      filterState === null
+        ? 'すべて'
+        : STATE_FILTER_OPTIONS.find((opt) => opt.value === filterState)
+            ?.label ?? 'すべて';
+    if (!filterCefr) return stateLabel;
+    return filterState === null ? `CEFR ${filterCefr}` : `${stateLabel} · ${filterCefr}`;
+  }, [filterState, filterCefr]);
 
+  const hasActiveFilter = filterState !== null || filterCefr !== null;
   const avatarUrl = user?.user_metadata?.avatar_url;
   const initial = user?.email?.charAt(0).toUpperCase();
 
@@ -215,34 +254,42 @@ export const Sidebar: React.FC<SidebarProps> = ({
             一致する単語が見つかりません
           </div>
         ) : (
-          searchResultCards.map((card) => (
-            <button
-              key={card.id}
-              type="button"
-              onClick={() => {
-                onSelectHistoryCard?.(card);
-                handleCloseSearch();
-                onClose();
-              }}
-              className="w-full flex items-center justify-between px-3 py-3.5 rounded-2xl text-left hover:bg-slate-200/60 active:bg-slate-200/80 transition"
-            >
-              <div className="flex items-center space-x-3.5 min-w-0 pr-3">
-                <Layers className="w-4 h-4 text-slate-400 flex-shrink-0" />
-                <div className="min-w-0 flex items-baseline space-x-2">
-                  <span className="text-[14px] text-slate-800 font-normal truncate">
-                    {card.term}
-                  </span>
-                  <span className="text-xs text-slate-400 truncate">
-                    {card.definition}
-                  </span>
+          searchResultCards.map((card) => {
+            const cardCefr = cefrMap[normalizeDictionaryWord(card.term)];
+            return (
+              <button
+                key={card.id}
+                type="button"
+                onClick={() => {
+                  onSelectHistoryCard?.(card);
+                  handleCloseSearch();
+                  onClose();
+                }}
+                className="w-full flex items-center justify-between px-3 py-3.5 rounded-2xl text-left hover:bg-slate-200/60 active:bg-slate-200/80 transition"
+              >
+                <div className="flex items-center space-x-3 min-w-0 pr-3">
+                  <Layers className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                  <div className="min-w-0 flex items-center space-x-1.5">
+                    <span className="text-[14px] text-slate-800 font-normal truncate">
+                      {card.term}
+                    </span>
+                    {cardCefr && (
+                      <span className="text-[10px] font-mono font-bold text-blue-600 bg-blue-50 px-1.5 py-0.2 rounded flex-shrink-0">
+                        {cardCefr}
+                      </span>
+                    )}
+                    <span className="text-xs text-slate-400 truncate">
+                      {card.definition}
+                    </span>
+                  </div>
                 </div>
-              </div>
 
-              <span className="text-xs text-slate-400 flex-shrink-0">
-                {formatRelativeDate(card.createdAt)}
-              </span>
-            </button>
-          ))
+                <span className="text-xs text-slate-400 flex-shrink-0">
+                  {formatRelativeDate(card.createdAt)}
+                </span>
+              </button>
+            );
+          })
         )}
       </div>
 
@@ -254,7 +301,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="検索"
+            placeholder="単語・意味・CEFR (例: C1)"
             className="w-full bg-transparent text-[16px] md:text-sm text-slate-900 placeholder-slate-400 outline-none select-text"
           />
         </div>
@@ -335,7 +382,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="flex-1 flex flex-col min-h-0 mt-3 pt-3 border-t border-slate-200/70 relative">
         <div className="flex items-center justify-between px-5 pb-1.5 flex-shrink-0 relative">
           <span className="text-xs font-bold text-slate-500 truncate pr-2">
-            {selectedStateLabel}
+            {selectedFilterLabel}
           </span>
 
           <div className="relative">
@@ -343,53 +390,91 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={() => setIsFilterOpen((prev) => !prev)}
               className={`p-1.5 rounded-lg transition ${
-                filterState !== null
+                hasActiveFilter
                   ? 'text-slate-900 bg-slate-200/80'
                   : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/60'
               }`}
-              title="ステータスで絞り込み"
-              aria-label="ステータスで絞り込み"
+              title="ステータス・CEFRで絞り込み"
+              aria-label="ステータス・CEFRで絞り込み"
             >
               <ListFilter className="w-4 h-4" />
             </button>
 
             {isFilterOpen && (
-              <div className="absolute right-0 top-full mt-1 w-44 bg-white border border-slate-200 rounded-2xl shadow-lg p-1 z-30">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFilterState(null);
-                    setIsFilterOpen(false);
-                  }}
-                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
-                    filterState === null
-                      ? 'bg-slate-200/80 text-slate-900 font-bold'
-                      : 'text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <span>すべて</span>
-                  {filterState === null && <Check className="w-3.5 h-3.5" />}
-                </button>
-                {STATE_FILTER_OPTIONS.map((opt) => (
+              <div className="absolute right-0 top-full mt-1 w-52 bg-white border border-slate-200 rounded-2xl shadow-lg p-1.5 z-30 space-y-1.5">
+                <div className="px-2 pt-1 text-[10px] font-bold text-slate-400">
+                  学習ステータス
+                </div>
+                <div className="space-y-0.5">
                   <button
-                    key={opt.value}
                     type="button"
-                    onClick={() => {
-                      setFilterState(opt.value);
-                      setIsFilterOpen(false);
-                    }}
-                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs transition ${
-                      filterState === opt.value
+                    onClick={() => setFilterState(null)}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition ${
+                      filterState === null
                         ? 'bg-slate-200/80 text-slate-900 font-bold'
                         : 'text-slate-700 hover:bg-slate-100'
                     }`}
                   >
-                    <span>{opt.label}</span>
-                    {filterState === opt.value && (
-                      <Check className="w-3.5 h-3.5 flex-shrink-0" />
-                    )}
+                    <span>すべて</span>
+                    {filterState === null && <Check className="w-3.5 h-3.5" />}
                   </button>
-                ))}
+                  {STATE_FILTER_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setFilterState(opt.value)}
+                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition ${
+                        filterState === opt.value
+                          ? 'bg-slate-200/80 text-slate-900 font-bold'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      {filterState === opt.value && (
+                        <Check className="w-3.5 h-3.5 flex-shrink-0" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="border-t border-slate-100 pt-1.5">
+                  <div className="px-2 pb-1 text-[10px] font-bold text-slate-400">
+                    CEFR レベル
+                  </div>
+                  <div className="grid grid-cols-4 gap-1 px-1 pb-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilterCefr(null);
+                        setIsFilterOpen(false);
+                      }}
+                      className={`col-span-2 py-1 rounded-lg text-[11px] font-bold transition ${
+                        filterCefr === null
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      すべて
+                    </button>
+                    {CEFR_FILTER_OPTIONS.map((lv) => (
+                      <button
+                        key={lv}
+                        type="button"
+                        onClick={() => {
+                          setFilterCefr(lv);
+                          setIsFilterOpen(false);
+                        }}
+                        className={`py-1 rounded-lg text-[11px] font-mono font-bold transition ${
+                          filterCefr === lv
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        {lv}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -398,36 +483,46 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="flex-1 overflow-y-auto px-3 pb-6 space-y-0.5">
           {historyCards.length === 0 ? (
             <div className="px-3 py-6 text-center text-xs text-slate-400">
-              {filterState === null
+              {!hasActiveFilter
                 ? '追加した単語がここに表示されます'
                 : '該当する単語がありません'}
             </div>
           ) : (
-            historyCards.map((card) => (
-              <button
-                key={card.id}
-                type="button"
-                onClick={() => {
-                  onSelectHistoryCard?.(card);
-                  onClose();
-                }}
-                className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-left text-slate-700 hover:bg-slate-200/70 active:bg-slate-200 transition group"
-              >
-                <span className="text-[13px] font-medium text-slate-800 truncate pr-2">
-                  {card.term}
-                </span>
-                <span className="text-[11px] text-slate-400 truncate max-w-[45%] flex-shrink-0 group-hover:text-slate-600">
-                  {card.definition}
-                </span>
-              </button>
-            ))
+            historyCards.map((card) => {
+              const cardCefr = cefrMap[normalizeDictionaryWord(card.term)];
+              return (
+                <button
+                  key={card.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectHistoryCard?.(card);
+                    onClose();
+                  }}
+                  className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-left text-slate-700 hover:bg-slate-200/70 active:bg-slate-200 transition group"
+                >
+                  <div className="flex items-center space-x-1.5 min-w-0 pr-2">
+                    <span className="text-[13px] font-medium text-slate-800 truncate">
+                      {card.term}
+                    </span>
+                    {cardCefr && (
+                      <span className="text-[9px] font-mono font-bold text-slate-500 bg-slate-200/70 px-1.5 py-0.2 rounded flex-shrink-0">
+                        {cardCefr}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[11px] text-slate-400 truncate max-w-[42%] flex-shrink-0 group-hover:text-slate-600">
+                    {card.definition}
+                  </span>
+                </button>
+              );
+            })
           )}
         </div>
 
         <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-6 bg-gradient-to-t from-slate-50 to-transparent" />
       </div>
 
-      {/* 最下部フッター（左下：アカウント/設定アバター、右下：ピル型「+ 新規作成」ボタン） */}
+      {/* 最下部フッター */}
       <div className="px-4 py-3.5 flex items-center justify-between gap-3 flex-shrink-0 bg-slate-50/95">
         <button
           type="button"

@@ -28,6 +28,12 @@ function normalizeWord(raw) {
     .toLowerCase();
 }
 
+function sanitizeCefr(raw) {
+  if (typeof raw !== 'string') return null;
+  const match = raw.toUpperCase().match(/\b(A1|A2|B1|B2|C1|C2)\b/);
+  return match ? match[1] : null;
+}
+
 function createInitialFSRS(nowIso) {
   return {
     due: nowIso,
@@ -490,7 +496,7 @@ async function handleScanPage() {
     {
       "displayWord": "見出し語（原形または標準表記）",
       "partOfSpeech": "品詞（例: 名詞 / 動詞）",
-      "cefr": "CEFRレベル（A2/B1/B2/C1/C2）",
+      "cefr": "CEFRレベル（A1/A2/B1/B2/C1/C2）",
       "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
       "nuanceJa": "コアイメージや使い分けの簡潔な解説（40文字以内目安）",
       "contextSnippet": "文脈フレーズ"
@@ -502,7 +508,7 @@ async function handleScanPage() {
       const items = Array.isArray(parsed.items) ? parsed.items : [];
       state.extractedItems = items.map((it) => ({
         ...it,
-        cefr: String(it.cefr || 'B2').trim().toUpperCase(),
+        cefr: sanitizeCefr(it.cefr) || 'B2',
         alreadyKnown: knownSet.has(normalizeWord(it.displayWord)),
       }));
       activeCefrFilter = 'ALL';
@@ -558,7 +564,7 @@ async function handleScanPage() {
       filtered.push({
         displayWord: String(item.displayWord || norm).trim(),
         partOfSpeech: String(item.partOfSpeech || '').trim(),
-        cefr: String(item.cefr || 'B2').trim().toUpperCase(),
+        cefr: sanitizeCefr(item.cefr) || 'B2',
         meaningJa: String(item.meaningJa || '').trim(),
         nuanceJa: String(item.nuanceJa || '').trim(),
         contextSnippet: String(item.contextSnippet || '').trim(),
@@ -673,19 +679,32 @@ async function addWordsToTangoist(itemsToAdd) {
     }
   }
 
-  const dictPayload = itemsToAdd.map((item) => ({
+  // dictionary_entries にCEFR付きで保存（cefrカラム未作成時は除外してリトライ）
+  const dictPayloadWithCefr = itemsToAdd.map((item) => ({
     word: normalizeWord(item.displayWord),
     display_word: item.displayWord,
     part_of_speech: item.partOfSpeech,
+    cefr: sanitizeCefr(item.cefr),
     meaning_ja: item.meaningJa,
     nuance_ja: item.nuanceJa,
   }));
 
-  await supabaseFetch('/rest/v1/dictionary_entries?on_conflict=word', {
-    method: 'POST',
-    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify(dictPayload),
-  }).catch(() => {});
+  try {
+    const dictRes = await supabaseFetch('/rest/v1/dictionary_entries?on_conflict=word', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(dictPayloadWithCefr),
+    });
+
+    if (!dictRes.ok) {
+      const legacyDictPayload = dictPayloadWithCefr.map(({ cefr, ...rest }) => rest);
+      await supabaseFetch('/rest/v1/dictionary_entries?on_conflict=word', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify(legacyDictPayload),
+      }).catch(() => {});
+    }
+  } catch (_) {}
 
   const knownSet = new Set(state.knownWords);
   itemsToAdd.forEach((item) => {
@@ -954,7 +973,7 @@ async function lookupSingleWord(rawWord, contextSentence = '') {
     {
       "displayWord": "見出し語（原形または標準表記）",
       "partOfSpeech": "品詞（例: 名詞 / 動詞）",
-      "cefr": "CEFRレベル（A2/B1/B2/C1/C2）",
+      "cefr": "CEFRレベル（A1/A2/B1/B2/C1/C2）",
       "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
       "nuanceJa": "コアイメージや使い分けの簡潔な解説（40文字以内目安）",
       "contextSnippet": "文脈フレーズ"
@@ -973,20 +992,18 @@ async function lookupSingleWord(rawWord, contextSentence = '') {
     const newEntry = {
       displayWord: String(item.displayWord || rawWord).trim(),
       partOfSpeech: String(item.partOfSpeech || '').trim(),
-      cefr: String(item.cefr || 'B2').trim().toUpperCase(),
+      cefr: sanitizeCefr(item.cefr) || 'B2',
       meaningJa: String(item.meaningJa || '').trim(),
       nuanceJa: String(item.nuanceJa || '').trim(),
       contextSnippet: String(item.contextSnippet || '').trim(),
       alreadyKnown: knownSet.has(norm),
     };
 
-    // すでにリストにある場合は重複を除いて先頭へ移動
     const filteredExisting = (state.extractedItems || []).filter(
       (existing) => normalizeWord(existing.displayWord) !== norm
     );
     state.extractedItems = [newEntry, ...filteredExisting];
 
-    // フィルターで隠れないように「すべて」へ戻して先頭に表示
     activeCefrFilter = 'ALL';
     els.cefrFilterSelect.value = 'ALL';
     renderExtractedItems();
@@ -1003,4 +1020,3 @@ chrome.runtime.onMessage.addListener((message) => {
     lookupSingleWord(message.word, message.contextSentence || '');
   }
 });
-

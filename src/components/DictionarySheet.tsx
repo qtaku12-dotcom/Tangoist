@@ -264,10 +264,15 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
             </div>
 
             {entry && (
-              <div className="flex items-center space-x-2 mt-1.5">
+              <div className="flex items-center space-x-2 mt-1.5 flex-wrap gap-y-1">
                 {entry.partOfSpeech && (
                   <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white border border-slate-200/80 text-slate-600">
                     {entry.partOfSpeech}
+                  </span>
+                )}
+                {entry.cefr && (
+                  <span className="text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200/80 text-blue-700">
+                    {entry.cefr}
                   </span>
                 )}
                 <span

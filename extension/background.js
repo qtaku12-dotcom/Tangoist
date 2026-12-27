@@ -17,6 +17,12 @@ function normalizeWord(raw) {
     .toLowerCase();
 }
 
+function sanitizeCefr(raw) {
+  if (typeof raw !== 'string') return null;
+  const match = raw.toUpperCase().match(/\b(A1|A2|B1|B2|C1|C2)\b/);
+  return match ? match[1] : null;
+}
+
 function createInitialFSRS(nowIso) {
   return {
     due: nowIso,
@@ -88,7 +94,7 @@ async function lookupWordWithGemini(word, contextSentence = '') {
     {
       "displayWord": "見出し語（原形または標準表記）",
       "partOfSpeech": "品詞（例: 名詞 / 動詞）",
-      "cefr": "CEFRレベル（A2/B1/B2/C1/C2）",
+      "cefr": "CEFRレベル（A1/A2/B1/B2/C1/C2）",
       "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
       "nuanceJa": "コアイメージや使い分けの簡潔な解説（40文字以内目安）"
     }
@@ -139,7 +145,7 @@ async function lookupWordWithGemini(word, contextSentence = '') {
   return {
     displayWord: String(item.displayWord || word).trim(),
     partOfSpeech: String(item.partOfSpeech || '').trim(),
-    cefr: String(item.cefr || 'B2').trim().toUpperCase(),
+    cefr: sanitizeCefr(item.cefr) || 'B2',
     meaningJa: String(item.meaningJa || '').trim(),
     nuanceJa: String(item.nuanceJa || '').trim(),
     alreadyKnown: knownSet.has(norm),
@@ -210,20 +216,30 @@ async function addWordToSupabase(item) {
     }
   }
 
-  // dictionary_entries にも保存
-  await fetch(`${cleanUrl}/rest/v1/dictionary_entries?on_conflict=word`, {
-    method: 'POST',
-    headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify([
-      {
-        word: normalizeWord(item.displayWord),
-        display_word: item.displayWord,
-        part_of_speech: item.partOfSpeech || '',
-        meaning_ja: item.meaningJa || '',
-        nuance_ja: item.nuanceJa || '',
-      },
-    ]),
-  }).catch(() => {});
+  // dictionary_entries にも保存（cefrカラム未作成時は除外してリトライ）
+  const baseDictEntry = {
+    word: normalizeWord(item.displayWord),
+    display_word: item.displayWord,
+    part_of_speech: item.partOfSpeech || '',
+    meaning_ja: item.meaningJa || '',
+    nuance_ja: item.nuanceJa || '',
+  };
+
+  try {
+    const dictRes = await fetch(`${cleanUrl}/rest/v1/dictionary_entries?on_conflict=word`, {
+      method: 'POST',
+      headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([{ ...baseDictEntry, cefr: sanitizeCefr(item.cefr) }]),
+    });
+
+    if (!dictRes.ok) {
+      await fetch(`${cleanUrl}/rest/v1/dictionary_entries?on_conflict=word`, {
+        method: 'POST',
+        headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify([baseDictEntry]),
+      }).catch(() => {});
+    }
+  } catch (_) {}
 
   // ローカルの既習語リストにも反映
   const knownSet = new Set(config.knownWords || []);
@@ -240,7 +256,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     lookupWordWithGemini(message.word, message.contextSentence || '')
       .then((item) => sendResponse({ ok: true, item }))
       .catch((err) => sendResponse({ ok: false, error: err.message || '検索エラー' }));
-    return true; // 非同期レスポンスのために必須
+    return true;
   }
 
   if (message?.action === 'addWord' && message.item) {

@@ -37,6 +37,12 @@ import {
   type StoryCardStatusFilter,
   type StoryGeneratorPrefs,
 } from '../services/storyService';
+import {
+  getCachedDictionaryCefrMap,
+  getCardCefr,
+  loadDictionaryCefrMap,
+  subscribeDictionaryCefrMap,
+} from '../services/dictionaryService';
 import { FlashcardIcon } from './icons/FlashcardIcon';
 
 export interface CardRow {
@@ -47,6 +53,37 @@ export interface CardRow {
 
 type TTSMode = 'front' | 'back' | 'both' | 'none';
 type CreateSubTab = 'flashcard' | 'story';
+type TargetCefrFilterValue = StoryCefrLevelType | 'UNSET';
+
+const STORY_TARGET_CEFR_PREFS_KEY = 'tangoist_story_target_cefr_filters_v1';
+const CEFR_LEVEL_ORDER: StoryCefrLevelType[] = [
+  'A1',
+  'A2',
+  'B1',
+  'B2',
+  'C1',
+  'C2',
+];
+const VALID_TARGET_CEFR_VALUES = new Set<string>([
+  ...CEFR_LEVEL_ORDER,
+  'UNSET',
+]);
+
+function loadTargetCefrFilters(): TargetCefrFilterValue[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(STORY_TARGET_CEFR_PREFS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (v): v is TargetCefrFilterValue =>
+        typeof v === 'string' && VALID_TARGET_CEFR_VALUES.has(v)
+    );
+  } catch {
+    return [];
+  }
+}
 
 // ユーザーには見せず内部でTOEFL自動選定を使用する
 const INTERNAL_TOEFL_AUTO_THEME = 'auto' as StoryThemeType;
@@ -150,9 +187,37 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [isGeneratingStory, setIsGeneratingStory] = useState(false);
   const [storyErrorMsg, setStoryErrorMsg] = useState<string | null>(null);
 
+  // ターゲット単語用CEFRキャッシュ＆複数選択フィルタ
+  const [cefrMap, setCefrMap] = useState<Record<string, StoryCefrLevelType>>(
+    () => getCachedDictionaryCefrMap()
+  );
+  const [targetCefrFilters, setTargetCefrFilters] = useState<
+    TargetCefrFilterValue[]
+  >(() => loadTargetCefrFilters());
+
   // 二段ドロップダウン開閉用ステート
   const [isTargetMenuOpen, setIsTargetMenuOpen] = useState(false);
   const [isTargetFolderListOpen, setIsTargetFolderListOpen] = useState(false);
+
+  useEffect(() => {
+    const unsubscribe = subscribeDictionaryCefrMap(() => {
+      setCefrMap(getCachedDictionaryCefrMap());
+    });
+    loadDictionaryCefrMap().then((map) => setCefrMap(map));
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      localStorage.setItem(
+        STORY_TARGET_CEFR_PREFS_KEY,
+        JSON.stringify(targetCefrFilters)
+      );
+    } catch {
+      // ストレージ容量超過時は無視
+    }
+  }, [targetCefrFilters]);
 
   // 保存されていたデッキが削除済みの場合は 'all' に戻す
   useEffect(() => {
@@ -327,16 +392,59 @@ export const AddModal: React.FC<AddModalProps> = ({
   };
 
   // --- ストーリー生成用の単語フィルタリング ---
+  const toggleTargetCefrFilter = (value: TargetCefrFilterValue) => {
+    setStoryErrorMsg(null);
+    setTargetCefrFilters((prev) =>
+      prev.includes(value)
+        ? prev.filter((item) => item !== value)
+        : [...prev, value]
+    );
+  };
+
   const deckFilteredCards = useMemo(() => {
     if (storyDeckId === 'all') return cards;
     return cards.filter((c) => c.deckId === storyDeckId);
   }, [cards, storyDeckId]);
 
+  const cefrCountsInDeck = useMemo(() => {
+    const counts: Record<TargetCefrFilterValue, number> = {
+      A1: 0,
+      A2: 0,
+      B1: 0,
+      B2: 0,
+      C1: 0,
+      C2: 0,
+      UNSET: 0,
+    };
+    deckFilteredCards.forEach((c) => {
+      const level = getCardCefr(c.term, cefrMap) ?? 'UNSET';
+      counts[level]++;
+    });
+    return counts;
+  }, [deckFilteredCards, cefrMap]);
+
+  const visibleTargetCefrLevels = useMemo(
+    () =>
+      CEFR_LEVEL_ORDER.filter(
+        (level) =>
+          cefrCountsInDeck[level] > 0 || targetCefrFilters.includes(level)
+      ),
+    [cefrCountsInDeck, targetCefrFilters]
+  );
+
+  const cefrFilteredCards = useMemo(() => {
+    if (targetCefrFilters.length === 0) return deckFilteredCards;
+    return deckFilteredCards.filter((c) => {
+      const level = getCardCefr(c.term, cefrMap) ?? 'UNSET';
+      return targetCefrFilters.includes(level);
+    });
+  }, [deckFilteredCards, targetCefrFilters, cefrMap]);
+
   const statusCountsInDeck = useMemo(() => {
     let newCnt = 0;
     let learningCnt = 0;
     let reviewCnt = 0;
-    deckFilteredCards.forEach((c) => {
+    cefrFilteredCards.forEach((c) => {
       const state = c.fsrs?.state ?? State.New;
       if (state === State.New) newCnt++;
       else if (state === State.Learning || state === State.Relearning)
@@ -344,18 +452,18 @@ export const AddModal: React.FC<AddModalProps> = ({
       else if (state === State.Review) reviewCnt++;
     });
     return {
-      all: deckFilteredCards.length,
+      all: cefrFilteredCards.length,
       new: newCnt,
       learning: learningCnt,
       review: reviewCnt,
     };
-  }, [deckFilteredCards]);
+  }, [cefrFilteredCards]);
 
   const targetStoryCards = useMemo(() => {
-    return deckFilteredCards.filter((c) =>
+    return cefrFilteredCards.filter((c) =>
       matchesStatusFilter(c, storyStatusFilter)
     );
-  }, [deckFilteredCards, storyStatusFilter]);
+  }, [cefrFilteredCards, storyStatusFilter]);
 
   const selectedDeckName = useMemo(() => {
     if (storyDeckId === 'all') return 'すべての単語帳';
@@ -440,7 +548,6 @@ export const AddModal: React.FC<AddModalProps> = ({
           </h2>
         </div>
 
-        {/* フラッシュカード / ストーリー 切替 */}
         <div className="grid grid-cols-2 gap-1.5 bg-slate-200/70 p-1.5 rounded-2xl">
           <button
             type="button"
@@ -806,7 +913,6 @@ export const AddModal: React.FC<AddModalProps> = ({
               </select>
             </div>
 
-
             {/* 2. 発音モデル */}
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -854,9 +960,9 @@ export const AddModal: React.FC<AddModalProps> = ({
               </select>
             </div>
 
-            {/* 4. 単語帳・ステータス統合二段ドロップダウン（上：フォルダ / 下：ステータス） */}
-            <div className="relative">
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+            {/* 4. 単語帳・ステータス統合二段ドロップダウン */}
+            <div className="relative space-y-2">
+              <label className="block text-xs font-bold text-slate-700">
                 ターゲット単語
               </label>
 
@@ -887,6 +993,13 @@ export const AddModal: React.FC<AddModalProps> = ({
                   <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-200/80 text-slate-700 flex-shrink-0">
                     {selectedStatusLabel}
                   </span>
+                  {targetCefrFilters.length > 0 && (
+                    <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200/80 flex-shrink-0 truncate max-w-[110px]">
+                      {targetCefrFilters
+                        .map((v) => (v === 'UNSET' ? '未設定' : v))
+                        .join('・')}
+                    </span>
+                  )}
                   <span className="text-xs font-mono font-semibold text-slate-400 flex-shrink-0">
                     ({targetStoryCards.length}語)
                   </span>
@@ -899,8 +1012,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               </button>
 
               {isTargetMenuOpen && (
-                <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-lg p-1.5 z-40 animate-fade-in">
-                  {/* 上段：対象フォルダ（折りたたみアコーディオン・コンパクト） */}
+                <div className="absolute left-0 right-0 top-[68px] bg-white border border-slate-200 rounded-2xl shadow-lg p-1.5 z-40 animate-fade-in">
                   <button
                     type="button"
                     onClick={() => setIsTargetFolderListOpen((prev) => !prev)}
@@ -986,7 +1098,6 @@ export const AddModal: React.FC<AddModalProps> = ({
 
                   <div className="my-1 border-t border-slate-100" />
 
-                  {/* 下段：単語ステータス選択（サブタイトルなし・コンパクト） */}
                   <div className="space-y-0.5">
                     {(
                       [
@@ -1031,6 +1142,78 @@ export const AddModal: React.FC<AddModalProps> = ({
                         </button>
                       );
                     })}
+                  </div>
+                </div>
+              )}
+
+              {/* 単語CEFRフィルタ（複数選択可） */}
+              {deckFilteredCards.length > 0 && (
+                <div className="bg-slate-50/90 border border-slate-200/80 rounded-2xl px-3.5 py-2.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-slate-600">
+                      単語CEFRで絞り込み
+                    </span>
+                    <span className="text-[10px] text-slate-400">
+                      複数選択可
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStoryErrorMsg(null);
+                        setTargetCefrFilters([]);
+                      }}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition ${
+                        targetCefrFilters.length === 0
+                          ? 'bg-slate-900 text-white shadow-2xs'
+                          : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      すべて{' '}
+                      <span className="font-mono opacity-75">
+                        {deckFilteredCards.length}
+                      </span>
+                    </button>
+
+                    {visibleTargetCefrLevels.map((level) => {
+                      const active = targetCefrFilters.includes(level);
+                      return (
+                        <button
+                          key={level}
+                          type="button"
+                          onClick={() => toggleTargetCefrFilter(level)}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-mono font-bold transition ${
+                            active
+                              ? 'bg-blue-600 text-white shadow-2xs'
+                              : 'bg-blue-50 border border-blue-200/80 text-blue-700 hover:bg-blue-100'
+                          }`}
+                        >
+                          {level}{' '}
+                          <span className="opacity-75">
+                            {cefrCountsInDeck[level]}
+                          </span>
+                        </button>
+                      );
+                    })}
+
+                    {(cefrCountsInDeck.UNSET > 0 ||
+                      targetCefrFilters.includes('UNSET')) && (
+                      <button
+                        type="button"
+                        onClick={() => toggleTargetCefrFilter('UNSET')}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition ${
+                          targetCefrFilters.includes('UNSET')
+                            ? 'bg-slate-700 text-white shadow-2xs'
+                            : 'bg-white border border-slate-200 text-slate-500 hover:bg-slate-100'
+                        }`}
+                      >
+                        未設定{' '}
+                        <span className="font-mono opacity-75">
+                          {cefrCountsInDeck.UNSET}
+                        </span>
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -1122,7 +1305,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           ) : (
             targetStoryCards.length === 0 && (
               <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
-                選択した単語帳・ステータスに一致する単語がありません。条件を変更してください。
+                選択した単語帳・ステータス・単語CEFRに一致する単語がありません。条件を変更してください。
               </p>
             )
           )}
