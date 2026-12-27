@@ -8,6 +8,16 @@ function removePopup() {
 }
 
 function getWordAndContextAtPoint(x, y) {
+  // 1. テキストがドラッグ選択されている場合は、その熟語・フレーズを優先して取得する
+  const selection = window.getSelection();
+  const selectedText = selection ? selection.toString().trim() : '';
+  if (selectedText && /[A-Za-z]/.test(selectedText) && selectedText.length <= 80) {
+    const contextNode = selection.anchorNode;
+    const contextSentence = (contextNode?.textContent || '').trim().slice(0, 200);
+    return { word: selectedText, contextSentence };
+  }
+
+  // 2. 選択されていない場合は、クリック位置の1単語を取得する（従来どおり）
   let range;
   if (document.caretRangeFromPoint) {
     range = document.caretRangeFromPoint(x, y);
