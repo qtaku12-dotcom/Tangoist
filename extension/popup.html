@@ -7,18 +7,6 @@
 </head>
 <body>
   <div class="app">
-    <!-- ヘッダー -->
-    <header class="header">
-      <div class="brand">
-        <span class="brand-dot"></span>
-        <h1 class="brand-title">Tangoist Clipper</h1>
-      </div>
-      <div class="header-actions">
-        <span id="knownBadge" class="known-badge" title="クリックで既習語を再同期">既習 0語</span>
-        <button id="toggleSettingsBtn" class="icon-btn" title="連携設定">⚙️</button>
-      </div>
-    </header>
-
     <!-- 設定ビュー -->
     <section id="settingsView" class="panel hidden">
       <div class="section-title">Tangoist 連携設定</div>
@@ -70,29 +58,22 @@
     <main id="mainView" class="main-view">
       <!-- 上部固定コントロールエリア -->
       <div class="main-controls">
-        <!-- 対象の開いているページ(URL)表示バー -->
-        <div id="activeTabBar" class="active-tab-bar">
-          <div class="active-tab-label">対象ページ</div>
-          <div id="activeTabTitle" class="active-tab-title">タブを取得中...</div>
-          <div id="activeTabUrl" class="active-tab-url">-</div>
-        </div>
-
-        <!-- 保存先デッキ選択 & レベル選択 -->
+        <!-- 1. 追加先デッキ -->
         <div class="toolbar-card">
           <div class="toolbar-row">
-            <label class="mini-label" for="deckSelect">追加先デッキ</label>
-            <button id="newDeckBtn" class="link-btn" type="button">＋新規デッキ</button>
+            <select id="deckSelect" class="select-input flex-1" title="追加先デッキ">
+              <option value="">デッキを読み込み中...</option>
+            </select>
+            <button id="newDeckBtn" class="icon-btn" type="button" title="新規デッキ作成">＋</button>
+            <button id="toggleSettingsBtn" class="icon-btn" type="button" title="連携設定">⚙️</button>
           </div>
-          <select id="deckSelect" class="select-input">
-            <option value="">デッキを読み込み中...</option>
-          </select>
 
-          <div class="toolbar-row mt-8">
+          <div class="toolbar-row mt-6">
             <select id="levelFilterSelect" class="select-compact" title="抽出対象レベル">
               <option value="toefl">TOEFL頻出・学術語 (B2–C1)</option>
               <option value="broad">中級〜上級すべて (B1–C2)</option>
             </select>
-            <select id="maxCountSelect" class="select-compact" title="抽出する最大語数">
+            <select id="maxCountSelect" class="select-compact max-w-count" title="抽出する最大語数">
               <option value="10">最大 10語</option>
               <option value="15">最大 15語</option>
               <option value="20">最大 20語</option>
@@ -102,13 +83,18 @@
           </div>
         </div>
 
-        <!-- スキャン実行ボタン -->
-        <button id="scanPageBtn" class="btn btn-primary btn-full scan-btn">
-          ✨ このページから未知のTOEFL語を抽出
-        </button>
-        <p class="sub-hint">※ページ上で単語や段落を選択している場合は、選択範囲を優先します</p>
+        <!-- 2. 対象ページ(URL) -->
+        <div id="activeTabBar" class="active-tab-bar">
+          <div id="activeTabTitle" class="active-tab-title">タブを取得中...</div>
+          <div id="activeTabUrl" class="active-tab-url">-</div>
+        </div>
 
-        <!-- エラー / ステータス表示 -->
+        <!-- 3. 抽出ボタン -->
+        <button id="scanPageBtn" class="btn btn-primary btn-full scan-btn">
+          ✨ 未知のTOEFL語を抽出
+        </button>
+
+        <!-- エラー表示 -->
         <div id="mainErrorBox" class="error-box hidden"></div>
 
         <!-- 抽出結果ヘッダー（固定） -->
@@ -118,15 +104,12 @@
         </div>
       </div>
 
-      <!-- ここだけがスクロールする単語リスト領域 -->
+      <!-- 4. ここだけがスクロールする単語リスト領域 -->
       <div class="results-scroll">
-        <!-- ローディング -->
         <div id="loadingBox" class="loading-box hidden">
           <div class="spinner"></div>
-          <p id="loadingText">Tangoistの登録単語を除外して解析中...</p>
+          <p id="loadingText">既習語を除外して解析中...</p>
         </div>
-
-        <!-- 単語リスト -->
         <div id="resultsList" class="results-list"></div>
       </div>
     </main>

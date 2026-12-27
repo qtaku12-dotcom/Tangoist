@@ -1,4 +1,4 @@
-// Tangoist Clipper - Popup / Side Panel Script (Manifest V3 / Vanilla JS)
+// Tangoist Clipper - Side Panel Script (Manifest V3 / Vanilla JS)
 
 const STORAGE_KEY = 'tangoist_clipper_config_v1';
 
@@ -12,12 +12,11 @@ let state = {
   expiresAt: 0,
   user: null,
   selectedDeckId: '',
-  knownWords: [], // 正規化済み既習単語配列
+  knownWords: [],
   decks: [],
   extractedItems: [],
 };
 
-// Tangoist本体の dictionaryService.ts と同一の正規化ルール
 function normalizeWord(raw) {
   return String(raw || '')
     .trim()
@@ -25,7 +24,6 @@ function normalizeWord(raw) {
     .toLowerCase();
 }
 
-// ts-fsrs v6 createEmptyCard 互換の初期FSRSオブジェクト
 function createInitialFSRS(nowIso) {
   return {
     due: nowIso,
@@ -40,9 +38,7 @@ function createInitialFSRS(nowIso) {
   };
 }
 
-// DOM要素の取得
 const els = {
-  knownBadge: document.getElementById('knownBadge'),
   toggleSettingsBtn: document.getElementById('toggleSettingsBtn'),
   settingsView: document.getElementById('settingsView'),
   mainView: document.getElementById('mainView'),
@@ -107,10 +103,6 @@ function renderAccountBox() {
   }
 }
 
-function renderKnownBadge() {
-  els.knownBadge.textContent = `既習 ${state.knownWords.length.toLocaleString()}語`;
-}
-
 function renderDecks() {
   els.deckSelect.innerHTML = '';
   if (!state.decks || state.decks.length === 0) {
@@ -152,9 +144,6 @@ function setMainError(msg) {
   els.mainErrorBox.classList.remove('hidden');
 }
 
-// =====================================================
-// 1. 開いている Tangoist タブから認証＆キーを自動抽出
-// =====================================================
 async function autoSyncFromTangoistTab() {
   els.autoSyncBtn.disabled = true;
   setSyncMessage('Tangoist のタブを探しています...', false);
@@ -279,9 +268,6 @@ async function autoSyncFromTangoistTab() {
   }
 }
 
-// =====================================================
-// 2. Supabase REST API 通信（トークン自動リフレッシュ対応）
-// =====================================================
 async function ensureValidAccessToken() {
   const cleanUrl = state.supabaseUrl.replace(/\/+$/, '');
   if (!cleanUrl || !state.supabaseAnonKey) {
@@ -334,7 +320,6 @@ async function supabaseFetch(path, options = {}) {
   });
 }
 
-// デッキ一覧と既習単語をすべて同期（1000件超ページネーション対応）
 async function syncSupabaseData() {
   if (!state.user || !state.user.id) {
     const userRes = await supabaseFetch('/auth/v1/user', { method: 'GET' });
@@ -377,13 +362,9 @@ async function syncSupabaseData() {
 
   state.knownWords = Array.from(wordSet);
   await saveState();
-  renderKnownBadge();
   renderDecks();
 }
 
-// =====================================================
-// 3. ページスキャン ＆ Gemini 未知語抽出
-// =====================================================
 function collectRelevantKnownWords(pageText, knownWords) {
   const prefixes = new Set();
   const matches = pageText.toLowerCase().match(/[a-z]{3,}/g) || [];
@@ -490,7 +471,6 @@ async function handleScanPage() {
 
     const knownSet = new Set(state.knownWords);
 
-    // モード分岐 A: 1単語（または短い熟語）を選択している場合はピンポイント辞書モード
     if (pageData.mode === 'word') {
       els.loadingText.textContent = `選択中の「${pageData.text}」をAI辞書で解析中...`;
       const systemPrompt = `あなたは英語学習者向けの優れた英和辞典編集者です。
@@ -519,12 +499,11 @@ async function handleScanPage() {
       return;
     }
 
-    // モード分岐 B: 表示範囲または選択段落から TOEFL 重要未知語を抽出
     const maxCount = Number(els.maxCountSelect.value) || 50;
     const levelMode = els.levelFilterSelect.value;
     const relevantKnown = collectRelevantKnownWords(pageData.text, state.knownWords);
 
-    els.loadingText.textContent = `既習語を除外してTOEFL重要語を抽出中...`;
+    els.loadingText.textContent = '既習語を除外してTOEFL重要語を抽出中...';
 
     const levelInstruction =
       levelMode === 'toefl'
@@ -592,9 +571,6 @@ async function handleScanPage() {
   }
 }
 
-// =====================================================
-// 4. ワンタップ ＆ 一括での Tangoist 登録処理
-// =====================================================
 async function ensureTargetDeckId() {
   const selected = els.deckSelect.value;
   if (selected && selected !== '__auto_create__' && state.decks.some((d) => d.id === selected)) {
@@ -707,7 +683,6 @@ async function addWordsToTangoist(itemsToAdd) {
   });
   state.knownWords = Array.from(knownSet);
   await saveState();
-  renderKnownBadge();
 }
 
 function renderExtractedItems() {
@@ -806,9 +781,6 @@ function renderExtractedItems() {
   });
 }
 
-// =====================================================
-// 対象タブ（URL）のリアルタイム連動表示
-// =====================================================
 async function updateActiveTabDisplay() {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -837,16 +809,12 @@ chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
   }
 });
 
-// =====================================================
-// イベント登録・初期化
-// =====================================================
 els.toggleSettingsBtn.addEventListener('click', () => {
   const isHidden = els.settingsView.classList.contains('hidden');
   showView(isHidden ? 'settings' : 'main');
 });
 
 els.closeSettingsBtn.addEventListener('click', () => showView('main'));
-
 els.autoSyncBtn.addEventListener('click', autoSyncFromTangoistTab);
 
 els.saveSettingsBtn.addEventListener('click', async () => {
@@ -869,20 +837,6 @@ els.saveSettingsBtn.addEventListener('click', async () => {
     setSyncMessage(err.message || '同期に失敗しました。', true);
   } finally {
     els.saveSettingsBtn.disabled = false;
-  }
-});
-
-els.knownBadge.addEventListener('click', async () => {
-  if (!state.accessToken) {
-    showView('settings');
-    return;
-  }
-  els.knownBadge.textContent = '同期中...';
-  try {
-    await syncSupabaseData();
-  } catch (err) {
-    setMainError(err.message);
-    renderKnownBadge();
   }
 });
 
@@ -917,10 +871,8 @@ els.addAllBtn.addEventListener('click', async () => {
   }
 });
 
-// 起動処理
 (async () => {
   await loadState();
-  renderKnownBadge();
   renderDecks();
   updateActiveTabDisplay();
 
