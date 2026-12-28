@@ -22,6 +22,8 @@ import {
   Clock,
   SlidersHorizontal,
   Search,
+  Menu,
+  ArrowLeft,
 } from 'lucide-react';
 import type {
   Deck,
@@ -242,6 +244,8 @@ interface AddModalProps {
   onStoryCreated: (story: GeneratedStory, autoOpen?: boolean) => void;
   onUpdateSettings?: (settings: AppSettings) => void;
   onNavigateToSettings: () => void;
+  onOpenSidebar?: () => void;
+  onClose?: () => void;
 }
 
 export const AddModal: React.FC<AddModalProps> = ({
@@ -255,6 +259,8 @@ export const AddModal: React.FC<AddModalProps> = ({
   onStoryCreated,
   onUpdateSettings,
   onNavigateToSettings,
+  onOpenSidebar,
+  onClose,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<CreateSubTab>(initialSubTab);
 
@@ -696,36 +702,65 @@ export const AddModal: React.FC<AddModalProps> = ({
 
   return (
     <div className="min-h-full bg-[#F7F8FA] text-gray-900">
-      <div className="space-y-4 pb-32 pt-1 px-4 sm:px-6 max-w-2xl mx-auto">
-        {/* 1. 上部切り替えピルボタン（システムアイコンなし・区切り線なし） */}
-        <div className="grid grid-cols-2 bg-[#E9ECEF] p-1 rounded-full">
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('flashcard')}
-            className={`py-2.5 rounded-full text-sm font-semibold transition-all ${
-              activeSubTab === 'flashcard'
-                ? 'bg-white text-gray-900 shadow-xs'
-                : 'text-gray-500 hover:text-gray-800'
-            }`}
-          >
-            フラッシュカード
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('story')}
-            className={`py-2.5 rounded-full text-sm font-semibold transition-all ${
-              activeSubTab === 'story'
-                ? 'bg-white text-gray-900 shadow-xs'
-                : 'text-gray-500 hover:text-gray-800'
-            }`}
-          >
-            ストーリー
-          </button>
-        </div>
+      {/* ==========================================
+          上部オーバーレイ（2択ピル型セグメントボタン）
+         ========================================== */}
+      <div className="sticky top-0 z-30 pointer-events-none bg-gradient-to-b from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-3 pb-4 px-4 sm:px-6">
+        <div className="max-w-2xl mx-auto flex items-center gap-2.5 pointer-events-auto">
+          {onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="戻る"
+              className="w-10 h-10 rounded-full bg-white/95 hover:bg-white border border-gray-200/70 shadow-xs flex items-center justify-center text-gray-700 flex-shrink-0 transition active:scale-95"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+          ) : onOpenSidebar ? (
+            <button
+              type="button"
+              onClick={onOpenSidebar}
+              aria-label="メニューを開く"
+              className="w-10 h-10 rounded-full bg-white/95 hover:bg-white border border-gray-200/70 shadow-xs flex items-center justify-center text-gray-700 flex-shrink-0 transition active:scale-95"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+          ) : null}
 
+          <div className="flex-1 grid grid-cols-2 bg-[#E9ECEF]/95 backdrop-blur-sm p-1 rounded-full shadow-xs">
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('flashcard')}
+              className={`py-2.5 rounded-full text-sm font-semibold transition-all ${
+                activeSubTab === 'flashcard'
+                  ? 'bg-white text-gray-900 shadow-xs'
+                  : 'text-gray-500 hover:text-gray-800'
+              }`}
+            >
+              フラッシュカード
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('story')}
+              className={`py-2.5 rounded-full text-sm font-semibold transition-all ${
+                activeSubTab === 'story'
+                  ? 'bg-white text-gray-900 shadow-xs'
+                  : 'text-gray-500 hover:text-gray-800'
+              }`}
+            >
+              ストーリー
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* ==========================================
+          メインコンテンツ（フラット画面）
+         ========================================== */}
+      <div className="space-y-4 pb-32 pt-1 px-4 sm:px-6 max-w-2xl mx-auto">
         {activeSubTab === 'flashcard' ? (
           /* ==========================================
-             フラッシュカード作成（フラット画面）
+             フラッシュカード作成
              ========================================== */
           <div className="space-y-4">
             {/* セット情報入力 */}
@@ -859,7 +894,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                         >
                           <span>{label}</span>
                           {currentMode === mode && (
-                            <Check className="w-3.5 h-3.5 text-gray-900 stroke-[2.5]" />
+                            <Check className="w-3.5 h-3.5 text-black stroke-[2.5]" />
                           )}
                         </button>
                       ))}
@@ -1027,7 +1062,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           </div>
         ) : (
           /* ==========================================
-             ストーリー生成（フラット画面）
+             ストーリー生成
              ========================================== */
           <div className="space-y-5">
             {/* 形式（通常リーディング / WPM測定） */}
@@ -1686,4 +1721,3 @@ export const AddModal: React.FC<AddModalProps> = ({
     </div>
   );
 };
-

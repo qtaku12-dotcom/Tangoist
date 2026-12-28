@@ -46,10 +46,9 @@ import { SettingsTab } from './components/SettingsTab';
 import { clearActiveDueNotifications, syncAppBadge } from './services/pushService';
 
 const TAB_TITLES: Record<
-  Exclude<TabType, 'study' | 'story'>,
+  Exclude<TabType, 'study' | 'story' | 'add'>,
   string
 > = {
-  add: '新規作成',
   library: 'ライブラリー',
   settings: '設定',
 };
@@ -609,7 +608,10 @@ export default function App() {
   };
 
   // ストーリー新規作成・更新・削除（タイトル重複時は自動連番）
-  const handleStoryCreated = async (newStory: GeneratedStory) => {
+  const handleStoryCreated = async (
+    newStory: GeneratedStory,
+    autoOpen = true
+  ) => {
     const uniqueTitleEn = resolveUniqueStoryTitle(newStory.titleEn, stories);
     const finalizedStory: GeneratedStory =
       uniqueTitleEn !== newStory.titleEn
@@ -617,8 +619,11 @@ export default function App() {
         : newStory;
 
     setStories((prev) => [finalizedStory, ...prev]);
-    setSelectedStoryId(finalizedStory.id);
-    setCurrentTab('story');
+
+    if (autoOpen) {
+      setSelectedStoryId(finalizedStory.id);
+      setCurrentTab('story');
+    }
 
     if (user) {
       await upsertStoriesToSupabase(user.id, [finalizedStory]);
@@ -663,7 +668,7 @@ export default function App() {
         stories
       );
 
-      await handleStoryCreated(generated);
+      await handleStoryCreated(generated, true);
     } catch (err: any) {
       alert(err?.message || "Today's Story の生成に失敗しました。");
     } finally {
@@ -937,6 +942,19 @@ export default function App() {
             }}
             onNavigateToSettings={() => setCurrentTab('settings')}
           />
+        ) : currentTab === 'add' ? (
+          <AddModal
+            decks={decks}
+            cards={cards}
+            stories={stories}
+            settings={settings}
+            initialSubTab={addInitialSubTab}
+            onCreateSet={handleCreateSet}
+            onStoryCreated={handleStoryCreated}
+            onUpdateSettings={handleUpdateSettings}
+            onOpenSidebar={() => setIsSidebarOpen(true)}
+            onNavigateToSettings={() => setCurrentTab('settings')}
+          />
         ) : (
           <>
             <header className="md:hidden sticky top-0 z-30 bg-slate-50/90 backdrop-blur-md px-4 py-2.5 flex items-center space-x-2 border-b border-slate-200/60">
@@ -954,20 +972,6 @@ export default function App() {
             </header>
 
             <main className="flex-1 max-w-3xl w-full mx-auto px-4 pt-3 md:pt-7">
-              {currentTab === 'add' && (
-                <AddModal
-                  decks={decks}
-                  cards={cards}
-                  stories={stories}
-                  settings={settings}
-                  initialSubTab={addInitialSubTab}
-                  onCreateSet={handleCreateSet}
-                  onStoryCreated={handleStoryCreated}
-                  onUpdateSettings={handleUpdateSettings}
-                  onNavigateToSettings={() => setCurrentTab('settings')}
-                />
-              )}
-
               {currentTab === 'library' && (
                 <LibraryTab
                   decks={decks}
