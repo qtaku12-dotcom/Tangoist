@@ -752,7 +752,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 className="w-full flex items-center justify-between px-4 py-3 rounded-2xl text-sm font-bold text-slate-800 hover:bg-slate-100/70 active:bg-slate-100 transition"
               >
                 <div className="flex items-center space-x-2 min-w-0 pr-2">
-                  <span className="flex-shrink-0">対象フォルダ</span>
+                  <span className="flex-shrink-0">対象デッキ</span>
                   <span className="text-xs font-normal text-slate-400 truncate">
                     ({deck ? deck.name : 'すべて'})
                   </span>

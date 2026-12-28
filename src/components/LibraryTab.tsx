@@ -665,7 +665,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
             className="flex items-center space-x-1 text-xs text-blue-600 hover:text-blue-700 font-bold py-1.5 px-2 -ml-2 rounded-xl transition hover:bg-blue-50"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>ライブラリーに戻る</span>
+            <span>一覧に戻る</span>
           </button>
 
           {isFiltering && (
@@ -685,9 +685,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
         <div className="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-xs">
           <div className="flex items-start justify-between mb-3">
             <div className="flex-1 pr-3">
-              <span className="text-[11px] font-bold text-blue-600 bg-blue-50 px-2.5 py-0.5 rounded-full inline-block mb-1.5">
-                デッキ
-              </span>
               <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
                 {selectedDeck.name}
               </h2>
@@ -710,22 +707,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  if (
-                    confirm(
-                      `${selectedDeck.name}内の全単語の学習進捗をリセットしますか？`
-                    )
-                  ) {
-                    onResetDeck(selectedDeck.id);
-                  }
-                }}
-                className="p-2 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition"
-                title="進捗をリセット"
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
                   if (confirm(`${selectedDeck.name}を削除しますか？`)) {
                     onDeleteDeck(selectedDeck.id);
                     setSelectedDeckId(null);
@@ -741,15 +722,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
           <div className="flex items-center space-x-3 text-xs text-slate-500 mb-5 font-medium border-t border-slate-100 pt-3">
             <span>
-              全 <strong className="text-slate-800">{deckCards.length}</strong> 用語
-            </span>
-            <span>•</span>
-            <span
-              className={
-                dueCount > 0 ? 'text-blue-600 font-bold' : 'text-slate-500'
-              }
-            >
-              復習待ち {dueCount} 語
+              全 <strong className="text-slate-800">{deckCards.length}</strong>語
             </span>
           </div>
 

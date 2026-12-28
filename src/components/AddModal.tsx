@@ -614,7 +614,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                         : 'text-slate-500'
                     }`}
                   >
-                    既存フォルダ
+                    既存デッキ
                   </button>
                 </div>
               </div>
@@ -623,7 +623,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             {useExistingDeck ? (
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  追加先のフォルダを選択
+                  追加先のデッキを選択
                 </label>
                 <div className="relative">
                   <Folder className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -1019,7 +1019,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-bold text-slate-800 hover:bg-slate-50 transition"
                   >
                     <div className="flex items-center space-x-1.5 min-w-0 pr-2">
-                      <span className="flex-shrink-0">対象フォルダ</span>
+                      <span className="flex-shrink-0">対象デッキ</span>
                       <span className="text-[11px] font-normal text-slate-400 truncate">
                         ({selectedDeckName})
                       </span>
