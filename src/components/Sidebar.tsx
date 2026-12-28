@@ -141,9 +141,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   useEffect(() => {
     if (!isOpen) {
-      setIsFilterOpen(false);
-      setIsSearching(false);
-      setSearchQuery('');
+      const timer = setTimeout(() => {
+        setIsFilterOpen(false);
+        setIsSearching(false);
+        setSearchQuery('');
+      }, 300);
+      return () => clearTimeout(timer);
     }
   }, [isOpen]);
 
@@ -309,8 +312,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     </div>
   );
 
-    const defaultSidebarContent = (
-    <div className="relative flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-80 select-none overflow-hidden">
+  const defaultSidebarContent = (
+    <div className="relative flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-80 select-none overflow-hidden rounded-r-[28px] md:rounded-none shadow-2xl md:shadow-none">
       <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
         <button
           type="button"
@@ -444,7 +447,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           ? 'bg-slate-900 text-white'
                           : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                       }`}
-                    >すべて
+                    >
+                      すべて
                     </button>
                     {CEFR_FILTER_OPTIONS.map((lv) => (
                       <button
@@ -530,13 +534,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           type="button"
           onClick={() => handleSelectTab('add')}
           className={`pointer-events-auto h-11 flex items-center justify-center space-x-1.5 px-5 rounded-full backdrop-blur-md border border-transparent shadow-md shadow-blue-600/20 text-sm font-extrabold text-white transition-all active:scale-95 ${
-             currentTab === 'add'
-               ? 'bg-blue-700 ring-2 ring-blue-600/25'
-               : 'bg-blue-600 hover:bg-blue-700'
-           }`}
+            currentTab === 'add'
+              ? 'bg-blue-700 ring-2 ring-blue-600/25'
+              : 'bg-blue-600 hover:bg-blue-700'
+          }`}
         >
-         <Plus className="w-4 h-4 stroke-[2.5]" />
-           <span>新規作成</span>
+          <Plus className="w-4 h-4 stroke-[2.5]" />
+          <span>新規作成</span>
         </button>
       </div>
     </div>
@@ -550,23 +554,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {activeContent}
       </aside>
 
-      {isOpen && (
+      <div
+        className={`fixed left-0 right-0 z-50 md:hidden flex overflow-hidden transition-[visibility] duration-300 ${
+          isOpen
+            ? 'pointer-events-auto visible'
+            : 'pointer-events-none invisible'
+        }`}
+        style={{
+          top: viewportStyle ? `${viewportStyle.offsetTop}px` : '0px',
+          height: viewportStyle ? `${viewportStyle.height}px` : '100dvh',
+        }}
+        aria-hidden={!isOpen}
+      >
         <div
-          className="fixed left-0 right-0 z-50 md:hidden flex overflow-hidden"
-          style={{
-            top: viewportStyle ? `${viewportStyle.offsetTop}px` : '0px',
-            height: viewportStyle ? `${viewportStyle.height}px` : '100dvh',
-          }}
+          className={`fixed inset-0 bg-slate-900/30 backdrop-blur-xs transition-opacity duration-300 ease-out ${
+            isOpen ? 'opacity-100' : 'opacity-0'
+          }`}
+          onClick={onClose}
+        />
+
+        <div
+          className={`relative z-10 h-full transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform ${
+            isOpen ? 'translate-x-0' : '-translate-x-full'
+          }`}
         >
-          <div
-            className="fixed inset-0 bg-slate-900/30 backdrop-blur-xs transition-opacity"
-            onClick={onClose}
-          />
-          <div className="relative z-10 h-full animate-fade-in">
-            {activeContent}
-          </div>
+          {activeContent}
         </div>
-      )}
+      </div>
     </>
   );
 };
