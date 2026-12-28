@@ -73,7 +73,7 @@ const NotebookFlashcardIcon: React.FC<{ className?: string }> = ({
   className = 'w-[22px] h-[22px]',
 }) => (
   <svg
-    viewBox="0 0 24 24"
+    viewBox="2 2.5 20 19"
     fill="none"
     className={className}
     aria-hidden="true"
