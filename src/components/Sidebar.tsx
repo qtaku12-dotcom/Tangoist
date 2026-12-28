@@ -821,7 +821,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={() => handleSelectTab('add')}
-            className={`pointer-events-auto h-11 flex items-center justify-center space-x-1.5 px-5 rounded-full border border-transparent shadow-md shadow-blue-600/20 text-sm font-extrabold text-white transition-all active:scale-95 ${
+            className={`pointer-events-auto h-11 flex items-center justify-center space-x-1.5 px-5 rounded-full shadow-md shadow-blue-600/20 text-sm font-extrabold text-white transition-all active:scale-95 outline-none ${
               currentTab === 'add'
                 ? 'bg-blue-700 ring-2 ring-blue-600/25'
                 : 'bg-blue-600 hover:bg-blue-700'
