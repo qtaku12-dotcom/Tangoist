@@ -414,7 +414,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           <div
             ref={searchScrollRef}
-            className="flex-1 overflow-y-auto overscroll-contain px-2.5 pb-24 space-y-0.5"
+            className="flex-1 overflow-y-auto overscroll-contain px-2.5 pb-24 space-y-0.5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
           >
             {visibleSearchCards.length === 0 ? (
               <div className="px-4 py-12 text-center text-xs text-slate-400">
@@ -495,7 +495,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
 
     return (
-      <div className="relative flex flex-col h-full bg-slate-50 border-r border-slate-200/80 w-80 select-none overflow-hidden rounded-r-[28px] md:rounded-none shadow-2xl md:shadow-none">
+      <div className="relative flex flex-col h-full bg-slate-50 border-r border-slate-200/80 w-80 select-none overflow-hidden rounded-br-[28px] md:rounded-none shadow-2xl md:shadow-none">
         <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
           <button
             type="button"
@@ -660,7 +660,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           <div
             ref={historyScrollRef}
-            className="flex-1 overflow-y-auto overscroll-contain px-3 pb-24 space-y-0.5"
+            className="flex-1 overflow-y-auto overscroll-contain px-3 pb-24 space-y-0.5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
           >
             {visibleHistoryCards.length === 0 ? (
               <div className="px-3 py-6 text-center text-xs text-slate-400">
