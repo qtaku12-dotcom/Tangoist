@@ -9,13 +9,11 @@ import type { User } from '@supabase/supabase-js';
 import { State } from 'ts-fsrs';
 import {
   Layers,
-  BookOpen,
   Library,
   Plus,
   Search,
   X,
   Settings,
-  SlidersHorizontal,
   Check,
   Loader2,
 } from 'lucide-react';
@@ -26,7 +24,6 @@ import type {
   StoryCefrLevelType,
 } from '../types';
 import { normalizeDictionaryWord } from '../services/dictionaryService';
-import { FlashcardIcon } from './icons/FlashcardIcon';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -70,6 +67,81 @@ const CEFR_FILTER_OPTIONS: StoryCefrLevelType[] = [
   'C1',
   'C2',
 ];
+
+/** フラッシュカード用アイコン */
+const NotebookFlashcardIcon: React.FC<{ className?: string }> = ({
+  className = 'w-[19px] h-[19px]',
+}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    className={className}
+    aria-hidden="true"
+  >
+    {/* 手前のカード（枠線） */}
+    <rect
+      x="4.5"
+      y="5.5"
+      width="9"
+      height="13.5"
+      rx="1.8"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      transform="rotate(-20 9 12.25)"
+    />
+    {/* 2枚目のカード（奥・中央） */}
+    <path
+      d="M12.9 4.8C14.1 4.8 15.1 5.6 15.3 6.8L16.3 12.4L12.9 4.8Z"
+      fill="currentColor"
+    />
+    {/* 3枚目のカード（奥・右） */}
+    <path
+      d="M16.9 6.6C18.1 7.1 18.7 8.4 18.3 9.6L16.8 14.2L16.9 6.6Z"
+      fill="currentColor"
+    />
+  </svg>
+);
+
+
+/** ストーリー用アイコン（ページめくれ見開き本・モノクロ） */
+const ComicStoryIcon: React.FC<{ className?: string }> = ({
+  className = 'w-[19px] h-[19px]',
+}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M12 7.2C10.2 5.7 8 5.2 5.2 5.2C3.9 5.2 3 6.2 3 7.6V16.4C3 17.8 3.9 18.6 5.2 18.6C7.8 18.6 10.2 19 12 20.4V7.2Z" />
+    <path d="M12 7.2C13.3 5.7 14.9 4.4 16.3 3.7C17.1 3.3 17.8 3.9 17.8 4.8V13.2C17.8 14.7 17.1 15.7 15.9 16.6C14.4 17.7 13.1 18.9 12 20.4" />
+    <path d="M17.8 5.2H18.8C20.1 5.2 21 6.2 21 7.6V16.4C21 17.8 20.1 18.6 18.8 18.6C16.3 18.6 14 19.1 12 20.4" />
+  </svg>
+);
+
+/** フィルター用アイコン */
+const GeminiFilterIcon: React.FC<{ className?: string }> = ({
+  className = 'w-[18px] h-[18px]',
+}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    className={className}
+    aria-hidden="true"
+  >
+    <path
+      d="M5.5 4.5H18.5C19.4 4.5 19.9 5.5 19.3 6.2L14 12.5V18.5C14 19.6 13.1 20.5 12 20.5C10.9 20.5 10 19.6 10 18.5V12.5L4.7 6.2C4.1 5.5 4.6 4.5 5.5 4.5Z"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
 
 function formatRelativeDate(isoString: string): string {
   const date = new Date(isoString);
@@ -119,17 +191,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
     offsetTop: number;
   } | null>(null);
 
-  // PC / モバイルの二重マウントを防ぐための判定
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== 'undefined'
       ? window.matchMedia('(min-width: 768px)').matches
       : true
   );
-  // モバイルドロワーの閉じアニメーション中だけDOMを維持するフラグ
   const [shouldKeepMobileMounted, setShouldKeepMobileMounted] =
     useState<boolean>(isOpen);
 
-  // 段階的レンダリング用の表示件数
   const [historyVisibleCount, setHistoryVisibleCount] =
     useState<number>(PAGE_SIZE);
   const [searchVisibleCount, setSearchVisibleCount] =
@@ -141,7 +210,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const searchScrollRef = useRef<HTMLDivElement>(null);
   const searchLoadMoreRef = useRef<HTMLDivElement>(null);
 
-  // 画面幅の監視（md: 768px）
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 768px)');
     const handleChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
@@ -150,7 +218,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return () => mq.removeEventListener('change', handleChange);
   }, []);
 
-  // 検索開始時のオートフォーカス
   useEffect(() => {
     if (isSearching) {
       const timer = setTimeout(() => {
@@ -160,7 +227,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   }, [isSearching]);
 
-  // モバイル検索時の visualViewport 追従（値が変わったときだけ state 更新）
   useEffect(() => {
     if (!isOpen || !isSearching || isDesktop) {
       setViewportStyle(null);
@@ -190,7 +256,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
   }, [isOpen, isSearching, isDesktop]);
 
-  // モバイルドロワー開閉時のマウント制御と状態リセット
   useEffect(() => {
     if (isOpen) {
       setShouldKeepMobileMounted(true);
@@ -207,13 +272,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return () => clearTimeout(timer);
   }, [isOpen]);
 
-  // フィルター変更時に履歴リストの表示件数とスクロール位置をリセット
   useEffect(() => {
     setHistoryVisibleCount(PAGE_SIZE);
     historyScrollRef.current?.scrollTo({ top: 0 });
   }, [filterState, filterCefr]);
 
-  // 検索語・検索モード変更時に検索リストの表示件数とスクロール位置をリセット
   useEffect(() => {
     setSearchVisibleCount(PAGE_SIZE);
     searchScrollRef.current?.scrollTo({ top: 0 });
@@ -229,7 +292,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setSearchQuery('');
   };
 
-  // ソート・辞書正規化・日付変換を1回だけ事前計算
   const preparedCards = useMemo<PreparedCard[]>(() => {
     return [...cards]
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
@@ -284,7 +346,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const showMobileContent = !isDesktop && (isOpen || shouldKeepMobileMounted);
   const isContentMounted = isDesktop || showMobileContent;
 
-  // 履歴リストの末尾監視（IntersectionObserver）
   useEffect(() => {
     if (!isContentMounted || isSearching || !hasMoreHistory) return;
     const target = historyLoadMoreRef.current;
@@ -323,7 +384,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     historyVisibleCount,
   ]);
 
-  // 検索結果リストの末尾監視（IntersectionObserver）
   useEffect(() => {
     if (!isContentMounted || !isSearching || !hasMoreSearch) return;
     const target = searchLoadMoreRef.current;
@@ -386,19 +446,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       id: 'study',
       label: 'フラッシュカード',
-      icon: <FlashcardIcon size={18} />,
+      icon: <NotebookFlashcardIcon className="w-[19px] h-[19px]" />,
       badge: dueCount > 0 ? (dueCount > 99 ? '99+' : dueCount) : undefined,
       badgeHighlight: true,
     },
     {
       id: 'story',
       label: 'ストーリー',
-      icon: <BookOpen className="w-4 h-4" />,
+      icon: <ComicStoryIcon className="w-[19px] h-[19px]" />,
     },
     {
       id: 'library',
       label: 'ライブラリ',
-      icon: <Library className="w-4 h-4" />,
+      icon: <Library className="w-[18px] h-[18px]" strokeWidth={1.8} />,
     },
   ];
 
@@ -518,7 +578,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
 
-        <div className="px-3 py-1 space-y-0.5 flex-shrink-0">
+        {/* 縦幅を広げたナビゲーションタブ */}
+        <div className="px-3 py-1 space-y-1 flex-shrink-0">
           {navItems.map((item) => {
             const isActive = currentTab === item.id;
             return (
@@ -526,15 +587,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => handleSelectTab(item.id)}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-all ${
+                className={`w-full flex items-center justify-between px-3.5 py-3.5 rounded-2xl text-[14.5px] transition-all ${
                   isActive
                     ? 'bg-slate-200/80 text-slate-900 font-bold'
-                    : 'text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 font-medium'
+                    : 'text-slate-700 hover:bg-slate-200/50 hover:text-slate-900 font-medium'
                 }`}
               >
-                <div className="flex items-center space-x-3">
+                <div className="flex items-center space-x-3.5">
                   <span
-                    className={isActive ? 'text-slate-900' : 'text-slate-400'}
+                    className={isActive ? 'text-slate-900' : 'text-slate-500'}
                   >
                     {item.icon}
                   </span>
@@ -557,9 +618,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           })}
         </div>
 
-        <div className="flex-1 flex flex-col min-h-0 mt-4 relative">
-          <div className="flex items-center justify-between px-5 pb-1.5 flex-shrink-0 relative">
-            <span className="text-xs font-bold text-slate-500 truncate pr-2">
+        {/* 境界線なしの単語リストセクション（Gemini風フィルターヘッダー） */}
+        <div className="flex-1 flex flex-col min-h-0 mt-5 relative">
+          <div className="flex items-center justify-between pl-5 pr-3.5 pb-2 flex-shrink-0 relative">
+            <span className="text-[13px] font-medium text-slate-500 truncate pr-2">
               {selectedFilterLabel}
             </span>
 
@@ -567,15 +629,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 type="button"
                 onClick={() => setIsFilterOpen((prev) => !prev)}
-                className={`p-1.5 rounded-lg transition ${
+                className={`relative p-2 rounded-full transition ${
                   hasActiveFilter
                     ? 'text-slate-900 bg-slate-200/80'
-                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/60'
+                    : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/60'
                 }`}
                 title="ステータス・CEFRで絞り込み"
                 aria-label="ステータス・CEFRで絞り込み"
               >
-                <SlidersHorizontal className="w-4 h-4" />
+                <GeminiFilterIcon className="w-[18px] h-[18px]" />
+                {hasActiveFilter && (
+                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-slate-900" />
+                )}
               </button>
 
               {isFilterOpen && (
@@ -644,7 +709,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           }}
                           className={`py-1 rounded-lg text-[11px] font-mono font-bold transition ${
                             filterCefr === lv
-                              ? 'bg-blue-600 text-white'
+                              ? 'bg-slate-900 text-white'
                               : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                           }`}
                         >
