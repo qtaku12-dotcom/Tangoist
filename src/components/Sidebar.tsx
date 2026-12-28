@@ -531,14 +531,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           type="button"
           onClick={() => handleSelectTab('add')}
-          className={`pointer-events-auto h-10 flex items-center justify-center space-x-1.5 px-4 rounded-full backdrop-blur-md border shadow-sm text-xs sm:text-sm font-extrabold transition-all active:scale-95 ${
-            currentTab === 'add'
-              ? 'bg-slate-200 text-slate-900 border-slate-300/80'
-              : 'bg-white/95 text-slate-900 border-slate-200/80 hover:bg-slate-50'
-          }`}
+          className={`pointer-events-auto h-11 flex items-center justify-center space-x-1.5 px-5 rounded-full backdrop-blur-md border border-transparent shadow-md shadow-blue-600/20 text-sm font-extrabold text-white transition-all active:scale-95 ${
+             currentTab === 'add'
+               ? 'bg-blue-700 ring-2 ring-blue-600/25'
+               : 'bg-blue-600 hover:bg-blue-700'
+           }`}
         >
-          <Plus className="w-4 h-4 stroke-[2.5]" />
-          <span>新規作成</span>
+         <Plus className="w-4 h-4 stroke-[2.5]" />
+           <span>新規作成</span>
         </button>
       </div>
     </div>
