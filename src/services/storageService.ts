@@ -189,13 +189,6 @@ export function createReviewLogEntry(
   };
 }
 
-/**
- * 互換用スタブ（CalendarTab等からのフォールバック参照用）
- */
-export function getReviewLogs(): ReviewHistory[] {
-  return [];
-}
-
 export function mapDBToDeck(row: any): Deck {
   return {
     id: row.id,

@@ -9,7 +9,6 @@ import {
   Search,
   X,
   User as UserIcon,
-  Activity,
   ListFilter,
   Check,
 } from 'lucide-react';
@@ -232,11 +231,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'library',
       label: 'ライブラリ',
       icon: <Library className="w-4 h-4" />,
-    },
-    {
-      id: 'calendar',
-      label: 'アクティビティ',
-      icon: <Activity className="w-4 h-4" />,
     },
   ];
 
