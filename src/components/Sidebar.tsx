@@ -445,8 +445,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           ? 'bg-slate-900 text-white'
                           : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                       }`}
-                    >
-                      すべて
+                    >すべて
                     </button>
                     {CEFR_FILTER_OPTIONS.map((lv) => (
                       <button
@@ -519,7 +518,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={() => handleSelectTab('settings')}
           title="設定"
           aria-label="設定"
-          className={`pointer-events-auto w-10 h-10 rounded-full backdrop-blur-md border shadow-sm flex items-center justify-center transition active:scale-95 flex-shrink-0 ${
+          className={`pointer-events-auto w-11 h-11 rounded-full backdrop-blur-md border shadow-sm flex items-center justify-center transition active:scale-95 flex-shrink-0 ${
             currentTab === 'settings'
               ? 'bg-slate-200 text-slate-900 border-slate-300/80'
               : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50 hover:text-slate-900'
