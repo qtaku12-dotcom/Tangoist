@@ -1,7 +1,7 @@
 {
-  "name": "Tangoist - FSRS 英単語",
+  "name": "Tangoist",
   "short_name": "Tangoist",
-  "description": "Anki FSRS x Quizlet風UIの英単語学習アプリ",
+  "description": "FSRSを用いた英単語学習アプリ",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",

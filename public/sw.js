@@ -36,7 +36,7 @@ self.addEventListener('push', (event) => {
     return;
   }
 
-  const title = payload.title || 'Tangoist 復習リマインダー';
+  const title = payload.title || 'Tangoist';
   const options = {
     body: payload.body || `復習待ちが ${dueCount} 枚溜まっています`,
     icon: '/icon.png',

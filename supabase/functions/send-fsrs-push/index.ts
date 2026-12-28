@@ -143,8 +143,8 @@ Deno.serve(async (req) => {
     }
 
     const payload = JSON.stringify({
-      title: 'Tangoist 復習リマインダー',
-      body: `現在 ${dueCount} 枚のカードが復習期日を迎えています。タップしてすぐ開始！`,
+      title: 'Tangoist',
+      body: `現在 ${dueCount} 枚のカードが復習期日を迎えています。`,
       dueCount,
       renotify: isScheduledTrigger,
     });

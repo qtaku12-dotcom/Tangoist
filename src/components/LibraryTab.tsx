@@ -1172,12 +1172,6 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                     </div>
                   </div>
                 </div>
-
-                {deck.dueCount > 0 && (
-                  <span className="text-[11px] font-bold bg-blue-600 text-white px-2.5 py-0.5 rounded-full flex-shrink-0">
-                    復習 {deck.dueCount}
-                  </span>
-                )}
               </div>
             ))}
           </div>
@@ -1221,9 +1215,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {visibleStories.map((story) => {
-              const { rate } = calculateStoryComprehensionRate(story);
-              return (
+            {visibleStories.map((story) => (
                 <div
                   key={story.id}
                   onClick={() => setSelectedStoryId(story.id)}
@@ -1243,57 +1235,11 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                       </p>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400 mt-1.5">
                         <span>{formatDateTime(story.createdAt)}</span>
-                        <span>•</span>
-                        <span
-                          className={`font-mono font-bold ${
-                            rate >= 96
-                              ? 'text-emerald-600'
-                              : rate >= 85
-                              ? 'text-blue-600'
-                              : 'text-amber-600'
-                          }`}
-                        >
-                          理解率 {rate}%
-                        </span>
-                        {story.cefrLevel && (
-                          <>
-                            <span>•</span>
-                            <span className="font-mono font-bold text-slate-600">
-                              {story.cefrLevel}
-                            </span>
-                          </>
-                        )}
-                        {typeof story.measuredWpm === 'number' &&
-                          story.measuredWpm > 0 && (
-                            <>
-                              <span>•</span>
-                              <span className="font-mono font-bold text-slate-600">
-                                {story.measuredWpm} WPM
-                              </span>
-                            </>
-                          )}
                       </div>
                     </div>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (
-                        confirm(`ストーリー「${story.titleEn}」を削除しますか？`)
-                      ) {
-                        onDeleteStory(story.id);
-                      }
-                    }}
-                    className="p-1.5 -mr-1 text-slate-400 hover:text-rose-600 hover:bg-white/80 rounded-xl transition flex-shrink-0"
-                    title="ストーリーを削除"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
                 </div>
-              );
-            })}
+            ))}
           </div>
         )}
       </section>
