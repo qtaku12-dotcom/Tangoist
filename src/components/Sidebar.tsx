@@ -313,7 +313,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   );
 
   const defaultSidebarContent = (
-    <div className="relative flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-80 select-none overflow-hidden rounded-r-[28px] md:rounded-none shadow-2xl md:shadow-none">
+    <div className="relative flex flex-col h-full bg-slate-50 md:bg-slate-50/95 md:backdrop-blur-md md:border-r border-slate-200/80 w-80 select-none overflow-hidden">
       <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
         <button
           type="button"
@@ -579,8 +579,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }`}
         >
           {activeContent}
+
+          {/* サイドバー右端の逆角丸（右側の画面が丸く見えるカーブ） */}
+          {!isSearching && (
+            <>
+              <svg
+                className="pointer-events-none absolute top-0 left-full w-7 h-7 text-slate-50 -ml-px"
+                viewBox="0 0 28 28"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M0 0h28A28 28 0 0 0 0 28Z" />
+              </svg>
+              <svg
+                className="pointer-events-none absolute bottom-0 left-full w-7 h-7 text-slate-50 -ml-px"
+                viewBox="0 0 28 28"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path d="M0 28h28A28 28 0 0 1 0 0Z" />
+              </svg>
+            </>
+          )}
         </div>
       </div>
     </>
   );
 };
+
