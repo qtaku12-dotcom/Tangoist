@@ -15,7 +15,7 @@ import {
   Search,
   X,
   Settings,
-  ListFilter,
+  SlidersHorizontal,
   Check,
   Loader2,
 } from 'lucide-react';
@@ -557,7 +557,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           })}
         </div>
 
-        <div className="flex-1 flex flex-col min-h-0 mt-3 pt-3 border-t border-slate-200/70 relative">
+        <div className="flex-1 flex flex-col min-h-0 mt-4 relative">
           <div className="flex items-center justify-between px-5 pb-1.5 flex-shrink-0 relative">
             <span className="text-xs font-bold text-slate-500 truncate pr-2">
               {selectedFilterLabel}
@@ -575,7 +575,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 title="ステータス・CEFRで絞り込み"
                 aria-label="ステータス・CEFRで絞り込み"
               >
-                <ListFilter className="w-4 h-4" />
+                <SlidersHorizontal className="w-4 h-4" />
               </button>
 
               {isFilterOpen && (
