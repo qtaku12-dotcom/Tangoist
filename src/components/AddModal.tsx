@@ -63,7 +63,7 @@ type StoryBottomSheetType =
   | 'model'
   | 'tts'
   | 'cefr'
-  | 'target'
+  | 'source'
   | 'length';
 
 const STORY_TARGET_CEFR_PREFS_KEY = 'tangoist_story_target_cefr_filters_v1';
@@ -115,7 +115,17 @@ const CEFR_OPTIONS: {
   { value: 'C2', label: 'C2', subLabel: 'TOEFL 6.0 / 114–120点' },
 ];
 
-const LENGTH_PRESETS = [100, 200, 300, 500, 750, 1000];
+const LENGTH_OPTIONS: { value: number; label: string }[] = [
+  { value: 250, label: '短め' },
+  { value: 700, label: '標準' },
+  { value: 1000, label: '長め' },
+];
+
+function normalizeStoryLength(length: number): number {
+  if (length <= 450) return 250;
+  if (length <= 850) return 700;
+  return 1000;
+}
 
 function loadTargetCefrFilters(): TargetCefrFilterValue[] {
   if (typeof window === 'undefined') return [];
@@ -284,8 +294,8 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [storyCefrLevel, setStoryCefrLevel] = useState<StoryCefrLevelType>(
     initialStoryPrefs.cefrLevel
   );
-  const [storyLength, setStoryLength] = useState<number>(
-    initialStoryPrefs.length
+  const [storyLength, setStoryLength] = useState<number>(() =>
+    normalizeStoryLength(initialStoryPrefs.length)
   );
   const [storyWpmMode, setStoryWpmMode] = useState<boolean>(
     initialStoryPrefs.wpmMode
@@ -301,7 +311,7 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [activeSheet, setActiveSheet] = useState<StoryBottomSheetType>(null);
   const [deckSearchQuery, setDeckSearchQuery] = useState('');
 
-  // ターゲット単語用CEFRキャッシュ＆複数選択フィルタ
+  // ソース単語用CEFRキャッシュ＆複数選択フィルタ
   const [cefrMap, setCefrMap] = useState<Record<string, StoryCefrLevelType>>(
     () => getCachedDictionaryCefrMap()
   );
@@ -617,6 +627,12 @@ export const AddModal: React.FC<AddModalProps> = ({
     }
   }, [storyTtsProvider]);
 
+  const selectedLengthLabel = useMemo(() => {
+    return (
+      LENGTH_OPTIONS.find((opt) => opt.value === storyLength)?.label || '標準'
+    );
+  }, [storyLength]);
+
   // 総語数の2%から自動決定されるターゲット単語数（対象単語の登録数が上限）
   const idealAutoWordCount = calculateAutoTargetWordCount(storyLength);
   const resolvedWordCount =
@@ -680,53 +696,38 @@ export const AddModal: React.FC<AddModalProps> = ({
 
   return (
     <div className="min-h-full bg-[#F7F8FA] text-gray-900">
-      <div className="space-y-6 pb-32 pt-3 px-4 sm:px-6 max-w-2xl mx-auto">
-        {/* 1. 上部切り替えピルボタン（システムアイコンなし） */}
-        <div className="pt-1">
-          <div className="grid grid-cols-2 bg-[#E9ECEF] p-1 rounded-full">
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('flashcard')}
-              className={`py-2.5 rounded-full text-sm font-semibold transition-all ${
-                activeSubTab === 'flashcard'
-                  ? 'bg-white text-gray-900 shadow-xs'
-                  : 'text-gray-500 hover:text-gray-800'
-              }`}
-            >
-              フラッシュカード
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('story')}
-              className={`py-2.5 rounded-full text-sm font-semibold transition-all ${
-                activeSubTab === 'story'
-                  ? 'bg-white text-gray-900 shadow-xs'
-                  : 'text-gray-500 hover:text-gray-800'
-              }`}
-            >
-              ストーリー
-            </button>
-          </div>
+      <div className="space-y-4 pb-32 pt-1 px-4 sm:px-6 max-w-2xl mx-auto">
+        {/* 1. 上部切り替えピルボタン（システムアイコンなし・区切り線なし） */}
+        <div className="grid grid-cols-2 bg-[#E9ECEF] p-1 rounded-full">
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('flashcard')}
+            className={`py-2.5 rounded-full text-sm font-semibold transition-all ${
+              activeSubTab === 'flashcard'
+                ? 'bg-white text-gray-900 shadow-xs'
+                : 'text-gray-500 hover:text-gray-800'
+            }`}
+          >
+            フラッシュカード
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('story')}
+            className={`py-2.5 rounded-full text-sm font-semibold transition-all ${
+              activeSubTab === 'story'
+                ? 'bg-white text-gray-900 shadow-xs'
+                : 'text-gray-500 hover:text-gray-800'
+            }`}
+          >
+            ストーリー
+          </button>
         </div>
 
         {activeSubTab === 'flashcard' ? (
           /* ==========================================
              フラッシュカード作成（フラット画面）
              ========================================== */
-          <div className="space-y-5">
-            <div className="flex items-center justify-between px-1">
-              <h2 className="text-xl font-bold text-gray-900 tracking-tight">
-                フラッシュカードの作成
-              </h2>
-              <p className="text-xs text-gray-500">
-                入力済み{' '}
-                <span className="font-bold text-gray-900 font-mono">
-                  {validCardCount}
-                </span>{' '}
-                枚
-              </p>
-            </div>
-
+          <div className="space-y-4">
             {/* セット情報入力 */}
             <div className="bg-white border border-gray-200/70 rounded-3xl p-5 space-y-4">
               {decks.length > 0 && (
@@ -852,19 +853,27 @@ export const AddModal: React.FC<AddModalProps> = ({
                           onClick={() => handleSelectMode(mode)}
                           className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition ${
                             currentMode === mode
-                              ? 'bg-[#D8EEFF] text-gray-900 font-bold'
+                              ? 'text-gray-900 font-bold hover:bg-gray-100'
                               : 'text-gray-700 hover:bg-gray-100'
                           }`}
                         >
                           <span>{label}</span>
                           {currentMode === mode && (
-                            <Check className="w-3.5 h-3.5 text-gray-900" />
+                            <Check className="w-3.5 h-3.5 text-gray-900 stroke-[2.5]" />
                           )}
                         </button>
                       ))}
                     </div>
                   )}
                 </div>
+
+                <span className="text-xs text-gray-500 pl-1">
+                  入力済み{' '}
+                  <span className="font-bold text-gray-900 font-mono">
+                    {validCardCount}
+                  </span>{' '}
+                  枚
+                </span>
               </div>
 
               <button
@@ -1018,17 +1027,11 @@ export const AddModal: React.FC<AddModalProps> = ({
           </div>
         ) : (
           /* ==========================================
-             ストーリー生成（画像準拠・フラット画面）
+             ストーリー生成（フラット画面）
              ========================================== */
-          <div className="space-y-6">
-            <div className="px-1">
-              <h2 className="text-2xl font-bold text-gray-900 tracking-tight">
-                ストーリーのカスタマイズ
-              </h2>
-            </div>
-
+          <div className="space-y-5">
             {/* 形式（通常リーディング / WPM測定） */}
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               <p className="text-xs font-semibold text-gray-500 px-1">形式</p>
 
               {/* 通常リーディング */}
@@ -1050,7 +1053,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                       </span>
                     </div>
                     <p className="text-xs sm:text-sm text-gray-700 leading-relaxed">
-                      ターゲット単語を自然な文脈で組み込んだ英語ストーリーで、じっくり精読・多読するのに最適です。
+                      ソースの単語を自然な文脈で組み込んだ英語ストーリーで、じっくり精読・多読するのに最適です。
                     </p>
                   </div>
                   <div
@@ -1058,7 +1061,9 @@ export const AddModal: React.FC<AddModalProps> = ({
                       !storyWpmMode ? 'bg-white text-gray-900' : 'bg-gray-200/80'
                     }`}
                   >
-                    {!storyWpmMode && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
+                    {!storyWpmMode && (
+                      <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                    )}
                   </div>
                 </div>
               </button>
@@ -1090,77 +1095,20 @@ export const AddModal: React.FC<AddModalProps> = ({
                       storyWpmMode ? 'bg-white text-gray-900' : 'bg-gray-200/80'
                     }`}
                   >
-                    {storyWpmMode && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
+                    {storyWpmMode && (
+                      <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                    )}
                   </div>
                 </div>
               </button>
             </div>
 
-            {/* 設定リスト（各行タップでボトムアップシートを開く） */}
-            <div className="space-y-3">
+            {/* 設定リスト（順番: 生成モデル → 発音モデル → CEFR → 長さ → ソース） */}
+            <div className="space-y-2.5">
               <p className="text-xs font-semibold text-gray-500 px-1">設定</p>
 
               <div className="bg-white rounded-[24px] border border-gray-200/60 divide-y divide-gray-100 overflow-hidden">
-                {/* 長さ（総語数） */}
-                <button
-                  type="button"
-                  onClick={() => setActiveSheet('length')}
-                  className="w-full flex items-center justify-between px-5 py-4 hover:bg-gray-50 transition text-left"
-                >
-                  <div className="flex items-center space-x-3.5 min-w-0">
-                    <Clock className="w-5 h-5 text-gray-700 flex-shrink-0" />
-                    <span className="text-sm font-medium text-gray-900">
-                      長さ
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
-                    <span className="text-sm truncate">
-                      約 {storyLength} 語（挿入 {resolvedWordCount} 語）
-                    </span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                  </div>
-                </button>
-
-                {/* CEFRレベル */}
-                <button
-                  type="button"
-                  onClick={() => setActiveSheet('cefr')}
-                  className="w-full flex items-center justify-between px-5 py-4 hover:bg-gray-50 transition text-left"
-                >
-                  <div className="flex items-center space-x-3.5 min-w-0">
-                    <Languages className="w-5 h-5 text-gray-700 flex-shrink-0" />
-                    <span className="text-sm font-medium text-gray-900">
-                      CEFRレベル
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
-                    <span className="text-sm truncate">{storyCefrLevel}</span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                  </div>
-                </button>
-
-                {/* ターゲット単語（ソース） */}
-                <button
-                  type="button"
-                  onClick={() => setActiveSheet('target')}
-                  className="w-full flex items-center justify-between px-5 py-4 hover:bg-gray-50 transition text-left"
-                >
-                  <div className="flex items-center space-x-3.5 min-w-0">
-                    <Layers className="w-5 h-5 text-gray-700 flex-shrink-0" />
-                    <span className="text-sm font-medium text-gray-900">
-                      ターゲット単語
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
-                    <span className="text-sm truncate max-w-[180px] sm:max-w-[260px]">
-                      {selectedDeckName}・{selectedStatusLabel}（
-                      {targetStoryCards.length}語）
-                    </span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                  </div>
-                </button>
-
-                {/* 生成モデル */}
+                {/* 1. 生成モデル */}
                 <button
                   type="button"
                   onClick={() => setActiveSheet('model')}
@@ -1178,7 +1126,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   </div>
                 </button>
 
-                {/* 発音モデル */}
+                {/* 2. 発音モデル */}
                 <button
                   type="button"
                   onClick={() => setActiveSheet('tts')}
@@ -1192,6 +1140,65 @@ export const AddModal: React.FC<AddModalProps> = ({
                   </div>
                   <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
                     <span className="text-sm truncate">{selectedTtsLabel}</span>
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                  </div>
+                </button>
+
+                {/* 3. CEFR */}
+                <button
+                  type="button"
+                  onClick={() => setActiveSheet('cefr')}
+                  className="w-full flex items-center justify-between px-5 py-4 hover:bg-gray-50 transition text-left"
+                >
+                  <div className="flex items-center space-x-3.5 min-w-0">
+                    <Languages className="w-5 h-5 text-gray-700 flex-shrink-0" />
+                    <span className="text-sm font-medium text-gray-900">
+                      CEFR
+                    </span>
+                  </div>
+                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
+                    <span className="text-sm truncate">{storyCefrLevel}</span>
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                  </div>
+                </button>
+
+                {/* 4. 長さ */}
+                <button
+                  type="button"
+                  onClick={() => setActiveSheet('length')}
+                  className="w-full flex items-center justify-between px-5 py-4 hover:bg-gray-50 transition text-left"
+                >
+                  <div className="flex items-center space-x-3.5 min-w-0">
+                    <Clock className="w-5 h-5 text-gray-700 flex-shrink-0" />
+                    <span className="text-sm font-medium text-gray-900">
+                      長さ
+                    </span>
+                  </div>
+                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
+                    <span className="text-sm truncate">
+                      {selectedLengthLabel}
+                    </span>
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                  </div>
+                </button>
+
+                {/* 5. ソース */}
+                <button
+                  type="button"
+                  onClick={() => setActiveSheet('source')}
+                  className="w-full flex items-center justify-between px-5 py-4 hover:bg-gray-50 transition text-left"
+                >
+                  <div className="flex items-center space-x-3.5 min-w-0">
+                    <Layers className="w-5 h-5 text-gray-700 flex-shrink-0" />
+                    <span className="text-sm font-medium text-gray-900">
+                      ソース
+                    </span>
+                  </div>
+                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
+                    <span className="text-sm truncate max-w-[180px] sm:max-w-[260px]">
+                      {selectedDeckName}・{selectedStatusLabel}（
+                      {targetStoryCards.length}語）
+                    </span>
                     <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                   </div>
                 </button>
@@ -1247,7 +1254,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             ) : (
               targetStoryCards.length === 0 && (
                 <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200/80 rounded-2xl px-4 py-3">
-                  選択した単語帳・ステータス・単語CEFRに一致する単語がありません。ターゲット単語の条件を変更してください。
+                  選択した単語帳・ステータス・単語CEFRに一致する単語がありません。ソースの条件を変更してください。
                 </p>
               )
             )}
@@ -1318,79 +1325,106 @@ export const AddModal: React.FC<AddModalProps> = ({
           各設定用ボトムアップシート
          ========================================== */}
 
-      {/* 1. 長さ（総語数）シート */}
+      {/* 1. 生成モデル選択シート（ハイライトなし・黒チェックのみ） */}
       <BottomSheet
-        isOpen={activeSheet === 'length'}
-        title="長さを選択"
+        isOpen={activeSheet === 'model'}
+        title="生成モデルを選択"
         onClose={() => setActiveSheet(null)}
       >
-        <div className="space-y-6">
-          <div className="bg-[#F7F8FA] rounded-2xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold text-gray-700">総語数</span>
-              <div className="flex items-center space-x-2">
-                <span className="text-base font-bold font-mono text-gray-900">
-                  約 {storyLength} 語
-                </span>
-                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#D8EEFF] text-gray-800">
-                  挿入単語 {resolvedWordCount}語
-                </span>
-              </div>
-            </div>
-            <input
-              type="range"
-              min={50}
-              max={1000}
-              step={10}
-              value={storyLength}
-              onChange={(e) => {
-                setStoryErrorMsg(null);
-                setStoryLength(Number(e.target.value));
-              }}
-              className="w-full accent-[#5BAEF8] cursor-pointer"
-            />
-            <div className="flex justify-between text-[11px] font-mono text-gray-400">
-              <span>50語</span>
-              <span>500語</span>
-              <span>1000語</span>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-gray-500">プリセット</p>
-            <div className="grid grid-cols-3 gap-2">
-              {LENGTH_PRESETS.map((preset) => {
-                const active = storyLength === preset;
-                return (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => {
-                      setStoryErrorMsg(null);
-                      setStoryLength(preset);
-                    }}
-                    className={`py-2.5 rounded-2xl text-sm font-semibold transition ${
-                      active
-                        ? 'bg-[#D8EEFF] text-gray-900'
-                        : 'bg-[#F7F8FA] text-gray-700 hover:bg-gray-200/70'
-                    }`}
-                  >
-                    {preset}語
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+        <div className="divide-y divide-gray-100">
+          {STORY_MODEL_OPTIONS.map((opt) => {
+            const active = storyModel === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  setStoryModel(opt.value);
+                  setActiveSheet(null);
+                }}
+                className="w-full flex items-center justify-between px-3 py-3.5 hover:bg-gray-50 rounded-xl text-left transition"
+              >
+                <div className="pr-3">
+                  <div className="text-sm font-semibold text-gray-900">
+                    {opt.label}
+                  </div>
+                  <div className="text-xs text-gray-500 mt-0.5">
+                    {opt.description}
+                  </div>
+                </div>
+                {active && (
+                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
+                )}
+              </button>
+            );
+          })}
         </div>
       </BottomSheet>
 
-      {/* 2. CEFRレベル選択シート */}
+      {/* 2. 発音モデル選択シート（ハイライトなし・黒チェックのみ） */}
       <BottomSheet
-        isOpen={activeSheet === 'cefr'}
-        title="CEFRレベルを選択"
+        isOpen={activeSheet === 'tts'}
+        title="発音モデルを選択"
         onClose={() => setActiveSheet(null)}
       >
-        <div className="space-y-1.5">
+        <div className="divide-y divide-gray-100">
+          {(
+            [
+              {
+                value: 'web-speech',
+                label: '標準モデル',
+                sub: 'ブラウザ標準の音声合成を使用します',
+              },
+              {
+                value: 'gemini-tts',
+                label: 'Gemini TTS',
+                sub: settings.geminiApiKey?.trim()
+                  ? '自然な抑揚のAI音声を使用します'
+                  : 'Gemini APIキーが未設定です',
+              },
+              {
+                value: 'elevenlabs',
+                label: 'ElevenLabs',
+                sub: settings.elevenlabsApiKey?.trim()
+                  ? '高品質なネイティブ音声を使用します'
+                  : 'ElevenLabs APIキーが未設定です',
+              },
+            ] as { value: TTSProvider; label: string; sub: string }[]
+          ).map((opt) => {
+            const active = storyTtsProvider === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  setStoryErrorMsg(null);
+                  setStoryTtsProvider(opt.value);
+                  setActiveSheet(null);
+                }}
+                className="w-full flex items-center justify-between px-3 py-3.5 hover:bg-gray-50 rounded-xl text-left transition"
+              >
+                <div className="pr-3">
+                  <div className="text-sm font-semibold text-gray-900">
+                    {opt.label}
+                  </div>
+                  <div className="text-xs text-gray-500 mt-0.5">{opt.sub}</div>
+                </div>
+                {active && (
+                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </BottomSheet>
+
+      {/* 3. CEFR選択シート（ハイライトなし・黒チェックのみ） */}
+      <BottomSheet
+        isOpen={activeSheet === 'cefr'}
+        title="CEFRを選択"
+        onClose={() => setActiveSheet(null)}
+      >
+        <div className="divide-y divide-gray-100">
           {CEFR_OPTIONS.map((opt) => {
             const active = storyCefrLevel === opt.value;
             return (
@@ -1402,22 +1436,18 @@ export const AddModal: React.FC<AddModalProps> = ({
                   setStoryCefrLevel(opt.value);
                   setActiveSheet(null);
                 }}
-                className={`w-full flex items-center justify-between px-4 py-3.5 rounded-2xl text-left transition ${
-                  active
-                    ? 'bg-[#D8EEFF] text-gray-900'
-                    : 'hover:bg-gray-100 text-gray-800'
-                }`}
+                className="w-full flex items-center justify-between px-3 py-3.5 hover:bg-gray-50 rounded-xl text-left transition"
               >
                 <div>
-                  <div className="text-sm font-bold">{opt.label}</div>
+                  <div className="text-sm font-semibold text-gray-900">
+                    {opt.label}
+                  </div>
                   <div className="text-xs text-gray-500 mt-0.5">
                     {opt.subLabel}
                   </div>
                 </div>
                 {active && (
-                  <div className="w-6 h-6 rounded-full bg-white flex items-center justify-center">
-                    <Check className="w-3.5 h-3.5 text-gray-900 stroke-[2.5]" />
-                  </div>
+                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
                 )}
               </button>
             );
@@ -1425,10 +1455,42 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       </BottomSheet>
 
-      {/* 3. ターゲット単語（デッキ・ステータス・単語CEFR）シート */}
+      {/* 4. 長さ選択シート（短め / 標準 / 長め・語数非表示・ハイライトなし・黒チェックのみ） */}
       <BottomSheet
-        isOpen={activeSheet === 'target'}
-        title="ターゲット単語を選択"
+        isOpen={activeSheet === 'length'}
+        title="長さを選択"
+        onClose={() => setActiveSheet(null)}
+      >
+        <div className="divide-y divide-gray-100">
+          {LENGTH_OPTIONS.map((opt) => {
+            const active = storyLength === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  setStoryErrorMsg(null);
+                  setStoryLength(opt.value);
+                  setActiveSheet(null);
+                }}
+                className="w-full flex items-center justify-between px-3 py-4 hover:bg-gray-50 rounded-xl text-left transition"
+              >
+                <span className="text-sm font-semibold text-gray-900">
+                  {opt.label}
+                </span>
+                {active && (
+                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </BottomSheet>
+
+      {/* 5. ソース選択シート（デッキ・ステータス・単語CEFR） */}
+      <BottomSheet
+        isOpen={activeSheet === 'source'}
+        title="ソースを選択"
         onClose={() => setActiveSheet(null)}
       >
         <div className="space-y-5">
@@ -1566,7 +1628,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               />
             </div>
 
-            <div className="space-y-1 max-h-56 overflow-y-auto">
+            <div className="divide-y divide-gray-100 max-h-56 overflow-y-auto">
               {!deckSearchQuery.trim() && (
                 <button
                   type="button"
@@ -1574,16 +1636,19 @@ export const AddModal: React.FC<AddModalProps> = ({
                     setStoryErrorMsg(null);
                     setStoryDeckId('all');
                   }}
-                  className={`w-full flex items-center justify-between px-4 py-3 rounded-2xl text-sm transition ${
-                    storyDeckId === 'all'
-                      ? 'bg-[#D8EEFF] text-gray-900 font-semibold'
-                      : 'hover:bg-gray-100 text-gray-800'
-                  }`}
+                  className="w-full flex items-center justify-between px-3 py-3 hover:bg-gray-50 rounded-xl text-sm transition"
                 >
-                  <span>すべての単語帳</span>
-                  <span className="text-xs font-mono text-gray-500">
-                    {cards.length}語
-                  </span>
+                  <div className="flex items-center space-x-2 min-w-0 pr-3">
+                    <span className="font-medium text-gray-900 truncate">
+                      すべての単語帳
+                    </span>
+                    <span className="text-xs font-mono text-gray-400 flex-shrink-0">
+                      {cards.length}語
+                    </span>
+                  </div>
+                  {storyDeckId === 'all' && (
+                    <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
+                  )}
                 </button>
               )}
 
@@ -1598,16 +1663,19 @@ export const AddModal: React.FC<AddModalProps> = ({
                       setStoryErrorMsg(null);
                       setStoryDeckId(d.id);
                     }}
-                    className={`w-full flex items-center justify-between px-4 py-3 rounded-2xl text-sm transition ${
-                      active
-                        ? 'bg-[#D8EEFF] text-gray-900 font-semibold'
-                        : 'hover:bg-gray-100 text-gray-800'
-                    }`}
+                    className="w-full flex items-center justify-between px-3 py-3 hover:bg-gray-50 rounded-xl text-sm transition"
                   >
-                    <span className="truncate pr-3">{d.name}</span>
-                    <span className="text-xs font-mono text-gray-500 flex-shrink-0">
-                      {count}語
-                    </span>
+                    <div className="flex items-center space-x-2 min-w-0 pr-3">
+                      <span className="font-medium text-gray-900 truncate">
+                        {d.name}
+                      </span>
+                      <span className="text-xs font-mono text-gray-400 flex-shrink-0">
+                        {count}語
+                      </span>
+                    </div>
+                    {active && (
+                      <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
+                    )}
                   </button>
                 );
               })}
@@ -1615,107 +1683,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           </div>
         </div>
       </BottomSheet>
-
-      {/* 4. 生成モデル選択シート */}
-      <BottomSheet
-        isOpen={activeSheet === 'model'}
-        title="生成モデルを選択"
-        onClose={() => setActiveSheet(null)}
-      >
-        <div className="space-y-1.5">
-          {STORY_MODEL_OPTIONS.map((opt) => {
-            const active = storyModel === opt.value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => {
-                  setStoryModel(opt.value);
-                  setActiveSheet(null);
-                }}
-                className={`w-full flex items-center justify-between px-4 py-3.5 rounded-2xl text-left transition ${
-                  active
-                    ? 'bg-[#D8EEFF] text-gray-900'
-                    : 'hover:bg-gray-100 text-gray-800'
-                }`}
-              >
-                <div className="pr-3">
-                  <div className="text-sm font-bold">{opt.label}</div>
-                  <div className="text-xs text-gray-500 mt-0.5">
-                    {opt.description}
-                  </div>
-                </div>
-                {active && (
-                  <div className="w-6 h-6 rounded-full bg-white flex items-center justify-center flex-shrink-0">
-                    <Check className="w-3.5 h-3.5 text-gray-900 stroke-[2.5]" />
-                  </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </BottomSheet>
-
-      {/* 5. 発音モデル選択シート */}
-      <BottomSheet
-        isOpen={activeSheet === 'tts'}
-        title="発音モデルを選択"
-        onClose={() => setActiveSheet(null)}
-      >
-        <div className="space-y-1.5">
-          {(
-            [
-              {
-                value: 'web-speech',
-                label: '標準モデル',
-                sub: 'ブラウザ標準の音声合成を使用します',
-              },
-              {
-                value: 'gemini-tts',
-                label: 'Gemini TTS',
-                sub: settings.geminiApiKey?.trim()
-                  ? '自然な抑揚のAI音声を使用します'
-                  : 'Gemini APIキーが未設定です',
-              },
-              {
-                value: 'elevenlabs',
-                label: 'ElevenLabs',
-                sub: settings.elevenlabsApiKey?.trim()
-                  ? '高品質なネイティブ音声を使用します'
-                  : 'ElevenLabs APIキーが未設定です',
-              },
-            ] as { value: TTSProvider; label: string; sub: string }[]
-          ).map((opt) => {
-            const active = storyTtsProvider === opt.value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => {
-                  setStoryErrorMsg(null);
-                  setStoryTtsProvider(opt.value);
-                  setActiveSheet(null);
-                }}
-                className={`w-full flex items-center justify-between px-4 py-3.5 rounded-2xl text-left transition ${
-                  active
-                    ? 'bg-[#D8EEFF] text-gray-900'
-                    : 'hover:bg-gray-100 text-gray-800'
-                }`}
-              >
-                <div className="pr-3">
-                  <div className="text-sm font-bold">{opt.label}</div>
-                  <div className="text-xs text-gray-500 mt-0.5">{opt.sub}</div>
-                </div>
-                {active && (
-                  <div className="w-6 h-6 rounded-full bg-white flex items-center justify-center flex-shrink-0">
-                    <Check className="w-3.5 h-3.5 text-gray-900 stroke-[2.5]" />
-                  </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </BottomSheet>
     </div>
   );
 };
+
