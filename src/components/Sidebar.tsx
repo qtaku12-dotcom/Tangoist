@@ -70,7 +70,7 @@ const CEFR_FILTER_OPTIONS: StoryCefrLevelType[] = [
 
 /** フラッシュカード用アイコン */
 const NotebookFlashcardIcon: React.FC<{ className?: string }> = ({
-  className = 'w-[19px] h-[19px]',
+  className = 'w-[22px] h-[22px]',
 }) => (
   <svg
     viewBox="0 0 24 24"
@@ -78,7 +78,6 @@ const NotebookFlashcardIcon: React.FC<{ className?: string }> = ({
     className={className}
     aria-hidden="true"
   >
-    {/* 手前のカード（枠線） */}
     <rect
       x="4.5"
       y="5.5"
@@ -89,12 +88,10 @@ const NotebookFlashcardIcon: React.FC<{ className?: string }> = ({
       strokeWidth="2.2"
       transform="rotate(-20 9 12.25)"
     />
-    {/* 2枚目のカード（奥・中央） */}
     <path
       d="M12.9 4.8C14.1 4.8 15.1 5.6 15.3 6.8L16.3 12.4L12.9 4.8Z"
       fill="currentColor"
     />
-    {/* 3枚目のカード（奥・右） */}
     <path
       d="M16.9 6.6C18.1 7.1 18.7 8.4 18.3 9.6L16.8 14.2L16.9 6.6Z"
       fill="currentColor"
@@ -102,10 +99,9 @@ const NotebookFlashcardIcon: React.FC<{ className?: string }> = ({
   </svg>
 );
 
-
-/** ストーリー用アイコン（ページめくれ見開き本・モノクロ） */
+/** ストーリー用アイコン（ページめくれ見開き本） */
 const ComicStoryIcon: React.FC<{ className?: string }> = ({
-  className = 'w-[19px] h-[19px]',
+  className = 'w-[22px] h-[22px]',
 }) => (
   <svg
     viewBox="0 0 24 24"
@@ -125,7 +121,7 @@ const ComicStoryIcon: React.FC<{ className?: string }> = ({
 
 /** フィルター用アイコン */
 const GeminiFilterIcon: React.FC<{ className?: string }> = ({
-  className = 'w-[18px] h-[18px]',
+  className = 'w-[22px] h-[22px]',
 }) => (
   <svg
     viewBox="0 0 24 24"
@@ -446,19 +442,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       id: 'study',
       label: 'フラッシュカード',
-      icon: <NotebookFlashcardIcon className="w-[19px] h-[19px]" />,
+      icon: <NotebookFlashcardIcon className="w-[22px] h-[22px]" />,
       badge: dueCount > 0 ? (dueCount > 99 ? '99+' : dueCount) : undefined,
       badgeHighlight: true,
     },
     {
       id: 'story',
       label: 'ストーリー',
-      icon: <ComicStoryIcon className="w-[19px] h-[19px]" />,
+      icon: <ComicStoryIcon className="w-[22px] h-[22px]" />,
     },
     {
       id: 'library',
       label: 'ライブラリ',
-      icon: <Library className="w-[18px] h-[18px]" strokeWidth={1.8} />,
+      icon: <Library className="w-[22px] h-[22px]" strokeWidth={1.8} />,
     },
   ];
 
@@ -494,7 +490,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className="w-full flex items-center justify-between px-3 py-3.5 rounded-2xl text-left hover:bg-slate-200/60 active:bg-slate-200/80 transition"
                   >
                     <div className="flex items-center space-x-3 min-w-0 pr-3">
-                      <Layers className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                      <Layers className="w-5 h-5 text-slate-400 flex-shrink-0" />
                       <div className="min-w-0 flex items-center space-x-1.5">
                         <span className="text-[14px] text-slate-800 font-normal truncate">
                           {card.term}
@@ -522,7 +518,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className="flex items-center justify-center py-4 text-slate-400"
                     aria-label="読み込み中"
                   >
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <Loader2 className="w-5 h-5 animate-spin" />
                   </div>
                 )}
               </>
@@ -531,7 +527,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           <div className="absolute bottom-0 left-0 right-0 z-20 px-3 pt-6 pb-3 bg-gradient-to-t from-slate-50 via-slate-50/95 to-transparent pointer-events-none flex items-center space-x-2.5">
             <div className="pointer-events-auto flex-1 flex items-center bg-white border border-slate-200/90 shadow-lg shadow-slate-900/5 rounded-full px-4 py-2.5">
-              <Search className="w-5 h-5 text-slate-500 mr-3 flex-shrink-0" />
+              <Search className="w-6 h-6 text-slate-500 mr-3 flex-shrink-0" />
               <input
                 ref={searchInputRef}
                 type="text"
@@ -547,7 +543,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className="pointer-events-auto w-11 h-11 rounded-full bg-white border border-slate-200/90 shadow-lg shadow-slate-900/5 hover:bg-slate-100 active:scale-95 flex items-center justify-center text-slate-700 transition flex-shrink-0"
               aria-label="検索を閉じる"
             >
-              <X className="w-5 h-5" />
+              <X className="w-6 h-6" />
             </button>
           </div>
         </div>
@@ -574,7 +570,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             aria-label="単語を検索"
             title="単語を検索"
           >
-            <Search className="w-5 h-5" />
+            <Search className="w-6 h-6" />
           </button>
         </div>
 
@@ -618,7 +614,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           })}
         </div>
 
-        {/* 境界線なしの単語リストセクション（Gemini風フィルターヘッダー） */}
+        {/* 境界線なしの単語リストセクション（フィルターヘッダー） */}
         <div className="flex-1 flex flex-col min-h-0 mt-5 relative">
           <div className="flex items-center justify-between pl-5 pr-3.5 pb-2 flex-shrink-0 relative">
             <span className="text-[13px] font-medium text-slate-500 truncate pr-2">
@@ -637,7 +633,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 title="ステータス・CEFRで絞り込み"
                 aria-label="ステータス・CEFRで絞り込み"
               >
-                <GeminiFilterIcon className="w-[18px] h-[18px]" />
+                <GeminiFilterIcon className="w-[22px] h-[22px]" />
                 {hasActiveFilter && (
                   <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-slate-900" />
                 )}
@@ -659,7 +655,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       }`}
                     >
                       <span>すべて</span>
-                      {filterState === null && <Check className="w-3.5 h-3.5" />}
+                      {filterState === null && <Check className="w-4 h-4" />}
                     </button>
                     {STATE_FILTER_OPTIONS.map((opt) => (
                       <button
@@ -674,7 +670,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       >
                         <span>{opt.label}</span>
                         {filterState === opt.value && (
-                          <Check className="w-3.5 h-3.5 flex-shrink-0" />
+                          <Check className="w-4 h-4 flex-shrink-0" />
                         )}
                       </button>
                     ))}
@@ -767,7 +763,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     className="flex items-center justify-center py-4 text-slate-400"
                     aria-label="読み込み中"
                   >
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <Loader2 className="w-5 h-5 animate-spin" />
                   </div>
                 )}
               </>
@@ -788,7 +784,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 : 'bg-white text-slate-700 border-slate-200/80 hover:bg-slate-50 hover:text-slate-900'
             }`}
           >
-            <Settings className="w-4 h-4" />
+            <Settings className="w-5 h-5" />
           </button>
 
           <button
@@ -800,7 +796,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 : 'bg-blue-600 hover:bg-blue-700'
             }`}
           >
-            <Plus className="w-4 h-4 stroke-[2.5]" />
+            <Plus className="w-5 h-5 stroke-[2.5]" />
             <span>新規作成</span>
           </button>
         </div>
