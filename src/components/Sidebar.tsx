@@ -8,7 +8,7 @@ import {
   Plus,
   Search,
   X,
-  User as UserIcon,
+  Settings,
   ListFilter,
   Check,
 } from 'lucide-react';
@@ -205,8 +205,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }, [filterState, filterCefr]);
 
   const hasActiveFilter = filterState !== null || filterCefr !== null;
-  const avatarUrl = user?.user_metadata?.avatar_url;
-  const initial = user?.email?.charAt(0).toUpperCase();
 
   const navItems: {
     id: TabType;
@@ -312,8 +310,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     </div>
   );
 
-  const defaultSidebarContent = (
-    <div className="flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-80 select-none">
+    const defaultSidebarContent = (
+    <div className="relative flex flex-col h-full bg-slate-50/95 backdrop-blur-md border-r border-slate-200/80 w-80 select-none overflow-hidden">
       <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
         <button
           type="button"
@@ -474,7 +472,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-3 pb-6 space-y-0.5">
+        <div className="flex-1 overflow-y-auto px-3 pb-24 space-y-0.5">
           {historyCards.length === 0 ? (
             <div className="px-3 py-6 text-center text-xs text-slate-400">
               {!hasActiveFilter
@@ -512,49 +510,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
             })
           )}
         </div>
-
-        <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-6 bg-gradient-to-t from-slate-50 to-transparent" />
       </div>
 
-      {/* 最下部フッター */}
-      <div className="px-4 py-3.5 flex items-center justify-between gap-3 flex-shrink-0 bg-slate-50/95">
+      {/* 最下部オーバーレイフッター */}
+      <div className="absolute bottom-0 left-0 right-0 z-20 px-4 pt-10 pb-4 bg-gradient-to-t from-slate-50 via-slate-50/90 to-transparent pointer-events-none flex items-center justify-between gap-3">
         <button
           type="button"
           onClick={() => handleSelectTab('settings')}
-          title="設定・アカウント"
-          aria-label="設定・アカウント"
-          className={`relative rounded-full transition active:scale-95 flex-shrink-0 ${
+          title="設定"
+          aria-label="設定"
+          className={`pointer-events-auto w-10 h-10 rounded-full backdrop-blur-md border shadow-sm flex items-center justify-center transition active:scale-95 flex-shrink-0 ${
             currentTab === 'settings'
-              ? 'ring-2 ring-blue-600 ring-offset-2'
-              : 'hover:opacity-85'
+              ? 'bg-slate-200 text-slate-900 border-slate-300/80'
+              : 'bg-white/95 text-slate-700 border-slate-200/80 hover:bg-slate-50 hover:text-slate-900'
           }`}
         >
-          {user ? (
-            avatarUrl ? (
-              <img
-                src={avatarUrl}
-                alt="Avatar"
-                className="w-10 h-10 rounded-full object-cover border border-slate-200"
-              />
-            ) : (
-              <div className="w-10 h-10 rounded-full bg-orange-600 text-white flex items-center justify-center text-sm font-bold shadow-xs">
-                {initial || 'U'}
-              </div>
-            )
-          ) : (
-            <div className="w-10 h-10 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center">
-              <UserIcon className="w-5 h-5" />
-            </div>
-          )}
+          <Settings className="w-4 h-4" />
         </button>
 
         <button
           type="button"
           onClick={() => handleSelectTab('add')}
-          className={`flex items-center justify-center space-x-1.5 px-5 py-2.5 rounded-full text-sm font-bold shadow-md transition-all active:scale-95 ${
+          className={`pointer-events-auto h-10 flex items-center justify-center space-x-1.5 px-4 rounded-full backdrop-blur-md border shadow-sm text-xs sm:text-sm font-extrabold transition-all active:scale-95 ${
             currentTab === 'add'
-              ? 'bg-blue-700 text-white ring-2 ring-blue-600/25 shadow-blue-600/20'
-              : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/20'
+              ? 'bg-slate-200 text-slate-900 border-slate-300/80'
+              : 'bg-white/95 text-slate-900 border-slate-200/80 hover:bg-slate-50'
           }`}
         >
           <Plus className="w-4 h-4 stroke-[2.5]" />
