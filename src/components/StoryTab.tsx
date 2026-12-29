@@ -16,7 +16,6 @@ import {
   HelpCircle,
   Home,
   Highlighter,
-  Sparkles,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -69,7 +68,7 @@ const PLAYBACK_RATES = [0.75, 1.0, 1.25, 1.5, 2.0] as const;
 const OPTION_LABELS = ['A', 'B', 'C', 'D'] as const;
 
 const OUTER_ROLE_STYLES: Record<SyntaxRole, string> = {
-  S: 'bg-blue-100/85 text-blue-950 rounded px-1 py-0.5',
+  S: 'bg-[#D8EEFF] text-slate-900 rounded px-1 py-0.5',
   V: 'bg-rose-100/85 text-rose-950 rounded px-1 py-0.5',
   O: 'bg-emerald-100/85 text-emerald-950 rounded px-1 py-0.5',
   C: 'bg-purple-100/85 text-purple-950 rounded px-1 py-0.5',
@@ -77,7 +76,7 @@ const OUTER_ROLE_STYLES: Record<SyntaxRole, string> = {
 };
 
 const NESTED_ROLE_STYLES: Record<SyntaxRole, string> = {
-  S: 'border-b-2 border-blue-500 pb-[1px]',
+  S: 'border-b-2 border-[#7BBFFF] pb-[1px]',
   V: 'border-b-2 border-rose-500 pb-[1px]',
   O: 'border-b-2 border-emerald-500 pb-[1px]',
   C: 'border-b-2 border-purple-500 pb-[1px]',
@@ -97,8 +96,6 @@ export const StoryTab: React.FC<StoryTabProps> = ({
   cards,
   settings,
   initialStoryId,
-  isGeneratingTodaysStory = false,
-  onGenerateTodaysStory,
   onStoryUpdated,
   onAddWordToDeck,
   onOpenSidebar,
@@ -991,7 +988,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
     [usedSet]
   );
 
-  // ターゲット単語のハイライト（青下線・太字）を表示すべきか判定
+  // ターゲット単語のハイライト（淡い青下線・太字）を表示すべきか判定
   const shouldHighlightTargetWords = !isWpmMeasuring && showTargetWords;
 
   const renderSentenceWords = (sentenceIdx: number) => {
@@ -1038,7 +1035,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 : 'hover:bg-slate-200/70'
             } ${
               showVocabUnderline
-                ? 'underline decoration-blue-400/80 decoration-2 underline-offset-4 font-bold text-slate-950'
+                ? 'underline decoration-[#7BBFFF] decoration-2 underline-offset-4 font-bold text-slate-950'
                 : ''
             }`}
           >
@@ -1236,39 +1233,19 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             </button>
 
             {isStoryMenuOpen && (
-              <div className="absolute left-0 top-full mt-2 w-[300px] sm:w-[360px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-3 z-50 animate-fade-in">
-                {onGenerateTodaysStory && (
-                  <button
-                    type="button"
-                    disabled={isGeneratingTodaysStory || cards.length === 0}
-                    onClick={() => {
-                      closeAllMenus();
-                      onGenerateTodaysStory();
-                    }}
-                    className="w-full mb-2 py-2.5 px-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs sm:text-[13px] font-extrabold flex items-center justify-center space-x-2 shadow-sm transition active:scale-[0.98]"
-                  >
-                    {isGeneratingTodaysStory ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Today's Story を生成中...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="w-4 h-4" />
-                        <span>Today's Story</span>
-                      </>
-                    )}
-                  </button>
-                )}
-
+              <div className="absolute left-0 top-full mt-2 w-[300px] sm:w-[360px] bg-white border border-slate-200/80 rounded-3xl shadow-2xl shadow-slate-900/12 p-2.5 z-50 animate-fade-in">
                 {stories.length > 0 ? (
-                  <div className="max-h-60 overflow-y-auto space-y-0.5">
+                  <div className="max-h-60 overflow-y-auto space-y-0.5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
                     {stories.map((s) => {
                       const isSelected = story?.id === s.id;
                       return (
                         <div
                           key={s.id}
-                          className="flex items-center justify-between rounded-2xl hover:bg-slate-100/80 transition pr-1.5"
+                          className={`flex items-center justify-between rounded-2xl transition pr-1.5 ${
+                            isSelected
+                              ? 'bg-[#D8EEFF]'
+                              : 'hover:bg-slate-100/80'
+                          }`}
                         >
                           <button
                             type="button"
@@ -1334,21 +1311,25 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                     ツール
                   </div>
 
-                  {/* 1. ターゲット単語（青下線ハイライト表示切替） */}
+                  {/* 1. ターゲット単語（淡い青下線ハイライト表示切替） */}
                   <button
                     type="button"
                     onClick={() => setShowTargetWords((prev) => !prev)}
                     aria-pressed={showTargetWords}
-                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition"
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left transition ${
+                      showTargetWords
+                        ? 'bg-[#D8EEFF]'
+                        : 'hover:bg-slate-100/80 active:bg-slate-100'
+                    }`}
                   >
                     <div className="flex items-center space-x-3">
-                      <Highlighter className="w-4 h-4 text-blue-600 flex-shrink-0" />
+                      <Highlighter className="w-4 h-4 text-slate-700 flex-shrink-0" />
                       <span className="text-[13px] font-bold text-slate-900">
                         ターゲット単語
                       </span>
                     </div>
                     {showTargetWords && (
-                      <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
+                      <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
                     )}
                   </button>
 
@@ -1359,7 +1340,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                     onClick={() => {
                       handleToggleTranslation();
                     }}
-                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition disabled:opacity-50"
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left transition disabled:opacity-50 ${
+                      showTranslation
+                        ? 'bg-[#D8EEFF]'
+                        : 'hover:bg-slate-100/80 active:bg-slate-100'
+                    }`}
                   >
                     <div className="flex items-center space-x-3">
                       {isTranslating ? (
@@ -1372,7 +1357,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                       </span>
                     </div>
                     {showTranslation && (
-                      <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
+                      <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
                     )}
                   </button>
 
@@ -1383,7 +1368,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                     onClick={() => {
                       handleToggleSvoc();
                     }}
-                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition disabled:opacity-50"
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left transition disabled:opacity-50 ${
+                      showSvoc
+                        ? 'bg-[#D8EEFF]'
+                        : 'hover:bg-slate-100/80 active:bg-slate-100'
+                    }`}
                   >
                     <div className="flex items-center space-x-3">
                       <span className="w-4 flex items-center justify-center flex-shrink-0">
@@ -1391,7 +1380,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                           <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-600" />
                         ) : (
                           <span className="grid grid-cols-2 gap-0.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#7BBFFF]" />
                             <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                             <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
@@ -1403,7 +1392,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                       </span>
                     </div>
                     {showSvoc && (
-                      <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
+                      <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
                     )}
                   </button>
 
@@ -1413,7 +1402,11 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                     onClick={() => {
                       handleToggleAudioPlayer();
                     }}
-                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-slate-100/80 active:bg-slate-100 transition"
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left transition ${
+                      showAudioPlayer && !isPlayerClosing
+                        ? 'bg-[#D8EEFF]'
+                        : 'hover:bg-slate-100/80 active:bg-slate-100'
+                    }`}
                   >
                     <div className="flex items-center space-x-3">
                       <span className="w-4 flex items-center justify-center text-sm leading-none flex-shrink-0">
@@ -1424,7 +1417,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                       </span>
                     </div>
                     {showAudioPlayer && !isPlayerClosing && (
-                      <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
+                      <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
                     )}
                   </button>
 
@@ -1436,7 +1429,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                       closeAllMenus();
                       setIsWritingSheetOpen(true);
                     }}
-                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-blue-50/80 active:bg-blue-50 transition"
+                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-2xl text-left hover:bg-[#EDF6FF] active:bg-[#D8EEFF] transition"
                   >
                     <div className="flex items-center space-x-3">
                       <span className="w-4 flex items-center justify-center text-sm leading-none flex-shrink-0">
@@ -1454,9 +1447,9 @@ export const StoryTab: React.FC<StoryTabProps> = ({
         </div>
       )}
 
-      {/* メインスクロール領域 */}
+      {/* メインスクロール領域（スクロールバー非表示） */}
       <main
-        className={`flex-1 overflow-y-auto bg-white px-5 sm:px-10 pt-20 md:pt-24 ${
+        className={`flex-1 overflow-y-auto bg-white px-5 sm:px-10 pt-20 md:pt-24 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden ${
           (isWpmMeasuring && !isWpmQuizMode) || (showAudioPlayer && !showSvoc)
             ? 'pb-40'
             : 'pb-8'
@@ -1472,43 +1465,21 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               <p className="text-xs text-slate-400 mt-1 mb-6 max-w-xs leading-relaxed">
                 「新規作成」タブからモデルと音声を選んで新しいストーリーを生成できます
               </p>
-              <div className="flex flex-col sm:flex-row items-center gap-2.5">
-                {onGenerateTodaysStory && (
-                  <button
-                    type="button"
-                    disabled={isGeneratingTodaysStory || cards.length === 0}
-                    onClick={onGenerateTodaysStory}
-                    className="px-5 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white text-xs font-bold flex items-center space-x-2 transition active:scale-95"
-                  >
-                    {isGeneratingTodaysStory ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Today's Story を生成中...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="w-4 h-4" />
-                        <span>Today's Story</span>
-                      </>
-                    )}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={onNavigateToCreateStory}
-                  className="px-5 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center space-x-2 transition active:scale-95"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>新規作成でストーリーを作成</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={onNavigateToCreateStory}
+                className="px-5 py-3 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] text-slate-900 text-xs font-bold flex items-center space-x-2 shadow-sm transition active:scale-95"
+              >
+                <Plus className="w-4 h-4" />
+                <span>新規作成でストーリーを作成</span>
+              </button>
             </div>
           ) : isWpmMeasuring && isWpmQuizMode ? (
             /* WPM問題モード画面（フラットレイアウト・本文へ戻り不可・マークシート式） */
             <section className="pb-4 animate-fade-in">
               {isLoadingQuiz ? (
                 <div className="py-20 flex flex-col items-center justify-center space-y-3 text-slate-500">
-                  <Loader2 className="w-7 h-7 animate-spin text-blue-600" />
+                  <Loader2 className="w-7 h-7 animate-spin text-[#7BBFFF]" />
                   <p className="text-xs font-bold">
                     確認問題を生成しています...
                   </p>
@@ -1538,8 +1509,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                           }
                         >
                           <p className="text-base sm:text-lg font-extrabold text-slate-900 leading-relaxed">
-                            <span className="text-blue-600 font-mono mr-2">
-                              Q{qIdx + 1}.
+                            <span className="inline-block bg-[#D8EEFF] text-slate-900 font-mono text-xs sm:text-sm px-2 py-0.5 rounded-lg mr-2 align-middle">
+                              Q{qIdx + 1}
                             </span>
                             {questionText}
                           </p>
@@ -1639,7 +1610,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                       <button
                         type="button"
                         onClick={() => setIsQuizSubmitted(true)}
-                        className="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-extrabold transition active:scale-95"
+                        className="w-full sm:w-auto px-8 py-3.5 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-sm font-extrabold transition active:scale-95"
                       >
                         回答を採点する
                       </button>
@@ -1647,7 +1618,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                       <button
                         type="button"
                         onClick={handleFinishWpmReading}
-                        className="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-extrabold shadow-lg shadow-blue-600/25 flex items-center justify-center space-x-2 transition active:scale-95"
+                        className="w-full sm:w-auto px-8 py-3.5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] text-slate-900 text-sm font-extrabold shadow-sm flex items-center justify-center space-x-2 transition active:scale-95"
                       >
                         <CheckCircle2 className="w-4 h-4" />
                         <span>WPMを記録して完了（{previewWpm} WPM）</span>
@@ -1656,7 +1627,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                       <button
                         type="button"
                         onClick={handleCancelWpmMode}
-                        className="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-extrabold flex items-center justify-center space-x-2 transition active:scale-95"
+                        className="w-full sm:w-auto px-8 py-3.5 rounded-full bg-slate-900 hover:bg-slate-800 text-white text-sm font-extrabold flex items-center justify-center space-x-2 transition active:scale-95"
                       >
                         <span>WPMを記録せずに終了</span>
                       </button>
@@ -1671,7 +1642,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   <button
                     type="button"
                     onClick={handleFinishWpmReading}
-                    className="px-7 py-3.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-extrabold shadow-md transition active:scale-95"
+                    className="px-7 py-3.5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] text-slate-900 text-sm font-extrabold shadow-sm transition active:scale-95"
                   >
                     WPMを記録して完了（{previewWpm} WPM）
                   </button>
@@ -1727,8 +1698,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                 {showSvoc && !isAnalyzingSvoc && (
                   <div className="mt-6 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200/80 text-[11px] font-bold">
                     <div className="flex items-center space-x-3">
-                      <span className="inline-flex items-center space-x-1 text-blue-900">
-                        <span className="w-2.5 h-2.5 rounded-xs bg-blue-200 border border-blue-400" />
+                      <span className="inline-flex items-center space-x-1 text-slate-900">
+                        <span className="w-2.5 h-2.5 rounded-xs bg-[#D8EEFF] border border-[#7BBFFF]" />
                         <span>S 主語</span>
                       </span>
                       <span className="inline-flex items-center space-x-1 text-rose-900">
@@ -1765,13 +1736,13 @@ export const StoryTab: React.FC<StoryTabProps> = ({
               aria-label={isStopwatchPaused ? '計測を再開' : '計測を停止'}
               className={`h-11 px-4 rounded-full font-extrabold text-xs sm:text-sm flex items-center space-x-2 transition active:scale-95 ${
                 isStopwatchPaused
-                  ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-600/25'
+                  ? 'bg-[#B5DCFF] hover:bg-[#9FD0FF] text-slate-900 shadow-sm'
                   : 'bg-slate-900 hover:bg-slate-800 text-white'
               }`}
             >
               {isStopwatchPaused ? (
                 <>
-                  <Play className="w-4 h-4 fill-white" />
+                  <Play className="w-4 h-4 fill-slate-900" />
                   <span>再生</span>
                 </>
               ) : (
@@ -1833,9 +1804,9 @@ export const StoryTab: React.FC<StoryTabProps> = ({
             </div>
 
             <div className="flex items-center space-x-2.5 text-[11px] font-mono text-slate-400">
-              <div className="flex-1 h-1.5 bg-blue-100/80 rounded-full overflow-hidden">
+              <div className="flex-1 h-1.5 bg-[#E8F4FF] rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-blue-600 rounded-full transition-all duration-100"
+                  className="h-full bg-[#7BBFFF] rounded-full transition-all duration-100"
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
@@ -1859,8 +1830,8 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   }
                   className={`w-9 h-9 rounded-full flex items-center justify-center transition active:scale-90 ${
                     isLoopEnabled
-                      ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/25'
-                      : 'text-slate-400 hover:text-blue-600 hover:bg-blue-50'
+                      ? 'bg-[#B5DCFF] text-slate-900 shadow-sm'
+                      : 'text-slate-400 hover:text-slate-900 hover:bg-[#EDF6FF]'
                   }`}
                 >
                   <Repeat className="w-4 h-4" />
@@ -1875,7 +1846,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   disabled={isPreparingAudio}
                   aria-label="3秒戻す"
                   title="3秒戻す"
-                  className="relative p-2 rounded-full text-slate-600 hover:text-blue-600 hover:bg-blue-50 disabled:opacity-40 transition active:scale-90 flex items-center justify-center"
+                  className="relative p-2 rounded-full text-slate-600 hover:text-slate-900 hover:bg-[#EDF6FF] disabled:opacity-40 transition active:scale-90 flex items-center justify-center"
                 >
                   <RotateCcw className="w-5 h-5" />
                   <span className="text-[8px] font-mono font-extrabold leading-none absolute mt-0.5">
@@ -1889,14 +1860,14 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   onClick={handleTogglePlay}
                   disabled={isPreparingAudio}
                   aria-label={isPlaying ? '一時停止' : '再生'}
-                  className="w-12 h-12 rounded-full bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white flex items-center justify-center shadow-md shadow-blue-600/25 transition active:scale-95"
+                  className="w-12 h-12 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:opacity-50 text-slate-900 flex items-center justify-center shadow-sm transition active:scale-95"
                 >
                   {isPreparingAudio ? (
                     <Loader2 className="w-5 h-5 animate-spin" />
                   ) : isPlaying ? (
-                    <Pause className="w-5 h-5 fill-white" />
+                    <Pause className="w-5 h-5 fill-slate-900" />
                   ) : (
-                    <Play className="w-5 h-5 fill-white ml-0.5" />
+                    <Play className="w-5 h-5 fill-slate-900 ml-0.5" />
                   )}
                 </button>
 
@@ -1907,7 +1878,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   disabled={isPreparingAudio}
                   aria-label="3秒進める"
                   title="3秒進める"
-                  className="relative p-2 rounded-full text-slate-600 hover:text-blue-600 hover:bg-blue-50 disabled:opacity-40 transition active:scale-90 flex items-center justify-center"
+                  className="relative p-2 rounded-full text-slate-600 hover:text-slate-900 hover:bg-[#EDF6FF] disabled:opacity-40 transition active:scale-90 flex items-center justify-center"
                 >
                   <RotateCw className="w-5 h-5" />
                   <span className="text-[8px] font-mono font-extrabold leading-none absolute mt-0.5">
@@ -1931,7 +1902,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   aria-expanded={isRateMenuOpen}
                   className={`flex items-center space-x-1 px-2.5 py-1.5 rounded-full text-xs font-mono font-extrabold transition active:scale-95 ${
                     isRateMenuOpen || playbackRate !== 1.0
-                      ? 'bg-blue-50 text-blue-700 border border-blue-200/80'
+                      ? 'bg-[#D8EEFF] text-slate-900 border border-[#B5DCFF]'
                       : 'bg-slate-100 hover:bg-slate-200/70 text-slate-700 border border-transparent'
                   }`}
                 >
@@ -1941,7 +1912,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                   <ChevronDown
                     className={`w-3.5 h-3.5 transition-transform duration-200 ${
                       isRateMenuOpen
-                        ? 'rotate-180 text-blue-600'
+                        ? 'rotate-180 text-slate-900'
                         : 'text-slate-400'
                     }`}
                   />
@@ -1961,7 +1932,7 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                           onClick={() => handleChangePlaybackRate(rate)}
                           className={`w-full flex items-center justify-between px-3 py-2 rounded-2xl text-left transition ${
                             isSelected
-                              ? 'bg-blue-50/90 text-blue-700 font-extrabold'
+                              ? 'bg-[#D8EEFF] text-slate-900 font-extrabold'
                               : 'text-slate-700 hover:bg-slate-100/80 font-semibold'
                           }`}
                         >
@@ -1970,13 +1941,13 @@ export const StoryTab: React.FC<StoryTabProps> = ({
                               {rate.toFixed(rate % 1 === 0 ? 1 : 2)}x
                             </span>
                             {rate === 1.0 && (
-                              <span className="text-[10px] font-medium text-slate-400">
+                              <span className="text-[10px] font-medium text-slate-500">
                                 標準
                               </span>
                             )}
                           </div>
                           {isSelected && (
-                            <Check className="w-4 h-4 text-blue-600 stroke-[2.5]" />
+                            <Check className="w-4 h-4 text-slate-900 stroke-[2.5]" />
                           )}
                         </button>
                       );
