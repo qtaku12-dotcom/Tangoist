@@ -15,11 +15,9 @@ import {
   AlertCircle,
   Settings,
   Timer,
-  Layers,
   Cpu,
   Languages,
   Clock,
-  SlidersHorizontal,
   Search,
   Menu,
   ArrowLeft,
@@ -49,6 +47,55 @@ import {
   loadDictionaryCefrMap,
   subscribeDictionaryCefrMap,
 } from '../services/dictionaryService';
+
+const PronunciationModelIcon: React.FC<{ className?: string }> = ({
+  className = 'w-5 h-5',
+}) => (
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 100 100"
+    className={className}
+    aria-hidden="true"
+  >
+    <g
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="4.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {/* 横顔の輪郭（鼻〜口〜あご） */}
+      <path d="M 41.5 29.5 C 44 33, 47.5 36.5, 50.5 39.5 C 52 41, 51.5 43.5, 49.5 44.5 C 47.5 45.5, 45.5 45.5, 44.5 47 C 43.5 48.5, 45.5 50.5, 45.5 52.5 C 45.5 54.5, 42 56, 38.5 57.5 C 36 58.5, 35.5 60.5, 37.5 61.5 C 39.5 62.5, 41 64.5, 40.5 68 C 40 72, 37 74.5, 32 74.5 L 19 73.5" />
+      {/* 音波（内側） */}
+      <path d="M 58.5 50.5 A 14 14 0 0 1 58.5 68.5" />
+      {/* 音波（外側） */}
+      <path d="M 65.5 42.5 A 24 24 0 0 1 65.5 76.5" />
+    </g>
+  </svg>
+);
+
+const SourceIcon: React.FC<{ className?: string }> = ({
+  className = 'w-5 h-5',
+}) => (
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    {/* 奥の付箋（少し左に傾いている） */}
+    <path d="M5.6 15.6 L3.4 9.2 A2.5 2.5 0 0 1 5.0 6.1 L10.6 4.2 A2.5 2.5 0 0 1 13.7 5.8 L14.1 7.0" />
+    {/* 手前の付箋（本体） */}
+    <path d="M12.5 8.5 H17.5 A3 3 0 0 1 20.5 11.5 V15.2 A1.5 1.5 0 0 1 20.0 16.3 L16.3 20.0 A1.5 1.5 0 0 1 15.2 20.5 H12.5 A3 3 0 0 1 9.5 17.5 V11.5 A3 3 0 0 1 12.5 8.5 Z" />
+    {/* 手前の付箋（右下の折り返し） */}
+    <path d="M15.5 20.4 V17.0 A1.5 1.5 0 0 1 17.0 15.5 H20.4" />
+  </svg>
+);
 
 export interface CardRow {
   id: string;
@@ -930,7 +977,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
-                    <SlidersHorizontal className="w-5 h-5 text-gray-700 flex-shrink-0" />
+                    <PronunciationModelIcon className="w-5 h-5 text-gray-700 flex-shrink-0" />
                     <span className="text-sm font-medium text-gray-900">
                       発音モデル
                     </span>
@@ -1073,7 +1120,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
-                    <SlidersHorizontal className="w-5 h-5 text-gray-700 flex-shrink-0" />
+                    <PronunciationModelIcon className="w-5 h-5 text-gray-700 flex-shrink-0" />
                     <span className="text-sm font-medium text-gray-900">
                       発音モデル
                     </span>
@@ -1129,7 +1176,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
-                    <Layers className="w-5 h-5 text-gray-700 flex-shrink-0" />
+                    <SourceIcon className="w-5 h-5 text-gray-700 flex-shrink-0" />
                     <span className="text-sm font-medium text-gray-900">
                       ソース
                     </span>
@@ -1771,4 +1818,3 @@ export const AddModal: React.FC<AddModalProps> = ({
     </div>
   );
 };
-
