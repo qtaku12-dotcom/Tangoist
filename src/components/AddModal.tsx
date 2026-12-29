@@ -25,6 +25,7 @@ import {
   Menu,
   ArrowLeft,
   SquarePen,
+  List,
 } from 'lucide-react';
 import type {
   Deck,
@@ -37,7 +38,6 @@ import type {
   StoryCefrLevelType,
   StorySyntaxType,
 } from '../types';
-import { playWebSpeech } from '../services/ttsService';
 import {
   generateStoryFromCards,
   loadStoryGenPrefs,
@@ -71,7 +71,8 @@ type BottomSheetType =
   | 'length'
   | 'flashcard-tts'
   | 'flashcard-auto-import'
-  | 'flashcard-manual-import';
+  | 'flashcard-manual-import'
+  | 'flashcard-list';
 
 const NEW_DECK_VALUE = '__new__';
 
@@ -187,6 +188,15 @@ function calculateAutoTargetWordCount(totalLength: number): number {
   return Math.max(1, Math.round(totalLength * 0.02));
 }
 
+function createEmptyManualRow(): CardRow {
+  return {
+    id: `manual-${Date.now()}-${Math.random()}`,
+    term: '',
+    definition: '',
+    source: 'manual',
+  };
+}
+
 interface BottomSheetProps {
   isOpen: boolean;
   title: string;
@@ -293,32 +303,42 @@ export const AddModal: React.FC<AddModalProps> = ({
   );
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [cardRows, setCardRows] = useState<CardRow[]>([
-    { id: '1', term: '', definition: '', source: 'manual' },
-  ]);
 
+  // 合算された追加済みカードリスト（リストシートでのみ表示）
+  const [stagedCards, setStagedCards] = useState<CardRow[]>([]);
+  // 手動インポート用の下書き行（追加後は空にリセット）
+  const [manualDraftRows, setManualDraftRows] = useState<CardRow[]>(() => [
+    createEmptyManualRow(),
+  ]);
+  // 自動インポート用の下書きテキスト（追加後は空にリセット）
   const [importText, setImportText] = useState('');
-  const [playingKey, setPlayingKey] = useState<string | null>(null);
 
   const isNewDeck = selectedDeckId === NEW_DECK_VALUE;
 
   const autoCardCount = useMemo(
     () =>
-      cardRows.filter(
+      stagedCards.filter(
         (r) => r.source === 'auto' && r.term.trim() && r.definition.trim()
       ).length,
-    [cardRows]
+    [stagedCards]
   );
 
   const manualCardCount = useMemo(
     () =>
-      cardRows.filter(
-        (r) => r.source !== 'auto' && r.term.trim() && r.definition.trim()
+      stagedCards.filter(
+        (r) => r.source === 'manual' && r.term.trim() && r.definition.trim()
       ).length,
-    [cardRows]
+    [stagedCards]
   );
 
   const totalCardCount = autoCardCount + manualCardCount;
+
+  const validManualDraftCount = useMemo(
+    () =>
+      manualDraftRows.filter((r) => r.term.trim() && r.definition.trim())
+        .length,
+    [manualDraftRows]
+  );
 
   // ==========================================
   // ストーリー生成用ステート（LocalStorageから初期復元）
@@ -421,45 +441,59 @@ export const AddModal: React.FC<AddModalProps> = ({
     storyWpmMode,
   ]);
 
-  // --- フラッシュカード操作 ---
-  const handleAddRow = () => {
-    setCardRows((prev) => [
-      ...prev,
-      {
-        id: `${Date.now()}-${prev.length + 1}`,
-        term: '',
-        definition: '',
-        source: 'manual',
-      },
-    ]);
+  // --- 手動インポート下書き操作 ---
+  const handleAddManualDraftRow = () => {
+    setManualDraftRows((prev) => [...prev, createEmptyManualRow()]);
   };
 
-  const handleDeleteRow = (id: string) => {
-    if (cardRows.length <= 1) {
-      setCardRows([{ id: '1', term: '', definition: '', source: 'manual' }]);
+  const handleDeleteManualDraftRow = (id: string) => {
+    if (manualDraftRows.length <= 1) {
+      setManualDraftRows([createEmptyManualRow()]);
       return;
     }
-    setCardRows((prev) => prev.filter((row) => row.id !== id));
+    setManualDraftRows((prev) => prev.filter((row) => row.id !== id));
   };
 
-  const handleRowChange = (
+  const handleManualDraftChange = (
     id: string,
     field: 'term' | 'definition',
     value: string
   ) => {
-    setCardRows((prev) =>
+    setManualDraftRows((prev) =>
       prev.map((row) => (row.id === id ? { ...row, [field]: value } : row))
     );
   };
 
-  const handleTestAudio = async (text: string, key: string) => {
-    if (!text.trim()) return;
-    setPlayingKey(key);
-    try {
-      await playWebSpeech(text.trim(), settings.speechRate);
-    } finally {
-      setPlayingKey(null);
-    }
+  const handleApplyManualImport = () => {
+    const validRows = manualDraftRows
+      .filter((r) => r.term.trim() && r.definition.trim())
+      .map((r) => ({
+        id: `manual-${Date.now()}-${Math.random()}`,
+        term: r.term.trim(),
+        definition: r.definition.trim(),
+        source: 'manual' as const,
+      }));
+
+    if (validRows.length === 0) return;
+
+    setStagedCards((prev) => [...prev, ...validRows]);
+    setManualDraftRows([createEmptyManualRow()]);
+    setActiveSheet(null);
+  };
+
+  // --- 合算リスト操作 ---
+  const handleStagedCardChange = (
+    id: string,
+    field: 'term' | 'definition',
+    value: string
+  ) => {
+    setStagedCards((prev) =>
+      prev.map((row) => (row.id === id ? { ...row, [field]: value } : row))
+    );
+  };
+
+  const handleDeleteStagedCard = (id: string) => {
+    setStagedCards((prev) => prev.filter((row) => row.id !== id));
   };
 
   const currentMode: TTSMode =
@@ -494,7 +528,8 @@ export const AddModal: React.FC<AddModalProps> = ({
     }
   };
 
-  const handleApplyImport = () => {
+  // --- 自動インポート操作 ---
+  const handleApplyAutoImport = () => {
     if (!importText.trim()) return;
     const lines = importText.split('\n');
     const newRows: CardRow[] = [];
@@ -511,7 +546,7 @@ export const AddModal: React.FC<AddModalProps> = ({
 
       if (parts.length >= 2) {
         newRows.push({
-          id: `${Date.now()}-${Math.random()}`,
+          id: `auto-${Date.now()}-${Math.random()}`,
           term: parts[0].trim(),
           definition: parts.slice(1).join(' ').trim(),
           source: 'auto',
@@ -526,16 +561,13 @@ export const AddModal: React.FC<AddModalProps> = ({
       return;
     }
 
-    const nonEmptyExisting = cardRows.filter(
-      (r) => r.term.trim() || r.definition.trim()
-    );
-    setCardRows([...nonEmptyExisting, ...newRows]);
+    setStagedCards((prev) => [...prev, ...newRows]);
     setImportText('');
     setActiveSheet(null);
   };
 
   const handleSaveCards = (autoStudy = false) => {
-    const validCards = cardRows
+    const validCards = stagedCards
       .filter((r) => r.term.trim() && r.definition.trim())
       .map((r) => ({ term: r.term.trim(), definition: r.definition.trim() }));
 
@@ -1166,14 +1198,25 @@ export const AddModal: React.FC<AddModalProps> = ({
       <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-6 pb-5 px-4">
         <div className="max-w-2xl mx-auto flex items-center gap-3 pointer-events-auto">
           {activeSubTab === 'flashcard' ? (
-            <button
-              type="button"
-              onClick={() => handleSaveCards(false)}
-              disabled={totalCardCount === 0}
-              className="w-full py-3.5 px-5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 font-semibold text-sm shadow-sm transition active:scale-[0.98]"
-            >
-              {totalCardCount}枚のカードを生成する
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setActiveSheet('flashcard-list')}
+                aria-label="追加済みリストを開く"
+                className="py-3.5 px-4 rounded-full bg-white hover:bg-gray-50 border border-gray-200/80 text-gray-800 font-semibold text-sm shadow-sm flex items-center justify-center space-x-1.5 flex-shrink-0 transition active:scale-[0.98]"
+              >
+                <List className="w-4 h-4 text-gray-700" />
+                <span>リスト</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSaveCards(false)}
+                disabled={totalCardCount === 0}
+                className="flex-1 py-3.5 px-5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 font-semibold text-sm shadow-sm transition active:scale-[0.98]"
+              >
+                {totalCardCount}枚のカードを生成する
+              </button>
+            </>
           ) : (
             <>
               <button
@@ -1267,15 +1310,16 @@ export const AddModal: React.FC<AddModalProps> = ({
           />
           <button
             type="button"
-            onClick={handleApplyImport}
-            className="w-full py-3.5 bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 text-sm font-semibold rounded-full transition active:scale-[0.98]"
+            onClick={handleApplyAutoImport}
+            disabled={!importText.trim()}
+            className="w-full py-3.5 bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 text-sm font-semibold rounded-full transition active:scale-[0.98]"
           >
-            リストに反映する
+            リストに追加する
           </button>
         </div>
       </BottomSheet>
 
-      {/* フラッシュカード: 手動インポートシート（画面上部ギリギリまで展開） */}
+      {/* フラッシュカード: 手動インポートシート（追加後は空にリセット・画面上部ギリギリまで展開） */}
       <BottomSheet
         isOpen={activeSheet === 'flashcard-manual-import'}
         title="手動インポート"
@@ -1283,18 +1327,15 @@ export const AddModal: React.FC<AddModalProps> = ({
         fullHeight
       >
         <div className="space-y-3.5 pb-4">
-          {cardRows.map((row, index) => (
+          {manualDraftRows.map((row) => (
             <div
               key={row.id}
               className="bg-[#F7F8FA] border border-gray-200/70 rounded-3xl p-4"
             >
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-gray-400 font-mono">
-                  {index + 1}
-                </span>
+              <div className="flex items-center justify-end mb-1.5">
                 <button
                   type="button"
-                  onClick={() => handleDeleteRow(row.id)}
+                  onClick={() => handleDeleteManualDraftRow(row.id)}
                   className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition"
                   title="このカードを削除"
                 >
@@ -1304,66 +1345,38 @@ export const AddModal: React.FC<AddModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <div className="flex items-center justify-between mb-1 pl-1">
+                  <div className="mb-1 pl-1">
                     <span className="text-[11px] font-semibold text-gray-500">
                       表面
                     </span>
-                    {settings.enableFrontTTS && row.term.trim() && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleTestAudio(row.term, `front-${row.id}`)
-                        }
-                        className={`flex items-center space-x-1 text-[10px] font-semibold text-gray-500 hover:text-gray-900 ${
-                          playingKey === `front-${row.id}`
-                            ? 'text-gray-900 animate-pulse font-bold'
-                            : ''
-                        }`}
-                      >
-                        <Volume2 className="w-3.5 h-3.5" />
-                        <span>試聴</span>
-                      </button>
-                    )}
                   </div>
                   <input
                     type="text"
                     placeholder="表を入力"
                     value={row.term}
                     onChange={(e) =>
-                      handleRowChange(row.id, 'term', e.target.value)
+                      handleManualDraftChange(row.id, 'term', e.target.value)
                     }
                     className="w-full bg-white border border-gray-200 rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] transition"
                   />
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between mb-1 pl-1">
+                  <div className="mb-1 pl-1">
                     <span className="text-[11px] font-semibold text-gray-500">
                       裏面
                     </span>
-                    {settings.enableBackTTS && row.definition.trim() && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleTestAudio(row.definition, `back-${row.id}`)
-                        }
-                        className={`flex items-center space-x-1 text-[10px] font-semibold text-gray-500 hover:text-gray-900 ${
-                          playingKey === `back-${row.id}`
-                            ? 'text-gray-900 animate-pulse font-bold'
-                            : ''
-                        }`}
-                      >
-                        <Volume2 className="w-3.5 h-3.5" />
-                        <span>試聴</span>
-                      </button>
-                    )}
                   </div>
                   <input
                     type="text"
                     placeholder="裏を入力"
                     value={row.definition}
                     onChange={(e) =>
-                      handleRowChange(row.id, 'definition', e.target.value)
+                      handleManualDraftChange(
+                        row.id,
+                        'definition',
+                        e.target.value
+                      )
                     }
                     className="w-full bg-white border border-gray-200 rounded-2xl px-3.5 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] transition"
                   />
@@ -1374,7 +1387,7 @@ export const AddModal: React.FC<AddModalProps> = ({
 
           <button
             type="button"
-            onClick={handleAddRow}
+            onClick={handleAddManualDraftRow}
             className="w-full py-3.5 rounded-3xl bg-white hover:bg-[#EDF6FF] border border-dashed border-gray-300 hover:border-[#8AC7FF] text-gray-700 font-semibold text-sm flex items-center justify-center space-x-2 transition active:scale-[0.99]"
           >
             <Plus className="w-4 h-4 stroke-[2.5]" />
@@ -1383,12 +1396,90 @@ export const AddModal: React.FC<AddModalProps> = ({
 
           <button
             type="button"
-            onClick={() => setActiveSheet(null)}
-            className="w-full py-3.5 bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 text-sm font-semibold rounded-full transition active:scale-[0.98]"
+            onClick={handleApplyManualImport}
+            disabled={validManualDraftCount === 0}
+            className="w-full py-3.5 bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 text-sm font-semibold rounded-full transition active:scale-[0.98]"
           >
-            完了
+            リストに追加する
           </button>
         </div>
+      </BottomSheet>
+
+      {/* フラッシュカード: 合算リストシート（最上部まで展開・ここでのみ合算リストを表示） */}
+      <BottomSheet
+        isOpen={activeSheet === 'flashcard-list'}
+        title={`単語リスト（${totalCardCount}枚）`}
+        onClose={() => setActiveSheet(null)}
+        fullHeight
+      >
+        {stagedCards.length === 0 ? (
+          <div className="py-16 text-center text-sm text-gray-400">
+            追加された単語はまだありません
+          </div>
+        ) : (
+          <div className="space-y-3.5 pb-4">
+            {stagedCards.map((row) => (
+              <div
+                key={row.id}
+                className="bg-[#F7F8FA] border border-gray-200/70 rounded-3xl p-4"
+              >
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-[11px] font-semibold text-gray-400 pl-1">
+                    {row.source === 'auto' ? '自動' : '手動'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteStagedCard(row.id)}
+                    className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition"
+                    title="このカードを削除"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <div className="mb-1 pl-1">
+                      <span className="text-[11px] font-semibold text-gray-500">
+                        表面
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="表を入力"
+                      value={row.term}
+                      onChange={(e) =>
+                        handleStagedCardChange(row.id, 'term', e.target.value)
+                      }
+                      className="w-full bg-white border border-gray-200 rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] transition"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="mb-1 pl-1">
+                      <span className="text-[11px] font-semibold text-gray-500">
+                        裏面
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="裏を入力"
+                      value={row.definition}
+                      onChange={(e) =>
+                        handleStagedCardChange(
+                          row.id,
+                          'definition',
+                          e.target.value
+                        )
+                      }
+                      className="w-full bg-white border border-gray-200 rounded-2xl px-3.5 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] transition"
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </BottomSheet>
 
       {/* 1. 生成モデル選択シート */}
