@@ -56,6 +56,7 @@ export interface CardRow {
   id: string;
   term: string;
   definition: string;
+  source?: 'auto' | 'manual';
 }
 
 type TTSMode = 'front' | 'back' | 'both' | 'none';
@@ -293,13 +294,31 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [cardRows, setCardRows] = useState<CardRow[]>([
-    { id: '1', term: '', definition: '' },
+    { id: '1', term: '', definition: '', source: 'manual' },
   ]);
 
   const [importText, setImportText] = useState('');
   const [playingKey, setPlayingKey] = useState<string | null>(null);
 
   const isNewDeck = selectedDeckId === NEW_DECK_VALUE;
+
+  const autoCardCount = useMemo(
+    () =>
+      cardRows.filter(
+        (r) => r.source === 'auto' && r.term.trim() && r.definition.trim()
+      ).length,
+    [cardRows]
+  );
+
+  const manualCardCount = useMemo(
+    () =>
+      cardRows.filter(
+        (r) => r.source !== 'auto' && r.term.trim() && r.definition.trim()
+      ).length,
+    [cardRows]
+  );
+
+  const totalCardCount = autoCardCount + manualCardCount;
 
   // ==========================================
   // ストーリー生成用ステート（LocalStorageから初期復元）
@@ -406,13 +425,18 @@ export const AddModal: React.FC<AddModalProps> = ({
   const handleAddRow = () => {
     setCardRows((prev) => [
       ...prev,
-      { id: `${Date.now()}-${prev.length + 1}`, term: '', definition: '' },
+      {
+        id: `${Date.now()}-${prev.length + 1}`,
+        term: '',
+        definition: '',
+        source: 'manual',
+      },
     ]);
   };
 
   const handleDeleteRow = (id: string) => {
     if (cardRows.length <= 1) {
-      setCardRows([{ id: '1', term: '', definition: '' }]);
+      setCardRows([{ id: '1', term: '', definition: '', source: 'manual' }]);
       return;
     }
     setCardRows((prev) => prev.filter((row) => row.id !== id));
@@ -490,6 +514,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           id: `${Date.now()}-${Math.random()}`,
           term: parts[0].trim(),
           definition: parts.slice(1).join(' ').trim(),
+          source: 'auto',
         });
       }
     }
@@ -869,7 +894,9 @@ export const AddModal: React.FC<AddModalProps> = ({
                     </span>
                   </div>
                   <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
-                    <span className="text-sm truncate">テキスト一括</span>
+                    <span className="text-sm truncate font-mono">
+                      {autoCardCount}枚
+                    </span>
                     <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                   </div>
                 </button>
@@ -887,7 +914,9 @@ export const AddModal: React.FC<AddModalProps> = ({
                     </span>
                   </div>
                   <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
-                    <span className="text-sm truncate">1枚ずつ編集</span>
+                    <span className="text-sm truncate font-mono">
+                      {manualCardCount}枚
+                    </span>
                     <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                   </div>
                 </button>
@@ -1137,22 +1166,14 @@ export const AddModal: React.FC<AddModalProps> = ({
       <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-6 pb-5 px-4">
         <div className="max-w-2xl mx-auto flex items-center gap-3 pointer-events-auto">
           {activeSubTab === 'flashcard' ? (
-            <>
-              <button
-                type="button"
-                onClick={() => handleSaveCards(false)}
-                className="flex-1 py-3.5 px-5 rounded-full bg-white hover:bg-gray-50 border border-gray-200/80 text-gray-800 font-semibold text-sm shadow-sm transition active:scale-[0.98]"
-              >
-                生成する
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSaveCards(true)}
-                className="flex-1 py-3.5 px-5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 font-semibold text-sm shadow-sm transition active:scale-[0.98]"
-              >
-                生成して開く
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => handleSaveCards(false)}
+              disabled={totalCardCount === 0}
+              className="w-full py-3.5 px-5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 font-semibold text-sm shadow-sm transition active:scale-[0.98]"
+            >
+              {totalCardCount}枚のカードを生成する
+            </button>
           ) : (
             <>
               <button
@@ -1267,7 +1288,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               key={row.id}
               className="bg-[#F7F8FA] border border-gray-200/70 rounded-3xl p-4"
             >
-              <div className="flex items-center justify-between pb-2 mb-3 border-b border-gray-200/70">
+              <div className="flex items-center justify-between mb-2">
                 <span className="text-xs font-bold text-gray-400 font-mono">
                   {index + 1}
                 </span>
