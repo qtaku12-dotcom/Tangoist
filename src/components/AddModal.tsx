@@ -104,19 +104,6 @@ const STORY_MODEL_OPTIONS: {
   },
 ];
 
-const CEFR_OPTIONS: {
-  value: StoryCefrLevelType;
-  label: string;
-  subLabel: string;
-}[] = [
-  { value: 'A1', label: 'A1', subLabel: 'TOEFL 1.0–1.5 / 0–23点' },
-  { value: 'A2', label: 'A2', subLabel: 'TOEFL 2.0–2.5 / 24–43点' },
-  { value: 'B1', label: 'B1', subLabel: 'TOEFL 3.0–3.5 / 44–71点' },
-  { value: 'B2', label: 'B2', subLabel: 'TOEFL 4.0–4.5 / 72–94点' },
-  { value: 'C1', label: 'C1', subLabel: 'TOEFL 5.0–5.5 / 95–113点' },
-  { value: 'C2', label: 'C2', subLabel: 'TOEFL 6.0 / 114–120点' },
-];
-
 const LENGTH_OPTIONS: { value: number; label: string }[] = [
   { value: 250, label: '短め' },
   { value: 700, label: '標準' },
@@ -208,8 +195,8 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
           <div className="w-10 h-1 rounded-full bg-gray-300" />
         </div>
 
-        {/* シートヘッダー */}
-        <div className="relative flex items-center justify-center px-5 pt-2 pb-4 border-b border-gray-100">
+        {/* シートヘッダー（区切り線なし） */}
+        <div className="relative flex items-center justify-center px-5 pt-2 pb-3">
           <button
             type="button"
             onClick={onClose}
@@ -222,7 +209,7 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
         </div>
 
         {/* シート本文 */}
-        <div className="overflow-y-auto px-5 py-4 pb-8">{children}</div>
+        <div className="overflow-y-auto px-5 py-2 pb-8">{children}</div>
       </div>
     </div>
   );
@@ -1147,16 +1134,16 @@ export const AddModal: React.FC<AddModalProps> = ({
               </button>
             </div>
 
-            {/* 設定リスト（順番: 生成モデル → 発音モデル → CEFR → 長さ → ソース） */}
+            {/* 設定リスト（区切り線なし・順番: 生成モデル → 発音モデル → CEFR → 長さ → ソース） */}
             <div className="space-y-2.5">
               <p className="text-xs font-semibold text-gray-500 px-1">設定</p>
 
-              <div className="bg-white rounded-[24px] border border-gray-200/60 divide-y divide-gray-100 overflow-hidden">
+              <div className="bg-white rounded-[24px] border border-gray-200/60 overflow-hidden py-1">
                 {/* 1. 生成モデル */}
                 <button
                   type="button"
                   onClick={() => setActiveSheet('model')}
-                  className="w-full flex items-center justify-between px-5 py-4 hover:bg-gray-50 transition text-left"
+                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
                     <Cpu className="w-5 h-5 text-gray-700 flex-shrink-0" />
@@ -1174,7 +1161,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveSheet('tts')}
-                  className="w-full flex items-center justify-between px-5 py-4 hover:bg-gray-50 transition text-left"
+                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
                     <SlidersHorizontal className="w-5 h-5 text-gray-700 flex-shrink-0" />
@@ -1192,7 +1179,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveSheet('cefr')}
-                  className="w-full flex items-center justify-between px-5 py-4 hover:bg-gray-50 transition text-left"
+                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
                     <Languages className="w-5 h-5 text-gray-700 flex-shrink-0" />
@@ -1210,7 +1197,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveSheet('length')}
-                  className="w-full flex items-center justify-between px-5 py-4 hover:bg-gray-50 transition text-left"
+                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
                     <Clock className="w-5 h-5 text-gray-700 flex-shrink-0" />
@@ -1230,7 +1217,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveSheet('source')}
-                  className="w-full flex items-center justify-between px-5 py-4 hover:bg-gray-50 transition text-left"
+                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
                     <Layers className="w-5 h-5 text-gray-700 flex-shrink-0" />
@@ -1366,16 +1353,16 @@ export const AddModal: React.FC<AddModalProps> = ({
       </div>
 
       {/* ==========================================
-          各設定用ボトムアップシート
+          各設定用ボトムアップシート（区切り線なし）
          ========================================== */}
 
-      {/* 1. 生成モデル選択シート（ハイライトなし・黒チェックのみ） */}
+      {/* 1. 生成モデル選択シート */}
       <BottomSheet
         isOpen={activeSheet === 'model'}
         title="生成モデルを選択"
         onClose={() => setActiveSheet(null)}
       >
-        <div className="divide-y divide-gray-100">
+        <div className="space-y-1">
           {STORY_MODEL_OPTIONS.map((opt) => {
             const active = storyModel === opt.value;
             return (
@@ -1386,7 +1373,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   setStoryModel(opt.value);
                   setActiveSheet(null);
                 }}
-                className="w-full flex items-center justify-between px-3 py-3.5 hover:bg-gray-50 rounded-xl text-left transition"
+                className="w-full flex items-center justify-between px-3 py-3 hover:bg-gray-50 rounded-xl text-left transition"
               >
                 <div className="pr-3">
                   <div className="text-sm font-semibold text-gray-900">
@@ -1405,13 +1392,13 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       </BottomSheet>
 
-      {/* 2. 発音モデル選択シート（ハイライトなし・黒チェックのみ） */}
+      {/* 2. 発音モデル選択シート */}
       <BottomSheet
         isOpen={activeSheet === 'tts'}
         title="発音モデルを選択"
         onClose={() => setActiveSheet(null)}
       >
-        <div className="divide-y divide-gray-100">
+        <div className="space-y-1">
           {(
             [
               {
@@ -1445,7 +1432,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   setStoryTtsProvider(opt.value);
                   setActiveSheet(null);
                 }}
-                className="w-full flex items-center justify-between px-3 py-3.5 hover:bg-gray-50 rounded-xl text-left transition"
+                className="w-full flex items-center justify-between px-3 py-3 hover:bg-gray-50 rounded-xl text-left transition"
               >
                 <div className="pr-3">
                   <div className="text-sm font-semibold text-gray-900">
@@ -1462,34 +1449,29 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       </BottomSheet>
 
-      {/* 3. CEFR選択シート（ハイライトなし・黒チェックのみ） */}
+      {/* 3. CEFR選択シート（サブタイトルなし・詰めたレイアウト） */}
       <BottomSheet
         isOpen={activeSheet === 'cefr'}
         title="CEFRを選択"
         onClose={() => setActiveSheet(null)}
       >
-        <div className="divide-y divide-gray-100">
-          {CEFR_OPTIONS.map((opt) => {
-            const active = storyCefrLevel === opt.value;
+        <div className="space-y-0.5">
+          {CEFR_LEVEL_ORDER.map((level) => {
+            const active = storyCefrLevel === level;
             return (
               <button
-                key={opt.value}
+                key={level}
                 type="button"
                 onClick={() => {
                   setStoryErrorMsg(null);
-                  setStoryCefrLevel(opt.value);
+                  setStoryCefrLevel(level);
                   setActiveSheet(null);
                 }}
-                className="w-full flex items-center justify-between px-3 py-3.5 hover:bg-gray-50 rounded-xl text-left transition"
+                className="w-full flex items-center justify-between px-3 py-3 hover:bg-gray-50 rounded-xl text-left transition"
               >
-                <div>
-                  <div className="text-sm font-semibold text-gray-900">
-                    {opt.label}
-                  </div>
-                  <div className="text-xs text-gray-500 mt-0.5">
-                    {opt.subLabel}
-                  </div>
-                </div>
+                <span className="text-sm font-semibold text-gray-900">
+                  {level}
+                </span>
                 {active && (
                   <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
                 )}
@@ -1499,13 +1481,13 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       </BottomSheet>
 
-      {/* 4. 長さ選択シート（短め / 標準 / 長め・語数非表示・ハイライトなし・黒チェックのみ） */}
+      {/* 4. 長さ選択シート（短め / 標準 / 長め・語数非表示） */}
       <BottomSheet
         isOpen={activeSheet === 'length'}
         title="長さを選択"
         onClose={() => setActiveSheet(null)}
       >
-        <div className="divide-y divide-gray-100">
+        <div className="space-y-0.5">
           {LENGTH_OPTIONS.map((opt) => {
             const active = storyLength === opt.value;
             return (
@@ -1517,7 +1499,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   setStoryLength(opt.value);
                   setActiveSheet(null);
                 }}
-                className="w-full flex items-center justify-between px-3 py-4 hover:bg-gray-50 rounded-xl text-left transition"
+                className="w-full flex items-center justify-between px-3 py-3.5 hover:bg-gray-50 rounded-xl text-left transition"
               >
                 <span className="text-sm font-semibold text-gray-900">
                   {opt.label}
@@ -1657,7 +1639,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             </div>
           )}
 
-          {/* 単語帳検索＆選択リスト */}
+          {/* 単語帳検索＆選択リスト（区切り線なし） */}
           <div className="space-y-2.5">
             <p className="text-xs font-semibold text-gray-500">対象の単語帳</p>
 
@@ -1672,7 +1654,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               />
             </div>
 
-            <div className="divide-y divide-gray-100 max-h-56 overflow-y-auto">
+            <div className="space-y-0.5 max-h-56 overflow-y-auto">
               {!deckSearchQuery.trim() && (
                 <button
                   type="button"
