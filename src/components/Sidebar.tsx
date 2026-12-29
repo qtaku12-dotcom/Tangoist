@@ -557,7 +557,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
 
           <div className="absolute bottom-0 left-0 right-0 z-20 px-3 pt-6 pb-3 bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pointer-events-none flex items-center space-x-2.5">
-            <div className="pointer-events-auto flex-1 flex items-center bg-white border border-gray-200/90 focus-within:border-[#7BBFFF] shadow-lg shadow-gray-900/5 rounded-full px-4 py-2.5 transition">
+            <div className="pointer-events-auto flex-1 flex items-center bg-white border border-gray-200/90 shadow-lg shadow-gray-900/5 rounded-full px-4 py-2.5">
               <Search className="w-6 h-6 text-gray-500 mr-3 flex-shrink-0" />
               <input
                 ref={searchInputRef}
@@ -605,7 +605,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
 
-        {/* 縦幅を広げたナビゲーションタブ */}
+        {/* 縦幅を広げたナビゲーションタブ（ハイライトはグレー・バッジは淡い青） */}
         <div className="px-3 py-1 space-y-1 flex-shrink-0">
           {navItems.map((item) => {
             const isActive = currentTab === item.id;
@@ -616,7 +616,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={() => handleSelectTab(item.id)}
                 className={`w-full flex items-center justify-between px-3.5 py-3.5 rounded-2xl text-[14.5px] transition-all ${
                   isActive
-                    ? 'bg-[#D8EEFF] text-gray-900 font-bold'
+                    ? 'bg-gray-200/80 text-gray-900 font-bold'
                     : 'text-gray-700 hover:bg-gray-200/50 hover:text-gray-900 font-medium'
                 }`}
               >
@@ -658,7 +658,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={() => setIsFilterOpen((prev) => !prev)}
                 className={`relative p-2 rounded-full transition ${
                   hasActiveFilter
-                    ? 'text-gray-900 bg-[#D8EEFF]'
+                    ? 'text-gray-900 bg-gray-200/80'
                     : 'text-gray-500 hover:text-gray-800 hover:bg-gray-200/60'
                 }`}
                 title="ステータス・CEFRで絞り込み"
@@ -681,7 +681,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       onClick={() => setFilterState(null)}
                       className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition ${
                         filterState === null
-                          ? 'bg-[#D8EEFF] text-gray-900 font-bold'
+                          ? 'bg-gray-200/80 text-gray-900 font-bold'
                           : 'text-gray-700 hover:bg-gray-100'
                       }`}
                     >
@@ -695,7 +695,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         onClick={() => setFilterState(opt.value)}
                         className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition ${
                           filterState === opt.value
-                            ? 'bg-[#D8EEFF] text-gray-900 font-bold'
+                            ? 'bg-gray-200/80 text-gray-900 font-bold'
                             : 'text-gray-700 hover:bg-gray-100'
                         }`}
                       >
@@ -720,8 +720,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         }}
                         className={`col-span-2 py-1 rounded-lg text-[11px] font-bold transition ${
                           filterCefr === null
-                            ? 'bg-[#B5DCFF] text-gray-900'
-                            : 'bg-[#F7F8FA] text-gray-600 hover:bg-gray-200/70'
+                            ? 'bg-gray-900 text-white'
+                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                         }`}
                       >
                         すべて
@@ -736,8 +736,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           }}
                           className={`py-1 rounded-lg text-[11px] font-mono font-bold transition ${
                             filterCefr === lv
-                              ? 'bg-[#B5DCFF] text-gray-900'
-                              : 'bg-[#F7F8FA] text-gray-700 hover:bg-gray-200/70'
+                              ? 'bg-gray-900 text-white'
+                              : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                           }`}
                         >
                           {lv}
@@ -777,7 +777,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         {card.term}
                       </span>
                       {cefr && (
-                        <span className="text-[9px] font-mono font-bold text-gray-700 bg-[#D8EEFF] px-1.5 py-0.2 rounded flex-shrink-0">
+                        <span className="text-[9px] font-mono font-bold text-gray-500 bg-gray-200/70 px-1.5 py-0.2 rounded flex-shrink-0">
                           {cefr}
                         </span>
                       )}
@@ -802,7 +802,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        {/* 最下部オーバーレイフッター */}
+        {/* 最下部オーバーレイフッター（設定はグレー・新規作成ボタンは淡い青） */}
         <div className="absolute bottom-0 left-0 right-0 z-20 px-4 pt-10 pb-4 bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pointer-events-none flex items-center justify-between gap-3">
           <button
             type="button"
@@ -811,7 +811,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             aria-label="設定"
             className={`pointer-events-auto w-11 h-11 rounded-full border shadow-sm flex items-center justify-center transition active:scale-95 flex-shrink-0 ${
               currentTab === 'settings'
-                ? 'bg-[#D8EEFF] text-gray-900 border-[#B5DCFF]'
+                ? 'bg-gray-200 text-gray-900 border-gray-300/80'
                 : 'bg-white text-gray-700 border-gray-200/80 hover:bg-gray-50 hover:text-gray-900'
             }`}
           >
