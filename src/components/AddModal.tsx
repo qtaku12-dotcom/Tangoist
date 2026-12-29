@@ -24,6 +24,7 @@ import {
   Search,
   Menu,
   ArrowLeft,
+  SquarePen,
 } from 'lucide-react';
 import type {
   Deck,
@@ -68,7 +69,8 @@ type BottomSheetType =
   | 'source'
   | 'length'
   | 'flashcard-tts'
-  | 'flashcard-import';
+  | 'flashcard-auto-import'
+  | 'flashcard-manual-import';
 
 const NEW_DECK_VALUE = '__new__';
 
@@ -188,6 +190,7 @@ interface BottomSheetProps {
   isOpen: boolean;
   title: string;
   onClose: () => void;
+  fullHeight?: boolean;
   children: React.ReactNode;
 }
 
@@ -195,6 +198,7 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
   isOpen,
   title,
   onClose,
+  fullHeight = false,
   children,
 }) => {
   useEffect(() => {
@@ -214,16 +218,18 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl bg-white rounded-t-[28px] shadow-2xl max-h-[82vh] flex flex-col overflow-hidden"
+        className={`w-full max-w-2xl bg-white rounded-t-[28px] shadow-2xl flex flex-col overflow-hidden ${
+          fullHeight ? 'h-[96vh] max-h-[96vh]' : 'max-h-[82vh]'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* ドラッグハンドル */}
-        <div className="flex justify-center pt-3 pb-1">
+        <div className="flex justify-center pt-3 pb-1 flex-shrink-0">
           <div className="w-10 h-1 rounded-full bg-gray-300" />
         </div>
 
         {/* シートヘッダー（区切り線なし） */}
-        <div className="relative flex items-center justify-center px-5 pt-2 pb-3">
+        <div className="relative flex items-center justify-center px-5 pt-2 pb-3 flex-shrink-0">
           <button
             type="button"
             onClick={onClose}
@@ -236,7 +242,7 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
         </div>
 
         {/* シート本文 */}
-        <div className="overflow-y-auto px-5 py-2 pb-8">{children}</div>
+        <div className="flex-1 overflow-y-auto px-5 py-2 pb-8">{children}</div>
       </div>
     </div>
   );
@@ -709,10 +715,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     }
   };
 
-  const validCardCount = cardRows.filter(
-    (r) => r.term.trim() && r.definition.trim()
-  ).length;
-
   return (
     <div className="min-h-full bg-[#F7F8FA] text-gray-900">
       {/* ==========================================
@@ -854,151 +856,43 @@ export const AddModal: React.FC<AddModalProps> = ({
                   </div>
                 </button>
 
-                {/* 2. インポート */}
+                {/* 2. 自動インポート */}
                 <button
                   type="button"
-                  onClick={() => setActiveSheet('flashcard-import')}
+                  onClick={() => setActiveSheet('flashcard-auto-import')}
                   className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
                     <FileText className="w-5 h-5 text-gray-700 flex-shrink-0" />
                     <span className="text-sm font-medium text-gray-900">
-                      インポート
+                      自動インポート
                     </span>
                   </div>
                   <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
-                    <span className="text-sm truncate">一括追加</span>
+                    <span className="text-sm truncate">テキスト一括</span>
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                  </div>
+                </button>
+
+                {/* 3. 手動インポート */}
+                <button
+                  type="button"
+                  onClick={() => setActiveSheet('flashcard-manual-import')}
+                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
+                >
+                  <div className="flex items-center space-x-3.5 min-w-0">
+                    <SquarePen className="w-5 h-5 text-gray-700 flex-shrink-0" />
+                    <span className="text-sm font-medium text-gray-900">
+                      手動インポート
+                    </span>
+                  </div>
+                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
+                    <span className="text-sm truncate">1枚ずつ編集</span>
                     <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                   </div>
                 </button>
               </div>
             </div>
-
-            {/* カードヘッダー */}
-            <div className="flex items-center justify-between px-1">
-              <p className="text-xs font-semibold text-gray-500">
-                カード（入力済み{' '}
-                <span className="font-bold text-gray-900 font-mono">
-                  {validCardCount}
-                </span>{' '}
-                枚）
-              </p>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (confirm('すべてのカード入力をリセットしますか？')) {
-                    setCardRows([{ id: '1', term: '', definition: '' }]);
-                  }
-                }}
-                className="flex items-center space-x-1 px-2.5 py-1 text-xs text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition"
-                title="すべてのカード入力を消去"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>リセット</span>
-              </button>
-            </div>
-
-            {/* カード行リスト */}
-            <div className="space-y-3.5">
-              {cardRows.map((row, index) => (
-                <div
-                  key={row.id}
-                  className="bg-white border border-gray-200/70 rounded-3xl p-4 transition hover:border-gray-300"
-                >
-                  <div className="flex items-center justify-between pb-2 mb-3 border-b border-gray-100">
-                    <span className="text-xs font-bold text-gray-400 font-mono">
-                      {index + 1}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteRow(row.id)}
-                      className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition"
-                      title="このカードを削除"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    <div>
-                      <div className="flex items-center justify-between mb-1 pl-1">
-                        <span className="text-[11px] font-semibold text-gray-500">
-                          表面
-                        </span>
-                        {settings.enableFrontTTS && row.term.trim() && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleTestAudio(row.term, `front-${row.id}`)
-                            }
-                            className={`flex items-center space-x-1 text-[10px] font-semibold text-gray-500 hover:text-gray-900 ${
-                              playingKey === `front-${row.id}`
-                                ? 'text-gray-900 animate-pulse font-bold'
-                                : ''
-                            }`}
-                          >
-                            <Volume2 className="w-3.5 h-3.5" />
-                            <span>試聴</span>
-                          </button>
-                        )}
-                      </div>
-                      <input
-                        type="text"
-                        placeholder="表を入力"
-                        value={row.term}
-                        onChange={(e) =>
-                          handleRowChange(row.id, 'term', e.target.value)
-                        }
-                        className="w-full bg-[#F7F8FA] border border-gray-200 rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-gray-900 placeholder-gray-400 focus:bg-white focus:outline-none focus:border-[#7BBFFF] transition"
-                      />
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between mb-1 pl-1">
-                        <span className="text-[11px] font-semibold text-gray-500">
-                          裏面
-                        </span>
-                        {settings.enableBackTTS && row.definition.trim() && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleTestAudio(row.definition, `back-${row.id}`)
-                            }
-                            className={`flex items-center space-x-1 text-[10px] font-semibold text-gray-500 hover:text-gray-900 ${
-                              playingKey === `back-${row.id}`
-                                ? 'text-gray-900 animate-pulse font-bold'
-                                : ''
-                            }`}
-                          >
-                            <Volume2 className="w-3.5 h-3.5" />
-                            <span>試聴</span>
-                          </button>
-                        )}
-                      </div>
-                      <input
-                        type="text"
-                        placeholder="裏を入力"
-                        value={row.definition}
-                        onChange={(e) =>
-                          handleRowChange(row.id, 'definition', e.target.value)
-                        }
-                        className="w-full bg-[#F7F8FA] border border-gray-200 rounded-2xl px-3.5 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:bg-white focus:outline-none focus:border-[#7BBFFF] transition"
-                      />
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={handleAddRow}
-              className="w-full py-3.5 rounded-3xl bg-white hover:bg-[#EDF6FF] border border-dashed border-gray-300 hover:border-[#8AC7FF] text-gray-700 font-semibold text-sm flex items-center justify-center space-x-2 transition active:scale-[0.99]"
-            >
-              <Plus className="w-4 h-4 stroke-[2.5]" />
-              <span>カードを追加する</span>
-            </button>
           </div>
         ) : (
           /* ==========================================
@@ -1333,10 +1227,10 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       </BottomSheet>
 
-      {/* フラッシュカード: インポートシート */}
+      {/* フラッシュカード: 自動インポートシート */}
       <BottomSheet
-        isOpen={activeSheet === 'flashcard-import'}
-        title="テキストからインポート"
+        isOpen={activeSheet === 'flashcard-auto-import'}
+        title="自動インポート"
         onClose={() => setActiveSheet(null)}
       >
         <div className="space-y-4">
@@ -1356,6 +1250,122 @@ export const AddModal: React.FC<AddModalProps> = ({
             className="w-full py-3.5 bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 text-sm font-semibold rounded-full transition active:scale-[0.98]"
           >
             リストに反映する
+          </button>
+        </div>
+      </BottomSheet>
+
+      {/* フラッシュカード: 手動インポートシート（画面上部ギリギリまで展開） */}
+      <BottomSheet
+        isOpen={activeSheet === 'flashcard-manual-import'}
+        title="手動インポート"
+        onClose={() => setActiveSheet(null)}
+        fullHeight
+      >
+        <div className="space-y-3.5 pb-4">
+          {cardRows.map((row, index) => (
+            <div
+              key={row.id}
+              className="bg-[#F7F8FA] border border-gray-200/70 rounded-3xl p-4"
+            >
+              <div className="flex items-center justify-between pb-2 mb-3 border-b border-gray-200/70">
+                <span className="text-xs font-bold text-gray-400 font-mono">
+                  {index + 1}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteRow(row.id)}
+                  className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition"
+                  title="このカードを削除"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <div className="flex items-center justify-between mb-1 pl-1">
+                    <span className="text-[11px] font-semibold text-gray-500">
+                      表面
+                    </span>
+                    {settings.enableFrontTTS && row.term.trim() && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleTestAudio(row.term, `front-${row.id}`)
+                        }
+                        className={`flex items-center space-x-1 text-[10px] font-semibold text-gray-500 hover:text-gray-900 ${
+                          playingKey === `front-${row.id}`
+                            ? 'text-gray-900 animate-pulse font-bold'
+                            : ''
+                        }`}
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>試聴</span>
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="表を入力"
+                    value={row.term}
+                    onChange={(e) =>
+                      handleRowChange(row.id, 'term', e.target.value)
+                    }
+                    className="w-full bg-white border border-gray-200 rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] transition"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1 pl-1">
+                    <span className="text-[11px] font-semibold text-gray-500">
+                      裏面
+                    </span>
+                    {settings.enableBackTTS && row.definition.trim() && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleTestAudio(row.definition, `back-${row.id}`)
+                        }
+                        className={`flex items-center space-x-1 text-[10px] font-semibold text-gray-500 hover:text-gray-900 ${
+                          playingKey === `back-${row.id}`
+                            ? 'text-gray-900 animate-pulse font-bold'
+                            : ''
+                        }`}
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>試聴</span>
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="裏を入力"
+                    value={row.definition}
+                    onChange={(e) =>
+                      handleRowChange(row.id, 'definition', e.target.value)
+                    }
+                    className="w-full bg-white border border-gray-200 rounded-2xl px-3.5 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] transition"
+                  />
+                </div>
+              </div>
+            </div>
+          ))}
+
+          <button
+            type="button"
+            onClick={handleAddRow}
+            className="w-full py-3.5 rounded-3xl bg-white hover:bg-[#EDF6FF] border border-dashed border-gray-300 hover:border-[#8AC7FF] text-gray-700 font-semibold text-sm flex items-center justify-center space-x-2 transition active:scale-[0.99]"
+          >
+            <Plus className="w-4 h-4 stroke-[2.5]" />
+            <span>カードを追加する</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSheet(null)}
+            className="w-full py-3.5 bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 text-sm font-semibold rounded-full transition active:scale-[0.98]"
+          >
+            完了
           </button>
         </div>
       </BottomSheet>
