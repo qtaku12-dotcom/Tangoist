@@ -5,6 +5,39 @@ const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
 
 export const supabase = createClient(supabaseUrl, supabaseKey);
 
+/**
+ * 1,000件超のテーブルデータをページネーションで全件取得する汎用ヘルパー
+ */
+export async function fetchAllPages<T = any>(
+  table: string,
+  options: {
+    select?: string;
+    orderBy?: { column: string; ascending?: boolean }[];
+    pageSize?: number;
+  } = {}
+): Promise<T[]> {
+  const { select = '*', orderBy = [], pageSize = 1000 } = options;
+  let allRows: T[] = [];
+  let from = 0;
+
+  while (true) {
+    let query = supabase.from(table).select(select);
+    for (const order of orderBy) {
+      query = query.order(order.column, { ascending: order.ascending ?? true });
+    }
+    const { data, error } = await query.range(from, from + pageSize - 1);
+
+    if (error) throw error;
+    if (!data || data.length === 0) break;
+
+    allRows = allRows.concat(data as T[]);
+    if (data.length < pageSize) break;
+    from += pageSize;
+  }
+
+  return allRows;
+}
+
 // Googleログイン処理
 export async function signInWithGoogle() {
   const { error } = await supabase.auth.signInWithOAuth({
@@ -27,3 +60,4 @@ export async function signOut() {
     alert('ログアウトに失敗しました: ' + error.message);
   }
 }
+

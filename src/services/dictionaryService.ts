@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { supabase, fetchAllPages } from './supabase';
 import type { AppSettings, DictionaryEntry, StoryCefrLevelType } from '../types';
 import { callGeminiJson, requireGeminiApiKey } from './geminiClient';
 
@@ -76,40 +76,35 @@ export async function loadDictionaryCefrMap(
     let from = 0;
     const nextMap: Record<string, StoryCefrLevelType> = {};
 
+// loadDictionaryCefrMap 内の try ブロックを以下に置き換え
     try {
-      while (true) {
-        const { data, error } = await supabase
-          .from('dictionary_entries')
-          .select('word, cefr')
-          .order('word', { ascending: true })
-          .range(from, from + PAGE_SIZE - 1);
+       const data = await fetchAllPages<{ word: string; cefr: unknown }>(
+         'dictionary_entries',
+         {
+            select: 'word, cefr',
+            orderBy: [{ column: 'word', ascending: true }],
+         }
+       );
 
-        if (error) {
-          console.warn('dictionary_entries CEFR取得スキップ:', error.message);
-          return cachedCefrMap ?? {};
-        }
-
-        if (!data || data.length === 0) break;
-
-        for (const row of data) {
-          const level = sanitizeCefrLevel(row.cefr);
-          const norm = normalizeDictionaryWord(String(row.word || ''));
-          if (norm && level) {
+      for (const row of data) {
+         const level = sanitizeCefrLevel(row.cefr);
+         const norm = normalizeDictionaryWord(String(row.word || ''));
+         if (norm && level) {
             nextMap[norm] = level;
-          }
-        }
+         }
+       }
 
-        if (data.length < PAGE_SIZE) break;
-        from += PAGE_SIZE;
-      }
+       cachedCefrMap = nextMap;
+       lastCefrFetchAt = Date.now();
+       notifyCefrListeners();
+       return cachedCefrMap;
+     } catch (error: any) {
+       console.warn('dictionary_entries CEFR取得スキップ:', error?.message || error);
+       return cachedCefrMap ?? {};
+     } finally {
+       inFlightCefrPromise = null;
+     }
 
-      cachedCefrMap = nextMap;
-      lastCefrFetchAt = Date.now();
-      notifyCefrListeners();
-      return cachedCefrMap;
-    } finally {
-      inFlightCefrPromise = null;
-    }
   })();
 
   return inFlightCefrPromise;
