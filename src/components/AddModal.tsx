@@ -67,6 +67,7 @@ type BottomSheetType =
   | 'source'
   | 'length'
   | 'flashcard-tts'
+  | 'flashcard-tts-model'
   | 'flashcard-manual-add'
   | 'flashcard-list';
 
@@ -136,6 +137,17 @@ const TTS_MODE_OPTIONS: { mode: TTSMode; label: string; description: string }[] 
     description: '音声の自動再生を使用しません',
   },
 ];
+
+function getTtsProviderLabel(provider: TTSProvider): string {
+  switch (provider) {
+    case 'gemini-tts':
+      return 'Gemini TTS';
+    case 'elevenlabs':
+      return 'ElevenLabs';
+    default:
+      return '標準モデル';
+  }
+}
 
 function normalizeStoryLength(length: number): number {
   if (length <= 450) return 250;
@@ -338,6 +350,8 @@ export const AddModal: React.FC<AddModalProps> = ({
   );
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [flashcardTtsProvider, setFlashcardTtsProvider] =
+    useState<TTSProvider>('web-speech');
 
   // 追加済みカードリスト（リストシートでのみ表示）
   const [stagedCards, setStagedCards] = useState<CardRow[]>([]);
@@ -559,7 +573,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         existingDeckId: isNewDeck ? undefined : selectedDeckId,
       },
       validCards,
-      'web-speech',
+      flashcardTtsProvider,
       autoStudy
     );
   };
@@ -669,22 +683,47 @@ export const AddModal: React.FC<AddModalProps> = ({
     );
   }, [storyModel]);
 
-  const selectedTtsLabel = useMemo(() => {
-    switch (storyTtsProvider) {
-      case 'gemini-tts':
-        return 'Gemini TTS';
-      case 'elevenlabs':
-        return 'ElevenLabs';
-      default:
-        return '標準モデル';
-    }
-  }, [storyTtsProvider]);
+  const selectedFlashcardTtsLabel = useMemo(
+    () => getTtsProviderLabel(flashcardTtsProvider),
+    [flashcardTtsProvider]
+  );
+
+  const selectedTtsLabel = useMemo(
+    () => getTtsProviderLabel(storyTtsProvider),
+    [storyTtsProvider]
+  );
 
   const selectedLengthLabel = useMemo(() => {
     return (
       LENGTH_OPTIONS.find((opt) => opt.value === storyLength)?.label || '標準'
     );
   }, [storyLength]);
+
+  const ttsProviderOptions: { value: TTSProvider; label: string; sub: string }[] =
+    useMemo(
+      () => [
+        {
+          value: 'web-speech',
+          label: '標準モデル',
+          sub: 'ブラウザ標準の音声合成を使用します',
+        },
+        {
+          value: 'gemini-tts',
+          label: 'Gemini TTS',
+          sub: settings.geminiApiKey?.trim()
+            ? '自然な抑揚のAI音声を使用します'
+            : 'Gemini APIキーが未設定です',
+        },
+        {
+          value: 'elevenlabs',
+          label: 'ElevenLabs',
+          sub: settings.elevenlabsApiKey?.trim()
+            ? '高品質なネイティブ音声を使用します'
+            : 'ElevenLabs APIキーが未設定です',
+        },
+      ],
+      [settings.geminiApiKey, settings.elevenlabsApiKey]
+    );
 
   // 総語数の2%から自動決定されるターゲット単語数（対象単語の登録数が上限）
   const idealAutoWordCount = calculateAutoTargetWordCount(storyLength);
@@ -884,7 +923,27 @@ export const AddModal: React.FC<AddModalProps> = ({
                   </div>
                 </button>
 
-                {/* 2. 手動で追加 */}
+                {/* 2. 発音モデル */}
+                <button
+                  type="button"
+                  onClick={() => setActiveSheet('flashcard-tts-model')}
+                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
+                >
+                  <div className="flex items-center space-x-3.5 min-w-0">
+                    <SlidersHorizontal className="w-5 h-5 text-gray-700 flex-shrink-0" />
+                    <span className="text-sm font-medium text-gray-900">
+                      発音モデル
+                    </span>
+                  </div>
+                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
+                    <span className="text-sm truncate">
+                      {selectedFlashcardTtsLabel}
+                    </span>
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                  </div>
+                </button>
+
+                {/* 3. 手動で追加 */}
                 <button
                   type="button"
                   onClick={() => setActiveSheet('flashcard-manual-add')}
@@ -1152,20 +1211,20 @@ export const AddModal: React.FC<AddModalProps> = ({
             <>
               <button
                 type="button"
-                onClick={() => handleSaveCards(false)}
-                disabled={totalCardCount === 0}
-                className="flex-1 py-3.5 px-5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 font-semibold text-sm shadow-sm transition active:scale-[0.98]"
-              >
-                {totalCardCount}枚のカードを生成する
-              </button>
-              <button
-                type="button"
                 onClick={() => setActiveSheet('flashcard-list')}
                 aria-label="追加済みリストを開く"
                 className="py-3.5 px-4 rounded-full bg-white hover:bg-gray-50 border border-gray-200/80 text-gray-800 font-semibold text-sm shadow-sm flex items-center justify-center space-x-1.5 flex-shrink-0 transition active:scale-[0.98]"
               >
                 <List className="w-4 h-4 text-gray-700" />
                 <span>リスト</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSaveCards(false)}
+                disabled={totalCardCount === 0}
+                className="flex-1 py-3.5 px-5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 font-semibold text-sm shadow-sm transition active:scale-[0.98]"
+              >
+                {totalCardCount}枚のカードを生成する
               </button>
             </>
           ) : (
@@ -1232,6 +1291,40 @@ export const AddModal: React.FC<AddModalProps> = ({
                   <div className="text-xs text-gray-500 mt-0.5">
                     {opt.description}
                   </div>
+                </div>
+                {active && (
+                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </BottomSheet>
+
+      {/* フラッシュカード: 発音モデル選択シート */}
+      <BottomSheet
+        isOpen={activeSheet === 'flashcard-tts-model'}
+        title="発音モデルを選択"
+        onClose={() => setActiveSheet(null)}
+      >
+        <div className="space-y-1">
+          {ttsProviderOptions.map((opt) => {
+            const active = flashcardTtsProvider === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  setFlashcardTtsProvider(opt.value);
+                  setActiveSheet(null);
+                }}
+                className="w-full flex items-center justify-between px-3 py-3 hover:bg-gray-50 rounded-xl text-left transition"
+              >
+                <div className="pr-3">
+                  <div className="text-sm font-semibold text-gray-900">
+                    {opt.label}
+                  </div>
+                  <div className="text-xs text-gray-500 mt-0.5">{opt.sub}</div>
                 </div>
                 {active && (
                   <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
@@ -1387,29 +1480,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         onClose={() => setActiveSheet(null)}
       >
         <div className="space-y-1">
-          {(
-            [
-              {
-                value: 'web-speech',
-                label: '標準モデル',
-                sub: 'ブラウザ標準の音声合成を使用します',
-              },
-              {
-                value: 'gemini-tts',
-                label: 'Gemini TTS',
-                sub: settings.geminiApiKey?.trim()
-                  ? '自然な抑揚のAI音声を使用します'
-                  : 'Gemini APIキーが未設定です',
-              },
-              {
-                value: 'elevenlabs',
-                label: 'ElevenLabs',
-                sub: settings.elevenlabsApiKey?.trim()
-                  ? '高品質なネイティブ音声を使用します'
-                  : 'ElevenLabs APIキーが未設定です',
-              },
-            ] as { value: TTSProvider; label: string; sub: string }[]
-          ).map((opt) => {
+          {ttsProviderOptions.map((opt) => {
             const active = storyTtsProvider === opt.value;
             return (
               <button
@@ -1700,3 +1771,4 @@ export const AddModal: React.FC<AddModalProps> = ({
     </div>
   );
 };
+
