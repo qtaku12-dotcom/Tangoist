@@ -1,6 +1,6 @@
 // Tangoist Clipper - Side Panel Script (Manifest V3 / Vanilla JS)
+// 共通処理は shared.js を読み込み済み
 
-const STORAGE_KEY = 'tangoist_clipper_config_v1';
 const FIXED_MAX_WORDS = 50;
 const NEW_DECK_OPTION_VALUE = '__new_deck__';
 
@@ -20,33 +20,6 @@ let state = {
 };
 
 let activeCefrFilter = 'ALL';
-
-function normalizeWord(raw) {
-  return String(raw || '')
-    .trim()
-    .replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '')
-    .toLowerCase();
-}
-
-function sanitizeCefr(raw) {
-  if (typeof raw !== 'string') return null;
-  const match = raw.toUpperCase().match(/\b(A1|A2|B1|B2|C1|C2)\b/);
-  return match ? match[1] : null;
-}
-
-function createInitialFSRS(nowIso) {
-  return {
-    due: nowIso,
-    stability: 0,
-    difficulty: 0,
-    elapsed_days: 0,
-    scheduled_days: 0,
-    learning_steps: 0,
-    reps: 0,
-    lapses: 0,
-    state: 0,
-  };
-}
 
 const els = {
   toggleSettingsBtn: document.getElementById('toggleSettingsBtn'),
@@ -76,14 +49,14 @@ const els = {
 };
 
 async function loadState() {
-  const stored = await chrome.storage.local.get(STORAGE_KEY);
-  if (stored && stored[STORAGE_KEY]) {
-    state = { ...state, ...stored[STORAGE_KEY] };
+  const stored = await loadClipperConfig();
+  if (stored) {
+    state = { ...state, ...stored };
   }
 }
 
 async function saveState() {
-  await chrome.storage.local.set({ [STORAGE_KEY]: state });
+  await saveClipperConfig(state);
 }
 
 function showView(viewName) {
@@ -165,9 +138,7 @@ async function autoSyncFromTangoistTab() {
 
   try {
     const tabs = await chrome.tabs.query({});
-    const candidateTabs = tabs.filter(
-      (t) => t.url && /^https?:\/\//.test(t.url)
-    );
+    const candidateTabs = tabs.filter((t) => t.url && /^https?:\/\//.test(t.url));
 
     let foundData = null;
 
@@ -201,7 +172,9 @@ async function autoSyncFromTangoistTab() {
               for (const s of scripts) {
                 if (!s.src || !s.src.startsWith(location.origin)) continue;
                 const txt = await fetch(s.src).then((r) => r.text());
-                const jwtMatches = txt.match(/eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g) || [];
+                const jwtMatches =
+                  txt.match(/eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g) ||
+                  [];
                 for (const token of jwtMatches) {
                   try {
                     const payloadPart = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
@@ -283,67 +256,16 @@ async function autoSyncFromTangoistTab() {
   }
 }
 
-async function ensureValidAccessToken() {
-  const cleanUrl = state.supabaseUrl.replace(/\/+$/, '');
-  if (!cleanUrl || !state.supabaseAnonKey) {
-    throw new Error('設定画面で Supabase URL と Anon Key を設定してください。');
-  }
-  if (!state.accessToken) {
-    throw new Error('Tangoist のログインセッションがありません。設定画面から自動取得してください。');
-  }
-
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (state.expiresAt && nowSec > state.expiresAt - 60 && state.refreshToken) {
-    const res = await fetch(`${cleanUrl}/auth/v1/token?grant_type=refresh_token`, {
-      method: 'POST',
-      headers: {
-        apikey: state.supabaseAnonKey,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ refresh_token: state.refreshToken }),
-    });
-
-    if (!res.ok) {
-      throw new Error('セッションの有効期限が切れました。設定画面で Tangoist タブから再取得してください。');
-    }
-
-    const refreshed = await res.json();
-    state.accessToken = refreshed.access_token;
-    state.refreshToken = refreshed.refresh_token || state.refreshToken;
-    state.expiresAt = refreshed.expires_at || nowSec + 3600;
-    state.user = refreshed.user || state.user;
-    await saveState();
-  }
-
-  return state.accessToken;
-}
-
-async function supabaseFetch(path, options = {}) {
-  const token = await ensureValidAccessToken();
-  const cleanUrl = state.supabaseUrl.replace(/\/+$/, '');
-
-  const headers = {
-    apikey: state.supabaseAnonKey,
-    Authorization: `Bearer ${token}`,
-    'Content-Type': 'application/json',
-    ...(options.headers || {}),
-  };
-
-  return fetch(`${cleanUrl}${path}`, {
-    ...options,
-    headers,
-  });
-}
-
 async function syncSupabaseData() {
   if (!state.user || !state.user.id) {
-    const userRes = await supabaseFetch('/auth/v1/user', { method: 'GET' });
+    const userRes = await supabaseRequest(state, '/auth/v1/user', { method: 'GET' });
     if (userRes.ok) {
       state.user = await userRes.json();
     }
   }
 
-  const decksRes = await supabaseFetch(
+  const decksRes = await supabaseRequest(
+    state,
     '/rest/v1/decks?select=id,name,description,created_at&order=created_at.desc',
     { method: 'GET' }
   );
@@ -358,7 +280,8 @@ async function syncSupabaseData() {
   const wordSet = new Set();
 
   while (true) {
-    const cardsRes = await supabaseFetch(
+    const cardsRes = await supabaseRequest(
+      state,
       `/rest/v1/cards?select=term&order=created_at.asc&limit=${PAGE_SIZE}&offset=${offset}`,
       { method: 'GET' }
     );
@@ -395,54 +318,6 @@ function collectRelevantKnownWords(pageText, knownWords) {
     }
   }
   return relevant.slice(0, 400);
-}
-
-async function callGeminiJson(systemPrompt, userPrompt) {
-  const apiKey = (state.geminiApiKey || '').trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini API Key を設定してください。');
-  }
-  const model = state.geminiModel || 'gemini-3.5-flash-lite';
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
-  const makeBody = (withThinking) => {
-    const generationConfig = {
-      responseMimeType: 'application/json',
-    };
-    if (withThinking) {
-      generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
-    }
-    return JSON.stringify({
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-      generationConfig,
-    });
-  };
-
-  let res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: makeBody(true),
-  });
-
-  if (!res.ok && res.status === 400) {
-    res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: makeBody(false),
-    });
-  }
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー (${res.status}): ${errText.slice(0, 180)}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson =
-    parts.find((p) => !p.thought && typeof p.text === 'string')?.text || '{}';
-  return JSON.parse(rawJson);
 }
 
 async function handleScanPage() {
@@ -488,29 +363,12 @@ async function handleScanPage() {
 
     if (pageData.mode === 'word') {
       els.loadingText.textContent = `選択中の「${pageData.text}」をAI辞書で解析中...`;
-      const systemPrompt = `あなたは英語学習者向けの優れた英和辞典編集者です。
-指定された英単語・熟語について、文脈に即した辞書データをJSON形式で返してください。
-出力スキーマ:
-{
-  "items": [
-    {
-      "displayWord": "見出し語（原形または標準表記）",
-      "partOfSpeech": "品詞（例: 名詞 / 動詞）",
-      "cefr": "CEFRレベル（A1/A2/B1/B2/C1/C2）",
-      "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
-      "nuanceJa": "コアイメージや使い分けの簡潔な解説（40文字以内目安）",
-      "contextSnippet": "文脈フレーズ"
-    }
-  ]
-}`;
-      const userPrompt = `対象語: ${pageData.text}\n文脈: ${pageData.contextSentence || ''}`;
-      const parsed = await callGeminiJson(systemPrompt, userPrompt);
-      const items = Array.isArray(parsed.items) ? parsed.items : [];
-      state.extractedItems = items.map((it) => ({
-        ...it,
-        cefr: sanitizeCefr(it.cefr) || 'B2',
-        alreadyKnown: knownSet.has(normalizeWord(it.displayWord)),
-      }));
+      const item = await lookupWordWithGeminiShared(
+        state,
+        pageData.text,
+        pageData.contextSentence || ''
+      );
+      state.extractedItems = [item];
       activeCefrFilter = 'ALL';
       els.cefrFilterSelect.value = 'ALL';
       renderExtractedItems();
@@ -552,7 +410,7 @@ async function handleScanPage() {
 
     const userPrompt = `記事タイトル: ${pageData.title}\n\n記事テキスト:\n${pageData.text}${exclusionText}`;
 
-    const parsed = await callGeminiJson(systemPrompt, userPrompt);
+    const parsed = await callGeminiJson(state, systemPrompt, userPrompt);
     const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
 
     const seen = new Set();
@@ -614,7 +472,7 @@ async function createNewDeck(name, description = '') {
     created_at: nowIso,
   };
 
-  const res = await supabaseFetch('/rest/v1/decks', {
+  const res = await supabaseRequest(state, '/rest/v1/decks', {
     method: 'POST',
     headers: { Prefer: 'return=minimal' },
     body: JSON.stringify(newDeck),
@@ -635,85 +493,7 @@ async function createNewDeck(name, description = '') {
 async function addWordsToTangoist(itemsToAdd) {
   if (!itemsToAdd || itemsToAdd.length === 0) return;
   const deckId = await ensureTargetDeckId();
-
-  if (!state.user || !state.user.id) {
-    const userRes = await supabaseFetch('/auth/v1/user', { method: 'GET' });
-    if (userRes.ok) state.user = await userRes.json();
-  }
-
-  const baseTime = Date.now();
-  const cardsPayload = itemsToAdd.map((item, idx) => {
-    const createdIso = new Date(baseTime + idx).toISOString();
-    return {
-      id: `card-${baseTime}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-      user_id: state.user.id,
-      deck_id: deckId,
-      term: item.displayWord,
-      definition: item.meaningJa,
-      tts_provider: 'web-speech',
-      front_audio_url: null,
-      back_audio_url: null,
-      fsrs: createInitialFSRS(createdIso),
-      created_at: createdIso,
-    };
-  });
-
-  let cardRes = await supabaseFetch('/rest/v1/cards', {
-    method: 'POST',
-    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify(cardsPayload),
-  });
-
-  if (!cardRes.ok) {
-    const minimalPayload = cardsPayload.map(
-      ({ tts_provider, front_audio_url, back_audio_url, ...rest }) => rest
-    );
-    cardRes = await supabaseFetch('/rest/v1/cards', {
-      method: 'POST',
-      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify(minimalPayload),
-    });
-    if (!cardRes.ok) {
-      const errTxt = await cardRes.text();
-      throw new Error(`カード保存失敗: ${errTxt}`);
-    }
-  }
-
-  // dictionary_entries にCEFR付きで保存（cefrカラム未作成時は除外してリトライ）
-  const dictPayloadWithCefr = itemsToAdd.map((item) => ({
-    word: normalizeWord(item.displayWord),
-    display_word: item.displayWord,
-    part_of_speech: item.partOfSpeech,
-    cefr: sanitizeCefr(item.cefr),
-    meaning_ja: item.meaningJa,
-    nuance_ja: item.nuanceJa,
-  }));
-
-  try {
-    const dictRes = await supabaseFetch('/rest/v1/dictionary_entries?on_conflict=word', {
-      method: 'POST',
-      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify(dictPayloadWithCefr),
-    });
-
-    if (!dictRes.ok) {
-      const legacyDictPayload = dictPayloadWithCefr.map(({ cefr, ...rest }) => rest);
-      await supabaseFetch('/rest/v1/dictionary_entries?on_conflict=word', {
-        method: 'POST',
-        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-        body: JSON.stringify(legacyDictPayload),
-      }).catch(() => {});
-    }
-  } catch (_) {}
-
-  const knownSet = new Set(state.knownWords);
-  itemsToAdd.forEach((item) => {
-    item.alreadyKnown = true;
-    const norm = normalizeWord(item.displayWord);
-    if (norm) knownSet.add(norm);
-  });
-  state.knownWords = Array.from(knownSet);
-  await saveState();
+  await saveWordsToSupabase(state, itemsToAdd, deckId);
 }
 
 function getFilteredItems() {
@@ -965,39 +745,8 @@ async function lookupSingleWord(rawWord, contextSentence = '') {
       await syncSupabaseData();
     }
 
-    const systemPrompt = `あなたは英語学習者向けの優れた英和辞典編集者です。
-指定された英単語・熟語について、文脈に即した辞書データをJSON形式で返してください。
-出力スキーマ:
-{
-  "items": [
-    {
-      "displayWord": "見出し語（原形または標準表記）",
-      "partOfSpeech": "品詞（例: 名詞 / 動詞）",
-      "cefr": "CEFRレベル（A1/A2/B1/B2/C1/C2）",
-      "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
-      "nuanceJa": "コアイメージや使い分けの簡潔な解説（40文字以内目安）",
-      "contextSnippet": "文脈フレーズ"
-    }
-  ]
-}`;
-    const userPrompt = `対象語: ${rawWord}\n文脈: ${contextSentence}`;
-    const parsed = await callGeminiJson(systemPrompt, userPrompt);
-    const items = Array.isArray(parsed.items) ? parsed.items : [];
-    if (items.length === 0) return;
-
-    const knownSet = new Set(state.knownWords);
-    const item = items[0];
-    const norm = normalizeWord(item.displayWord || rawWord);
-
-    const newEntry = {
-      displayWord: String(item.displayWord || rawWord).trim(),
-      partOfSpeech: String(item.partOfSpeech || '').trim(),
-      cefr: sanitizeCefr(item.cefr) || 'B2',
-      meaningJa: String(item.meaningJa || '').trim(),
-      nuanceJa: String(item.nuanceJa || '').trim(),
-      contextSnippet: String(item.contextSnippet || '').trim(),
-      alreadyKnown: knownSet.has(norm),
-    };
+    const newEntry = await lookupWordWithGeminiShared(state, rawWord, contextSentence);
+    const norm = normalizeWord(newEntry.displayWord || rawWord);
 
     const filteredExisting = (state.extractedItems || []).filter(
       (existing) => normalizeWord(existing.displayWord) !== norm

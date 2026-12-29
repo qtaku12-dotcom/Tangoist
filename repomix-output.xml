@@ -68,6 +68,7 @@ src/
     clozeService.ts
     dictionaryService.ts
     fsrsService.ts
+    geminiClient.ts
     pushService.ts
     storageService.ts
     storyService.ts
@@ -124,1015 +125,6 @@ export const FlashcardIcon: React.FC<IconProps> = ({ size = 24, className = '', 
       {/* 2. 前面（手前）のカード（背面を適度に隠すための塗りつぶし付き） */}
       <rect x="7" y="9" width="14" height="11" rx="2" fill="var(--color-bg, #f8fafc)" />
     </svg>
-  );
-};
-</file>
-
-<file path="src/components/SettingsTab.tsx">
-import React, { useState } from 'react';
-import type { User } from '@supabase/supabase-js';
-import {
-  Volume2,
-  Sliders,
-  User as UserIcon,
-  ChevronRight,
-  ChevronsUpDown,
-  ArrowLeft,
-  Key,
-  Check,
-  Eye,
-  EyeOff,
-  X,
-  LogOut,
-  Layers,
-  CircleHelp,
-  CheckCircle2,
-  AlertCircle,
-  Loader2,
-  Bell,
-  Plus,
-} from 'lucide-react';
-import type { AppSettings } from '../types';
-import { signInWithGoogle, signOut } from '../services/supabase';
-import {
-  subscribePushNotification,
-  unsubscribePushNotification,
-} from '../services/pushService';
-
-interface SettingsTabProps {
-  settings: AppSettings;
-  user: User | null;
-  onUpdateSettings: (settings: AppSettings) => void;
-  onBack?: () => void;
-}
-
-type SubViewType =
-  | 'menu'
-  | 'tts'
-  | 'fsrs'
-  | 'llm'
-  | 'notifications'
-  | 'account'
-  | 'about';
-
-export const SettingsTab: React.FC<SettingsTabProps> = ({
-  settings,
-  user,
-  onUpdateSettings,
-  onBack,
-}) => {
-  const [subView, setSubView] = useState<SubViewType>('menu');
-  const [showElevenKey, setShowElevenKey] = useState(false);
-  const [saveToast, setSaveToast] = useState(false);
-
-  const [showGeminiKey, setShowGeminiKey] = useState(false);
-  const [llmTestStatus, setLlmTestStatus] = useState<
-    'idle' | 'testing' | 'success' | 'error'
-  >('idle');
-  const [llmTestMessage, setLlmTestMessage] = useState('');
-
-  // 通知設定用のステート
-  const [newNotifyTime, setNewNotifyTime] = useState('12:00');
-  const [pushLoading, setPushLoading] = useState(false);
-
-  const showSaved = () => {
-    setSaveToast(true);
-    setTimeout(() => setSaveToast(false), 1200);
-  };
-
-  const handleSettingChange = (field: keyof AppSettings, value: any) => {
-    onUpdateSettings({ ...settings, [field]: value });
-  };
-
-  const handleClearGeminiKey = () => {
-    setLlmTestStatus('idle');
-    setLlmTestMessage('');
-    onUpdateSettings({
-      ...settings,
-      geminiApiKey: '',
-    });
-    showSaved();
-  };
-
-  const handleTestGeminiKey = async () => {
-    const apiKey = settings.geminiApiKey?.trim();
-    if (!apiKey) {
-      setLlmTestStatus('error');
-      setLlmTestMessage('Gemini APIキーを入力してください');
-      return;
-    }
-
-    setLlmTestStatus('testing');
-    setLlmTestMessage('');
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
-          }),
-        }
-      );
-
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(
-          errData?.error?.message || `HTTPエラー (${res.status})`
-        );
-      }
-
-      setLlmTestStatus('success');
-      setLlmTestMessage('接続成功：Gemini API が利用可能です');
-    } catch (err: any) {
-      setLlmTestStatus('error');
-      setLlmTestMessage(err?.message || '接続に失敗しました');
-    }
-  };
-
-  const configuredTtsCount =
-    (settings.geminiApiKey?.trim() ? 1 : 0) +
-    (settings.elevenlabsApiKey?.trim() ? 1 : 0);
-
-  const renderHeader = (title: string, onArrowClick?: () => void) => {
-    if (onArrowClick) {
-      return (
-        <div className="relative flex items-center justify-center py-2 mb-4">
-          <button
-            type="button"
-            onClick={onArrowClick}
-            className="absolute left-0 p-2 -ml-2 rounded-xl text-slate-700 hover:bg-slate-200/60 active:bg-slate-200 transition"
-            aria-label="戻る"
-          >
-            <ArrowLeft className="w-5 h-5 stroke-[2]" />
-          </button>
-          <h2 className="text-base font-extrabold text-slate-900 tracking-tight">
-            {title}
-          </h2>
-        </div>
-      );
-    }
-
-    return (
-      <div className="hidden md:block px-1 mb-5">
-        <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-          {title}
-        </h2>
-      </div>
-    );
-  };
-
-  // ==========================================
-  // 1. トップメニュー画面
-  // ==========================================
-  if (subView === 'menu') {
-    return (
-      <div className="pb-20 pt-1">
-        {saveToast && (
-          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
-            <Check className="w-3.5 h-3.5 text-emerald-400" />
-            <span>設定を保存しました</span>
-          </div>
-        )}
-
-        {renderHeader('設定', onBack)}
-
-        <div className="space-y-5">
-          {/* アカウントを管理 */}
-          <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setSubView('account')}
-              className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
-            >
-              <div className="flex items-center space-x-3.5 min-w-0 pr-2">
-                <UserIcon className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
-                <span className="text-[15px] font-medium text-slate-900 truncate">
-                  アカウントを管理
-                </span>
-              </div>
-              <div className="flex items-center space-x-2 flex-shrink-0">
-                {user && (
-                  <span className="text-xs text-slate-500 truncate max-w-[110px]">
-                    {user.user_metadata?.full_name || '連携中'}
-                  </span>
-                )}
-                <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
-              </div>
-            </button>
-          </div>
-
-          {/* セクション1：設定 */}
-          <div>
-            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              設定
-            </h3>
-            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs divide-y divide-slate-100 overflow-hidden">
-              {/* 音声・TTSキー */}
-              <button
-                type="button"
-                onClick={() => setSubView('tts')}
-                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
-              >
-                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
-                  <Volume2 className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
-                  <span className="text-[15px] font-medium text-slate-900">
-                    音声・TTS APIキー
-                  </span>
-                </div>
-                <div className="flex items-center space-x-2 flex-shrink-0">
-                  <span className="text-xs font-medium text-slate-500">
-                    {configuredTtsCount > 0
-                      ? `有効モデル ${configuredTtsCount}件`
-                      : 'キー未設定'}
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
-                </div>
-              </button>
-
-              {/* 1日の新規上限 */}
-              <div className="relative w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 transition">
-                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
-                  <Layers className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
-                  <span className="text-[15px] font-medium text-slate-900">
-                    1日の新規上限
-                  </span>
-                </div>
-                <div className="flex items-center space-x-1.5 text-slate-500 flex-shrink-0 pointer-events-none">
-                  <span className="text-xs font-medium">
-                    {settings.newCardsPerDay >= 9999 || settings.newCardsPerDay < 0
-                      ? '無制限'
-                      : settings.newCardsPerDay === 0
-                      ? '復習のみ'
-                      : `${settings.newCardsPerDay}枚`}
-                  </span>
-                  <ChevronsUpDown className="w-4 h-4 stroke-[1.85]" />
-                </div>
-                <select
-                  aria-label="1日の新規上限"
-                  value={
-                    settings.newCardsPerDay >= 9999 || settings.newCardsPerDay < 0
-                      ? 9999
-                      : settings.newCardsPerDay
-                  }
-                  onChange={(e) =>
-                    handleSettingChange(
-                      'newCardsPerDay',
-                      parseInt(e.target.value, 10)
-                    )
-                  }
-                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                >
-                  <option value={0}>復習のみ</option>
-                  <option value={10}>10枚</option>
-                  <option value={20}>20枚</option>
-                  <option value={30}>30枚</option>
-                  <option value={50}>50枚</option>
-                  <option value={9999}>無制限</option>
-                </select>
-              </div>
-
-              {/* 学習プラン (FSRS) */}
-              <button
-                type="button"
-                onClick={() => setSubView('fsrs')}
-                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
-              >
-                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
-                  <Sliders className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
-                  <span className="text-[15px] font-medium text-slate-900">
-                    学習プラン (FSRS)
-                  </span>
-                </div>
-                <div className="flex items-center space-x-2 flex-shrink-0">
-                  <span className="text-xs font-mono font-medium text-slate-500">
-                    {Math.round(settings.requestRetention * 100)}%
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
-                </div>
-              </button>
-
-              {/* リマインド通知 */}
-              <button
-                type="button"
-                onClick={() => setSubView('notifications')}
-                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
-              >
-                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
-                  <Bell className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
-                  <span className="text-[15px] font-medium text-slate-900">
-                    リマインド通知
-                  </span>
-                </div>
-                <div className="flex items-center space-x-2 flex-shrink-0">
-                  <span className="text-xs font-medium text-slate-500">
-                    {settings.notifyEnabled ? 'オン' : 'オフ'}
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
-                </div>
-              </button>
-
-              {/* Gemini APIキー */}
-              <button
-                type="button"
-                onClick={() => setSubView('llm')}
-                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
-              >
-                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
-                  <Key className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
-                  <span className="text-[15px] font-medium text-slate-900">
-                    Gemini APIキー
-                  </span>
-                </div>
-                <div className="flex items-center space-x-2 flex-shrink-0">
-                  <span className="text-xs font-medium text-slate-500">
-                    {settings.geminiApiKey?.trim() ? '設定済み' : '未設定'}
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
-                </div>
-              </button>
-            </div>
-          </div>
-
-          {/* セクション2：サポートを利用する */}
-          <div>
-            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              サポートを利用する
-            </h3>
-            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setSubView('about')}
-                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
-              >
-                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
-                  <CircleHelp className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
-                  <span className="text-[15px] font-medium text-slate-900">
-                    ヘルプ・アプリ情報
-                  </span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2] flex-shrink-0" />
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // ==========================================
-  // 2. 音声・TTS APIキー 詳細画面
-  // ==========================================
-  if (subView === 'tts') {
-    return (
-      <div className="pb-20 pt-1">
-        {saveToast && (
-          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
-            <Check className="w-3.5 h-3.5 text-emerald-400" />
-            <span>設定を保存しました</span>
-          </div>
-        )}
-
-        {renderHeader('音声・TTS APIキー', () => setSubView('menu'))}
-
-        <div className="space-y-5">
-          <div>
-            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              TTS モデル連携
-            </h3>
-            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-5">
-              {/* Gemini TTS 案内 */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-bold text-slate-900">
-                    Gemini TTS (gemini-3.8-flash-lite-tts)
-                  </span>
-                  <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
-                    {settings.geminiApiKey?.trim() ? '利用可能' : 'キー未設定'}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <p className="text-xs text-slate-500">
-                    「Gemini APIキー」と共通のキーで動作します。
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setSubView('llm')}
-                    className="text-xs font-bold text-blue-600 hover:underline flex-shrink-0 ml-2"
-                  >
-                    キーを設定 →
-                  </button>
-                </div>
-              </div>
-
-              {/* ElevenLabs */}
-              <div className="space-y-2 pt-3 border-t border-slate-100">
-                <div className="flex items-center justify-between">
-                  <label className="text-sm font-bold text-slate-900">
-                    ElevenLabs APIキー
-                  </label>
-                  <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
-                    {settings.elevenlabsApiKey?.trim() ? '設定済み' : '未設定'}
-                  </span>
-                </div>
-                <div className="relative flex items-center">
-                  <input
-                    type={showElevenKey ? 'text' : 'password'}
-                    placeholder="xi-...（ElevenLabs APIキー）"
-                    value={settings.elevenlabsApiKey || ''}
-                    onChange={(e) =>
-                      handleSettingChange('elevenlabsApiKey', e.target.value.trim())
-                    }
-                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
-                  />
-                  <div className="absolute right-3 flex items-center space-x-1.5">
-                    {settings.elevenlabsApiKey && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleSettingChange('elevenlabsApiKey', '');
-                          showSaved();
-                        }}
-                        className="p-1 text-slate-400 hover:text-rose-500 transition"
-                        title="キーを消去"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setShowElevenKey(!showElevenKey)}
-                      className="p-1 text-slate-400 hover:text-slate-700 transition"
-                      title={showElevenKey ? '隠す' : '表示'}
-                    >
-                      {showElevenKey ? (
-                        <EyeOff className="w-4 h-4" />
-                      ) : (
-                        <Eye className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              再生オプション
-            </h3>
-            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
-              <label className="flex items-center justify-between cursor-pointer">
-                <div>
-                  <span className="text-[15px] font-medium text-slate-900 block">
-                    カード表示時の自動発音
-                  </span>
-                  <span className="text-xs text-slate-500">
-                    カードめくり時に自動で読み上げます
-                  </span>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.autoPlayTTS}
-                  onChange={(e) =>
-                    handleSettingChange('autoPlayTTS', e.target.checked)
-                  }
-                  className="w-4 h-4 rounded accent-slate-900 cursor-pointer"
-                />
-              </label>
-
-              <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-                <span className="text-[15px] font-medium text-slate-900">
-                  再生速度:{' '}
-                  <span className="font-mono text-slate-600">
-                    {settings.speechRate}x
-                  </span>
-                </span>
-                <input
-                  type="range"
-                  min="0.75"
-                  max="1.5"
-                  step="0.05"
-                  value={settings.speechRate}
-                  onChange={(e) =>
-                    handleSettingChange('speechRate', parseFloat(e.target.value))
-                  }
-                  className="w-32 accent-slate-900 cursor-pointer"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // ==========================================
-  // 3. 学習プラン (FSRS) 詳細画面
-  // ==========================================
-  if (subView === 'fsrs') {
-    return (
-      <div className="pb-20 pt-1">
-        {renderHeader('学習プラン (FSRS)', () => setSubView('menu'))}
-
-        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-6">
-          <div className="space-y-2.5">
-            <div className="flex justify-between items-center">
-              <div>
-                <label className="text-[15px] font-medium text-slate-900 block">
-                  目標記憶定着率
-                </label>
-                <span className="text-xs text-slate-500">
-                  FSRSアルゴリズムの復習間隔を調整
-                </span>
-              </div>
-              <span className="text-xs font-bold font-mono text-slate-800 bg-slate-100 px-2.5 py-1 rounded-full">
-                {Math.round(settings.requestRetention * 100)}%
-              </span>
-            </div>
-            <input
-              type="range"
-              min="0.80"
-              max="0.95"
-              step="0.01"
-              value={settings.requestRetention}
-              onChange={(e) =>
-                handleSettingChange(
-                  'requestRetention',
-                  parseFloat(e.target.value)
-                )
-              }
-              className="w-full accent-slate-900 cursor-pointer"
-            />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // ==========================================
-  // 4. リマインド通知 詳細画面
-  // ==========================================
-  if (subView === 'notifications') {
-    const handleTogglePush = async (enabled: boolean) => {
-      if (!user) {
-        alert(
-          '通知機能を利用するには「アカウントを管理」からGoogleログインしてください。'
-        );
-        return;
-      }
-      setPushLoading(true);
-      try {
-        if (enabled) {
-          await subscribePushNotification(user.id);
-        } else {
-          await unsubscribePushNotification(user.id);
-        }
-        handleSettingChange('notifyEnabled', enabled);
-        showSaved();
-      } catch (err: any) {
-        alert(err?.message || '通知設定に失敗しました');
-      } finally {
-        setPushLoading(false);
-      }
-    };
-
-    const handleAddTime = () => {
-      if (!newNotifyTime) return;
-      const current = settings.notifyTimes || [];
-      if (!current.includes(newNotifyTime)) {
-        const next = [...current, newNotifyTime].sort();
-        handleSettingChange('notifyTimes', next);
-      }
-    };
-
-    const handleRemoveTime = (target: string) => {
-      const next = (settings.notifyTimes || []).filter((t) => t !== target);
-      handleSettingChange('notifyTimes', next);
-    };
-
-    return (
-      <div className="pb-20 pt-1">
-        {saveToast && (
-          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
-            <Check className="w-3.5 h-3.5 text-emerald-400" />
-            <span>設定を保存しました</span>
-          </div>
-        )}
-
-        {renderHeader('リマインド通知', () => setSubView('menu'))}
-
-        <div className="space-y-5">
-          <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
-            <label className="flex items-center justify-between cursor-pointer">
-              <div>
-                <span className="text-[15px] font-bold text-slate-900 block">
-                  スマホへ通知を送る
-                </span>
-                <span className="text-xs text-slate-500">
-                  1つの通知カードに復習枚数を集約して表示します
-                </span>
-              </div>
-              {pushLoading ? (
-                <Loader2 className="w-5 h-5 animate-spin text-slate-500" />
-              ) : (
-                <input
-                  type="checkbox"
-                  checked={Boolean(settings.notifyEnabled)}
-                  onChange={(e) => handleTogglePush(e.target.checked)}
-                  className="w-4 h-4 rounded accent-slate-900 cursor-pointer"
-                />
-              )}
-            </label>
-          </div>
-
-          {settings.notifyEnabled && (
-            <>
-              <div>
-                <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-                  FSRSカードの溜まり具合に応じた更新
-                </h3>
-                <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
-                  <label className="flex items-center justify-between cursor-pointer">
-                    <div className="pr-3">
-                      <span className="text-[15px] font-medium text-slate-900 block">
-                        溜まるたびに件数を自動更新
-                      </span>
-                      <span className="text-xs text-slate-500">
-                        通知を増やさず、既存の通知の枚数だけを静かに更新します
-                      </span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(settings.notifyAutoAccumulate)}
-                      onChange={(e) =>
-                        handleSettingChange(
-                          'notifyAutoAccumulate',
-                          e.target.checked
-                        )
-                      }
-                      className="w-4 h-4 rounded accent-slate-900 cursor-pointer flex-shrink-0"
-                    />
-                  </label>
-
-                  <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-                    <div className="pr-3">
-                      <span className="text-[15px] font-medium text-slate-900 block">
-                        通知し始める枚数
-                      </span>
-                      <span className="text-xs text-slate-500">
-                        復習待ちがこの枚数以上になったら通知
-                      </span>
-                    </div>
-                    <select
-                      value={settings.notifyMinDueCards ?? 5}
-                      onChange={(e) =>
-                        handleSettingChange(
-                          'notifyMinDueCards',
-                          Number(e.target.value)
-                        )
-                      }
-                      className="bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 flex-shrink-0"
-                    >
-                      <option value={1}>1枚以上</option>
-                      <option value={5}>5枚以上</option>
-                      <option value={10}>10枚以上</option>
-                      <option value={20}>20枚以上</option>
-                      <option value={30}>30枚以上</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-                  指定時刻と1日の回数上限
-                </h3>
-                <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[15px] font-medium text-slate-900 pr-3">
-                      1日の定時通知の最大回数
-                    </span>
-                    <select
-                      value={settings.notifyMaxPerDay ?? 3}
-                      onChange={(e) =>
-                        handleSettingChange(
-                          'notifyMaxPerDay',
-                          Number(e.target.value)
-                        )
-                      }
-                      className="bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 flex-shrink-0"
-                    >
-                      <option value={1}>1日 1回まで</option>
-                      <option value={2}>1日 2回まで</option>
-                      <option value={3}>1日 3回まで</option>
-                      <option value={5}>1日 5回まで</option>
-                      <option value={99}>制限なし</option>
-                    </select>
-                  </div>
-
-                  <div className="pt-3 border-t border-slate-100 space-y-3">
-                    <span className="text-xs font-bold text-slate-600 block">
-                      リマインドする時刻
-                    </span>
-                    <div className="flex flex-wrap gap-2">
-                      {(settings.notifyTimes || []).map((t) => (
-                        <span
-                          key={t}
-                          className="inline-flex items-center space-x-1.5 bg-slate-100 text-slate-800 px-3 py-1.5 rounded-xl text-xs font-mono font-bold"
-                        >
-                          <span>{t}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveTime(t)}
-                            className="text-slate-400 hover:text-rose-500 transition"
-                            aria-label={`${t} を削除`}
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-
-                    <div className="flex items-center space-x-2 pt-1">
-                      <input
-                        type="time"
-                        value={newNotifyTime}
-                        onChange={(e) => setNewNotifyTime(e.target.value)}
-                        className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono font-bold text-slate-900"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleAddTime}
-                        className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center space-x-1 transition active:scale-95"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>時刻を追加</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  // ==========================================
-  // 5. Gemini APIキー 詳細画面
-  // ==========================================
-  if (subView === 'llm') {
-    return (
-      <div className="pb-20 pt-1">
-        {saveToast && (
-          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
-            <Check className="w-3.5 h-3.5 text-emerald-400" />
-            <span>設定を保存しました</span>
-          </div>
-        )}
-
-        {renderHeader('Gemini APIキー', () => setSubView('menu'))}
-
-        <div className="space-y-5">
-          <div>
-            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
-              ストーリー生成・ライティング・Gemini TTS 共通エンジン
-            </h3>
-            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-3">
-                  <Key className="w-5 h-5 text-slate-700 stroke-[1.85]" />
-                  <label
-                    htmlFor="gemini-api-key-input"
-                    className="text-[15px] font-medium text-slate-900"
-                  >
-                    Gemini APIキー
-                  </label>
-                </div>
-                <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-full">
-                  Gemini
-                </span>
-              </div>
-
-              <div className="relative flex items-center">
-                <input
-                  id="gemini-api-key-input"
-                  type={showGeminiKey ? 'text' : 'password'}
-                  placeholder="AIzaSy...（Google AI StudioのAPIキー）"
-                  value={settings.geminiApiKey || ''}
-                  onChange={(e) => {
-                    setLlmTestStatus('idle');
-                    onUpdateSettings({
-                      ...settings,
-                      llmProvider: 'gemini',
-                      geminiApiKey: e.target.value,
-                    });
-                  }}
-                  className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
-                />
-                <div className="absolute right-3 flex items-center space-x-1.5">
-                  {settings.geminiApiKey && (
-                    <button
-                      type="button"
-                      onClick={handleClearGeminiKey}
-                      className="p-1 text-slate-400 hover:text-rose-500 transition"
-                      title="キーを消去"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setShowGeminiKey(!showGeminiKey)}
-                    className="p-1 text-slate-400 hover:text-slate-700 transition"
-                    title={showGeminiKey ? '隠す' : '表示'}
-                  >
-                    {showGeminiKey ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between pt-1">
-                <a
-                  href="https://aistudio.google.com/apikey"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs font-bold text-blue-600 hover:underline"
-                >
-                  Google AI Studio でキーを取得 ↗
-                </a>
-
-                <button
-                  type="button"
-                  onClick={handleTestGeminiKey}
-                  disabled={llmTestStatus === 'testing'}
-                  className="px-4 py-2 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold flex items-center space-x-1.5 transition active:scale-95"
-                >
-                  {llmTestStatus === 'testing' ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>確認中...</span>
-                    </>
-                  ) : (
-                    <span>接続テスト</span>
-                  )}
-                </button>
-              </div>
-
-              {llmTestStatus !== 'idle' && llmTestMessage && (
-                <div
-                  className={`flex items-center space-x-1.5 text-xs font-medium px-3.5 py-2.5 rounded-2xl ${
-                    llmTestStatus === 'success'
-                      ? 'bg-emerald-50 text-emerald-700'
-                      : llmTestStatus === 'error'
-                      ? 'bg-rose-50 text-rose-700'
-                      : 'bg-slate-50 text-slate-600'
-                  }`}
-                >
-                  {llmTestStatus === 'success' && (
-                    <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
-                  )}
-                  {llmTestStatus === 'error' && (
-                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                  )}
-                  <span>{llmTestMessage}</span>
-                </div>
-              )}
-
-              <p className="text-xs text-slate-500 leading-relaxed pt-1 border-t border-slate-100">
-                ストーリー生成・ライティング添削・Gemini TTS音声合成に使用します。APIキーはこの端末のブラウザ内にのみ保存され、クラウドには送信されません。
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // ==========================================
-  // 6. アカウントを管理 詳細画面
-  // ==========================================
-  if (subView === 'account') {
-    return (
-      <div className="pb-20 pt-1">
-        {renderHeader('アカウントを管理', () => setSubView('menu'))}
-
-        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
-          {user ? (
-            <div className="space-y-4">
-              <div className="flex items-center space-x-3.5">
-                {user.user_metadata?.avatar_url ? (
-                  <img
-                    src={user.user_metadata.avatar_url}
-                    alt="Avatar"
-                    className="w-12 h-12 rounded-full object-cover border border-slate-200"
-                  />
-                ) : (
-                  <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-800 flex items-center justify-center font-bold text-base">
-                    {user.email?.charAt(0).toUpperCase()}
-                  </div>
-                )}
-                <div className="min-w-0">
-                  <p className="text-[15px] font-bold text-slate-900 truncate">
-                    {user.user_metadata?.full_name || 'ログイン中'}
-                  </p>
-                  <p className="text-xs text-slate-500 truncate">{user.email}</p>
-                </div>
-              </div>
-
-              <p className="text-xs text-slate-500 leading-relaxed">
-                単語帳・カードデータおよび学習履歴はSupabaseクラウドにリアルタイム同期されています。
-              </p>
-
-              <button
-                onClick={signOut}
-                className="w-full py-3 px-4 rounded-2xl bg-slate-50 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-700 hover:text-rose-600 text-xs font-bold flex items-center justify-center space-x-2 transition active:scale-[0.99]"
-              >
-                <LogOut className="w-4 h-4 stroke-[1.85]" />
-                <span>ログアウトする</span>
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <p className="text-xs text-slate-500 leading-relaxed">
-                Googleアカウントでログインすると、スマホとPC間で単語帳や進捗データを自動同期できます。
-              </p>
-              <button
-                onClick={signInWithGoogle}
-                className="w-full py-3 px-4 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-900 font-bold text-xs flex items-center justify-center space-x-2.5 transition active:scale-[0.99]"
-              >
-                <svg className="w-4 h-4" viewBox="0 0 24 24">
-                  <path
-                    fill="#4285F4"
-                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                  />
-                </svg>
-                <span>Google アカウントでログイン</span>
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  // ==========================================
-  // 7. ヘルプ・アプリ情報 詳細画面
-  // ==========================================
-  return (
-    <div className="pb-20 pt-1">
-      {renderHeader('ヘルプ・アプリ情報', () => setSubView('menu'))}
-
-      <div className="space-y-5">
-        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-2.5">
-          <div>
-            <h4 className="text-[15px] font-bold text-slate-900">
-              Tangoist
-            </h4>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Anki FSRS × Quizlet風UI
-            </p>
-          </div>
-          <p className="text-xs text-slate-600 leading-relaxed">
-            最新の記憶定着アルゴリズム FSRS (Free Spaced Repetition Scheduler) と、直感的な3Dカードスワイプ操作を融合した英単語学習アプリケーションです。
-          </p>
-        </div>
-
-        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs divide-y divide-slate-100 overflow-hidden">
-          <div className="flex items-center justify-between px-5 py-4">
-            <span className="text-[15px] font-medium text-slate-900">
-              バージョン
-            </span>
-            <span className="text-sm font-mono text-slate-500">1.0.0</span>
-          </div>
-          <div className="flex items-center justify-between px-5 py-4">
-            <span className="text-[15px] font-medium text-slate-900">
-              FSRS エンジン
-            </span>
-            <span className="text-sm font-mono text-slate-500">v6.0</span>
-          </div>
-        </div>
-      </div>
-    </div>
   );
 };
 </file>
@@ -2808,6 +1800,999 @@ self.addEventListener('message', (event) => {
 });
 </file>
 
+<file path="src/components/SettingsTab.tsx">
+import React, { useState } from 'react';
+import type { User } from '@supabase/supabase-js';
+import {
+  Volume2,
+  Sliders,
+  User as UserIcon,
+  ChevronRight,
+  ChevronsUpDown,
+  ArrowLeft,
+  Key,
+  Check,
+  Eye,
+  EyeOff,
+  X,
+  LogOut,
+  Layers,
+  CircleHelp,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  Bell,
+  Plus,
+} from 'lucide-react';
+import type { AppSettings } from '../types';
+import { signInWithGoogle, signOut } from '../services/supabase';
+import {
+  subscribePushNotification,
+  unsubscribePushNotification,
+} from '../services/pushService';
+import { testGeminiConnection } from '../services/geminiClient';
+
+interface SettingsTabProps {
+  settings: AppSettings;
+  user: User | null;
+  onUpdateSettings: (settings: AppSettings) => void;
+  onBack?: () => void;
+}
+
+type SubViewType =
+  | 'menu'
+  | 'tts'
+  | 'fsrs'
+  | 'llm'
+  | 'notifications'
+  | 'account'
+  | 'about';
+
+export const SettingsTab: React.FC<SettingsTabProps> = ({
+  settings,
+  user,
+  onUpdateSettings,
+  onBack,
+}) => {
+  const [subView, setSubView] = useState<SubViewType>('menu');
+  const [showElevenKey, setShowElevenKey] = useState(false);
+  const [saveToast, setSaveToast] = useState(false);
+
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [llmTestStatus, setLlmTestStatus] = useState<
+    'idle' | 'testing' | 'success' | 'error'
+  >('idle');
+  const [llmTestMessage, setLlmTestMessage] = useState('');
+
+  // 通知設定用のステート
+  const [newNotifyTime, setNewNotifyTime] = useState('12:00');
+  const [pushLoading, setPushLoading] = useState(false);
+
+  const showSaved = () => {
+    setSaveToast(true);
+    setTimeout(() => setSaveToast(false), 1200);
+  };
+
+  const handleSettingChange = (field: keyof AppSettings, value: any) => {
+    onUpdateSettings({ ...settings, [field]: value });
+  };
+
+  const handleClearGeminiKey = () => {
+    setLlmTestStatus('idle');
+    setLlmTestMessage('');
+    onUpdateSettings({
+      ...settings,
+      geminiApiKey: '',
+    });
+    showSaved();
+  };
+
+  const handleTestGeminiKey = async () => {
+    const apiKey = settings.geminiApiKey?.trim();
+    if (!apiKey) {
+      setLlmTestStatus('error');
+      setLlmTestMessage('Gemini APIキーを入力してください');
+      return;
+    }
+
+    setLlmTestStatus('testing');
+    setLlmTestMessage('');
+    try {
+      await testGeminiConnection(apiKey);
+      setLlmTestStatus('success');
+      setLlmTestMessage('接続成功：Gemini API が利用可能です');
+    } catch (err: any) {
+      setLlmTestStatus('error');
+      setLlmTestMessage(err?.message || '接続に失敗しました');
+    }
+  };
+
+  const configuredTtsCount =
+    (settings.geminiApiKey?.trim() ? 1 : 0) +
+    (settings.elevenlabsApiKey?.trim() ? 1 : 0);
+
+  const renderHeader = (title: string, onArrowClick?: () => void) => {
+    if (onArrowClick) {
+      return (
+        <div className="relative flex items-center justify-center py-2 mb-4">
+          <button
+            type="button"
+            onClick={onArrowClick}
+            className="absolute left-0 p-2 -ml-2 rounded-xl text-slate-700 hover:bg-slate-200/60 active:bg-slate-200 transition"
+            aria-label="戻る"
+          >
+            <ArrowLeft className="w-5 h-5 stroke-[2]" />
+          </button>
+          <h2 className="text-base font-extrabold text-slate-900 tracking-tight">
+            {title}
+          </h2>
+        </div>
+      );
+    }
+
+    return (
+      <div className="hidden md:block px-1 mb-5">
+        <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+          {title}
+        </h2>
+      </div>
+    );
+  };
+
+  // ==========================================
+  // 1. トップメニュー画面
+  // ==========================================
+  if (subView === 'menu') {
+    return (
+      <div className="pb-20 pt-1">
+        {saveToast && (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
+            <Check className="w-3.5 h-3.5 text-emerald-400" />
+            <span>設定を保存しました</span>
+          </div>
+        )}
+
+        {renderHeader('設定', onBack)}
+
+        <div className="space-y-5">
+          {/* アカウントを管理 */}
+          <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setSubView('account')}
+              className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
+            >
+              <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                <UserIcon className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                <span className="text-[15px] font-medium text-slate-900 truncate">
+                  アカウントを管理
+                </span>
+              </div>
+              <div className="flex items-center space-x-2 flex-shrink-0">
+                {user && (
+                  <span className="text-xs text-slate-500 truncate max-w-[110px]">
+                    {user.user_metadata?.full_name || '連携中'}
+                  </span>
+                )}
+                <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
+              </div>
+            </button>
+          </div>
+
+          {/* セクション1：設定 */}
+          <div>
+            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+              設定
+            </h3>
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs divide-y divide-slate-100 overflow-hidden">
+              {/* 音声・TTSキー */}
+              <button
+                type="button"
+                onClick={() => setSubView('tts')}
+                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <Volume2 className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
+                    音声・TTS APIキー
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2 flex-shrink-0">
+                  <span className="text-xs font-medium text-slate-500">
+                    {configuredTtsCount > 0
+                      ? `有効モデル ${configuredTtsCount}件`
+                      : 'キー未設定'}
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
+                </div>
+              </button>
+
+              {/* 1日の新規上限 */}
+              <div className="relative w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 transition">
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <Layers className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
+                    1日の新規上限
+                  </span>
+                </div>
+                <div className="flex items-center space-x-1.5 text-slate-500 flex-shrink-0 pointer-events-none">
+                  <span className="text-xs font-medium">
+                    {settings.newCardsPerDay >= 9999 || settings.newCardsPerDay < 0
+                      ? '無制限'
+                      : settings.newCardsPerDay === 0
+                      ? '復習のみ'
+                      : `${settings.newCardsPerDay}枚`}
+                  </span>
+                  <ChevronsUpDown className="w-4 h-4 stroke-[1.85]" />
+                </div>
+                <select
+                  aria-label="1日の新規上限"
+                  value={
+                    settings.newCardsPerDay >= 9999 || settings.newCardsPerDay < 0
+                      ? 9999
+                      : settings.newCardsPerDay
+                  }
+                  onChange={(e) =>
+                    handleSettingChange(
+                      'newCardsPerDay',
+                      parseInt(e.target.value, 10)
+                    )
+                  }
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                >
+                  <option value={0}>復習のみ</option>
+                  <option value={10}>10枚</option>
+                  <option value={20}>20枚</option>
+                  <option value={30}>30枚</option>
+                  <option value={50}>50枚</option>
+                  <option value={9999}>無制限</option>
+                </select>
+              </div>
+
+              {/* 学習プラン (FSRS) */}
+              <button
+                type="button"
+                onClick={() => setSubView('fsrs')}
+                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <Sliders className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
+                    学習プラン (FSRS)
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2 flex-shrink-0">
+                  <span className="text-xs font-mono font-medium text-slate-500">
+                    {Math.round(settings.requestRetention * 100)}%
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
+                </div>
+              </button>
+
+              {/* リマインド通知 */}
+              <button
+                type="button"
+                onClick={() => setSubView('notifications')}
+                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <Bell className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
+                    リマインド通知
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2 flex-shrink-0">
+                  <span className="text-xs font-medium text-slate-500">
+                    {settings.notifyEnabled ? 'オン' : 'オフ'}
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
+                </div>
+              </button>
+
+              {/* Gemini APIキー */}
+              <button
+                type="button"
+                onClick={() => setSubView('llm')}
+                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <Key className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
+                    Gemini APIキー
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2 flex-shrink-0">
+                  <span className="text-xs font-medium text-slate-500">
+                    {settings.geminiApiKey?.trim() ? '設定済み' : '未設定'}
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2]" />
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {/* セクション2：サポートを利用する */}
+          <div>
+            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+              サポートを利用する
+            </h3>
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setSubView('about')}
+                className="w-full flex items-center justify-between px-5 py-4 hover:bg-slate-50 active:bg-slate-100 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0 pr-2">
+                  <CircleHelp className="w-5 h-5 text-slate-700 stroke-[1.85] flex-shrink-0" />
+                  <span className="text-[15px] font-medium text-slate-900">
+                    ヘルプ・アプリ情報
+                  </span>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400 stroke-[2] flex-shrink-0" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // 2. 音声・TTS APIキー 詳細画面
+  // ==========================================
+  if (subView === 'tts') {
+    return (
+      <div className="pb-20 pt-1">
+        {saveToast && (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
+            <Check className="w-3.5 h-3.5 text-emerald-400" />
+            <span>設定を保存しました</span>
+          </div>
+        )}
+
+        {renderHeader('音声・TTS APIキー', () => setSubView('menu'))}
+
+        <div className="space-y-5">
+          <div>
+            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+              TTS モデル連携
+            </h3>
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-5">
+              {/* Gemini TTS 案内 */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-bold text-slate-900">
+                    Gemini TTS (gemini-3.8-flash-lite-tts)
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                    {settings.geminiApiKey?.trim() ? '利用可能' : 'キー未設定'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <p className="text-xs text-slate-500">
+                    「Gemini APIキー」と共通のキーで動作します。
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setSubView('llm')}
+                    className="text-xs font-bold text-blue-600 hover:underline flex-shrink-0 ml-2"
+                  >
+                    キーを設定 →
+                  </button>
+                </div>
+              </div>
+
+              {/* ElevenLabs */}
+              <div className="space-y-2 pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-bold text-slate-900">
+                    ElevenLabs APIキー
+                  </label>
+                  <span className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                    {settings.elevenlabsApiKey?.trim() ? '設定済み' : '未設定'}
+                  </span>
+                </div>
+                <div className="relative flex items-center">
+                  <input
+                    type={showElevenKey ? 'text' : 'password'}
+                    placeholder="xi-...（ElevenLabs APIキー）"
+                    value={settings.elevenlabsApiKey || ''}
+                    onChange={(e) =>
+                      handleSettingChange('elevenlabsApiKey', e.target.value.trim())
+                    }
+                    className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
+                  />
+                  <div className="absolute right-3 flex items-center space-x-1.5">
+                    {settings.elevenlabsApiKey && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleSettingChange('elevenlabsApiKey', '');
+                          showSaved();
+                        }}
+                        className="p-1 text-slate-400 hover:text-rose-500 transition"
+                        title="キーを消去"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowElevenKey(!showElevenKey)}
+                      className="p-1 text-slate-400 hover:text-slate-700 transition"
+                      title={showElevenKey ? '隠す' : '表示'}
+                    >
+                      {showElevenKey ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+              再生オプション
+            </h3>
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+              <label className="flex items-center justify-between cursor-pointer">
+                <div>
+                  <span className="text-[15px] font-medium text-slate-900 block">
+                    カード表示時の自動発音
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    カードめくり時に自動で読み上げます
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.autoPlayTTS}
+                  onChange={(e) =>
+                    handleSettingChange('autoPlayTTS', e.target.checked)
+                  }
+                  className="w-4 h-4 rounded accent-slate-900 cursor-pointer"
+                />
+              </label>
+
+              <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                <span className="text-[15px] font-medium text-slate-900">
+                  再生速度:{' '}
+                  <span className="font-mono text-slate-600">
+                    {settings.speechRate}x
+                  </span>
+                </span>
+                <input
+                  type="range"
+                  min="0.75"
+                  max="1.5"
+                  step="0.05"
+                  value={settings.speechRate}
+                  onChange={(e) =>
+                    handleSettingChange('speechRate', parseFloat(e.target.value))
+                  }
+                  className="w-32 accent-slate-900 cursor-pointer"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // 3. 学習プラン (FSRS) 詳細画面
+  // ==========================================
+  if (subView === 'fsrs') {
+    return (
+      <div className="pb-20 pt-1">
+        {renderHeader('学習プラン (FSRS)', () => setSubView('menu'))}
+
+        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-6">
+          <div className="space-y-2.5">
+            <div className="flex justify-between items-center">
+              <div>
+                <label className="text-[15px] font-medium text-slate-900 block">
+                  目標記憶定着率
+                </label>
+                <span className="text-xs text-slate-500">
+                  FSRSアルゴリズムの復習間隔を調整
+                </span>
+              </div>
+              <span className="text-xs font-bold font-mono text-slate-800 bg-slate-100 px-2.5 py-1 rounded-full">
+                {Math.round(settings.requestRetention * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min="0.80"
+              max="0.95"
+              step="0.01"
+              value={settings.requestRetention}
+              onChange={(e) =>
+                handleSettingChange(
+                  'requestRetention',
+                  parseFloat(e.target.value)
+                )
+              }
+              className="w-full accent-slate-900 cursor-pointer"
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // 4. リマインド通知 詳細画面
+  // ==========================================
+  if (subView === 'notifications') {
+    const handleTogglePush = async (enabled: boolean) => {
+      if (!user) {
+        alert(
+          '通知機能を利用するには「アカウントを管理」からGoogleログインしてください。'
+        );
+        return;
+      }
+      setPushLoading(true);
+      try {
+        if (enabled) {
+          await subscribePushNotification(user.id);
+        } else {
+          await unsubscribePushNotification(user.id);
+        }
+        handleSettingChange('notifyEnabled', enabled);
+        showSaved();
+      } catch (err: any) {
+        alert(err?.message || '通知設定に失敗しました');
+      } finally {
+        setPushLoading(false);
+      }
+    };
+
+    const handleAddTime = () => {
+      if (!newNotifyTime) return;
+      const current = settings.notifyTimes || [];
+      if (!current.includes(newNotifyTime)) {
+        const next = [...current, newNotifyTime].sort();
+        handleSettingChange('notifyTimes', next);
+      }
+    };
+
+    const handleRemoveTime = (target: string) => {
+      const next = (settings.notifyTimes || []).filter((t) => t !== target);
+      handleSettingChange('notifyTimes', next);
+    };
+
+    return (
+      <div className="pb-20 pt-1">
+        {saveToast && (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
+            <Check className="w-3.5 h-3.5 text-emerald-400" />
+            <span>設定を保存しました</span>
+          </div>
+        )}
+
+        {renderHeader('リマインド通知', () => setSubView('menu'))}
+
+        <div className="space-y-5">
+          <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+            <label className="flex items-center justify-between cursor-pointer">
+              <div>
+                <span className="text-[15px] font-bold text-slate-900 block">
+                  スマホへ通知を送る
+                </span>
+                <span className="text-xs text-slate-500">
+                  1つの通知カードに復習枚数を集約して表示します
+                </span>
+              </div>
+              {pushLoading ? (
+                <Loader2 className="w-5 h-5 animate-spin text-slate-500" />
+              ) : (
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.notifyEnabled)}
+                  onChange={(e) => handleTogglePush(e.target.checked)}
+                  className="w-4 h-4 rounded accent-slate-900 cursor-pointer"
+                />
+              )}
+            </label>
+          </div>
+
+          {settings.notifyEnabled && (
+            <>
+              <div>
+                <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+                  FSRSカードの溜まり具合に応じた更新
+                </h3>
+                <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <div className="pr-3">
+                      <span className="text-[15px] font-medium text-slate-900 block">
+                        溜まるたびに件数を自動更新
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        通知を増やさず、既存の通知の枚数だけを静かに更新します
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(settings.notifyAutoAccumulate)}
+                      onChange={(e) =>
+                        handleSettingChange(
+                          'notifyAutoAccumulate',
+                          e.target.checked
+                        )
+                      }
+                      className="w-4 h-4 rounded accent-slate-900 cursor-pointer flex-shrink-0"
+                    />
+                  </label>
+
+                  <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                    <div className="pr-3">
+                      <span className="text-[15px] font-medium text-slate-900 block">
+                        通知し始める枚数
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        復習待ちがこの枚数以上になったら通知
+                      </span>
+                    </div>
+                    <select
+                      value={settings.notifyMinDueCards ?? 5}
+                      onChange={(e) =>
+                        handleSettingChange(
+                          'notifyMinDueCards',
+                          Number(e.target.value)
+                        )
+                      }
+                      className="bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 flex-shrink-0"
+                    >
+                      <option value={1}>1枚以上</option>
+                      <option value={5}>5枚以上</option>
+                      <option value={10}>10枚以上</option>
+                      <option value={20}>20枚以上</option>
+                      <option value={30}>30枚以上</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+                  指定時刻と1日の回数上限
+                </h3>
+                <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[15px] font-medium text-slate-900 pr-3">
+                      1日の定時通知の最大回数
+                    </span>
+                    <select
+                      value={settings.notifyMaxPerDay ?? 3}
+                      onChange={(e) =>
+                        handleSettingChange(
+                          'notifyMaxPerDay',
+                          Number(e.target.value)
+                        )
+                      }
+                      className="bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-900 flex-shrink-0"
+                    >
+                      <option value={1}>1日 1回まで</option>
+                      <option value={2}>1日 2回まで</option>
+                      <option value={3}>1日 3回まで</option>
+                      <option value={5}>1日 5回まで</option>
+                      <option value={99}>制限なし</option>
+                    </select>
+                  </div>
+
+                  <div className="pt-3 border-t border-slate-100 space-y-3">
+                    <span className="text-xs font-bold text-slate-600 block">
+                      リマインドする時刻
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      {(settings.notifyTimes || []).map((t) => (
+                        <span
+                          key={t}
+                          className="inline-flex items-center space-x-1.5 bg-slate-100 text-slate-800 px-3 py-1.5 rounded-xl text-xs font-mono font-bold"
+                        >
+                          <span>{t}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveTime(t)}
+                            className="text-slate-400 hover:text-rose-500 transition"
+                            aria-label={`${t} を削除`}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center space-x-2 pt-1">
+                      <input
+                        type="time"
+                        value={newNotifyTime}
+                        onChange={(e) => setNewNotifyTime(e.target.value)}
+                        className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono font-bold text-slate-900"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddTime}
+                        className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center space-x-1 transition active:scale-95"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>時刻を追加</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // 5. Gemini APIキー 詳細画面
+  // ==========================================
+  if (subView === 'llm') {
+    return (
+      <div className="pb-20 pt-1">
+        {saveToast && (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5">
+            <Check className="w-3.5 h-3.5 text-emerald-400" />
+            <span>設定を保存しました</span>
+          </div>
+        )}
+
+        {renderHeader('Gemini APIキー', () => setSubView('menu'))}
+
+        <div className="space-y-5">
+          <div>
+            <h3 className="px-2 mb-2 text-xs font-bold text-slate-500">
+              ストーリー生成・ライティング・Gemini TTS 共通エンジン
+            </h3>
+            <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center space-x-3">
+                  <Key className="w-5 h-5 text-slate-700 stroke-[1.85]" />
+                  <label
+                    htmlFor="gemini-api-key-input"
+                    className="text-[15px] font-medium text-slate-900"
+                  >
+                    Gemini APIキー
+                  </label>
+                </div>
+                <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-full">
+                  Gemini
+                </span>
+              </div>
+
+              <div className="relative flex items-center">
+                <input
+                  id="gemini-api-key-input"
+                  type={showGeminiKey ? 'text' : 'password'}
+                  placeholder="AIzaSy...（Google AI StudioのAPIキー）"
+                  value={settings.geminiApiKey || ''}
+                  onChange={(e) => {
+                    setLlmTestStatus('idle');
+                    onUpdateSettings({
+                      ...settings,
+                      llmProvider: 'gemini',
+                      geminiApiKey: e.target.value,
+                    });
+                  }}
+                  className="w-full bg-slate-50 border border-slate-200 focus:bg-white focus:border-slate-800 rounded-2xl pl-4 pr-20 py-3 text-xs font-mono text-slate-900 placeholder-slate-400 outline-none transition"
+                />
+                <div className="absolute right-3 flex items-center space-x-1.5">
+                  {settings.geminiApiKey && (
+                    <button
+                      type="button"
+                      onClick={handleClearGeminiKey}
+                      className="p-1 text-slate-400 hover:text-rose-500 transition"
+                      title="キーを消去"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowGeminiKey(!showGeminiKey)}
+                    className="p-1 text-slate-400 hover:text-slate-700 transition"
+                    title={showGeminiKey ? '隠す' : '表示'}
+                  >
+                    {showGeminiKey ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs font-bold text-blue-600 hover:underline"
+                >
+                  Google AI Studio でキーを取得 ↗
+                </a>
+
+                <button
+                  type="button"
+                  onClick={handleTestGeminiKey}
+                  disabled={llmTestStatus === 'testing'}
+                  className="px-4 py-2 rounded-2xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold flex items-center space-x-1.5 transition active:scale-95"
+                >
+                  {llmTestStatus === 'testing' ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>確認中...</span>
+                    </>
+                  ) : (
+                    <span>接続テスト</span>
+                  )}
+                </button>
+              </div>
+
+              {llmTestStatus !== 'idle' && llmTestMessage && (
+                <div
+                  className={`flex items-center space-x-1.5 text-xs font-medium px-3.5 py-2.5 rounded-2xl ${
+                    llmTestStatus === 'success'
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : llmTestStatus === 'error'
+                      ? 'bg-rose-50 text-rose-700'
+                      : 'bg-slate-50 text-slate-600'
+                  }`}
+                >
+                  {llmTestStatus === 'success' && (
+                    <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                  )}
+                  {llmTestStatus === 'error' && (
+                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  )}
+                  <span>{llmTestMessage}</span>
+                </div>
+              )}
+
+              <p className="text-xs text-slate-500 leading-relaxed pt-1 border-t border-slate-100">
+                ストーリー生成・ライティング添削・Gemini TTS音声合成に使用します。APIキーはこの端末のブラウザ内にのみ保存され、クラウドには送信されません。
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // 6. アカウントを管理 詳細画面
+  // ==========================================
+  if (subView === 'account') {
+    return (
+      <div className="pb-20 pt-1">
+        {renderHeader('アカウントを管理', () => setSubView('menu'))}
+
+        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-4">
+          {user ? (
+            <div className="space-y-4">
+              <div className="flex items-center space-x-3.5">
+                {user.user_metadata?.avatar_url ? (
+                  <img
+                    src={user.user_metadata.avatar_url}
+                    alt="Avatar"
+                    className="w-12 h-12 rounded-full object-cover border border-slate-200"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-800 flex items-center justify-center font-bold text-base">
+                    {user.email?.charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <p className="text-[15px] font-bold text-slate-900 truncate">
+                    {user.user_metadata?.full_name || 'ログイン中'}
+                  </p>
+                  <p className="text-xs text-slate-500 truncate">{user.email}</p>
+                </div>
+              </div>
+
+              <p className="text-xs text-slate-500 leading-relaxed">
+                単語帳・カードデータおよび学習履歴はSupabaseクラウドにリアルタイム同期されています。
+              </p>
+
+              <button
+                onClick={signOut}
+                className="w-full py-3 px-4 rounded-2xl bg-slate-50 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-700 hover:text-rose-600 text-xs font-bold flex items-center justify-center space-x-2 transition active:scale-[0.99]"
+              >
+                <LogOut className="w-4 h-4 stroke-[1.85]" />
+                <span>ログアウトする</span>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Googleアカウントでログインすると、スマホとPC間で単語帳や進捗データを自動同期できます。
+              </p>
+              <button
+                onClick={signInWithGoogle}
+                className="w-full py-3 px-4 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-900 font-bold text-xs flex items-center justify-center space-x-2.5 transition active:scale-[0.99]"
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24">
+                  <path
+                    fill="#4285F4"
+                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                  />
+                </svg>
+                <span>Google アカウントでログイン</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // 7. ヘルプ・アプリ情報 詳細画面
+  // ==========================================
+  return (
+    <div className="pb-20 pt-1">
+      {renderHeader('ヘルプ・アプリ情報', () => setSubView('menu'))}
+
+      <div className="space-y-5">
+        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs p-5 space-y-2.5">
+          <div>
+            <h4 className="text-[15px] font-bold text-slate-900">
+              Tangoist
+            </h4>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Anki FSRS × Quizlet風UI
+            </p>
+          </div>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            最新の記憶定着アルゴリズム FSRS (Free Spaced Repetition Scheduler) と、直感的な3Dカードスワイプ操作を融合した英単語学習アプリケーションです。
+          </p>
+        </div>
+
+        <div className="bg-white border border-slate-200/80 rounded-3xl shadow-2xs divide-y divide-slate-100 overflow-hidden">
+          <div className="flex items-center justify-between px-5 py-4">
+            <span className="text-[15px] font-medium text-slate-900">
+              バージョン
+            </span>
+            <span className="text-sm font-mono text-slate-500">1.0.0</span>
+          </div>
+          <div className="flex items-center justify-between px-5 py-4">
+            <span className="text-[15px] font-medium text-slate-900">
+              FSRS エンジン
+            </span>
+            <span className="text-sm font-mono text-slate-500">v6.0</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+</file>
+
 <file path="src/services/fsrsService.ts">
 import {
   fsrs,
@@ -3045,265 +3030,183 @@ export function getTodayReviewedCards(
 }
 </file>
 
-<file path="src/services/writingService.ts">
-import type {
-  AppSettings,
-  Flashcard,
-  StoryModelType,
-  WritingFeedback,
-  WritingPrompt,
-  WritingTargetWord,
-  WritingWordLimitType,
-} from '../types';
+<file path="src/services/geminiClient.ts">
+import type { AppSettings, StoryModelType } from '../types';
 
-export const WORD_LIMIT_LABELS: Record<
-  WritingWordLimitType,
-  { label: string; min?: number; max?: number; promptInstruction: string }
-> = {
-  none: {
-    label: '語数指定なし',
-    promptInstruction: 'No strict word count limit (aim for 2-4 clear sentences).',
-  },
-  '30-50': {
-    label: '30〜50語',
-    min: 30,
-    max: 50,
-    promptInstruction: 'Target word count: 30 to 50 words.',
-  },
-  '80-120': {
-    label: '80〜120語',
-    min: 80,
-    max: 120,
-    promptInstruction: 'Target word count: 80 to 120 words.',
-  },
-  '150-200': {
-    label: '150〜200語',
-    min: 150,
-    max: 200,
-    promptInstruction: 'Target word count: 150 to 200 words.',
-  },
-};
+const RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
 
-function getThinkingLevel(model: StoryModelType): 'minimal' | 'low' | 'medium' {
+const FREE_FALLBACK_MODELS: readonly string[] = [
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+];
+
+export type ThinkingLevel = 'minimal' | 'low' | 'medium';
+
+export function getThinkingLevel(
+  model: string,
+  forStoryGeneration = false
+): ThinkingLevel {
+  if (forStoryGeneration) {
+    return model === 'gemini-3.5-flash-lite' ? 'low' : 'medium';
+  }
   if (model === 'gemini-3.5-flash-lite') return 'minimal';
-  if (model === 'gemini-3.8-flash') return 'medium';
   return 'low';
 }
 
-/**
- * ターゲット単語（1〜2語）をユーザー自身が回答内で自然に使いたくなる英語のQuestionを生成
- */
-export async function generateWritingPrompt(
-  selectedCards: Flashcard[],
-  wordLimit: WritingWordLimitType,
-  model: StoryModelType,
-  settings: AppSettings
-): Promise<WritingPrompt> {
+export function extractNonThoughtText(data: any): string {
+  const parts = data?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  return parts
+    .filter((p: any) => !p?.thought && typeof p?.text === 'string')
+    .map((p: any) => p.text)
+    .join('');
+}
+
+export function requireGeminiApiKey(settings: AppSettings): string {
   const apiKey = settings.geminiApiKey?.trim();
   if (!apiKey) {
     throw new Error('設定画面で Gemini APIキーを設定してください。');
   }
+  return apiKey;
+}
 
-  const targetWords: WritingTargetWord[] = selectedCards.map((c) => ({
-    id: c.id,
-    deckId: c.deckId,
-    term: c.term,
-    definition: c.definition,
-  }));
-
-  const wordListText = targetWords
-    .map((w) => `- "${w.term}" (meaning: ${w.definition})`)
-    .join('\n');
-
-  const limitInfo = WORD_LIMIT_LABELS[wordLimit];
-
-  const systemPrompt = `You are an expert English writing instructor and exam creator (IELTS / TOEFL / Eiken).
-Create a realistic, thought-provoking English opinion question designed so that the student can naturally use ALL of the given required target words in their English response.
-
-【Strict Rules】
-1. "promptEn" MUST be written 100% in natural English (2-3 sentences). NEVER include Japanese in "promptEn".
-2. DO NOT include the required target words directly inside "promptEn" (avoid giving them away in the question text; instead, set up a clear scenario, debate, or opinion prompt where using those exact concepts is natural and helpful).
-3. Make the question clear, relatable, and engaging (e.g., asking whether the student agrees/disagrees or how they view a situation) so the student can write a structured English opinion.
-4. Provide a natural Japanese translation of the question in "promptJa" for reference.
-5. Output strictly valid JSON matching this schema:
-{
-  "topicType": "Question",
-  "promptEn": "Full English writing question...",
-  "promptJa": "問題文の自然な日本語訳"
-}`;
-
-  const userPrompt = `Required target words the student must use in their answer:\n${wordListText}\n\nLength guideline for the student's opinion: ${limitInfo.promptInstruction}`;
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text || '{}';
-  const parsed = JSON.parse(rawJson);
-
-  if (!parsed.promptEn) {
-    throw new Error('問題文の生成に失敗しました。もう一度お試しください。');
-  }
-
-  return {
-    id: `writing-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    topicType: 'Question',
-    promptEn: String(parsed.promptEn).trim(),
-    promptJa: String(parsed.promptJa || '').trim(),
-    targetWords,
-    wordLimit,
-    createdAt: new Date().toISOString(),
-  };
+export interface GeminiRequestOptions {
+  apiKey: string;
+  model?: StoryModelType | string;
+  systemPrompt?: string;
+  userPrompt: string;
+  responseMimeType?: 'application/json' | 'text/plain';
+  thinkingLevel?: ThinkingLevel;
+  forStoryGeneration?: boolean;
+  errorPrefix?: string;
+  enableFallback?: boolean;
 }
 
 /**
- * ユーザーが書いた英文を添削（必須単語の使用有無・語法・コロケーションも厳密にチェック）
+ * リトライ＆無料モデルフォールバック付きで Gemini API を呼び出す
  */
-export async function evaluateWritingAnswer(
-  prompt: WritingPrompt,
-  userText: string,
-  model: StoryModelType,
-  settings: AppSettings
-): Promise<WritingFeedback> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを設定してください。');
+export async function callGeminiRaw({
+  apiKey,
+  model = 'gemini-3.5-flash-lite',
+  systemPrompt,
+  userPrompt,
+  responseMimeType,
+  thinkingLevel,
+  forStoryGeneration = false,
+  errorPrefix = 'Gemini API エラー',
+  enableFallback = true,
+}: GeminiRequestOptions): Promise<any> {
+  const candidateModels = enableFallback
+    ? Array.from(new Set<string>([model, ...FREE_FALLBACK_MODELS]))
+    : [model];
+
+  let lastStatus = 0;
+  let lastErrText = '';
+
+  for (let mIdx = 0; mIdx < candidateModels.length; mIdx++) {
+    const currentModel = candidateModels[mIdx];
+    const maxAttempts = enableFallback ? 2 : 1;
+
+    const generationConfig: Record<string, any> = {
+      thinkingConfig: {
+        thinkingLevel:
+          thinkingLevel ?? getThinkingLevel(currentModel, forStoryGeneration),
+      },
+    };
+    if (responseMimeType) {
+      generationConfig.responseMimeType = responseMimeType;
+    }
+
+    const requestBody: Record<string, any> = {
+      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+      generationConfig,
+    };
+    if (systemPrompt) {
+      requestBody.systemInstruction = { parts: [{ text: systemPrompt }] };
+    }
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${currentModel}:generateContent?key=${apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody),
+          }
+        );
+
+        if (res.ok) {
+          return await res.json();
+        }
+
+        lastStatus = res.status;
+        lastErrText = await res.text();
+
+        if (!RETRYABLE_STATUS_CODES.has(res.status)) {
+          throw new Error(`${errorPrefix}: ${lastErrText}`);
+        }
+      } catch (err: any) {
+        if (err?.message?.startsWith(errorPrefix)) {
+          throw err;
+        }
+        lastErrText = err?.message || 'ネットワークエラー';
+      }
+
+      if (attempt < maxAttempts) {
+        const waitMs = 1200 * attempt + Math.floor(Math.random() * 400);
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+      }
+    }
+
+    if (mIdx < candidateModels.length - 1) {
+      console.warn(
+        `[Gemini] ${currentModel} が混雑のため ${candidateModels[mIdx + 1]} へフォールバックします (status: ${lastStatus})`
+      );
+    }
   }
 
-  const actualWordCount = userText
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean).length;
+  if (lastStatus === 429 || lastStatus === 503) {
+    throw new Error(
+      `${errorPrefix}: 無料モデルにアクセスが集中しています。数秒待ってからもう一度お試しください。`
+    );
+  }
+  throw new Error(`${errorPrefix}: ${lastErrText}`);
+}
 
-  const limitInfo = WORD_LIMIT_LABELS[prompt.wordLimit];
-  const isWithinWordLimit =
-    prompt.wordLimit === 'none'
-      ? true
-      : actualWordCount >= (limitInfo.min ?? 0) &&
-        actualWordCount <= (limitInfo.max ?? 9999);
+/**
+ * JSONレスポンスを取得してパースまで行うヘルパー
+ */
+export async function callGeminiJson<T = Record<string, any>>(
+  options: Omit<GeminiRequestOptions, 'responseMimeType'>
+): Promise<T> {
+  const data = await callGeminiRaw({
+    ...options,
+    responseMimeType: 'application/json',
+  });
+  const rawJson = extractNonThoughtText(data) || '{}';
+  return JSON.parse(rawJson) as T;
+}
 
-  const targetWordsList = prompt.targetWords
-    .map((w) => `"${w.term}" (${w.definition})`)
-    .join(', ');
-
-  const systemPrompt = `You are a meticulous, encouraging native English writing tutor for Japanese learners.
-Evaluate and proofread the student's English opinion in response to the given English question, paying special attention to whether they used the required vocabulary accurately.
-
-【Evaluation Criteria】
-1. Required Vocabulary Usage: Did the student use ALL required words (${targetWordsList})? Inflections/conjugations are acceptable. Check if the part of speech, collocation, and nuance are natural. If any required word is missing or misused, deduct points and explain how to use it properly in "overallCommentJa" and "corrections".
-2. Task achievement & relevance to the English question.
-3. Grammar, tense, articles, prepositions, and sentence structure.
-4. Word count requirement: ${limitInfo.promptInstruction} (Student wrote ${actualWordCount} words).
-
-【Output Requirements】
-- "score": Integer from 0 to 100 reflecting overall quality, accuracy, and proper use of required words.
-- "overallCommentJa": Concise, constructive feedback in Japanese (2-3 sentences) commenting on how well the required words were used and summarizing key improvements.
-- "correctedFullText": The student's full response rewritten cleanly with all grammatical errors and unnatural phrasing fixed while preserving their original ideas and incorporating all required target words (${targetWordsList}) naturally.
-- "corrections": An array of specific sentence/phrase improvements (up to 6 most impactful points). Each item must have:
-  - "original": Exact snippet from the student's text
-  - "corrected": Improved English expression
-  - "category": One of "grammar", "vocabulary", "naturalness", "structure"
-  - "explanationJa": Clear explanation in Japanese of why the change makes it more accurate or natural
-- "modelAnswerEn": A high-scoring native-level model answer to the question${
-    prompt.wordLimit !== 'none' ? ` strictly within ${limitInfo.min}-${limitInfo.max} words` : ''
-  }, naturally using ALL required target words (${targetWordsList}).
-- "modelAnswerJa": Natural Japanese translation of "modelAnswerEn".
-
-Output strictly valid JSON matching this schema:
-{
-  "score": 85,
-  "overallCommentJa": "...",
-  "correctedFullText": "...",
-  "corrections": [
-    {
-      "original": "...",
-      "corrected": "...",
-      "category": "vocabulary",
-      "explanationJa": "..."
-    }
-  ],
-  "modelAnswerEn": "...",
-  "modelAnswerJa": "..."
-}`;
-
-  const userPrompt = `【Question (English)】
-${prompt.promptEn}
-
-【Required Target Words to Use】
-${targetWordsList}
-
-【Word Count Requirement】
-${limitInfo.label} (Student's word count: ${actualWordCount} words)
-
-【Student's Opinion】
-${userText.trim()}`;
-
+/**
+ * 設定画面の接続テスト用
+ */
+export async function testGeminiConnection(apiKey: string): Promise<void> {
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: 'low' },
-        },
+        contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
       }),
     }
   );
-
   if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`添削APIエラー: ${errText}`);
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData?.error?.message || `HTTPエラー (${res.status})`);
   }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text || '{}';
-  const parsed = JSON.parse(rawJson);
-
-  return {
-    score: Math.max(0, Math.min(100, Math.round(Number(parsed.score) || 75))),
-    wordCount: actualWordCount,
-    isWithinWordLimit,
-    overallCommentJa: String(parsed.overallCommentJa || '').trim(),
-    correctedFullText: String(parsed.correctedFullText || userText).trim(),
-    corrections: Array.isArray(parsed.corrections)
-      ? parsed.corrections.map((c: any) => ({
-          original: String(c.original || '').trim(),
-          corrected: String(c.corrected || '').trim(),
-          category: ['grammar', 'vocabulary', 'naturalness', 'structure'].includes(c.category)
-            ? c.category
-            : 'naturalness',
-          explanationJa: String(c.explanationJa || '').trim(),
-        }))
-      : [],
-    modelAnswerEn: String(parsed.modelAnswerEn || '').trim(),
-    modelAnswerJa: String(parsed.modelAnswerJa || '').trim(),
-  };
 }
 </file>
 
@@ -3986,345 +3889,216 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
 };
 </file>
 
-<file path="src/services/dictionaryService.ts">
-import { supabase } from './supabase';
-import type { AppSettings, DictionaryEntry, StoryCefrLevelType } from '../types';
+<file path="src/services/writingService.ts">
+import type {
+  AppSettings,
+  Flashcard,
+  StoryModelType,
+  WritingFeedback,
+  WritingPrompt,
+  WritingTargetWord,
+  WritingWordLimitType,
+} from '../types';
+import { callGeminiJson, requireGeminiApiKey } from './geminiClient';
 
-const CEFR_CACHE_TTL_MS = 30_000;
-const cefrListeners = new Set<() => void>();
-let cachedCefrMap: Record<string, StoryCefrLevelType> | null = null;
-let lastCefrFetchAt = 0;
-let inFlightCefrPromise: Promise<Record<string, StoryCefrLevelType>> | null = null;
+export const WORD_LIMIT_LABELS: Record<
+  WritingWordLimitType,
+  { label: string; min?: number; max?: number; promptInstruction: string }
+> = {
+  none: {
+    label: '語数指定なし',
+    promptInstruction: 'No strict word count limit (aim for 2-4 clear sentences).',
+  },
+  '30-50': {
+    label: '30〜50語',
+    min: 30,
+    max: 50,
+    promptInstruction: 'Target word count: 30 to 50 words.',
+  },
+  '80-120': {
+    label: '80〜120語',
+    min: 80,
+    max: 120,
+    promptInstruction: 'Target word count: 80 to 120 words.',
+  },
+  '150-200': {
+    label: '150〜200語',
+    min: 150,
+    max: 200,
+    promptInstruction: 'Target word count: 150 to 200 words.',
+  },
+};
 
-export function normalizeDictionaryWord(raw: string): string {
-  return raw
-    .trim()
-    .replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '')
-    .toLowerCase();
-}
-
-export function sanitizeCefrLevel(raw: unknown): StoryCefrLevelType | undefined {
-  if (typeof raw !== 'string') return undefined;
-  const match = raw.toUpperCase().match(/\b(A1|A2|B1|B2|C1|C2)\b/);
-  return match ? (match[1] as StoryCefrLevelType) : undefined;
-}
-
-function notifyCefrListeners(): void {
-  cefrListeners.forEach((listener) => listener());
-}
-
-function updateCefrCacheEntry(word: string, cefr: StoryCefrLevelType): void {
-  const normalized = normalizeDictionaryWord(word);
-  if (!normalized) return;
-  if (!cachedCefrMap) {
-    cachedCefrMap = {};
-  }
-  if (cachedCefrMap[normalized] === cefr) return;
-  cachedCefrMap = { ...cachedCefrMap, [normalized]: cefr };
-  notifyCefrListeners();
-}
-
-export function getCachedDictionaryCefrMap(): Record<string, StoryCefrLevelType> {
-  return cachedCefrMap ?? {};
-}
-
-export function subscribeDictionaryCefrMap(listener: () => void): () => void {
-  cefrListeners.add(listener);
-  return () => {
-    cefrListeners.delete(listener);
-  };
-}
-
-export function getCardCefr(
-  term: string,
-  cefrMap: Record<string, StoryCefrLevelType>
-): StoryCefrLevelType | undefined {
-  const normalized = normalizeDictionaryWord(term);
-  if (!normalized) return undefined;
-  return cefrMap[normalized];
-}
-
-export async function loadDictionaryCefrMap(
-  forceRefresh = false
-): Promise<Record<string, StoryCefrLevelType>> {
-  if (
-    !forceRefresh &&
-    cachedCefrMap &&
-    Date.now() - lastCefrFetchAt < CEFR_CACHE_TTL_MS
-  ) {
-    return cachedCefrMap;
-  }
-
-  if (inFlightCefrPromise) {
-    return inFlightCefrPromise;
-  }
-
-  inFlightCefrPromise = (async () => {
-    const PAGE_SIZE = 1000;
-    let from = 0;
-    const nextMap: Record<string, StoryCefrLevelType> = {};
-
-    try {
-      while (true) {
-        const { data, error } = await supabase
-          .from('dictionary_entries')
-          .select('word, cefr')
-          .order('word', { ascending: true })
-          .range(from, from + PAGE_SIZE - 1);
-
-        if (error) {
-          console.warn('dictionary_entries CEFR取得スキップ:', error.message);
-          return cachedCefrMap ?? {};
-        }
-
-        if (!data || data.length === 0) break;
-
-        for (const row of data) {
-          const level = sanitizeCefrLevel(row.cefr);
-          const norm = normalizeDictionaryWord(String(row.word || ''));
-          if (norm && level) {
-            nextMap[norm] = level;
-          }
-        }
-
-        if (data.length < PAGE_SIZE) break;
-        from += PAGE_SIZE;
-      }
-
-      cachedCefrMap = nextMap;
-      lastCefrFetchAt = Date.now();
-      notifyCefrListeners();
-      return cachedCefrMap;
-    } finally {
-      inFlightCefrPromise = null;
-    }
-  })();
-
-  return inFlightCefrPromise;
-}
-
-function mapDBToEntry(row: any): DictionaryEntry {
-  return {
-    word: row.word,
-    displayWord: row.display_word || row.word,
-    partOfSpeech: row.part_of_speech || '',
-    cefr: sanitizeCefrLevel(row.cefr),
-    meaningJa: row.meaning_ja || '',
-    nuanceJa: row.nuance_ja || '',
-    createdAt: row.created_at || new Date().toISOString(),
-  };
-}
-
-async function estimateCefrWithGemini(
-  normalizedWord: string,
-  contextSentence: string,
-  apiKey: string
-): Promise<StoryCefrLevelType | undefined> {
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [
-            {
-              text: 'あなたは英語語彙レベル判定の専門家です。与えられた英単語・熟語のCEFRレベルを判定し、{"cefr":"B2"} のJSON形式のみで返してください。値は A1, A2, B1, B2, C1, C2 のいずれか1つにしてください。',
-            },
-          ],
-        },
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: `単語: ${normalizedWord}${
-                  contextSentence ? `\n文脈: ${contextSentence}` : ''
-                }`,
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: 'minimal' },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) return undefined;
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
-  const parsed = JSON.parse(rawJson);
-  return sanitizeCefrLevel(parsed.cefr);
-}
-
-export async function lookupWordWithGemini(
-  rawWord: string,
-  contextSentence: string,
+/**
+ * ターゲット単語（1〜2語）をユーザー自身が回答内で自然に使いたくなる英語のQuestionを生成
+ */
+export async function generateWritingPrompt(
+  selectedCards: Flashcard[],
+  wordLimit: WritingWordLimitType,
+  model: StoryModelType,
   settings: AppSettings
-): Promise<{ entry: DictionaryEntry; fromCache: boolean }> {
-  const normalized = normalizeDictionaryWord(rawWord);
-  if (!normalized) {
-    throw new Error('有効な英単語を選択してください。');
-  }
+): Promise<WritingPrompt> {
+  const apiKey = requireGeminiApiKey(settings);
 
-  // 1. Supabase キャッシュ検索（cefrカラム未作成環境でも動作するようフォールバック）
-  let existingRow: any = null;
-  const { data: rowWithCefr, error: selectErr } = await supabase
-    .from('dictionary_entries')
-    .select(
-      'word, display_word, part_of_speech, cefr, meaning_ja, nuance_ja, created_at'
-    )
-    .eq('word', normalized)
-    .maybeSingle();
+  const targetWords: WritingTargetWord[] = selectedCards.map((c) => ({
+    id: c.id,
+    deckId: c.deckId,
+    term: c.term,
+    definition: c.definition,
+  }));
 
-  if (selectErr) {
-    const { data: legacyRow } = await supabase
-      .from('dictionary_entries')
-      .select(
-        'word, display_word, part_of_speech, meaning_ja, nuance_ja, created_at'
-      )
-      .eq('word', normalized)
-      .maybeSingle();
-    existingRow = legacyRow;
-  } else {
-    existingRow = rowWithCefr;
-  }
+  const wordListText = targetWords
+    .map((w) => `- "${w.term}" (meaning: ${w.definition})`)
+    .join('\n');
 
-  if (existingRow) {
-    const mapped = mapDBToEntry(existingRow);
+  const limitInfo = WORD_LIMIT_LABELS[wordLimit];
 
-    // 既存辞書データにCEFRが未設定の場合のみ、APIキーがあればCEFRを自動補完して保存
-    const apiKey = settings.geminiApiKey?.trim();
-    if (!mapped.cefr && !selectErr && apiKey) {
-      try {
-        const estimated = await estimateCefrWithGemini(
-          normalized,
-          contextSentence,
-          apiKey
-        );
-        if (estimated) {
-          mapped.cefr = estimated;
-          await supabase
-            .from('dictionary_entries')
-            .update({ cefr: estimated })
-            .eq('word', normalized);
-        }
-      } catch (err) {
-        console.warn('CEFR補完スキップ:', err);
-      }
-    }
+  const systemPrompt = `You are an expert English writing instructor and exam creator (IELTS / TOEFL / Eiken).
+Create a realistic, thought-provoking English opinion question designed so that the student can naturally use ALL of the given required target words in their English response.
 
-    if (mapped.cefr) {
-      updateCefrCacheEntry(mapped.word, mapped.cefr);
-    }
-
-    return { entry: mapped, fromCache: true };
-  }
-
-  // 2. 未登録時のみ Gemini API で生成（見出し語・品詞・CEFR・意味・一言コアイメージ）
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを登録してください。');
-  }
-
-  const systemPrompt = `あなたは英語学習者向けの優れた英和辞典編集者です。
-指定された英単語（または熟語）について、日本の学習者が直感的に理解できる簡潔な辞書データをJSON形式で生成してください。
-文脈（contextSentence）が与えられた場合は、その文脈での意味を最優先に含めつつ、単語の基本的な意味も簡潔にまとめてください。
-
-【出力JSONスキーマ】
+【Strict Rules】
+1. "promptEn" MUST be written 100% in natural English (2-3 sentences). NEVER include Japanese in "promptEn".
+2. DO NOT include the required target words directly inside "promptEn" (avoid giving them away in the question text; instead, set up a clear scenario, debate, or opinion prompt where using those exact concepts is natural and helpful).
+3. Make the question clear, relatable, and engaging (e.g., asking whether the student agrees/disagrees or how they view a situation) so the student can write a structured English opinion.
+4. Provide a natural Japanese translation of the question in "promptJa" for reference.
+5. Output strictly valid JSON matching this schema:
 {
-  "displayWord": "見出し語（原形または標準表記）",
-  "partOfSpeech": "品詞（例: 形容詞 / 名詞）",
-  "cefr": "CEFRレベル（A1/A2/B1/B2/C1/C2のいずれか1つ）",
-  "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
-  "nuanceJa": "コアイメージや使い分けの超簡潔な解説（1文のみ・40文字以内目安）"
+  "topicType": "Question",
+  "promptEn": "Full English writing question...",
+  "promptJa": "問題文の自然な日本語訳"
 }`;
 
-  const userPrompt = `単語: ${normalized}${
-    contextSentence ? `\n文脈: ${contextSentence}` : ''
-  }`;
+  const userPrompt = `Required target words the student must use in their answer:\n${wordListText}\n\nLength guideline for the student's opinion: ${limitInfo.promptInstruction}`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: 'minimal' },
-        },
-      }),
-    }
-  );
+  const parsed = await callGeminiJson<any>({
+    apiKey,
+    model,
+    systemPrompt,
+    userPrompt,
+  });
 
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー: ${errText}`);
+  if (!parsed.promptEn) {
+    throw new Error('問題文の生成に失敗しました。もう一度お試しください。');
   }
 
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
-  const parsed = JSON.parse(rawJson);
-
-  const entry: DictionaryEntry = {
-    word: normalized,
-    displayWord: String(parsed.displayWord || normalized).trim(),
-    partOfSpeech: String(parsed.partOfSpeech || '').trim(),
-    cefr: sanitizeCefrLevel(parsed.cefr),
-    meaningJa: String(parsed.meaningJa || '意味を取得できませんでした').trim(),
-    nuanceJa: String(parsed.nuanceJa || '').trim(),
+  return {
+    id: `writing-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    topicType: 'Question',
+    promptEn: String(parsed.promptEn).trim(),
+    promptJa: String(parsed.promptJa || '').trim(),
+    targetWords,
+    wordLimit,
     createdAt: new Date().toISOString(),
   };
+}
 
-  if (entry.cefr) {
-    updateCefrCacheEntry(entry.word, entry.cefr);
-  }
+/**
+ * ユーザーが書いた英文を添削（必須単語の使用有無・語法・コロケーションも厳密にチェック）
+ */
+export async function evaluateWritingAnswer(
+  prompt: WritingPrompt,
+  userText: string,
+  model: StoryModelType,
+  settings: AppSettings
+): Promise<WritingFeedback> {
+  const apiKey = requireGeminiApiKey(settings);
 
-  const { error: upsertErr } = await supabase
-    .from('dictionary_entries')
-    .upsert(
-      {
-        word: entry.word,
-        display_word: entry.displayWord,
-        part_of_speech: entry.partOfSpeech,
-        cefr: entry.cefr ?? null,
-        meaning_ja: entry.meaningJa,
-        nuance_ja: entry.nuanceJa,
-      },
-      { onConflict: 'word' }
-    );
+  const actualWordCount = userText
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
 
-  if (upsertErr) {
-    await supabase
-      .from('dictionary_entries')
-      .upsert(
-        {
-          word: entry.word,
-          display_word: entry.displayWord,
-          part_of_speech: entry.partOfSpeech,
-          meaning_ja: entry.meaningJa,
-          nuance_ja: entry.nuanceJa,
-        },
-        { onConflict: 'word' }
-      )
-      .then(({ error }) => {
-        if (error) console.warn('Supabase辞書保存スキップ:', error.message);
-      });
-  }
+  const limitInfo = WORD_LIMIT_LABELS[prompt.wordLimit];
+  const isWithinWordLimit =
+    prompt.wordLimit === 'none'
+      ? true
+      : actualWordCount >= (limitInfo.min ?? 0) &&
+        actualWordCount <= (limitInfo.max ?? 9999);
 
-  return { entry, fromCache: false };
+  const targetWordsList = prompt.targetWords
+    .map((w) => `"${w.term}" (${w.definition})`)
+    .join(', ');
+
+  const systemPrompt = `You are a meticulous, encouraging native English writing tutor for Japanese learners.
+Evaluate and proofread the student's English opinion in response to the given English question, paying special attention to whether they used the required vocabulary accurately.
+
+【Evaluation Criteria】
+1. Required Vocabulary Usage: Did the student use ALL required words (${targetWordsList})? Inflections/conjugations are acceptable. Check if the part of speech, collocation, and nuance are natural. If any required word is missing or misused, deduct points and explain how to use it properly in "overallCommentJa" and "corrections".
+2. Task achievement & relevance to the English question.
+3. Grammar, tense, articles, prepositions, and sentence structure.
+4. Word count requirement: ${limitInfo.promptInstruction} (Student wrote ${actualWordCount} words).
+
+【Output Requirements】
+- "score": Integer from 0 to 100 reflecting overall quality, accuracy, and proper use of required words.
+- "overallCommentJa": Concise, constructive feedback in Japanese (2-3 sentences) commenting on how well the required words were used and summarizing key improvements.
+- "correctedFullText": The student's full response rewritten cleanly with all grammatical errors and unnatural phrasing fixed while preserving their original ideas and incorporating all required target words (${targetWordsList}) naturally.
+- "corrections": An array of specific sentence/phrase improvements (up to 6 most impactful points). Each item must have:
+  - "original": Exact snippet from the student's text
+  - "corrected": Improved English expression
+  - "category": One of "grammar", "vocabulary", "naturalness", "structure"
+  - "explanationJa": Clear explanation in Japanese of why the change makes it more accurate or natural
+- "modelAnswerEn": A high-scoring native-level model answer to the question${
+    prompt.wordLimit !== 'none' ? ` strictly within ${limitInfo.min}-${limitInfo.max} words` : ''
+  }, naturally using ALL required target words (${targetWordsList}).
+- "modelAnswerJa": Natural Japanese translation of "modelAnswerEn".
+
+Output strictly valid JSON matching this schema:
+{
+  "score": 85,
+  "overallCommentJa": "...",
+  "correctedFullText": "...",
+  "corrections": [
+    {
+      "original": "...",
+      "corrected": "...",
+      "category": "vocabulary",
+      "explanationJa": "..."
+    }
+  ],
+  "modelAnswerEn": "...",
+  "modelAnswerJa": "..."
+}`;
+
+  const userPrompt = `【Question (English)】
+${prompt.promptEn}
+
+【Required Target Words to Use】
+${targetWordsList}
+
+【Word Count Requirement】
+${limitInfo.label} (Student's word count: ${actualWordCount} words)
+
+【Student's Opinion】
+${userText.trim()}`;
+
+  const parsed = await callGeminiJson<any>({
+    apiKey,
+    model,
+    systemPrompt,
+    userPrompt,
+    thinkingLevel: 'low',
+    errorPrefix: '添削APIエラー',
+  });
+
+  return {
+    score: Math.max(0, Math.min(100, Math.round(Number(parsed.score) || 75))),
+    wordCount: actualWordCount,
+    isWithinWordLimit,
+    overallCommentJa: String(parsed.overallCommentJa || '').trim(),
+    correctedFullText: String(parsed.correctedFullText || userText).trim(),
+    corrections: Array.isArray(parsed.corrections)
+      ? parsed.corrections.map((c: any) => ({
+          original: String(c.original || '').trim(),
+          corrected: String(c.corrected || '').trim(),
+          category: ['grammar', 'vocabulary', 'naturalness', 'structure'].includes(c.category)
+            ? c.category
+            : 'naturalness',
+          explanationJa: String(c.explanationJa || '').trim(),
+        }))
+      : [],
+    modelAnswerEn: String(parsed.modelAnswerEn || '').trim(),
+    modelAnswerJa: String(parsed.modelAnswerJa || '').trim(),
+  };
 }
 </file>
 
@@ -5901,6 +5675,300 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 };
 </file>
 
+<file path="src/services/dictionaryService.ts">
+import { supabase } from './supabase';
+import type { AppSettings, DictionaryEntry, StoryCefrLevelType } from '../types';
+import { callGeminiJson, requireGeminiApiKey } from './geminiClient';
+
+const CEFR_CACHE_TTL_MS = 30_000;
+const cefrListeners = new Set<() => void>();
+let cachedCefrMap: Record<string, StoryCefrLevelType> | null = null;
+let lastCefrFetchAt = 0;
+let inFlightCefrPromise: Promise<Record<string, StoryCefrLevelType>> | null = null;
+
+export function normalizeDictionaryWord(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '')
+    .toLowerCase();
+}
+
+export function sanitizeCefrLevel(raw: unknown): StoryCefrLevelType | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const match = raw.toUpperCase().match(/\b(A1|A2|B1|B2|C1|C2)\b/);
+  return match ? (match[1] as StoryCefrLevelType) : undefined;
+}
+
+function notifyCefrListeners(): void {
+  cefrListeners.forEach((listener) => listener());
+}
+
+function updateCefrCacheEntry(word: string, cefr: StoryCefrLevelType): void {
+  const normalized = normalizeDictionaryWord(word);
+  if (!normalized) return;
+  if (!cachedCefrMap) {
+    cachedCefrMap = {};
+  }
+  if (cachedCefrMap[normalized] === cefr) return;
+  cachedCefrMap = { ...cachedCefrMap, [normalized]: cefr };
+  notifyCefrListeners();
+}
+
+export function getCachedDictionaryCefrMap(): Record<string, StoryCefrLevelType> {
+  return cachedCefrMap ?? {};
+}
+
+export function subscribeDictionaryCefrMap(listener: () => void): () => void {
+  cefrListeners.add(listener);
+  return () => {
+    cefrListeners.delete(listener);
+  };
+}
+
+export function getCardCefr(
+  term: string,
+  cefrMap: Record<string, StoryCefrLevelType>
+): StoryCefrLevelType | undefined {
+  const normalized = normalizeDictionaryWord(term);
+  if (!normalized) return undefined;
+  return cefrMap[normalized];
+}
+
+export async function loadDictionaryCefrMap(
+  forceRefresh = false
+): Promise<Record<string, StoryCefrLevelType>> {
+  if (
+    !forceRefresh &&
+    cachedCefrMap &&
+    Date.now() - lastCefrFetchAt < CEFR_CACHE_TTL_MS
+  ) {
+    return cachedCefrMap;
+  }
+
+  if (inFlightCefrPromise) {
+    return inFlightCefrPromise;
+  }
+
+  inFlightCefrPromise = (async () => {
+    const PAGE_SIZE = 1000;
+    let from = 0;
+    const nextMap: Record<string, StoryCefrLevelType> = {};
+
+    try {
+      while (true) {
+        const { data, error } = await supabase
+          .from('dictionary_entries')
+          .select('word, cefr')
+          .order('word', { ascending: true })
+          .range(from, from + PAGE_SIZE - 1);
+
+        if (error) {
+          console.warn('dictionary_entries CEFR取得スキップ:', error.message);
+          return cachedCefrMap ?? {};
+        }
+
+        if (!data || data.length === 0) break;
+
+        for (const row of data) {
+          const level = sanitizeCefrLevel(row.cefr);
+          const norm = normalizeDictionaryWord(String(row.word || ''));
+          if (norm && level) {
+            nextMap[norm] = level;
+          }
+        }
+
+        if (data.length < PAGE_SIZE) break;
+        from += PAGE_SIZE;
+      }
+
+      cachedCefrMap = nextMap;
+      lastCefrFetchAt = Date.now();
+      notifyCefrListeners();
+      return cachedCefrMap;
+    } finally {
+      inFlightCefrPromise = null;
+    }
+  })();
+
+  return inFlightCefrPromise;
+}
+
+function mapDBToEntry(row: any): DictionaryEntry {
+  return {
+    word: row.word,
+    displayWord: row.display_word || row.word,
+    partOfSpeech: row.part_of_speech || '',
+    cefr: sanitizeCefrLevel(row.cefr),
+    meaningJa: row.meaning_ja || '',
+    nuanceJa: row.nuance_ja || '',
+    createdAt: row.created_at || new Date().toISOString(),
+  };
+}
+
+async function estimateCefrWithGemini(
+  normalizedWord: string,
+  contextSentence: string,
+  apiKey: string
+): Promise<StoryCefrLevelType | undefined> {
+  try {
+    const parsed = await callGeminiJson<{ cefr?: string }>({
+      apiKey,
+      model: 'gemini-3.5-flash-lite',
+      systemPrompt:
+        'あなたは英語語彙レベル判定の専門家です。与えられた英単語・熟語のCEFRレベルを判定し、{"cefr":"B2"} のJSON形式のみで返してください。値は A1, A2, B1, B2, C1, C2 のいずれか1つにしてください。',
+      userPrompt: `単語: ${normalizedWord}${
+        contextSentence ? `\n文脈: ${contextSentence}` : ''
+      }`,
+      thinkingLevel: 'minimal',
+    });
+    return sanitizeCefrLevel(parsed.cefr);
+  } catch {
+    return undefined;
+  }
+}
+
+export async function lookupWordWithGemini(
+  rawWord: string,
+  contextSentence: string,
+  settings: AppSettings
+): Promise<{ entry: DictionaryEntry; fromCache: boolean }> {
+  const normalized = normalizeDictionaryWord(rawWord);
+  if (!normalized) {
+    throw new Error('有効な英単語を選択してください。');
+  }
+
+  // 1. Supabase キャッシュ検索（cefrカラム未作成環境でも動作するようフォールバック）
+  let existingRow: any = null;
+  const { data: rowWithCefr, error: selectErr } = await supabase
+    .from('dictionary_entries')
+    .select(
+      'word, display_word, part_of_speech, cefr, meaning_ja, nuance_ja, created_at'
+    )
+    .eq('word', normalized)
+    .maybeSingle();
+
+  if (selectErr) {
+    const { data: legacyRow } = await supabase
+      .from('dictionary_entries')
+      .select(
+        'word, display_word, part_of_speech, meaning_ja, nuance_ja, created_at'
+      )
+      .eq('word', normalized)
+      .maybeSingle();
+    existingRow = legacyRow;
+  } else {
+    existingRow = rowWithCefr;
+  }
+
+  if (existingRow) {
+    const mapped = mapDBToEntry(existingRow);
+
+    // 既存辞書データにCEFRが未設定の場合のみ、APIキーがあればCEFRを自動補完して保存
+    const apiKey = settings.geminiApiKey?.trim();
+    if (!mapped.cefr && !selectErr && apiKey) {
+      try {
+        const estimated = await estimateCefrWithGemini(
+          normalized,
+          contextSentence,
+          apiKey
+        );
+        if (estimated) {
+          mapped.cefr = estimated;
+          await supabase
+            .from('dictionary_entries')
+            .update({ cefr: estimated })
+            .eq('word', normalized);
+        }
+      } catch (err) {
+        console.warn('CEFR補完スキップ:', err);
+      }
+    }
+
+    if (mapped.cefr) {
+      updateCefrCacheEntry(mapped.word, mapped.cefr);
+    }
+
+    return { entry: mapped, fromCache: true };
+  }
+
+  // 2. 未登録時のみ Gemini API で生成（見出し語・品詞・CEFR・意味・一言コアイメージ）
+  const apiKey = requireGeminiApiKey(settings);
+
+  const systemPrompt = `あなたは英語学習者向けの優れた英和辞典編集者です。
+指定された英単語（または熟語）について、日本の学習者が直感的に理解できる簡潔な辞書データをJSON形式で生成してください。
+文脈（contextSentence）が与えられた場合は、その文脈での意味を最優先に含めつつ、単語の基本的な意味も簡潔にまとめてください。
+
+【出力JSONスキーマ】
+{
+  "displayWord": "見出し語（原形または標準表記）",
+  "partOfSpeech": "品詞（例: 形容詞 / 名詞）",
+  "cefr": "CEFRレベル（A1/A2/B1/B2/C1/C2のいずれか1つ）",
+  "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
+  "nuanceJa": "コアイメージや使い分けの超簡潔な解説（1文のみ・40文字以内目安）"
+}`;
+
+  const userPrompt = `単語: ${normalized}${
+    contextSentence ? `\n文脈: ${contextSentence}` : ''
+  }`;
+
+  const parsed = await callGeminiJson<any>({
+    apiKey,
+    model: 'gemini-3.5-flash-lite',
+    systemPrompt,
+    userPrompt,
+    thinkingLevel: 'minimal',
+  });
+
+  const entry: DictionaryEntry = {
+    word: normalized,
+    displayWord: String(parsed.displayWord || normalized).trim(),
+    partOfSpeech: String(parsed.partOfSpeech || '').trim(),
+    cefr: sanitizeCefrLevel(parsed.cefr),
+    meaningJa: String(parsed.meaningJa || '意味を取得できませんでした').trim(),
+    nuanceJa: String(parsed.nuanceJa || '').trim(),
+    createdAt: new Date().toISOString(),
+  };
+
+  if (entry.cefr) {
+    updateCefrCacheEntry(entry.word, entry.cefr);
+  }
+
+  const { error: upsertErr } = await supabase
+    .from('dictionary_entries')
+    .upsert(
+      {
+        word: entry.word,
+        display_word: entry.displayWord,
+        part_of_speech: entry.partOfSpeech,
+        cefr: entry.cefr ?? null,
+        meaning_ja: entry.meaningJa,
+        nuance_ja: entry.nuanceJa,
+      },
+      { onConflict: 'word' }
+    );
+
+  if (upsertErr) {
+    await supabase
+      .from('dictionary_entries')
+      .upsert(
+        {
+          word: entry.word,
+          display_word: entry.displayWord,
+          part_of_speech: entry.partOfSpeech,
+          meaning_ja: entry.meaningJa,
+          nuance_ja: entry.nuanceJa,
+        },
+        { onConflict: 'word' }
+      )
+      .then(({ error }) => {
+        if (error) console.warn('Supabase辞書保存スキップ:', error.message);
+      });
+  }
+
+  return { entry, fromCache: false };
+}
+</file>
+
 <file path="extension/background.js">
 const STORAGE_KEY = 'tangoist_clipper_config_v1';
 
@@ -6172,87 +6240,6 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 </file>
 
-<file path="src/services/clozeService.ts">
-import type { AppSettings, Flashcard } from '../types';
-
-export interface ClozeCardData {
-  cardId: string;
-  clozeSentence: string;     // ターゲット単語が ( _____ ) になっている例文
-  paraphraseEn: string;      // ターゲット単語の短い英英定義（A2-B1語彙）
-  completedSentence: string; // 正解の単語が入った完全な例文（裏面用）
-  targetForm: string;        // 例文中で使われた実際の活用形
-}
-
-/**
- * ターゲット単語の穴埋め例文と、簡単な英英定義を生成する（1枚分）
- * 高速化のため gemini-3.5-flash-lite / minimal thinking を使用
- */
-export async function generateClozeCard(
-  card: Flashcard,
-  settings: AppSettings
-): Promise<ClozeCardData> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを登録してください。');
-  }
-
-  const systemPrompt = `You are an expert English teacher designing cloze flashcards for Japanese learners.
-Given a target English word/phrase and its Japanese meaning, create a concise, natural example sentence and a short learner's-dictionary-style English definition.
-
-【Strict Rules】
-1. "completedSentence": A natural, clear English sentence (10-15 words) that uses the target word naturally in its primary meaning. Avoid clichés.
-2. "clozeSentence": The exact same sentence as "completedSentence", with ONLY the target word/phrase (or its inflected form) replaced by "( _____ )".
-3. "paraphraseEn": A very short, simple English definition (CEFR A2-B1 vocabulary, 5-10 words, no full sentence needed) of the TARGET WORD as used in this context (like a learner's dictionary definition, e.g., "a place that protects you from bad weather or danger"). Never include the target word or its root.
-4. "targetForm": The exact word/phrase form that fills the blank (e.g., "abandoned" or "abandon").
-5. Make sure the blank strongly calls for the exact target word (via collocation, preposition, or specific nuance) so that overly generic words like "place", "thing", "good", or "make" cannot easily replace it.
-6. Output strictly valid JSON matching this schema:
-{
-  "completedSentence": "The hikers found a safe shelter from the sudden heavy rain.",
-  "clozeSentence": "The hikers found a safe ( _____ ) from the sudden heavy rain.",
-  "paraphraseEn": "a place that protects you from bad weather or danger",
-  "targetForm": "shelter"
-}`;
-
-  const userPrompt = `Target word: ${card.term}\nMeaning (reference): ${card.definition}`;
-
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: 'minimal' },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
-  const parsed = JSON.parse(rawJson);
-
-  return {
-    cardId: card.id,
-    clozeSentence: String(parsed.clozeSentence || '').trim(),
-    paraphraseEn: String(parsed.paraphraseEn || '').trim(),
-    completedSentence: String(parsed.completedSentence || '').trim(),
-    targetForm: String(parsed.targetForm || card.term).trim(),
-  };
-}
-</file>
-
 <file path="extension/manifest.json">
 {
   "manifest_version": 3,
@@ -6286,6 +6273,65 @@ Given a target English word/phrase and its Japanese meaning, create a concise, n
   "action": {
     "default_title": "Tangoist Clipper"
   }
+}
+</file>
+
+<file path="src/services/clozeService.ts">
+import type { AppSettings, Flashcard } from '../types';
+import { callGeminiJson, requireGeminiApiKey } from './geminiClient';
+
+export interface ClozeCardData {
+  cardId: string;
+  clozeSentence: string;     // ターゲット単語が ( _____ ) になっている例文
+  paraphraseEn: string;      // ターゲット単語の短い英英定義（A2-B1語彙）
+  completedSentence: string; // 正解の単語が入った完全な例文（裏面用）
+  targetForm: string;        // 例文中で使われた実際の活用形
+}
+
+/**
+ * ターゲット単語の穴埋め例文と、簡単な英英定義を生成する（1枚分）
+ * 高速化のため gemini-3.5-flash-lite / minimal thinking を使用
+ */
+export async function generateClozeCard(
+  card: Flashcard,
+  settings: AppSettings
+): Promise<ClozeCardData> {
+  const apiKey = requireGeminiApiKey(settings);
+
+  const systemPrompt = `You are an expert English teacher designing cloze flashcards for Japanese learners.
+Given a target English word/phrase and its Japanese meaning, create a concise, natural example sentence and a short learner's-dictionary-style English definition.
+
+【Strict Rules】
+1. "completedSentence": A natural, clear English sentence (10-15 words) that uses the target word naturally in its primary meaning. Avoid clichés.
+2. "clozeSentence": The exact same sentence as "completedSentence", with ONLY the target word/phrase (or its inflected form) replaced by "( _____ )".
+3. "paraphraseEn": A very short, simple English definition (CEFR A2-B1 vocabulary, 5-10 words, no full sentence needed) of the TARGET WORD as used in this context (like a learner's dictionary definition, e.g., "a place that protects you from bad weather or danger"). Never include the target word or its root.
+4. "targetForm": The exact word/phrase form that fills the blank (e.g., "abandoned" or "abandon").
+5. Make sure the blank strongly calls for the exact target word (via collocation, preposition, or specific nuance) so that overly generic words like "place", "thing", "good", or "make" cannot easily replace it.
+6. Output strictly valid JSON matching this schema:
+{
+  "completedSentence": "The hikers found a safe shelter from the sudden heavy rain.",
+  "clozeSentence": "The hikers found a safe ( _____ ) from the sudden heavy rain.",
+  "paraphraseEn": "a place that protects you from bad weather or danger",
+  "targetForm": "shelter"
+}`;
+
+  const userPrompt = `Target word: ${card.term}\nMeaning (reference): ${card.definition}`;
+
+  const parsed = await callGeminiJson<any>({
+    apiKey,
+    model: 'gemini-3.5-flash-lite',
+    systemPrompt,
+    userPrompt,
+    thinkingLevel: 'minimal',
+  });
+
+  return {
+    cardId: card.id,
+    clozeSentence: String(parsed.clozeSentence || '').trim(),
+    paraphraseEn: String(parsed.paraphraseEn || '').trim(),
+    completedSentence: String(parsed.completedSentence || '').trim(),
+    targetForm: String(parsed.targetForm || card.term).trim(),
+  };
 }
 </file>
 
@@ -10602,6 +10648,12 @@ import type {
   SyntaxRole,
 } from '../types';
 import { normalizeDictionaryWord } from './dictionaryService';
+import {
+  callGeminiRaw,
+  callGeminiJson,
+  extractNonThoughtText,
+  requireGeminiApiKey,
+} from './geminiClient';
 
 export type StoryCardStatusFilter = 'all' | 'new' | 'learning' | 'review';
 
@@ -10626,15 +10678,6 @@ const DEFAULT_STORY_PREFS: StoryGeneratorPrefs = {
   cefrLevel: 'B2',
   wpmMode: false,
 };
-
-const RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
-
-// 混雑時に自動で切り替える無料モデルのフォールバック順
-const FREE_FALLBACK_MODELS: readonly string[] = [
-  'gemini-4-hydrogen',
-  'gemini-3.8-flash',
-  'gemini-3.5-flash-lite',
-];
 
 export function loadStoryGenPrefs(): StoryGeneratorPrefs {
   if (typeof window === 'undefined') return DEFAULT_STORY_PREFS;
@@ -10870,18 +10913,6 @@ function shuffleArray<T>(items: readonly T[]): T[] {
   return arr;
 }
 
-/**
- * Gemini API レスポンスから thought パートを除外し、分割されたすべてのテキストパートを結合して取得する
- */
-function extractNonThoughtText(data: any): string {
-  const parts = data?.candidates?.[0]?.content?.parts;
-  if (!Array.isArray(parts)) return '';
-  return parts
-    .filter((p: any) => !p?.thought && typeof p?.text === 'string')
-    .map((p: any) => p.text)
-    .join('');
-}
-
 function sanitizeSyntaxNodes(rawNodes: any): SyntaxNode[] {
   if (!Array.isArray(rawNodes)) return [];
   const result: SyntaxNode[] = [];
@@ -10902,102 +10933,6 @@ function sanitizeSyntaxNodes(rawNodes: any): SyntaxNode[] {
     }
   }
   return result;
-}
-
-/**
- * タスクに応じた思考レベルを返す（ストーリー生成・高難度問題生成時は一段階引き上げ）
- */
-function getThinkingLevel(
-  model: string,
-  forStoryGeneration = false
-): 'minimal' | 'low' | 'medium' {
-  if (forStoryGeneration) {
-    if (model === 'gemini-3.5-flash-lite') return 'low';
-    return 'medium';
-  }
-  if (model === 'gemini-3.5-flash-lite') return 'minimal';
-  return 'low';
-}
-
-/**
- * 混雑時（429 / 503等）に自動で待機リトライ＆無料3モデルへ順番にフォールバックする Gemini API 呼び出しヘルパー
- */
-async function fetchGeminiWithRetry(
-  primaryModel: StoryModelType,
-  apiKey: string,
-  payload: Record<string, any>,
-  errorPrefix: string,
-  forStoryGeneration = false
-): Promise<any> {
-  const candidateModels = Array.from(
-    new Set<string>([primaryModel, ...FREE_FALLBACK_MODELS])
-  );
-
-  let lastStatus = 0;
-  let lastErrText = '';
-
-  for (let mIdx = 0; mIdx < candidateModels.length; mIdx++) {
-    const currentModel = candidateModels[mIdx];
-    const maxAttempts = mIdx === 0 ? 2 : 2;
-
-    const requestBody = {
-      ...payload,
-      generationConfig: {
-        ...(payload.generationConfig || {}),
-        thinkingConfig: {
-          thinkingLevel: getThinkingLevel(currentModel, forStoryGeneration),
-        },
-      },
-    };
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${currentModel}:generateContent?key=${apiKey}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(requestBody),
-          }
-        );
-
-        if (res.ok) {
-          return await res.json();
-        }
-
-        lastStatus = res.status;
-        lastErrText = await res.text();
-
-        // APIキー不正などのリトライ不可能なエラーは即座に終了
-        if (!RETRYABLE_STATUS_CODES.has(res.status)) {
-          throw new Error(`${errorPrefix}: ${lastErrText}`);
-        }
-      } catch (err: any) {
-        if (err?.message?.startsWith(errorPrefix)) {
-          throw err;
-        }
-        lastErrText = err?.message || 'ネットワークエラー';
-      }
-
-      if (attempt < maxAttempts) {
-        const waitMs = 1200 * attempt + Math.floor(Math.random() * 400);
-        await new Promise((resolve) => setTimeout(resolve, waitMs));
-      }
-    }
-
-    if (mIdx < candidateModels.length - 1) {
-      console.warn(
-        `[Gemini] ${currentModel} が混雑のため ${candidateModels[mIdx + 1]} へフォールバックします (status: ${lastStatus})`
-      );
-    }
-  }
-
-  if (lastStatus === 429 || lastStatus === 503) {
-    throw new Error(
-      `${errorPrefix}: 無料モデルにアクセスが集中しています。数秒待ってからもう一度お試しください。`
-    );
-  }
-  throw new Error(`${errorPrefix}: ${lastErrText}`);
 }
 
 /**
@@ -11111,10 +11046,7 @@ export async function generateStoryFromCards(
     throw new Error('単語が登録されていません。先に単語を追加してください。');
   }
 
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを設定してください。');
-  }
+  const apiKey = requireGeminiApiKey(settings);
 
   const targetCefr: StoryCefrLevelType = cefrLevel || 'B2';
   const cefrProfile = CEFR_PROFILES[targetCefr];
@@ -11232,20 +11164,14 @@ ${wordListStr}
 
 Select the best-fitting TOEFL-style academic topic for these words, write the English passage strictly at CEFR ${targetCefr} inside <passage>...</passage> tags with NO preamble or word lists, and put the "TITLE: ..." line at the very end.`;
 
-  const data = await fetchGeminiWithRetry(
-    model,
+  const data = await callGeminiRaw({
     apiKey,
-    {
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-      generationConfig: {
-        temperature: 0.8,
-        maxOutputTokens: 8192,
-      },
-    },
-    'Gemini API エラー',
-    true
-  );
+    model,
+    systemPrompt,
+    userPrompt,
+    forStoryGeneration: true,
+    errorPrefix: 'Gemini API エラー',
+  });
 
   const rawText = extractNonThoughtText(data);
 
@@ -11368,10 +11294,7 @@ export async function translateStorySentences(
   model: StoryModelType,
   settings: AppSettings
 ): Promise<{ titleJa: string; sentences: StorySentence[] }> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを登録してください。');
-  }
+  const apiKey = requireGeminiApiKey(settings);
   if (sentences.length === 0) {
     return { titleJa: '', sentences };
   }
@@ -11393,32 +11316,15 @@ Translate the given English title and numbered English sentences into natural, a
     .map((s, idx) => `[${idx}] ${s.en}`)
     .join('\n');
 
-  const data = await fetchGeminiWithRetry(
-    model,
+  const parsed = await callGeminiJson<any>({
     apiKey,
-    {
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text: `Title: ${titleEn}\n\nSentences:\n${numberedText}`,
-            },
-          ],
-        },
-      ],
-      generationConfig: {
-        responseMimeType: 'application/json',
-      },
-    },
-    '翻訳 API エラー',
-    false
-  );
+    model,
+    systemPrompt,
+    userPrompt: `Title: ${titleEn}\n\nSentences:\n${numberedText}`,
+    errorPrefix: '翻訳 API エラー',
+    forStoryGeneration: false,
+  });
 
-  const rawJsonText = extractNonThoughtText(data) || '{}';
-
-  const parsed = JSON.parse(rawJsonText);
   const transList: any[] = Array.isArray(parsed.translations)
     ? parsed.translations
     : [];
@@ -11497,28 +11403,15 @@ Analyze the clause-level syntactic structure (S, V, O, C, M) of each given Engli
     .map((s, idx) => `[${idx}] ${s.en}`)
     .join('\n');
 
-  const data = await fetchGeminiWithRetry(
-    model,
+  const parsed = await callGeminiJson<any>({
     apiKey,
-    {
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: `Sentences:\n${numberedSentences}` }],
-        },
-      ],
-      generationConfig: {
-        responseMimeType: 'application/json',
-      },
-    },
-    'SVOC解析 API エラー',
-    false
-  );
+    model,
+    systemPrompt,
+    userPrompt: `Sentences:\n${numberedSentences}`,
+    errorPrefix: 'SVOC解析 API エラー',
+    forStoryGeneration: false,
+  });
 
-  const rawJsonText = extractNonThoughtText(data) || '{}';
-
-  const parsed = JSON.parse(rawJsonText);
   const resultsList: any[] = Array.isArray(parsed.results)
     ? parsed.results
     : [];
@@ -11592,27 +11485,14 @@ Output strictly valid JSON matching this schema:
   ]
 }`;
 
-  const data = await fetchGeminiWithRetry(
-    model,
+  const parsed = await callGeminiJson<any>({
     apiKey,
-    {
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: `Title: ${titleEn}\n\nPassage:\n${fullText}` }],
-        },
-      ],
-      generationConfig: {
-        responseMimeType: 'application/json',
-      },
-    },
-    '確認問題の生成に失敗しました',
-    true
-  );
-
-  const rawJson = extractNonThoughtText(data) || '{}';
-  const parsed = JSON.parse(rawJson);
+    model,
+    systemPrompt,
+    userPrompt: `Title: ${titleEn}\n\nPassage:\n${fullText}`,
+    errorPrefix: '確認問題の生成に失敗しました',
+    forStoryGeneration: true,
+  });
 
   if (!Array.isArray(parsed.questions)) return [];
 
