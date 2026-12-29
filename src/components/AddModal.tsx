@@ -1,10 +1,9 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { State } from 'ts-fsrs';
 import {
   Volume2,
   VolumeX,
   Trash2,
-  Plus,
   FileText,
   X,
   Folder,
@@ -24,7 +23,6 @@ import {
   Search,
   Menu,
   ArrowLeft,
-  SquarePen,
   List,
 } from 'lucide-react';
 import type {
@@ -56,7 +54,6 @@ export interface CardRow {
   id: string;
   term: string;
   definition: string;
-  source?: 'auto' | 'manual';
 }
 
 type TTSMode = 'front' | 'back' | 'both' | 'none';
@@ -70,8 +67,7 @@ type BottomSheetType =
   | 'source'
   | 'length'
   | 'flashcard-tts'
-  | 'flashcard-auto-import'
-  | 'flashcard-manual-import'
+  | 'flashcard-manual-add'
   | 'flashcard-list';
 
 const NEW_DECK_VALUE = '__new__';
@@ -188,15 +184,6 @@ function calculateAutoTargetWordCount(totalLength: number): number {
   return Math.max(1, Math.round(totalLength * 0.02));
 }
 
-function createEmptyManualRow(): CardRow {
-  return {
-    id: `manual-${Date.now()}-${Math.random()}`,
-    term: '',
-    definition: '',
-    source: 'manual',
-  };
-}
-
 interface BottomSheetProps {
   isOpen: boolean;
   title: string;
@@ -212,14 +199,52 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
   fullHeight = false,
   children,
 }) => {
+  const [dragY, setDragY] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const startYRef = useRef<number | null>(null);
+
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setDragY(0);
+      setIsDragging(false);
+      startYRef.current = null;
+      return;
+    }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    startYRef.current = e.clientY;
+    setIsDragging(true);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDragging || startYRef.current === null) return;
+    const delta = e.clientY - startYRef.current;
+    setDragY(Math.max(0, delta));
+  };
+
+  const handlePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDragging) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    setIsDragging(false);
+    startYRef.current = null;
+
+    if (dragY > 80) {
+      setDragY(0);
+      onClose();
+    } else {
+      setDragY(0);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -231,25 +256,35 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
       <div
         className={`w-full max-w-2xl bg-white rounded-t-[28px] shadow-2xl flex flex-col overflow-hidden ${
           fullHeight ? 'h-[96vh] max-h-[96vh]' : 'max-h-[82vh]'
-        }`}
+        } ${isDragging ? '' : 'transition-transform duration-200 ease-out'}`}
+        style={{ transform: `translateY(${dragY}px)` }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* ドラッグハンドル */}
-        <div className="flex justify-center pt-3 pb-1 flex-shrink-0">
-          <div className="w-10 h-1 rounded-full bg-gray-300" />
-        </div>
+        {/* ドラッグ可能エリア（ハンドル＋ヘッダー） */}
+        <div
+          className="flex-shrink-0 touch-none select-none cursor-grab active:cursor-grabbing"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerEnd}
+          onPointerCancel={handlePointerEnd}
+        >
+          {/* ドラッグハンドル */}
+          <div className="flex justify-center pt-3 pb-1">
+            <div className="w-10 h-1 rounded-full bg-gray-300" />
+          </div>
 
-        {/* シートヘッダー（区切り線なし） */}
-        <div className="relative flex items-center justify-center px-5 pt-2 pb-3 flex-shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="閉じる"
-            className="absolute left-5 w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-700 transition"
-          >
-            <X className="w-4 h-4" />
-          </button>
-          <h3 className="text-base font-bold text-gray-900">{title}</h3>
+          {/* シートヘッダー（区切り線なし） */}
+          <div className="relative flex items-center justify-center px-5 pt-2 pb-3">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="閉じる"
+              className="absolute left-5 w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-700 transition"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <h3 className="text-base font-bold text-gray-900">{title}</h3>
+          </div>
         </div>
 
         {/* シート本文 */}
@@ -304,40 +339,17 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
 
-  // 合算された追加済みカードリスト（リストシートでのみ表示）
+  // 追加済みカードリスト（リストシートでのみ表示）
   const [stagedCards, setStagedCards] = useState<CardRow[]>([]);
-  // 手動インポート用の下書き行（追加後は空にリセット）
-  const [manualDraftRows, setManualDraftRows] = useState<CardRow[]>(() => [
-    createEmptyManualRow(),
-  ]);
-  // 自動インポート用の下書きテキスト（追加後は空にリセット）
+  // 「手動で追加」用の下書きテキスト（追加後は空にリセット）
   const [importText, setImportText] = useState('');
 
   const isNewDeck = selectedDeckId === NEW_DECK_VALUE;
 
-  const autoCardCount = useMemo(
+  const totalCardCount = useMemo(
     () =>
-      stagedCards.filter(
-        (r) => r.source === 'auto' && r.term.trim() && r.definition.trim()
-      ).length,
+      stagedCards.filter((r) => r.term.trim() && r.definition.trim()).length,
     [stagedCards]
-  );
-
-  const manualCardCount = useMemo(
-    () =>
-      stagedCards.filter(
-        (r) => r.source === 'manual' && r.term.trim() && r.definition.trim()
-      ).length,
-    [stagedCards]
-  );
-
-  const totalCardCount = autoCardCount + manualCardCount;
-
-  const validManualDraftCount = useMemo(
-    () =>
-      manualDraftRows.filter((r) => r.term.trim() && r.definition.trim())
-        .length,
-    [manualDraftRows]
   );
 
   // ==========================================
@@ -441,47 +453,7 @@ export const AddModal: React.FC<AddModalProps> = ({
     storyWpmMode,
   ]);
 
-  // --- 手動インポート下書き操作 ---
-  const handleAddManualDraftRow = () => {
-    setManualDraftRows((prev) => [...prev, createEmptyManualRow()]);
-  };
-
-  const handleDeleteManualDraftRow = (id: string) => {
-    if (manualDraftRows.length <= 1) {
-      setManualDraftRows([createEmptyManualRow()]);
-      return;
-    }
-    setManualDraftRows((prev) => prev.filter((row) => row.id !== id));
-  };
-
-  const handleManualDraftChange = (
-    id: string,
-    field: 'term' | 'definition',
-    value: string
-  ) => {
-    setManualDraftRows((prev) =>
-      prev.map((row) => (row.id === id ? { ...row, [field]: value } : row))
-    );
-  };
-
-  const handleApplyManualImport = () => {
-    const validRows = manualDraftRows
-      .filter((r) => r.term.trim() && r.definition.trim())
-      .map((r) => ({
-        id: `manual-${Date.now()}-${Math.random()}`,
-        term: r.term.trim(),
-        definition: r.definition.trim(),
-        source: 'manual' as const,
-      }));
-
-    if (validRows.length === 0) return;
-
-    setStagedCards((prev) => [...prev, ...validRows]);
-    setManualDraftRows([createEmptyManualRow()]);
-    setActiveSheet(null);
-  };
-
-  // --- 合算リスト操作 ---
+  // --- リスト操作 ---
   const handleStagedCardChange = (
     id: string,
     field: 'term' | 'definition',
@@ -528,8 +500,8 @@ export const AddModal: React.FC<AddModalProps> = ({
     }
   };
 
-  // --- 自動インポート操作 ---
-  const handleApplyAutoImport = () => {
+  // --- 手動で追加（テキストから一括取り込み） ---
+  const handleApplyManualAdd = () => {
     if (!importText.trim()) return;
     const lines = importText.split('\n');
     const newRows: CardRow[] = [];
@@ -546,10 +518,9 @@ export const AddModal: React.FC<AddModalProps> = ({
 
       if (parts.length >= 2) {
         newRows.push({
-          id: `auto-${Date.now()}-${Math.random()}`,
+          id: `card-${Date.now()}-${Math.random()}`,
           term: parts[0].trim(),
           definition: parts.slice(1).join(' ').trim(),
-          source: 'auto',
         });
       }
     }
@@ -913,41 +884,21 @@ export const AddModal: React.FC<AddModalProps> = ({
                   </div>
                 </button>
 
-                {/* 2. 自動インポート */}
+                {/* 2. 手動で追加 */}
                 <button
                   type="button"
-                  onClick={() => setActiveSheet('flashcard-auto-import')}
+                  onClick={() => setActiveSheet('flashcard-manual-add')}
                   className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
                     <FileText className="w-5 h-5 text-gray-700 flex-shrink-0" />
                     <span className="text-sm font-medium text-gray-900">
-                      自動インポート
+                      手動で追加
                     </span>
                   </div>
                   <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
                     <span className="text-sm truncate font-mono">
-                      {autoCardCount}枚
-                    </span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                  </div>
-                </button>
-
-                {/* 3. 手動インポート */}
-                <button
-                  type="button"
-                  onClick={() => setActiveSheet('flashcard-manual-import')}
-                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
-                >
-                  <div className="flex items-center space-x-3.5 min-w-0">
-                    <SquarePen className="w-5 h-5 text-gray-700 flex-shrink-0" />
-                    <span className="text-sm font-medium text-gray-900">
-                      手動インポート
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
-                    <span className="text-sm truncate font-mono">
-                      {manualCardCount}枚
+                      {totalCardCount}枚
                     </span>
                     <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                   </div>
@@ -1201,20 +1152,20 @@ export const AddModal: React.FC<AddModalProps> = ({
             <>
               <button
                 type="button"
+                onClick={() => handleSaveCards(false)}
+                disabled={totalCardCount === 0}
+                className="flex-1 py-3.5 px-5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 font-semibold text-sm shadow-sm transition active:scale-[0.98]"
+              >
+                {totalCardCount}枚のカードを生成する
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveSheet('flashcard-list')}
                 aria-label="追加済みリストを開く"
                 className="py-3.5 px-4 rounded-full bg-white hover:bg-gray-50 border border-gray-200/80 text-gray-800 font-semibold text-sm shadow-sm flex items-center justify-center space-x-1.5 flex-shrink-0 transition active:scale-[0.98]"
               >
                 <List className="w-4 h-4 text-gray-700" />
                 <span>リスト</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSaveCards(false)}
-                disabled={totalCardCount === 0}
-                className="flex-1 py-3.5 px-5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 font-semibold text-sm shadow-sm transition active:scale-[0.98]"
-              >
-                {totalCardCount}枚のカードを生成する
               </button>
             </>
           ) : (
@@ -1291,10 +1242,10 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       </BottomSheet>
 
-      {/* フラッシュカード: 自動インポートシート */}
+      {/* フラッシュカード: 手動で追加シート */}
       <BottomSheet
-        isOpen={activeSheet === 'flashcard-auto-import'}
-        title="自動インポート"
+        isOpen={activeSheet === 'flashcard-manual-add'}
+        title="手動で追加"
         onClose={() => setActiveSheet(null)}
       >
         <div className="space-y-4">
@@ -1310,7 +1261,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           />
           <button
             type="button"
-            onClick={handleApplyAutoImport}
+            onClick={handleApplyManualAdd}
             disabled={!importText.trim()}
             className="w-full py-3.5 bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 text-sm font-semibold rounded-full transition active:scale-[0.98]"
           >
@@ -1319,93 +1270,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       </BottomSheet>
 
-      {/* フラッシュカード: 手動インポートシート（追加後は空にリセット・画面上部ギリギリまで展開） */}
-      <BottomSheet
-        isOpen={activeSheet === 'flashcard-manual-import'}
-        title="手動インポート"
-        onClose={() => setActiveSheet(null)}
-        fullHeight
-      >
-        <div className="space-y-3.5 pb-4">
-          {manualDraftRows.map((row) => (
-            <div
-              key={row.id}
-              className="bg-[#F7F8FA] border border-gray-200/70 rounded-3xl p-4"
-            >
-              <div className="flex items-center justify-end mb-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleDeleteManualDraftRow(row.id)}
-                  className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition"
-                  title="このカードを削除"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <div className="mb-1 pl-1">
-                    <span className="text-[11px] font-semibold text-gray-500">
-                      表面
-                    </span>
-                  </div>
-                  <input
-                    type="text"
-                    placeholder="表を入力"
-                    value={row.term}
-                    onChange={(e) =>
-                      handleManualDraftChange(row.id, 'term', e.target.value)
-                    }
-                    className="w-full bg-white border border-gray-200 rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] transition"
-                  />
-                </div>
-
-                <div>
-                  <div className="mb-1 pl-1">
-                    <span className="text-[11px] font-semibold text-gray-500">
-                      裏面
-                    </span>
-                  </div>
-                  <input
-                    type="text"
-                    placeholder="裏を入力"
-                    value={row.definition}
-                    onChange={(e) =>
-                      handleManualDraftChange(
-                        row.id,
-                        'definition',
-                        e.target.value
-                      )
-                    }
-                    className="w-full bg-white border border-gray-200 rounded-2xl px-3.5 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] transition"
-                  />
-                </div>
-              </div>
-            </div>
-          ))}
-
-          <button
-            type="button"
-            onClick={handleAddManualDraftRow}
-            className="w-full py-3.5 rounded-3xl bg-white hover:bg-[#EDF6FF] border border-dashed border-gray-300 hover:border-[#8AC7FF] text-gray-700 font-semibold text-sm flex items-center justify-center space-x-2 transition active:scale-[0.99]"
-          >
-            <Plus className="w-4 h-4 stroke-[2.5]" />
-            <span>カードを追加する</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleApplyManualImport}
-            disabled={validManualDraftCount === 0}
-            className="w-full py-3.5 bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 text-sm font-semibold rounded-full transition active:scale-[0.98]"
-          >
-            リストに追加する
-          </button>
-        </div>
-      </BottomSheet>
-
-      {/* フラッシュカード: 合算リストシート（最上部まで展開・ここでのみ合算リストを表示） */}
+      {/* フラッシュカード: 追加済みリストシート（最上部まで展開） */}
       <BottomSheet
         isOpen={activeSheet === 'flashcard-list'}
         title={`単語リスト（${totalCardCount}枚）`}
@@ -1423,10 +1288,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 key={row.id}
                 className="bg-[#F7F8FA] border border-gray-200/70 rounded-3xl p-4"
               >
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[11px] font-semibold text-gray-400 pl-1">
-                    {row.source === 'auto' ? '自動' : '手動'}
-                  </span>
+                <div className="flex items-center justify-end mb-1.5">
                   <button
                     type="button"
                     onClick={() => handleDeleteStagedCard(row.id)}
