@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import type { AppSettings, DictionaryEntry, StoryCefrLevelType } from '../types';
+import { callGeminiJson, requireGeminiApiKey } from './geminiClient';
 
 const CEFR_CACHE_TTL_MS = 30_000;
 const cefrListeners = new Set<() => void>();
@@ -131,47 +132,21 @@ async function estimateCefrWithGemini(
   contextSentence: string,
   apiKey: string
 ): Promise<StoryCefrLevelType | undefined> {
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [
-            {
-              text: 'あなたは英語語彙レベル判定の専門家です。与えられた英単語・熟語のCEFRレベルを判定し、{"cefr":"B2"} のJSON形式のみで返してください。値は A1, A2, B1, B2, C1, C2 のいずれか1つにしてください。',
-            },
-          ],
-        },
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: `単語: ${normalizedWord}${
-                  contextSentence ? `\n文脈: ${contextSentence}` : ''
-                }`,
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: 'minimal' },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) return undefined;
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
-  const parsed = JSON.parse(rawJson);
-  return sanitizeCefrLevel(parsed.cefr);
+  try {
+    const parsed = await callGeminiJson<{ cefr?: string }>({
+      apiKey,
+      model: 'gemini-3.5-flash-lite',
+      systemPrompt:
+        'あなたは英語語彙レベル判定の専門家です。与えられた英単語・熟語のCEFRレベルを判定し、{"cefr":"B2"} のJSON形式のみで返してください。値は A1, A2, B1, B2, C1, C2 のいずれか1つにしてください。',
+      userPrompt: `単語: ${normalizedWord}${
+        contextSentence ? `\n文脈: ${contextSentence}` : ''
+      }`,
+      thinkingLevel: 'minimal',
+    });
+    return sanitizeCefrLevel(parsed.cefr);
+  } catch {
+    return undefined;
+  }
 }
 
 export async function lookupWordWithGemini(
@@ -239,10 +214,7 @@ export async function lookupWordWithGemini(
   }
 
   // 2. 未登録時のみ Gemini API で生成（見出し語・品詞・CEFR・意味・一言コアイメージ）
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを登録してください。');
-  }
+  const apiKey = requireGeminiApiKey(settings);
 
   const systemPrompt = `あなたは英語学習者向けの優れた英和辞典編集者です。
 指定された英単語（または熟語）について、日本の学習者が直感的に理解できる簡潔な辞書データをJSON形式で生成してください。
@@ -261,33 +233,13 @@ export async function lookupWordWithGemini(
     contextSentence ? `\n文脈: ${contextSentence}` : ''
   }`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: 'minimal' },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
-  const parsed = JSON.parse(rawJson);
+  const parsed = await callGeminiJson<any>({
+    apiKey,
+    model: 'gemini-3.5-flash-lite',
+    systemPrompt,
+    userPrompt,
+    thinkingLevel: 'minimal',
+  });
 
   const entry: DictionaryEntry = {
     word: normalized,
@@ -337,3 +289,4 @@ export async function lookupWordWithGemini(
 
   return { entry, fromCache: false };
 }
+

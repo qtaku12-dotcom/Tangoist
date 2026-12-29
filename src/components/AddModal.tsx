@@ -2572,4 +2572,3 @@ export const AddModal: React.FC<AddModalProps> = ({
     </div>
   );
 };
-

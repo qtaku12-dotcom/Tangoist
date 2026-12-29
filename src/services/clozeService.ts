@@ -1,4 +1,5 @@
 import type { AppSettings, Flashcard } from '../types';
+import { callGeminiJson, requireGeminiApiKey } from './geminiClient';
 
 export interface ClozeCardData {
   cardId: string;
@@ -16,10 +17,7 @@ export async function generateClozeCard(
   card: Flashcard,
   settings: AppSettings
 ): Promise<ClozeCardData> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを登録してください。');
-  }
+  const apiKey = requireGeminiApiKey(settings);
 
   const systemPrompt = `You are an expert English teacher designing cloze flashcards for Japanese learners.
 Given a target English word/phrase and its Japanese meaning, create a concise, natural example sentence and a short learner's-dictionary-style English definition.
@@ -40,33 +38,13 @@ Given a target English word/phrase and its Japanese meaning, create a concise, n
 
   const userPrompt = `Target word: ${card.term}\nMeaning (reference): ${card.definition}`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: 'minimal' },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text ||
-    '{}';
-  const parsed = JSON.parse(rawJson);
+  const parsed = await callGeminiJson<any>({
+    apiKey,
+    model: 'gemini-3.5-flash-lite',
+    systemPrompt,
+    userPrompt,
+    thinkingLevel: 'minimal',
+  });
 
   return {
     cardId: card.id,

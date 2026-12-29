@@ -27,6 +27,7 @@ import {
   subscribePushNotification,
   unsubscribePushNotification,
 } from '../services/pushService';
+import { testGeminiConnection } from '../services/geminiClient';
 
 interface SettingsTabProps {
   settings: AppSettings;
@@ -94,24 +95,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setLlmTestStatus('testing');
     setLlmTestMessage('');
     try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
-          }),
-        }
-      );
-
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(
-          errData?.error?.message || `HTTPエラー (${res.status})`
-        );
-      }
-
+      await testGeminiConnection(apiKey);
       setLlmTestStatus('success');
       setLlmTestMessage('接続成功：Gemini API が利用可能です');
     } catch (err: any) {

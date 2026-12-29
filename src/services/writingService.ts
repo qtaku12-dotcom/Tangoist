@@ -7,6 +7,7 @@ import type {
   WritingTargetWord,
   WritingWordLimitType,
 } from '../types';
+import { callGeminiJson, requireGeminiApiKey } from './geminiClient';
 
 export const WORD_LIMIT_LABELS: Record<
   WritingWordLimitType,
@@ -36,12 +37,6 @@ export const WORD_LIMIT_LABELS: Record<
   },
 };
 
-function getThinkingLevel(model: StoryModelType): 'minimal' | 'low' | 'medium' {
-  if (model === 'gemini-3.5-flash-lite') return 'minimal';
-  if (model === 'gemini-3.8-flash') return 'medium';
-  return 'low';
-}
-
 /**
  * ターゲット単語（1〜2語）をユーザー自身が回答内で自然に使いたくなる英語のQuestionを生成
  */
@@ -51,10 +46,7 @@ export async function generateWritingPrompt(
   model: StoryModelType,
   settings: AppSettings
 ): Promise<WritingPrompt> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを設定してください。');
-  }
+  const apiKey = requireGeminiApiKey(settings);
 
   const targetWords: WritingTargetWord[] = selectedCards.map((c) => ({
     id: c.id,
@@ -86,32 +78,12 @@ Create a realistic, thought-provoking English opinion question designed so that 
 
   const userPrompt = `Required target words the student must use in their answer:\n${wordListText}\n\nLength guideline for the student's opinion: ${limitInfo.promptInstruction}`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: getThinkingLevel(model) },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text || '{}';
-  const parsed = JSON.parse(rawJson);
+  const parsed = await callGeminiJson<any>({
+    apiKey,
+    model,
+    systemPrompt,
+    userPrompt,
+  });
 
   if (!parsed.promptEn) {
     throw new Error('問題文の生成に失敗しました。もう一度お試しください。');
@@ -137,10 +109,7 @@ export async function evaluateWritingAnswer(
   model: StoryModelType,
   settings: AppSettings
 ): Promise<WritingFeedback> {
-  const apiKey = settings.geminiApiKey?.trim();
-  if (!apiKey) {
-    throw new Error('設定画面で Gemini APIキーを設定してください。');
-  }
+  const apiKey = requireGeminiApiKey(settings);
 
   const actualWordCount = userText
     .trim()
@@ -210,32 +179,14 @@ ${limitInfo.label} (Student's word count: ${actualWordCount} words)
 【Student's Opinion】
 ${userText.trim()}`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: 'low' },
-        },
-      }),
-    }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`添削APIエラー: ${errText}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson =
-    parts.find((p: any) => !p.thought && typeof p.text === 'string')?.text || '{}';
-  const parsed = JSON.parse(rawJson);
+  const parsed = await callGeminiJson<any>({
+    apiKey,
+    model,
+    systemPrompt,
+    userPrompt,
+    thinkingLevel: 'low',
+    errorPrefix: '添削APIエラー',
+  });
 
   return {
     score: Math.max(0, Math.min(100, Math.round(Number(parsed.score) || 75))),
