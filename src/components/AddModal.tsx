@@ -23,7 +23,6 @@ import {
   List,
   Camera,
   ImagePlus,
-  PenLine,
   Plus,
 } from 'lucide-react';
 import type {
@@ -587,9 +586,6 @@ export const AddModal: React.FC<AddModalProps> = ({
 
   // 追加済みカードリスト
   const [stagedCards, setStagedCards] = useState<CardRow[]>([]);
-  // 「手書き」一括貼り付け用の下書きテキスト
-  const [importText, setImportText] = useState('');
-  const [showHandwriteInput, setShowHandwriteInput] = useState(false);
 
   // カメラ・写真から追加用ステート
   const [selectedImages, setSelectedImages] = useState<SelectedImageItem[]>([]);
@@ -778,43 +774,6 @@ export const AddModal: React.FC<AddModalProps> = ({
       case 'none':
         return 'オフ';
     }
-  };
-
-  // --- 手書き（テキストから一括取り込み） ---
-  const handleApplyManualAdd = () => {
-    if (!importText.trim()) return;
-    const lines = importText.split('\n');
-    const newRows: CardRow[] = [];
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-
-      let parts: string[] = [];
-      if (trimmed.includes('\t')) parts = trimmed.split('\t');
-      else if (trimmed.includes(' - ')) parts = trimmed.split(' - ');
-      else if (trimmed.includes(',')) parts = trimmed.split(',');
-      else if (trimmed.includes(':')) parts = trimmed.split(':');
-
-      if (parts.length >= 2) {
-        newRows.push({
-          id: `card-${Date.now()}-${Math.random()}`,
-          term: parts[0].trim(),
-          definition: parts.slice(1).join(' ').trim(),
-        });
-      }
-    }
-
-    if (newRows.length === 0) {
-      alert(
-        '有効なデータが見つかりませんでした。「表 [タブまたはカンマ] 裏」の形式で入力してください。'
-      );
-      return;
-    }
-
-    setStagedCards((prev) => [...prev, ...newRows]);
-    setImportText('');
-    setShowHandwriteInput(false);
   };
 
   // --- カメラ・写真から追加 ---
@@ -1697,7 +1656,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             setActiveSheet(null);
           }
         }}
-        fixedHeader={
+                fixedHeader={
           <div className="space-y-3">
             {/* 非表示ファイルインプット */}
             <input
@@ -1717,22 +1676,8 @@ export const AddModal: React.FC<AddModalProps> = ({
               className="hidden"
             />
 
-            {/* 手書き / カメラ / 写真 ボタン（上部固定） */}
-            <div className="grid grid-cols-3 gap-2.5">
-              <button
-                type="button"
-                disabled={isExtractingImages}
-                onClick={() => setShowHandwriteInput((prev) => !prev)}
-                className={`flex flex-col items-center justify-center gap-1.5 py-3.5 px-2 rounded-2xl border transition active:scale-[0.98] disabled:opacity-50 ${
-                  showHandwriteInput
-                    ? 'bg-[#D8EEFF] border-[#7BBFFF] text-gray-900'
-                    : 'bg-[#F7F8FA] hover:bg-[#EAF4FF] border-gray-200/80 text-gray-800'
-                }`}
-              >
-                <PenLine className="w-5 h-5 text-gray-700" />
-                <span className="text-xs font-semibold">手書き</span>
-              </button>
-
+            {/* カメラ / 写真 ボタン（上部固定） */}
+            <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
                 disabled={isExtractingImages}
@@ -1753,27 +1698,6 @@ export const AddModal: React.FC<AddModalProps> = ({
                 <span className="text-xs font-semibold">写真</span>
               </button>
             </div>
-
-            {/* 手書き（テキスト一括貼り付け）エリア */}
-            {showHandwriteInput && (
-              <div className="space-y-2.5 pt-1">
-                <textarea
-                  value={importText}
-                  onChange={(e) => setImportText(e.target.value)}
-                  rows={4}
-                  placeholder={`apple\tりんご\nbanana\tバナナ`}
-                  className="w-full font-mono text-xs bg-[#F7F8FA] border border-gray-200 rounded-2xl p-3 text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] focus:bg-white transition"
-                />
-                <button
-                  type="button"
-                  onClick={handleApplyManualAdd}
-                  disabled={!importText.trim()}
-                  className="w-full py-2.5 bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 text-xs font-semibold rounded-full transition active:scale-[0.98]"
-                >
-                  リストに追加する
-                </button>
-              </div>
-            )}
 
             {/* 選択済み画像プレビュー＆読み取りボタン */}
             {selectedImages.length > 0 && (
