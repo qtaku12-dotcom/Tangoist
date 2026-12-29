@@ -703,31 +703,40 @@ export const AddModal: React.FC<AddModalProps> = ({
   return (
     <div className="min-h-full bg-[#F7F8FA] text-gray-900">
       {/* ==========================================
-          上部オーバーレイ（2択ピル型セグメントボタン）
+          1. 最上部ヘッダー（スクロールで上に押し出される）
          ========================================== */}
-      <div className="sticky top-0 z-30 pointer-events-none bg-gradient-to-b from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-3 pb-4 px-4 sm:px-6">
-        <div className="max-w-2xl mx-auto flex items-center gap-2.5 pointer-events-auto">
-          {onClose ? (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="戻る"
-              className="w-10 h-10 rounded-full bg-white/95 hover:bg-white border border-gray-200/70 shadow-xs flex items-center justify-center text-gray-700 flex-shrink-0 transition active:scale-95"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-          ) : onOpenSidebar ? (
-            <button
-              type="button"
-              onClick={onOpenSidebar}
-              aria-label="メニューを開く"
-              className="w-10 h-10 rounded-full bg-white/95 hover:bg-white border border-gray-200/70 shadow-xs flex items-center justify-center text-gray-700 flex-shrink-0 transition active:scale-95"
-            >
-              <Menu className="w-4 h-4" />
-            </button>
-          ) : null}
+      <div className="px-4 sm:px-6 pt-3 pb-1 max-w-2xl mx-auto flex items-center space-x-2">
+        {onClose ? (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="戻る"
+            className="p-2 -ml-2 rounded-full text-gray-700 hover:text-gray-900 hover:bg-gray-200/70 transition active:scale-95 flex-shrink-0"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+        ) : onOpenSidebar ? (
+          <button
+            type="button"
+            onClick={onOpenSidebar}
+            aria-label="サイドバーを開く"
+            className="md:hidden p-2 -ml-2 rounded-full text-gray-700 hover:text-gray-900 hover:bg-gray-200/70 transition active:scale-95 flex-shrink-0"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+        ) : null}
 
-          <div className="flex-1 grid grid-cols-2 bg-[#E9ECEF]/95 backdrop-blur-sm p-1 rounded-full shadow-xs">
+        <h1 className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight truncate">
+          新規作成
+        </h1>
+      </div>
+
+      {/* ==========================================
+          2. ピル型セグメントボタン（スクロール時に最上部に固定）
+         ========================================== */}
+      <div className="sticky top-0 z-30 pointer-events-none bg-gradient-to-b from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-2 pb-3 px-4 sm:px-6">
+        <div className="max-w-2xl mx-auto pointer-events-auto">
+          <div className="grid grid-cols-2 bg-[#E9ECEF]/95 backdrop-blur-sm p-1 rounded-full">
             <button
               type="button"
               onClick={() => setActiveSubTab('flashcard')}
@@ -755,7 +764,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       </div>
 
       {/* ==========================================
-          メインコンテンツ（フラット画面）
+          3. メインコンテンツ（フラット画面）
          ========================================== */}
       <div className="space-y-4 pb-32 pt-1 px-4 sm:px-6 max-w-2xl mx-auto">
         {activeSubTab === 'flashcard' ? (
