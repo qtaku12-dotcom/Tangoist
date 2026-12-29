@@ -22,6 +22,8 @@ import {
   Menu,
   ArrowLeft,
   List,
+  Camera,
+  ImagePlus,
 } from 'lucide-react';
 import type {
   Deck,
@@ -103,6 +105,12 @@ export interface CardRow {
   definition: string;
 }
 
+interface SelectedImageItem {
+  id: string;
+  file: File;
+  previewUrl: string;
+}
+
 type TTSMode = 'front' | 'back' | 'both' | 'none';
 type CreateSubTab = 'flashcard' | 'story';
 type TargetCefrFilterValue = StoryCefrLevelType | 'UNSET';
@@ -116,6 +124,7 @@ type BottomSheetType =
   | 'flashcard-tts'
   | 'flashcard-tts-model'
   | 'flashcard-manual-add'
+  | 'flashcard-image-import'
   | 'flashcard-list';
 
 const NEW_DECK_VALUE = '__new__';
@@ -155,6 +164,9 @@ const STORY_MODEL_OPTIONS: {
     description: '軽量・高速にストーリーを生成します',
   },
 ];
+
+// 画像OCR用に使用するGemini APIモデルID（必要に応じてstoryService側のマッピングに合わせて調整してください）
+const IMAGE_OCR_GEMINI_MODEL = 'gemini-2.5-flash';
 
 const LENGTH_OPTIONS: { value: number; label: string }[] = [
   { value: 250, label: '短め' },
@@ -241,6 +253,170 @@ function matchesStatusFilter(
  */
 function calculateAutoTargetWordCount(totalLength: number): number {
   return Math.max(1, Math.round(totalLength * 0.02));
+}
+
+/**
+ * 画像を長辺 maxDimension px 以下にリサイズし、JPEG Base64文字列へ変換
+ */
+async function resizeImageToBase64(
+  file: File,
+  maxDimension = 1600,
+  quality = 0.8
+): Promise<{ mimeType: string; data: string }> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+
+    img.onload = () => {
+      try {
+        let { width, height } = img;
+        if (width > maxDimension || height > maxDimension) {
+          if (width >= height) {
+            height = Math.round((height * maxDimension) / width);
+            width = maxDimension;
+          } else {
+            width = Math.round((width * maxDimension) / height);
+            height = maxDimension;
+          }
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          throw new Error('画像の変換に失敗しました。');
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        const base64Data = dataUrl.split(',')[1];
+        if (!base64Data) {
+          throw new Error('画像データの生成に失敗しました。');
+        }
+        resolve({ mimeType: 'image/jpeg', data: base64Data });
+      } catch (err) {
+        reject(err);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error(`画像の読み込みに失敗しました: ${file.name}`));
+    };
+
+    img.src = objectUrl;
+  });
+}
+
+/**
+ * Gemini API を使って画像からフラッシュカード（表・裏）を抽出
+ */
+async function extractCardsFromImages(
+  files: File[],
+  apiKey: string
+): Promise<{ term: string; definition: string }[]> {
+  const imageParts = await Promise.all(
+    files.map(async (file) => {
+      const { mimeType, data } = await resizeImageToBase64(file);
+      return {
+        inline_data: {
+          mime_type: mimeType,
+          data,
+        },
+      };
+    })
+  );
+
+  const prompt = [
+    '添付された画像（単語帳、ノート、プリント、スクリーンショット等）から、学習用の単語・表現とその意味（訳・解説）のペアをすべて抽出してください。',
+    'ルール:',
+    '- term に表面（英単語・熟語・用語など）、definition に裏面（日本語訳・意味など）を入れてください。',
+    '- 単語番号やページ番号、見出しなどの不要な文字は除外してください。',
+    '- 読み取れないノイズや意味のない文字列は含めないでください。',
+    '- 必ず指定のJSON配列形式で返してください。',
+  ].join('\n');
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${IMAGE_OCR_GEMINI_MODEL}:generateContent?key=${encodeURIComponent(
+    apiKey.trim()
+  )}`;
+
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [
+        {
+          parts: [{ text: prompt }, ...imageParts],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              term: { type: 'STRING' },
+              definition: { type: 'STRING' },
+            },
+            required: ['term', 'definition'],
+          },
+        },
+      },
+    }),
+  });
+
+  if (!response.ok) {
+    let detail = '';
+    try {
+      const errJson = await response.json();
+      detail = errJson?.error?.message || '';
+    } catch {
+      // ignore
+    }
+    throw new Error(
+      detail
+        ? `画像からの読み取りに失敗しました: ${detail}`
+        : `画像からの読み取りに失敗しました (HTTP ${response.status})`
+    );
+  }
+
+  const json = await response.json();
+  const rawText: string | undefined =
+    json?.candidates?.[0]?.content?.parts?.[0]?.text;
+
+  if (!rawText) {
+    throw new Error('画像から単語を抽出できませんでした。');
+  }
+
+  const cleaned = rawText
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
+
+  const parsed = JSON.parse(cleaned);
+  if (!Array.isArray(parsed)) {
+    throw new Error('抽出結果の形式が不正でした。');
+  }
+
+  return parsed
+    .filter(
+      (item): item is { term: string; definition: string } =>
+        item &&
+        typeof item.term === 'string' &&
+        typeof item.definition === 'string' &&
+        item.term.trim().length > 0 &&
+        item.definition.trim().length > 0
+    )
+    .map((item) => ({
+      term: item.term.trim(),
+      definition: item.definition.trim(),
+    }));
 }
 
 interface BottomSheetProps {
@@ -340,7 +516,7 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
               aria-label="閉じる"
               className="absolute left-5 w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-700 transition"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4"/>
             </button>
             <h3 className="text-base font-bold text-gray-900">{title}</h3>
           </div>
@@ -404,6 +580,27 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [stagedCards, setStagedCards] = useState<CardRow[]>([]);
   // 「手動で追加」用の下書きテキスト（追加後は空にリセット）
   const [importText, setImportText] = useState('');
+
+  // 「カメラ・写真から追加」用ステート
+  const [selectedImages, setSelectedImages] = useState<SelectedImageItem[]>([]);
+  const [isExtractingImages, setIsExtractingImages] = useState(false);
+  const [imageImportError, setImageImportError] = useState<string | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const selectedImagesRef = useRef<SelectedImageItem[]>([]);
+
+  useEffect(() => {
+    selectedImagesRef.current = selectedImages;
+  }, [selectedImages]);
+
+  // アンマウント時にプレビューURLを解放
+  useEffect(() => {
+    return () => {
+      selectedImagesRef.current.forEach((item) =>
+        URL.revokeObjectURL(item.previewUrl)
+      );
+    };
+  }, []);
 
   const isNewDeck = selectedDeckId === NEW_DECK_VALUE;
 
@@ -596,6 +793,91 @@ export const AddModal: React.FC<AddModalProps> = ({
     setStagedCards((prev) => [...prev, ...newRows]);
     setImportText('');
     setActiveSheet(null);
+  };
+
+  // --- カメラ・写真から追加 ---
+  const handleImageFilesSelected = (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+
+    setImageImportError(null);
+    const newItems: SelectedImageItem[] = Array.from(fileList)
+      .filter((file) => file.type.startsWith('image/'))
+      .map((file) => ({
+        id: `img-${Date.now()}-${Math.random()}`,
+        file,
+        previewUrl: URL.createObjectURL(file),
+      }));
+
+    if (newItems.length > 0) {
+      setSelectedImages((prev) => [...prev, ...newItems]);
+    }
+    // 同じファイルを再度選択できるようにリセット
+    e.target.value = '';
+  };
+
+  const handleRemoveSelectedImage = (id: string) => {
+    setSelectedImages((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target) {
+        URL.revokeObjectURL(target.previewUrl);
+      }
+      return prev.filter((item) => item.id !== id);
+    });
+  };
+
+  const clearSelectedImages = () => {
+    setSelectedImages((prev) => {
+      prev.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+      return [];
+    });
+  };
+
+  const handleExtractCardsFromImages = async () => {
+    setImageImportError(null);
+
+    if (!settings.geminiApiKey?.trim()) {
+      setImageImportError('設定画面で Gemini APIキーを登録してください。');
+      return;
+    }
+
+    if (selectedImages.length === 0) {
+      return;
+    }
+
+    setIsExtractingImages(true);
+    try {
+      const extracted = await extractCardsFromImages(
+        selectedImages.map((item) => item.file),
+        settings.geminiApiKey
+      );
+
+      if (extracted.length === 0) {
+        setImageImportError(
+          '画像から単語と意味のペアを見つけられませんでした。文字がはっきり写った画像でお試しください。'
+        );
+        return;
+      }
+
+      const newRows: CardRow[] = extracted.map((item) => ({
+        id: `card-${Date.now()}-${Math.random()}`,
+        term: item.term,
+        definition: item.definition,
+      }));
+
+      setStagedCards((prev) => [...prev, ...newRows]);
+      clearSelectedImages();
+      // 抽出結果を確認・修正できるようにリストシートを開く
+      setActiveSheet('flashcard-list');
+    } catch (err: any) {
+      setImageImportError(
+        err?.message || '画像からの単語抽出に失敗しました。'
+      );
+    } finally {
+      setIsExtractingImages(false);
+    }
   };
 
   const handleSaveCards = (autoStudy = false) => {
@@ -842,7 +1124,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             aria-label="戻る"
             className="p-2 -ml-2 rounded-full text-gray-700 hover:text-gray-900 hover:bg-gray-200/70 transition active:scale-95 flex-shrink-0"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="w-5 h-5"/>
           </button>
         ) : onOpenSidebar ? (
           <button
@@ -851,7 +1133,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             aria-label="サイドバーを開く"
             className="md:hidden p-2 -ml-2 rounded-full text-gray-700 hover:text-gray-900 hover:bg-gray-200/70 transition active:scale-95 flex-shrink-0"
           >
-            <Menu className="w-5 h-5" />
+            <Menu className="w-5 h-5"/>
           </button>
         ) : null}
 
@@ -904,7 +1186,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             {/* フォルダ選択ドロップダウンのみ */}
             <div className="space-y-2.5">
               <div className="relative">
-                <Folder className="w-4 h-4 text-gray-500 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Folder className="w-4 h-4 text-gray-500 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"/>
                 <select
                   value={selectedDeckId}
                   onChange={(e) => setSelectedDeckId(e.target.value)}
@@ -918,7 +1200,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     </option>
                   ))}
                 </select>
-                <ChevronDown className="w-4 h-4 text-gray-400 absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <ChevronDown className="w-4 h-4 text-gray-400 absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none"/>
               </div>
 
               {isNewDeck && (
@@ -954,9 +1236,9 @@ export const AddModal: React.FC<AddModalProps> = ({
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
                     {currentMode !== 'none' ? (
-                      <Volume2 className="w-5 h-5 text-gray-700 flex-shrink-0" />
+                      <Volume2 className="w-5 h-5 text-gray-700 flex-shrink-0"/>
                     ) : (
-                      <VolumeX className="w-5 h-5 text-gray-400 flex-shrink-0" />
+                      <VolumeX className="w-5 h-5 text-gray-400 flex-shrink-0"/>
                     )}
                     <span className="text-sm font-medium text-gray-900">
                       発音
@@ -966,7 +1248,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     <span className="text-sm truncate">
                       {getModeLabel(currentMode)}
                     </span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
                   </div>
                 </button>
 
@@ -977,7 +1259,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
-                    <PronunciationModelIcon className="w-6 h-6 text-gray-700 flex-shrink-0" />
+                    <PronunciationModelIcon className="w-6 h-6 text-gray-700 flex-shrink-0"/>
                     <span className="text-sm font-medium text-gray-900">
                       発音モデル
                     </span>
@@ -986,7 +1268,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     <span className="text-sm truncate">
                       {selectedFlashcardTtsLabel}
                     </span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
                   </div>
                 </button>
 
@@ -997,7 +1279,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
-                    <FileText className="w-5 h-5 text-gray-700 flex-shrink-0" />
+                    <FileText className="w-5 h-5 text-gray-700 flex-shrink-0"/>
                     <span className="text-sm font-medium text-gray-900">
                       手動で追加
                     </span>
@@ -1006,7 +1288,32 @@ export const AddModal: React.FC<AddModalProps> = ({
                     <span className="text-sm truncate font-mono">
                       {totalCardCount}枚
                     </span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
+                  </div>
+                </button>
+
+                {/* 4. カメラ・写真から追加 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImageImportError(null);
+                    setActiveSheet('flashcard-image-import');
+                  }}
+                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
+                >
+                  <div className="flex items-center space-x-3.5 min-w-0">
+                    <Camera className="w-5 h-5 text-gray-700 flex-shrink-0"/>
+                    <span className="text-sm font-medium text-gray-900">
+                      カメラ・写真から追加
+                    </span>
+                  </div>
+                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
+                    <span className="text-sm truncate">
+                      {selectedImages.length > 0
+                        ? `${selectedImages.length}枚選択中`
+                        : 'AI読み取り'}
+                    </span>
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
                   </div>
                 </button>
               </div>
@@ -1034,7 +1341,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1.5">
                     <div className="flex items-center space-x-2.5">
-                      <BookOpen className="w-5 h-5 text-gray-800 flex-shrink-0" />
+                      <BookOpen className="w-5 h-5 text-gray-800 flex-shrink-0"/>
                       <span className="text-base font-bold text-gray-900">
                         通常のストーリー
                       </span>
@@ -1049,7 +1356,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     }`}
                   >
                     {!storyWpmMode && (
-                      <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                      <Check className="w-3.5 h-3.5 stroke-[2.5]"/>
                     )}
                   </div>
                 </div>
@@ -1068,7 +1375,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-1.5">
                     <div className="flex items-center space-x-2.5">
-                      <Timer className="w-5 h-5 text-gray-800 flex-shrink-0" />
+                      <Timer className="w-5 h-5 text-gray-800 flex-shrink-0"/>
                       <span className="text-base font-bold text-gray-900">
                         WPM測定ストーリー
                       </span>
@@ -1083,7 +1390,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     }`}
                   >
                     {storyWpmMode && (
-                      <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                      <Check className="w-3.5 h-3.5 stroke-[2.5]"/>
                     )}
                   </div>
                 </div>
@@ -1102,14 +1409,14 @@ export const AddModal: React.FC<AddModalProps> = ({
                   className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
-                    <Cpu className="w-5 h-5 text-gray-700 flex-shrink-0" />
+                    <Cpu className="w-5 h-5 text-gray-700 flex-shrink-0"/>
                     <span className="text-sm font-medium text-gray-900">
                       生成モデル
                     </span>
                   </div>
                   <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
                     <span className="text-sm truncate">{selectedModelLabel}</span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
                   </div>
                 </button>
 
@@ -1120,14 +1427,14 @@ export const AddModal: React.FC<AddModalProps> = ({
                   className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
-                    <PronunciationModelIcon className="w-6 h-6 text-gray-700 flex-shrink-0" />
+                    <PronunciationModelIcon className="w-6 h-6 text-gray-700 flex-shrink-0"/>
                     <span className="text-sm font-medium text-gray-900">
                       発音モデル
                     </span>
                   </div>
                   <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
                     <span className="text-sm truncate">{selectedTtsLabel}</span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
                   </div>
                 </button>
 
@@ -1138,14 +1445,14 @@ export const AddModal: React.FC<AddModalProps> = ({
                   className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
-                    <Languages className="w-5 h-5 text-gray-700 flex-shrink-0" />
+                    <Languages className="w-5 h-5 text-gray-700 flex-shrink-0"/>
                     <span className="text-sm font-medium text-gray-900">
                       CEFR
                     </span>
                   </div>
                   <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
                     <span className="text-sm truncate">{storyCefrLevel}</span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
                   </div>
                 </button>
 
@@ -1156,7 +1463,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
-                    <Clock className="w-5 h-5 text-gray-700 flex-shrink-0" />
+                    <Clock className="w-5 h-5 text-gray-700 flex-shrink-0"/>
                     <span className="text-sm font-medium text-gray-900">
                       長さ
                     </span>
@@ -1165,7 +1472,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     <span className="text-sm truncate">
                       {selectedLengthLabel}
                     </span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
                   </div>
                 </button>
 
@@ -1176,7 +1483,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
-                    <SourceIcon className="w-6 h-6 text-gray-700 flex-shrink-0" />
+                    <SourceIcon className="w-6 h-6 text-gray-700 flex-shrink-0"/>
                     <span className="text-sm font-medium text-gray-900">
                       ソース
                     </span>
@@ -1186,7 +1493,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                       {selectedDeckName}・{selectedStatusLabel}（
                       {targetStoryCards.length}語）
                     </span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
                   </div>
                 </button>
               </div>
@@ -1212,7 +1519,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             {/* 完了・エラー・警告メッセージ */}
             {storySuccessMsg && (
               <div className="flex items-center space-x-2 bg-[#D8EEFF] text-gray-900 rounded-2xl px-4 py-3 text-xs font-semibold">
-                <Check className="w-4 h-4 flex-shrink-0" />
+                <Check className="w-4 h-4 flex-shrink-0"/>
                 <span>{storySuccessMsg}</span>
               </div>
             )}
@@ -1220,7 +1527,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             {storyErrorMsg && (
               <div className="flex items-start justify-between gap-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl px-4 py-3 text-xs">
                 <div className="flex items-start space-x-2">
-                  <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                  <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5"/>
                   <span>{storyErrorMsg}</span>
                 </div>
                 <button
@@ -1228,7 +1535,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   onClick={onNavigateToSettings}
                   className="flex items-center space-x-1 font-bold text-rose-800 hover:underline flex-shrink-0"
                 >
-                  <Settings className="w-3.5 h-3.5" />
+                  <Settings className="w-3.5 h-3.5"/>
                   <span>設定へ</span>
                 </button>
               </div>
@@ -1262,7 +1569,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 aria-label="追加済みリストを開く"
                 className="py-3.5 px-4 rounded-full bg-white hover:bg-gray-50 border border-gray-200/80 text-gray-800 font-semibold text-sm shadow-sm flex items-center justify-center space-x-1.5 flex-shrink-0 transition active:scale-[0.98]"
               >
-                <List className="w-4 h-4 text-gray-700" />
+                <List className="w-4 h-4 text-gray-700"/>
                 <span>リスト</span>
               </button>
               <button
@@ -1284,7 +1591,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               >
                 {isGeneratingStory && generatingAction === 'save' ? (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <Loader2 className="w-4 h-4 animate-spin"/>
                     <span>生成中...</span>
                   </>
                 ) : (
@@ -1299,7 +1606,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               >
                 {isGeneratingStory && generatingAction === 'open' ? (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <Loader2 className="w-4 h-4 animate-spin"/>
                     <span>生成中...</span>
                   </>
                 ) : (
@@ -1311,7 +1618,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       </div>
 
-      {/* ==========================================
+            {/* ==========================================
           各設定用ボトムアップシート（区切り線なし）
          ========================================== */}
 
@@ -1406,6 +1713,145 @@ export const AddModal: React.FC<AddModalProps> = ({
             className="w-full py-3.5 bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 text-sm font-semibold rounded-full transition active:scale-[0.98]"
           >
             リストに追加する
+          </button>
+        </div>
+      </BottomSheet>
+
+      {/* フラッシュカード: カメラ・写真から追加シート */}
+      <BottomSheet
+        isOpen={activeSheet === 'flashcard-image-import'}
+        title="カメラ・写真から追加"
+        onClose={() => {
+          if (!isExtractingImages) {
+            setActiveSheet(null);
+          }
+        }}
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-gray-500 leading-relaxed">
+            単語帳・ノート・プリントなどを撮影または選択すると、AIが単語と意味のペアを自動で読み取ってリストに追加します。
+          </p>
+
+          {/* 非表示ファイルインプット */}
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handleImageFilesSelected}
+            className="hidden"
+          />
+          <input
+            ref={galleryInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            onChange={handleImageFilesSelected}
+            className="hidden"
+          />
+
+          {/* カメラ / 写真ライブラリ選択ボタン */}
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              disabled={isExtractingImages}
+              onClick={() => cameraInputRef.current?.click()}
+              className="flex flex-col items-center justify-center gap-2 py-5 px-4 rounded-2xl bg-[#F7F8FA] hover:bg-[#EAF4FF] border border-gray-200/80 text-gray-800 transition active:scale-[0.98] disabled:opacity-50"
+            >
+              <Camera className="w-6 h-6 text-gray-700" />
+              <span className="text-xs font-semibold">カメラで撮影</span>
+            </button>
+            <button
+              type="button"
+              disabled={isExtractingImages}
+              onClick={() => galleryInputRef.current?.click()}
+              className="flex flex-col items-center justify-center gap-2 py-5 px-4 rounded-2xl bg-[#F7F8FA] hover:bg-[#EAF4FF] border border-gray-200/80 text-gray-800 transition active:scale-[0.98] disabled:opacity-50"
+            >
+              <ImagePlus className="w-6 h-6 text-gray-700" />
+              <span className="text-xs font-semibold">写真を選択</span>
+            </button>
+          </div>
+
+          {/* 選択済み画像プレビュー */}
+          {selectedImages.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-gray-500">
+                  選択中の画像（{selectedImages.length}枚）
+                </span>
+                <button
+                  type="button"
+                  disabled={isExtractingImages}
+                  onClick={clearSelectedImages}
+                  className="text-xs text-gray-400 hover:text-rose-600 transition disabled:opacity-50"
+                >
+                  すべてクリア
+                </button>
+              </div>
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+                {selectedImages.map((item) => (
+                  <div
+                    key={item.id}
+                    className="relative aspect-square rounded-2xl overflow-hidden bg-gray-100 border border-gray-200/70"
+                  >
+                    <img
+                      src={item.previewUrl}
+                      alt="選択された画像"
+                      className="w-full h-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      disabled={isExtractingImages}
+                      onClick={() => handleRemoveSelectedImage(item.id)}
+                      aria-label="画像を削除"
+                      className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center transition disabled:opacity-50"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* エラーメッセージ */}
+          {imageImportError && (
+            <div className="flex items-start justify-between gap-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl px-4 py-3 text-xs">
+              <div className="flex items-start space-x-2">
+                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <span>{imageImportError}</span>
+              </div>
+              {!settings.geminiApiKey?.trim() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveSheet(null);
+                    onNavigateToSettings();
+                  }}
+                  className="flex items-center space-x-1 font-bold text-rose-800 hover:underline flex-shrink-0"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                  <span>設定へ</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* 抽出実行ボタン */}
+          <button
+            type="button"
+            onClick={handleExtractCardsFromImages}
+            disabled={selectedImages.length === 0 || isExtractingImages}
+            className="w-full py-3.5 bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 text-sm font-semibold rounded-full flex items-center justify-center space-x-2 transition active:scale-[0.98]"
+          >
+            {isExtractingImages ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>画像を読み取り中...</span>
+              </>
+            ) : (
+              <span>単語を読み取ってリストに追加</span>
+            )}
           </button>
         </div>
       </BottomSheet>
@@ -1818,3 +2264,4 @@ export const AddModal: React.FC<AddModalProps> = ({
     </div>
   );
 };
+
