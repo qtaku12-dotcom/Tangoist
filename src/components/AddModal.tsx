@@ -60,13 +60,17 @@ export interface CardRow {
 type TTSMode = 'front' | 'back' | 'both' | 'none';
 type CreateSubTab = 'flashcard' | 'story';
 type TargetCefrFilterValue = StoryCefrLevelType | 'UNSET';
-type StoryBottomSheetType =
+type BottomSheetType =
   | null
   | 'model'
   | 'tts'
   | 'cefr'
   | 'source'
-  | 'length';
+  | 'length'
+  | 'flashcard-tts'
+  | 'flashcard-import';
+
+const NEW_DECK_VALUE = '__new__';
 
 const STORY_TARGET_CEFR_PREFS_KEY = 'tangoist_story_target_cefr_filters_v1';
 const CEFR_LEVEL_ORDER: StoryCefrLevelType[] = [
@@ -108,6 +112,29 @@ const LENGTH_OPTIONS: { value: number; label: string }[] = [
   { value: 250, label: '短め' },
   { value: 700, label: '標準' },
   { value: 1000, label: '長め' },
+];
+
+const TTS_MODE_OPTIONS: { mode: TTSMode; label: string; description: string }[] = [
+  {
+    mode: 'front',
+    label: '表のみ',
+    description: '表面（単語・質問）のみ音声を再生します',
+  },
+  {
+    mode: 'back',
+    label: '裏のみ',
+    description: '裏面（意味・解答）のみ音声を再生します',
+  },
+  {
+    mode: 'both',
+    label: '両方',
+    description: '表面と裏面の両方で音声を再生します',
+  },
+  {
+    mode: 'none',
+    label: 'オフ',
+    description: '音声の自動再生を使用しません',
+  },
 ];
 
 function normalizeStoryLength(length: number): number {
@@ -254,9 +281,8 @@ export const AddModal: React.FC<AddModalProps> = ({
   // ==========================================
   // フラッシュカード作成用ステート
   // ==========================================
-  const [useExistingDeck, setUseExistingDeck] = useState(false);
   const [selectedDeckId, setSelectedDeckId] = useState<string>(
-    defaultDeckId || (decks.length > 0 ? decks[0].id : '')
+    defaultDeckId || NEW_DECK_VALUE
   );
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -264,10 +290,10 @@ export const AddModal: React.FC<AddModalProps> = ({
     { id: '1', term: '', definition: '' },
   ]);
 
-  const [showImportModal, setShowImportModal] = useState(false);
   const [importText, setImportText] = useState('');
   const [playingKey, setPlayingKey] = useState<string | null>(null);
-  const [showModeMenu, setShowModeMenu] = useState(false);
+
+  const isNewDeck = selectedDeckId === NEW_DECK_VALUE;
 
   // ==========================================
   // ストーリー生成用ステート（LocalStorageから初期復元）
@@ -300,8 +326,8 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [storyErrorMsg, setStoryErrorMsg] = useState<string | null>(null);
   const [storySuccessMsg, setStorySuccessMsg] = useState<string | null>(null);
 
-  // ボトムシート管理
-  const [activeSheet, setActiveSheet] = useState<StoryBottomSheetType>(null);
+  // ボトムシート管理（共通）
+  const [activeSheet, setActiveSheet] = useState<BottomSheetType>(null);
   const [deckSearchQuery, setDeckSearchQuery] = useState('');
 
   // ソース単語用CEFRキャッシュ＆複数選択フィルタ
@@ -422,7 +448,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       enableFrontTTS: mode === 'front' || mode === 'both',
       enableBackTTS: mode === 'back' || mode === 'both',
     });
-    setShowModeMenu(false);
+    setActiveSheet(null);
   };
 
   const getModeLabel = (mode: TTSMode) => {
@@ -474,7 +500,7 @@ export const AddModal: React.FC<AddModalProps> = ({
     );
     setCardRows([...nonEmptyExisting, ...newRows]);
     setImportText('');
-    setShowImportModal(false);
+    setActiveSheet(null);
   };
 
   const handleSaveCards = (autoStudy = false) => {
@@ -487,7 +513,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       return;
     }
 
-    if (!useExistingDeck && !title.trim()) {
+    if (isNewDeck && !title.trim()) {
       alert('学習セットのタイトルを入力してください。');
       return;
     }
@@ -496,7 +522,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       {
         name: title.trim(),
         description: description.trim(),
-        existingDeckId: useExistingDeck ? selectedDeckId : undefined,
+        existingDeckId: isNewDeck ? undefined : selectedDeckId,
       },
       validCards,
       'web-speech',
@@ -758,154 +784,105 @@ export const AddModal: React.FC<AddModalProps> = ({
           /* ==========================================
              フラッシュカード作成
              ========================================== */
-          <div className="space-y-4">
-            {/* セット情報入力 */}
-            <div className="bg-white border border-gray-200/70 rounded-3xl p-5 space-y-4">
-              {decks.length > 0 && (
-                <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-                  <span className="text-xs font-semibold text-gray-600">
-                    保存先
-                  </span>
-                  <div className="flex bg-[#EEF1F4] p-0.5 rounded-full text-xs font-semibold">
-                    <button
-                      type="button"
-                      onClick={() => setUseExistingDeck(false)}
-                      className={`px-3.5 py-1 rounded-full transition-all ${
-                        !useExistingDeck
-                          ? 'bg-[#D8EEFF] text-gray-900'
-                          : 'text-gray-500'
-                      }`}
-                    >
-                      新規セット
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setUseExistingDeck(true)}
-                      className={`px-3.5 py-1 rounded-full transition-all ${
-                        useExistingDeck
-                          ? 'bg-[#D8EEFF] text-gray-900'
-                          : 'text-gray-500'
-                      }`}
-                    >
-                      既存デッキ
-                    </button>
-                  </div>
-                </div>
-              )}
+          <div className="space-y-5">
+            {/* フォルダ選択ドロップダウンのみ */}
+            <div className="space-y-2.5">
+              <div className="relative">
+                <Folder className="w-4 h-4 text-gray-500 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <select
+                  value={selectedDeckId}
+                  onChange={(e) => setSelectedDeckId(e.target.value)}
+                  aria-label="保存先フォルダを選択"
+                  className="w-full appearance-none bg-white border border-gray-200/70 rounded-2xl pl-11 pr-10 py-3.5 text-sm text-gray-900 font-semibold focus:outline-none focus:border-[#7BBFFF] transition"
+                >
+                  <option value={NEW_DECK_VALUE}>新規セットを作成</option>
+                  {decks.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-gray-400 absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
 
-              {useExistingDeck ? (
-                <div>
-                  <label className="block text-xs font-semibold text-gray-600 mb-1.5">
-                    追加先のデッキを選択
-                  </label>
-                  <div className="relative">
-                    <Folder className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <select
-                      value={selectedDeckId}
-                      onChange={(e) => setSelectedDeckId(e.target.value)}
-                      className="w-full bg-[#F7F8FA] border border-gray-200 rounded-2xl pl-10 pr-4 py-3 text-sm text-gray-900 font-medium focus:outline-none focus:border-[#7BBFFF] focus:bg-white transition"
-                    >
-                      {decks.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.name} ({d.description || '説明なし'})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-3">
+              {isNewDeck && (
+                <div className="space-y-2">
                   <input
                     type="text"
                     placeholder="タイトル"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    className="w-full bg-[#F7F8FA] border border-gray-200 focus:border-[#7BBFFF] focus:bg-white rounded-2xl px-4 py-3 text-base text-gray-900 placeholder-gray-400 font-semibold outline-none transition"
+                    className="w-full bg-white border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-3 text-sm text-gray-900 placeholder-gray-400 font-semibold outline-none transition"
                   />
-                  <textarea
-                    placeholder="説明を追加してください..."
+                  <input
+                    type="text"
+                    placeholder="説明を追加（任意）"
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    rows={2}
-                    className="w-full bg-[#F7F8FA] border border-gray-200 focus:border-[#7BBFFF] focus:bg-white rounded-2xl px-4 py-2.5 text-xs text-gray-900 placeholder-gray-400 outline-none transition resize-none"
+                    className="w-full bg-white border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-2.5 text-xs text-gray-900 placeholder-gray-400 outline-none transition"
                   />
                 </div>
               )}
             </div>
 
-            {/* ツールバー */}
-            <div className="flex flex-wrap items-center justify-between gap-2 px-1 relative">
-              <div className="flex flex-wrap items-center gap-2">
+            {/* 設定リスト（ストーリー作成と同じUI） */}
+            <div className="space-y-2.5">
+              <p className="text-xs font-semibold text-gray-500 px-1">設定</p>
+
+              <div className="bg-white rounded-[24px] border border-gray-200/60 overflow-hidden py-1">
+                {/* 1. 発音 */}
                 <button
                   type="button"
-                  onClick={() => setShowImportModal(!showImportModal)}
-                  className="flex items-center space-x-1.5 px-3.5 py-2 rounded-full bg-white hover:bg-gray-50 border border-gray-200/80 text-gray-700 text-xs font-semibold transition active:scale-95"
+                  onClick={() => setActiveSheet('flashcard-tts')}
+                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
-                  <FileText className="w-3.5 h-3.5 text-gray-500" />
-                  <span>インポート</span>
-                </button>
-
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setShowModeMenu(!showModeMenu)}
-                    className={`flex items-center space-x-1.5 px-3.5 py-2 rounded-full border text-xs font-semibold transition active:scale-95 bg-white hover:bg-gray-50 border-gray-200/80 ${
-                      currentMode !== 'none' ? 'text-gray-900' : 'text-gray-400'
-                    }`}
-                  >
+                  <div className="flex items-center space-x-3.5 min-w-0">
                     {currentMode !== 'none' ? (
-                      <Volume2 className="w-3.5 h-3.5 text-gray-600 flex-shrink-0" />
+                      <Volume2 className="w-5 h-5 text-gray-700 flex-shrink-0" />
                     ) : (
-                      <VolumeX className="w-3.5 h-3.5 text-gray-400 flex-shrink-0" />
+                      <VolumeX className="w-5 h-5 text-gray-400 flex-shrink-0" />
                     )}
-                    <span className="text-gray-400 font-normal">発音:</span>
-                    <span className="text-gray-900 font-semibold">
+                    <span className="text-sm font-medium text-gray-900">
+                      発音
+                    </span>
+                  </div>
+                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
+                    <span className="text-sm truncate">
                       {getModeLabel(currentMode)}
                     </span>
-                    <ChevronDown className="w-3.5 h-3.5 text-gray-400 ml-0.5" />
-                  </button>
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                  </div>
+                </button>
 
-                  {showModeMenu && (
-                    <div className="absolute left-0 top-full mt-2 w-48 bg-white border border-gray-200 rounded-2xl shadow-lg p-1.5 z-30">
-                      <div className="px-2.5 py-1.5 text-[10px] font-semibold text-gray-400 uppercase tracking-wider">
-                        音声の再生対象
-                      </div>
-                      {(
-                        [
-                          { mode: 'front', label: '表のみ' },
-                          { mode: 'back', label: '裏のみ' },
-                          { mode: 'both', label: '両方' },
-                          { mode: 'none', label: 'オフ (音声なし)' },
-                        ] as { mode: TTSMode; label: string }[]
-                      ).map(({ mode, label }) => (
-                        <button
-                          key={mode}
-                          type="button"
-                          onClick={() => handleSelectMode(mode)}
-                          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs transition ${
-                            currentMode === mode
-                              ? 'text-gray-900 font-bold hover:bg-gray-100'
-                              : 'text-gray-700 hover:bg-gray-100'
-                          }`}
-                        >
-                          <span>{label}</span>
-                          {currentMode === mode && (
-                            <Check className="w-3.5 h-3.5 text-black stroke-[2.5]" />
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <span className="text-xs text-gray-500 pl-1">
-                  入力済み{' '}
-                  <span className="font-bold text-gray-900 font-mono">
-                    {validCardCount}
-                  </span>{' '}
-                  枚
-                </span>
+                {/* 2. インポート */}
+                <button
+                  type="button"
+                  onClick={() => setActiveSheet('flashcard-import')}
+                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
+                >
+                  <div className="flex items-center space-x-3.5 min-w-0">
+                    <FileText className="w-5 h-5 text-gray-700 flex-shrink-0" />
+                    <span className="text-sm font-medium text-gray-900">
+                      インポート
+                    </span>
+                  </div>
+                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
+                    <span className="text-sm truncate">一括追加</span>
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                  </div>
+                </button>
               </div>
+            </div>
+
+            {/* カードヘッダー */}
+            <div className="flex items-center justify-between px-1">
+              <p className="text-xs font-semibold text-gray-500">
+                カード（入力済み{' '}
+                <span className="font-bold text-gray-900 font-mono">
+                  {validCardCount}
+                </span>{' '}
+                枚）
+              </p>
 
               <button
                 type="button"
@@ -914,46 +891,13 @@ export const AddModal: React.FC<AddModalProps> = ({
                     setCardRows([{ id: '1', term: '', definition: '' }]);
                   }
                 }}
-                className="p-2 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition"
+                className="flex items-center space-x-1 px-2.5 py-1 text-xs text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition"
                 title="すべてのカード入力を消去"
               >
-                <Trash2 className="w-4 h-4" />
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>リセット</span>
               </button>
             </div>
-
-            {showImportModal && (
-              <div className="bg-white border border-gray-200/80 rounded-3xl p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-gray-800">
-                    テキストから一括インポート
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowImportModal(false)}
-                    className="p-1 text-gray-400 hover:text-gray-600 rounded-full"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-                <p className="text-[11px] text-gray-500">
-                  1行に1単語。「表 [タブまたはカンマ] 裏」の形式で貼り付けてください。
-                </p>
-                <textarea
-                  value={importText}
-                  onChange={(e) => setImportText(e.target.value)}
-                  rows={5}
-                  placeholder={`apple\tりんご\nbanana\tバナナ\norange\tオレンジ`}
-                  className="w-full font-mono text-xs bg-[#F7F8FA] border border-gray-200 rounded-2xl p-3 text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] focus:bg-white"
-                />
-                <button
-                  type="button"
-                  onClick={handleApplyImport}
-                  className="w-full py-2.5 bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 text-xs font-bold rounded-full transition"
-                >
-                  リストにインポートして反映
-                </button>
-              </div>
-            )}
 
             {/* カード行リスト */}
             <div className="space-y-3.5">
@@ -1355,6 +1299,66 @@ export const AddModal: React.FC<AddModalProps> = ({
       {/* ==========================================
           各設定用ボトムアップシート（区切り線なし）
          ========================================== */}
+
+      {/* フラッシュカード: 発音設定シート */}
+      <BottomSheet
+        isOpen={activeSheet === 'flashcard-tts'}
+        title="発音を選択"
+        onClose={() => setActiveSheet(null)}
+      >
+        <div className="space-y-1">
+          {TTS_MODE_OPTIONS.map((opt) => {
+            const active = currentMode === opt.mode;
+            return (
+              <button
+                key={opt.mode}
+                type="button"
+                onClick={() => handleSelectMode(opt.mode)}
+                className="w-full flex items-center justify-between px-3 py-3 hover:bg-gray-50 rounded-xl text-left transition"
+              >
+                <div className="pr-3">
+                  <div className="text-sm font-semibold text-gray-900">
+                    {opt.label}
+                  </div>
+                  <div className="text-xs text-gray-500 mt-0.5">
+                    {opt.description}
+                  </div>
+                </div>
+                {active && (
+                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </BottomSheet>
+
+      {/* フラッシュカード: インポートシート */}
+      <BottomSheet
+        isOpen={activeSheet === 'flashcard-import'}
+        title="テキストからインポート"
+        onClose={() => setActiveSheet(null)}
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-gray-500 leading-relaxed">
+            1行に1単語。「表 [タブ・カンマ・コロン・ハイフン] 裏」の形式で貼り付けてください。
+          </p>
+          <textarea
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+            rows={7}
+            placeholder={`apple\tりんご\nbanana\tバナナ\norange\tオレンジ`}
+            className="w-full font-mono text-xs bg-[#F7F8FA] border border-gray-200 rounded-2xl p-3.5 text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] focus:bg-white transition"
+          />
+          <button
+            type="button"
+            onClick={handleApplyImport}
+            className="w-full py-3.5 bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 text-sm font-semibold rounded-full transition active:scale-[0.98]"
+          >
+            リストに反映する
+          </button>
+        </div>
+      </BottomSheet>
 
       {/* 1. 生成モデル選択シート */}
       <BottomSheet
