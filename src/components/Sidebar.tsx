@@ -492,9 +492,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const renderActiveContent = () => {
     if (isSearching) {
       return (
-        <div className="relative flex flex-col h-full bg-slate-50 border-r border-slate-200/80 w-screen md:w-80 select-none overflow-hidden">
-          <div className="px-5 pt-4 pb-2 bg-slate-50 flex-shrink-0 z-10">
-            <span className="text-xs font-bold text-slate-500">
+        <div className="relative flex flex-col h-full bg-[#F7F8FA] border-r border-gray-200/80 w-screen md:w-80 select-none overflow-hidden">
+          <div className="px-5 pt-4 pb-2 bg-[#F7F8FA] flex-shrink-0 z-10">
+            <span className="text-xs font-bold text-gray-500">
               {searchQuery.trim() ? '検索結果' : '最近'}
             </span>
           </div>
@@ -504,7 +504,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="flex-1 overflow-y-auto overscroll-contain px-2.5 pb-24 space-y-0.5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
           >
             {visibleSearchCards.length === 0 ? (
-              <div className="px-4 py-12 text-center text-xs text-slate-400">
+              <div className="px-4 py-12 text-center text-xs text-gray-400">
                 一致する単語が見つかりません
               </div>
             ) : (
@@ -518,26 +518,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       handleCloseSearch();
                       onClose();
                     }}
-                    className="w-full flex items-center justify-between px-3 py-3.5 rounded-2xl text-left hover:bg-slate-200/60 active:bg-slate-200/80 transition"
+                    className="w-full flex items-center justify-between px-3 py-3.5 rounded-2xl text-left hover:bg-gray-200/60 active:bg-gray-200/80 transition"
                   >
                     <div className="flex items-center space-x-3 min-w-0 pr-3">
-                      <Layers className="w-5 h-5 text-slate-400 flex-shrink-0" />
+                      <Layers className="w-5 h-5 text-gray-400 flex-shrink-0" />
                       <div className="min-w-0 flex items-center space-x-1.5">
-                        <span className="text-[14px] text-slate-800 font-normal truncate">
+                        <span className="text-[14px] text-gray-800 font-normal truncate">
                           {card.term}
                         </span>
                         {cefr && (
-                          <span className="text-[10px] font-mono font-bold text-blue-600 bg-blue-50 px-1.5 py-0.2 rounded flex-shrink-0">
+                          <span className="text-[10px] font-mono font-bold text-gray-800 bg-[#D8EEFF] px-1.5 py-0.2 rounded flex-shrink-0">
                             {cefr}
                           </span>
                         )}
-                        <span className="text-xs text-slate-400 truncate">
+                        <span className="text-xs text-gray-400 truncate">
                           {card.definition}
                         </span>
                       </div>
                     </div>
 
-                    <span className="text-xs text-slate-400 flex-shrink-0">
+                    <span className="text-xs text-gray-400 flex-shrink-0">
                       {relativeDate}
                     </span>
                   </button>
@@ -546,7 +546,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {hasMoreSearch && (
                   <div
                     ref={searchLoadMoreRef}
-                    className="flex items-center justify-center py-4 text-slate-400"
+                    className="flex items-center justify-center py-4 text-gray-400"
                     aria-label="読み込み中"
                   >
                     <Loader2 className="w-5 h-5 animate-spin" />
@@ -556,22 +556,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </div>
 
-          <div className="absolute bottom-0 left-0 right-0 z-20 px-3 pt-6 pb-3 bg-gradient-to-t from-slate-50 via-slate-50/95 to-transparent pointer-events-none flex items-center space-x-2.5">
-            <div className="pointer-events-auto flex-1 flex items-center bg-white border border-slate-200/90 shadow-lg shadow-slate-900/5 rounded-full px-4 py-2.5">
-              <Search className="w-6 h-6 text-slate-500 mr-3 flex-shrink-0" />
+          <div className="absolute bottom-0 left-0 right-0 z-20 px-3 pt-6 pb-3 bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pointer-events-none flex items-center space-x-2.5">
+            <div className="pointer-events-auto flex-1 flex items-center bg-white border border-gray-200/90 focus-within:border-[#7BBFFF] shadow-lg shadow-gray-900/5 rounded-full px-4 py-2.5 transition">
+              <Search className="w-6 h-6 text-gray-500 mr-3 flex-shrink-0" />
               <input
                 ref={searchInputRef}
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full bg-transparent text-[16px] md:text-sm text-slate-900 placeholder-slate-400 outline-none select-text"
+                className="w-full bg-transparent text-[16px] md:text-sm text-gray-900 placeholder-gray-400 outline-none select-text"
               />
             </div>
 
             <button
               type="button"
               onClick={handleCloseSearch}
-              className="pointer-events-auto w-11 h-11 rounded-full bg-white border border-slate-200/90 shadow-lg shadow-slate-900/5 hover:bg-slate-100 active:scale-95 flex items-center justify-center text-slate-700 transition flex-shrink-0"
+              className="pointer-events-auto w-11 h-11 rounded-full bg-white border border-gray-200/90 shadow-lg shadow-gray-900/5 hover:bg-gray-100 active:scale-95 flex items-center justify-center text-gray-700 transition flex-shrink-0"
               aria-label="検索を閉じる"
             >
               <X className="w-6 h-6" />
@@ -582,14 +582,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
 
     return (
-      <div className="relative flex flex-col h-full bg-slate-50 border-r border-slate-200/80 w-80 select-none overflow-hidden rounded-br-[28px] md:rounded-none shadow-2xl md:shadow-none">
+      <div className="relative flex flex-col h-full bg-[#F7F8FA] border-r border-gray-200/80 w-80 select-none overflow-hidden rounded-br-[28px] md:rounded-none shadow-2xl md:shadow-none">
         <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
           <button
             type="button"
             onClick={() => handleSelectTab('study')}
             className="text-left group px-1"
           >
-            <span className="text-lg font-extrabold tracking-tight text-slate-900">
+            <span className="text-lg font-extrabold tracking-tight text-gray-900">
               Tangoist
             </span>
           </button>
@@ -597,7 +597,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={() => setIsSearching(true)}
-            className="p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 transition active:scale-95"
+            className="p-2 rounded-xl text-gray-600 hover:text-gray-900 hover:bg-gray-200/60 transition active:scale-95"
             aria-label="単語を検索"
             title="単語を検索"
           >
@@ -616,13 +616,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={() => handleSelectTab(item.id)}
                 className={`w-full flex items-center justify-between px-3.5 py-3.5 rounded-2xl text-[14.5px] transition-all ${
                   isActive
-                    ? 'bg-slate-200/80 text-slate-900 font-bold'
-                    : 'text-slate-700 hover:bg-slate-200/50 hover:text-slate-900 font-medium'
+                    ? 'bg-[#D8EEFF] text-gray-900 font-bold'
+                    : 'text-gray-700 hover:bg-gray-200/50 hover:text-gray-900 font-medium'
                 }`}
               >
                 <div className="flex items-center space-x-3.5">
                   <span
-                    className={isActive ? 'text-slate-900' : 'text-slate-500'}
+                    className={isActive ? 'text-gray-900' : 'text-gray-500'}
                   >
                     {item.icon}
                   </span>
@@ -633,8 +633,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span
                     className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-full ${
                       item.badgeHighlight
-                        ? 'bg-blue-600 text-white shadow-2xs'
-                        : 'bg-slate-200/80 text-slate-600'
+                        ? 'bg-[#B5DCFF] text-gray-900'
+                        : 'bg-gray-200/80 text-gray-600'
                     }`}
                   >
                     {item.badge}
@@ -648,7 +648,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* 境界線なしの単語リストセクション（フィルターヘッダー） */}
         <div className="flex-1 flex flex-col min-h-0 mt-5 relative">
           <div className="flex items-center justify-between pl-5 pr-3.5 pb-2 flex-shrink-0 relative">
-            <span className="text-[13px] font-medium text-slate-500 truncate pr-2">
+            <span className="text-[13px] font-medium text-gray-500 truncate pr-2">
               {selectedFilterLabel}
             </span>
 
@@ -658,21 +658,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onClick={() => setIsFilterOpen((prev) => !prev)}
                 className={`relative p-2 rounded-full transition ${
                   hasActiveFilter
-                    ? 'text-slate-900 bg-slate-200/80'
-                    : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/60'
+                    ? 'text-gray-900 bg-[#D8EEFF]'
+                    : 'text-gray-500 hover:text-gray-800 hover:bg-gray-200/60'
                 }`}
                 title="ステータス・CEFRで絞り込み"
                 aria-label="ステータス・CEFRで絞り込み"
               >
                 <GeminiFilterIcon className="w-[22px] h-[22px]" />
                 {hasActiveFilter && (
-                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-slate-900" />
+                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-gray-900" />
                 )}
               </button>
 
               {isFilterOpen && (
-                <div className="absolute right-0 top-full mt-1 w-52 bg-white border border-slate-200 rounded-2xl shadow-lg p-1.5 z-30 space-y-1.5">
-                  <div className="px-2 pt-1 text-[10px] font-bold text-slate-400">
+                <div className="absolute right-0 top-full mt-1 w-52 bg-white border border-gray-200 rounded-2xl shadow-lg p-1.5 z-30 space-y-1.5">
+                  <div className="px-2 pt-1 text-[10px] font-bold text-gray-400">
                     学習ステータス
                   </div>
                   <div className="space-y-0.5">
@@ -681,8 +681,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       onClick={() => setFilterState(null)}
                       className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition ${
                         filterState === null
-                          ? 'bg-slate-200/80 text-slate-900 font-bold'
-                          : 'text-slate-700 hover:bg-slate-100'
+                          ? 'bg-[#D8EEFF] text-gray-900 font-bold'
+                          : 'text-gray-700 hover:bg-gray-100'
                       }`}
                     >
                       <span>すべて</span>
@@ -695,8 +695,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         onClick={() => setFilterState(opt.value)}
                         className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition ${
                           filterState === opt.value
-                            ? 'bg-slate-200/80 text-slate-900 font-bold'
-                            : 'text-slate-700 hover:bg-slate-100'
+                            ? 'bg-[#D8EEFF] text-gray-900 font-bold'
+                            : 'text-gray-700 hover:bg-gray-100'
                         }`}
                       >
                         <span>{opt.label}</span>
@@ -707,8 +707,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     ))}
                   </div>
 
-                  <div className="border-t border-slate-100 pt-1.5">
-                    <div className="px-2 pb-1 text-[10px] font-bold text-slate-400">
+                  <div className="border-t border-gray-100 pt-1.5">
+                    <div className="px-2 pb-1 text-[10px] font-bold text-gray-400">
                       CEFR レベル
                     </div>
                     <div className="grid grid-cols-4 gap-1 px-1 pb-1">
@@ -720,8 +720,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         }}
                         className={`col-span-2 py-1 rounded-lg text-[11px] font-bold transition ${
                           filterCefr === null
-                            ? 'bg-slate-900 text-white'
-                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            ? 'bg-[#B5DCFF] text-gray-900'
+                            : 'bg-[#F7F8FA] text-gray-600 hover:bg-gray-200/70'
                         }`}
                       >
                         すべて
@@ -736,8 +736,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           }}
                           className={`py-1 rounded-lg text-[11px] font-mono font-bold transition ${
                             filterCefr === lv
-                              ? 'bg-slate-900 text-white'
-                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                              ? 'bg-[#B5DCFF] text-gray-900'
+                              : 'bg-[#F7F8FA] text-gray-700 hover:bg-gray-200/70'
                           }`}
                         >
                           {lv}
@@ -755,7 +755,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="flex-1 overflow-y-auto overscroll-contain px-3 pb-24 space-y-0.5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
           >
             {visibleHistoryCards.length === 0 ? (
-              <div className="px-3 py-6 text-center text-xs text-slate-400">
+              <div className="px-3 py-6 text-center text-xs text-gray-400">
                 {!hasActiveFilter
                   ? '追加した単語がここに表示されます'
                   : '該当する単語がありません'}
@@ -770,19 +770,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       onSelectHistoryCard?.(card);
                       onClose();
                     }}
-                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-left text-slate-700 hover:bg-slate-200/70 active:bg-slate-200 transition group"
+                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-left text-gray-700 hover:bg-gray-200/70 active:bg-gray-200 transition group"
                   >
                     <div className="flex items-center space-x-1.5 min-w-0 pr-2">
-                      <span className="text-[13px] font-medium text-slate-800 truncate">
+                      <span className="text-[13px] font-medium text-gray-800 truncate">
                         {card.term}
                       </span>
                       {cefr && (
-                        <span className="text-[9px] font-mono font-bold text-slate-500 bg-slate-200/70 px-1.5 py-0.2 rounded flex-shrink-0">
+                        <span className="text-[9px] font-mono font-bold text-gray-700 bg-[#D8EEFF] px-1.5 py-0.2 rounded flex-shrink-0">
                           {cefr}
                         </span>
                       )}
                     </div>
-                    <span className="text-[11px] text-slate-400 truncate max-w-[42%] flex-shrink-0 group-hover:text-slate-600">
+                    <span className="text-[11px] text-gray-400 truncate max-w-[42%] flex-shrink-0 group-hover:text-gray-600">
                       {card.definition}
                     </span>
                   </button>
@@ -791,7 +791,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {hasMoreHistory && (
                   <div
                     ref={historyLoadMoreRef}
-                    className="flex items-center justify-center py-4 text-slate-400"
+                    className="flex items-center justify-center py-4 text-gray-400"
                     aria-label="読み込み中"
                   >
                     <Loader2 className="w-5 h-5 animate-spin" />
@@ -803,7 +803,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* 最下部オーバーレイフッター */}
-        <div className="absolute bottom-0 left-0 right-0 z-20 px-4 pt-10 pb-4 bg-gradient-to-t from-slate-50 via-slate-50/95 to-transparent pointer-events-none flex items-center justify-between gap-3">
+        <div className="absolute bottom-0 left-0 right-0 z-20 px-4 pt-10 pb-4 bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pointer-events-none flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => handleSelectTab('settings')}
@@ -811,8 +811,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             aria-label="設定"
             className={`pointer-events-auto w-11 h-11 rounded-full border shadow-sm flex items-center justify-center transition active:scale-95 flex-shrink-0 ${
               currentTab === 'settings'
-                ? 'bg-slate-200 text-slate-900 border-slate-300/80'
-                : 'bg-white text-slate-700 border-slate-200/80 hover:bg-slate-50 hover:text-slate-900'
+                ? 'bg-[#D8EEFF] text-gray-900 border-[#B5DCFF]'
+                : 'bg-white text-gray-700 border-gray-200/80 hover:bg-gray-50 hover:text-gray-900'
             }`}
           >
             <Settings className="w-5 h-5" />
@@ -821,13 +821,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={() => handleSelectTab('add')}
-            className={`pointer-events-auto h-11 flex items-center justify-center space-x-1.5 px-5 rounded-full shadow-md shadow-blue-600/20 text-sm font-extrabold text-white transition-all active:scale-95 outline-none ${
+            className={`pointer-events-auto h-11 flex items-center justify-center space-x-1.5 px-5 rounded-full shadow-sm text-sm font-semibold text-gray-900 transition-all active:scale-95 outline-none ${
               currentTab === 'add'
-                ? 'bg-blue-700 ring-2 ring-blue-600/25'
-                : 'bg-blue-600 hover:bg-blue-700'
+                ? 'bg-[#9FD0FF] ring-2 ring-[#B5DCFF]'
+                : 'bg-[#B5DCFF] hover:bg-[#9FD0FF]'
             }`}
           >
-            <Plus className="w-5 h-5 stroke-[2.5]" />
+            <Plus className="w-5 h-5 stroke-[2.2]" />
             <span>新規作成</span>
           </button>
         </div>
@@ -857,7 +857,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       aria-hidden={!isOpen}
     >
       <div
-        className={`fixed inset-0 bg-slate-900/30 transition-opacity duration-300 ease-out ${
+        className={`fixed inset-0 bg-gray-900/30 transition-opacity duration-300 ease-out ${
           isOpen ? 'opacity-100' : 'opacity-0'
         }`}
         onClick={onClose}
