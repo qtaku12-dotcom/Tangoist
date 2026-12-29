@@ -24,6 +24,8 @@ import {
   Camera,
   ImagePlus,
   Plus,
+  PenLine,
+  FileText,
 } from 'lucide-react';
 import type {
   Deck,
@@ -103,6 +105,7 @@ export interface CardRow {
   id: string;
   term: string;
   definition: string;
+  selected?: boolean;
 }
 
 interface SelectedImageItem {
@@ -112,10 +115,11 @@ interface SelectedImageItem {
 }
 
 type TTSMode = 'front' | 'back' | 'both' | 'none';
-type CreateSubTab = 'flashcard' | 'story';
+type CreateSubTab = 'source' | 'flashcard' | 'story';
 type TargetCefrFilterValue = StoryCefrLevelType | 'UNSET';
 type BottomSheetType =
   | null
+  | 'add-source'
   | 'model'
   | 'tts'
   | 'cefr'
@@ -252,6 +256,63 @@ function matchesStatusFilter(
  */
 function calculateAutoTargetWordCount(totalLength: number): number {
   return Math.max(1, Math.round(totalLength * 0.02));
+}
+
+/**
+ * CSV / TSV / テキストファイルから単語ペアを抽出
+ */
+function parseCardsFromTextFile(
+  content: string
+): { term: string; definition: string }[] {
+  const lines = content
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const results: { term: string; definition: string }[] = [];
+
+  lines.forEach((line, index) => {
+    let term = '';
+    let definition = '';
+
+    if (line.includes('\t')) {
+      const parts = line.split('\t');
+      term = (parts[0] || '').trim();
+      definition = parts.slice(1).join('\t').trim();
+    } else if (line.includes(',')) {
+      const commaIdx = line.indexOf(',');
+      term = line.slice(0, commaIdx).trim();
+      definition = line.slice(commaIdx + 1).trim();
+    } else if (line.includes(':')) {
+      const colonIdx = line.indexOf(':');
+      term = line.slice(0, colonIdx).trim();
+      definition = line.slice(colonIdx + 1).trim();
+    } else if (line.includes('：')) {
+      const colonIdx = line.indexOf('：');
+      term = line.slice(0, colonIdx).trim();
+      definition = line.slice(colonIdx + 1).trim();
+    }
+
+    // ダブルクォート除去
+    term = term.replace(/^"(.*)"$/, '$1').trim();
+    definition = definition.replace(/^"(.*)"$/, '$1').trim();
+
+    if (!term || !definition) return;
+
+    // 1行目がヘッダーらしい場合はスキップ
+    if (
+      index === 0 &&
+      /^(term|word|front|表|表面|単語)$/i.test(term) &&
+      /^(definition|meaning|back|裏|裏面|意味|訳)$/i.test(definition)
+    ) {
+      return;
+    }
+
+    results.push({ term, definition });
+  });
+
+  return results;
 }
 
 /**
@@ -420,9 +481,10 @@ async function extractCardsFromImages(
 
 interface BottomSheetProps {
   isOpen: boolean;
-  title: string;
+  title?: string;
   onClose: () => void;
   fullHeight?: boolean;
+  rightAction?: React.ReactNode;
   fixedHeader?: React.ReactNode;
   children: React.ReactNode;
 }
@@ -432,6 +494,7 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
   title,
   onClose,
   fullHeight = false,
+  rightAction,
   fixedHeader,
   children,
 }) => {
@@ -510,7 +573,7 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
           </div>
 
           {/* シートヘッダー（区切り線なし） */}
-          <div className="relative flex items-center justify-center px-5 pt-2 pb-3">
+          <div className="relative flex items-center justify-center px-5 pt-2 pb-3 min-h-[48px]">
             <button
               type="button"
               onClick={onClose}
@@ -519,11 +582,16 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
             >
               <X className="w-4 h-4"/>
             </button>
-            <h3 className="text-base font-bold text-gray-900">{title}</h3>
+            {title && (
+              <h3 className="text-base font-bold text-gray-900">{title}</h3>
+            )}
+            {rightAction && (
+              <div className="absolute right-5">{rightAction}</div>
+            )}
           </div>
         </div>
 
-        {/* 上部固定エリア（手書き・カメラ・写真ボタンなど） */}
+        {/* 上部固定エリア */}
         {fixedHeader && (
           <div className="flex-shrink-0 px-5 pb-3">{fixedHeader}</div>
         )}
@@ -563,7 +631,7 @@ export const AddModal: React.FC<AddModalProps> = ({
   stories = [],
   settings,
   defaultDeckId,
-  initialSubTab = 'flashcard',
+  initialSubTab = 'source',
   onCreateSet,
   onStoryCreated,
   onUpdateSettings,
@@ -574,7 +642,7 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [activeSubTab, setActiveSubTab] = useState<CreateSubTab>(initialSubTab);
 
   // ==========================================
-  // フラッシュカード作成用ステート
+  // ソース・フラッシュカード作成用ステート
   // ==========================================
   const [selectedDeckId, setSelectedDeckId] = useState<string>(
     defaultDeckId || NEW_DECK_VALUE
@@ -584,15 +652,20 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [flashcardTtsProvider, setFlashcardTtsProvider] =
     useState<TTSProvider>('web-speech');
 
-  // 追加済みカードリスト
+  // 追加済みカード（ソース）リスト
   const [stagedCards, setStagedCards] = useState<CardRow[]>([]);
 
-  // カメラ・写真から追加用ステート
+  // カメラ・写真・ファイルから追加用ステート
   const [selectedImages, setSelectedImages] = useState<SelectedImageItem[]>([]);
   const [isExtractingImages, setIsExtractingImages] = useState(false);
-  const [imageImportError, setImageImportError] = useState<string | null>(null);
+  const [sourceImportError, setSourceImportError] = useState<string | null>(
+    null
+  );
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const listEndRef = useRef<HTMLDivElement | null>(null);
+
 
   const selectedImagesRef = useRef<SelectedImageItem[]>([]);
 
@@ -611,9 +684,19 @@ export const AddModal: React.FC<AddModalProps> = ({
 
   const isNewDeck = selectedDeckId === NEW_DECK_VALUE;
 
-  const totalCardCount = useMemo(
+  const selectedValidCards = useMemo(
     () =>
-      stagedCards.filter((r) => r.term.trim() && r.definition.trim()).length,
+      stagedCards.filter(
+        (r) => r.selected !== false && r.term.trim() && r.definition.trim()
+      ),
+    [stagedCards]
+  );
+
+  const totalCardCount = selectedValidCards.length;
+
+  const isAllStagedSelected = useMemo(
+    () =>
+      stagedCards.length > 0 && stagedCards.every((r) => r.selected !== false),
     [stagedCards]
   );
 
@@ -718,16 +801,21 @@ export const AddModal: React.FC<AddModalProps> = ({
     storyWpmMode,
   ]);
 
-  // --- リスト操作 ---
+  // --- ソース（単語リスト）操作 ---
   const handleAddEmptyCard = () => {
+    setSourceImportError(null);
     setStagedCards((prev) => [
       ...prev,
       {
         id: `card-${Date.now()}-${Math.random()}`,
         term: '',
         definition: '',
+        selected: true,
       },
     ]);
+    setTimeout(() => {
+      listEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }, 50);
   };
 
   const handleStagedCardChange = (
@@ -737,6 +825,21 @@ export const AddModal: React.FC<AddModalProps> = ({
   ) => {
     setStagedCards((prev) =>
       prev.map((row) => (row.id === id ? { ...row, [field]: value } : row))
+    );
+  };
+
+  const handleToggleStagedCardSelected = (id: string) => {
+    setStagedCards((prev) =>
+      prev.map((row) =>
+        row.id === id ? { ...row, selected: row.selected === false } : row
+      )
+    );
+  };
+
+  const handleToggleAllStagedSelected = () => {
+    const nextValue = !isAllStagedSelected;
+    setStagedCards((prev) =>
+      prev.map((row) => ({ ...row, selected: nextValue }))
     );
   };
 
@@ -783,7 +886,7 @@ export const AddModal: React.FC<AddModalProps> = ({
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
 
-    setImageImportError(null);
+    setSourceImportError(null);
     const newItems: SelectedImageItem[] = Array.from(fileList)
       .filter((file) => file.type.startsWith('image/'))
       .map((file) => ({
@@ -794,9 +897,69 @@ export const AddModal: React.FC<AddModalProps> = ({
 
     if (newItems.length > 0) {
       setSelectedImages((prev) => [...prev, ...newItems]);
+      if (activeSheet === 'add-source') {
+        setActiveSheet(null);
+      }
+      setActiveSubTab('source');
     }
     // 同じファイルを再度選択できるようにリセット
     e.target.value = '';
+  };
+
+  // --- ファイル（CSV / TSV / TXT / 画像）から追加 ---
+  const handleDocumentFilesSelected = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+
+    setSourceImportError(null);
+    const files = Array.from(fileList);
+    e.target.value = '';
+
+    const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+    const textFiles = files.filter((f) => !f.type.startsWith('image/'));
+
+    if (imageFiles.length > 0) {
+      const newItems: SelectedImageItem[] = imageFiles.map((file) => ({
+        id: `img-${Date.now()}-${Math.random()}`,
+        file,
+        previewUrl: URL.createObjectURL(file),
+      }));
+      setSelectedImages((prev) => [...prev, ...newItems]);
+    }
+
+    if (textFiles.length > 0) {
+      try {
+        const extractedAll: { term: string; definition: string }[] = [];
+        for (const file of textFiles) {
+          const text = await file.text();
+          const parsed = parseCardsFromTextFile(text);
+          extractedAll.push(...parsed);
+        }
+
+        if (extractedAll.length === 0 && imageFiles.length === 0) {
+          setSourceImportError(
+            'ファイルから単語と意味のペアを読み取れませんでした。カンマ（CSV）またはタブ（TSV）区切りのファイルをお試しください。'
+          );
+        } else if (extractedAll.length > 0) {
+          const newRows: CardRow[] = extractedAll.map((item) => ({
+            id: `card-${Date.now()}-${Math.random()}`,
+            term: item.term,
+            definition: item.definition,
+            selected: true,
+          }));
+          setStagedCards((prev) => [...prev, ...newRows]);
+        }
+      } catch {
+        setSourceImportError('ファイルの読み込みに失敗しました。');
+      }
+    }
+
+    if (activeSheet === 'add-source') {
+      setActiveSheet(null);
+    }
+    setActiveSubTab('source');
   };
 
   const handleRemoveSelectedImage = (id: string) => {
@@ -817,10 +980,10 @@ export const AddModal: React.FC<AddModalProps> = ({
   };
 
   const handleExtractCardsFromImages = async () => {
-    setImageImportError(null);
+    setSourceImportError(null);
 
     if (!settings.geminiApiKey?.trim()) {
-      setImageImportError('設定画面で Gemini APIキーを登録してください。');
+      setSourceImportError('設定画面で Gemini APIキーを登録してください。');
       return;
     }
 
@@ -836,7 +999,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       );
 
       if (extracted.length === 0) {
-        setImageImportError(
+        setSourceImportError(
           '画像から単語と意味のペアを見つけられませんでした。文字がはっきり写った画像でお試しください。'
         );
         return;
@@ -846,12 +1009,13 @@ export const AddModal: React.FC<AddModalProps> = ({
         id: `card-${Date.now()}-${Math.random()}`,
         term: item.term,
         definition: item.definition,
+        selected: true,
       }));
 
       setStagedCards((prev) => [...prev, ...newRows]);
       clearSelectedImages();
     } catch (err: any) {
-      setImageImportError(
+      setSourceImportError(
         err?.message || '画像からの単語抽出に失敗しました。'
       );
     } finally {
@@ -860,12 +1024,13 @@ export const AddModal: React.FC<AddModalProps> = ({
   };
 
   const handleSaveCards = (autoStudy = false) => {
-    const validCards = stagedCards
-      .filter((r) => r.term.trim() && r.definition.trim())
-      .map((r) => ({ term: r.term.trim(), definition: r.definition.trim() }));
+    const validCards = selectedValidCards.map((r) => ({
+      term: r.term.trim(),
+      definition: r.definition.trim(),
+    }));
 
     if (validCards.length === 0) {
-      alert('少なくとも1枚、表と裏の両方を入力してください。');
+      alert('少なくとも1枚、表と裏の両方を入力して選択してください。');
       return;
     }
 
@@ -1092,6 +1257,32 @@ export const AddModal: React.FC<AddModalProps> = ({
 
   return (
     <div className="min-h-full bg-[#F7F8FA] text-gray-900">
+      {/* 非表示ファイルインプット（カメラ・写真・ファイル共通） */}
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        onChange={handleImageFilesSelected}
+        className="hidden"
+      />
+      <input
+        ref={galleryInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        onChange={handleImageFilesSelected}
+        className="hidden"
+      />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain,image/*"
+        multiple
+        onChange={handleDocumentFilesSelected}
+        className="hidden"
+      />
+
       {/* ==========================================
           1. 最上部ヘッダー（スクロールで上に押し出される）
          ========================================== */}
@@ -1122,11 +1313,22 @@ export const AddModal: React.FC<AddModalProps> = ({
       </div>
 
       {/* ==========================================
-          2. ピル型セグメントボタン（スクロール時に最上部に固定）
+          2. ピル型セグメントボタン（ソース / フラッシュカード / ストーリー）
          ========================================== */}
       <div className="sticky top-0 z-30 pointer-events-none bg-gradient-to-b from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-2 pb-3 px-4 sm:px-6">
         <div className="max-w-2xl mx-auto pointer-events-auto">
-          <div className="grid grid-cols-2 bg-[#E9ECEF]/95 backdrop-blur-sm p-1 rounded-full">
+          <div className="grid grid-cols-3 bg-[#E9ECEF]/95 backdrop-blur-sm p-1 rounded-full">
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('source')}
+              className={`py-2.5 rounded-full text-sm font-semibold transition-all ${
+                activeSubTab === 'source'
+                  ? 'bg-white text-gray-900 shadow-xs'
+                  : 'text-gray-500 hover:text-gray-800'
+              }`}
+            >
+              ソース
+            </button>
             <button
               type="button"
               onClick={() => setActiveSubTab('flashcard')}
@@ -1157,7 +1359,158 @@ export const AddModal: React.FC<AddModalProps> = ({
           3. メインコンテンツ（フラット画面）
          ========================================== */}
       <div className="space-y-4 pb-32 pt-1 px-4 sm:px-6 max-w-2xl mx-auto">
-        {activeSubTab === 'flashcard' ? (
+        {activeSubTab === 'source' ? (
+          /* ==========================================
+             ソース（単語リスト）
+             ========================================== */
+          <div className="space-y-4">
+            {/* 選択済み画像プレビュー＆読み取りバー */}
+            {selectedImages.length > 0 && (
+              <div className="bg-white rounded-[24px] border border-gray-200/70 p-4 space-y-3 shadow-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-gray-600">
+                    選択中の画像（{selectedImages.length}枚）
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isExtractingImages}
+                    onClick={clearSelectedImages}
+                    className="text-xs text-gray-400 hover:text-rose-600 transition disabled:opacity-50"
+                  >
+                    すべてクリア
+                  </button>
+                </div>
+
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                  {selectedImages.map((item) => (
+                    <div
+                      key={item.id}
+                      className="relative w-16 h-16 flex-shrink-0 rounded-xl overflow-hidden bg-gray-100 border border-gray-200/70"
+                    >
+                      <img
+                        src={item.previewUrl}
+                        alt="選択された画像"
+                        className="w-full h-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        disabled={isExtractingImages}
+                        onClick={() => handleRemoveSelectedImage(item.id)}
+                        aria-label="画像を削除"
+                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center transition disabled:opacity-50"
+                      >
+                        <X className="w-3 h-3"/>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleExtractCardsFromImages}
+                  disabled={isExtractingImages}
+                  className="w-full py-2.5 bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 text-xs font-semibold rounded-full flex items-center justify-center space-x-2 transition active:scale-[0.98]"
+                >
+                  {isExtractingImages ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin"/>
+                      <span>画像を読み取り中...</span>
+                    </>
+                  ) : (
+                    <span>画像から単語を読み取る</span>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {/* ソース読み込みエラー */}
+            {sourceImportError && (
+              <div className="flex items-start justify-between gap-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl px-4 py-3 text-xs">
+                <div className="flex items-start space-x-2">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5"/>
+                  <span>{sourceImportError}</span>
+                </div>
+                {!settings.geminiApiKey?.trim() && (
+                  <button
+                    type="button"
+                    onClick={onNavigateToSettings}
+                    className="flex items-center space-x-1 font-bold text-rose-800 hover:underline flex-shrink-0"
+                  >
+                    <Settings className="w-3.5 h-3.5"/>
+                    <span>設定へ</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* 単語リスト本体 */}
+            {stagedCards.length === 0 ? (
+              <div className="py-20 text-center space-y-3">
+                <div className="w-12 h-12 rounded-2xl bg-white border border-gray-200/70 mx-auto flex items-center justify-center text-gray-400">
+                  <SourceIcon className="w-6 h-6"/>
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-gray-700">
+                    ソースがまだありません
+                  </p>
+                  <p className="text-xs text-gray-400 leading-relaxed">
+                    下のボタンからカメラ・手書き・ファイル・写真で
+                    <br />
+                    単語を追加してください
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {stagedCards.map((row, idx) => (
+                  <div
+                    key={row.id}
+                    className="group flex items-center gap-3 px-3.5 py-2.5 rounded-2xl bg-white border border-gray-200/60 hover:border-gray-300/80 transition"
+                  >
+                    <div className="w-7 h-7 rounded-full bg-[#F2F4F7] text-gray-500 text-xs font-mono font-semibold flex items-center justify-center flex-shrink-0">
+                      {idx + 1}
+                    </div>
+
+                    <div className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-3">
+                      <input
+                        type="text"
+                        placeholder="単語（表）"
+                        value={row.term}
+                        onChange={(e) =>
+                          handleStagedCardChange(row.id, 'term', e.target.value)
+                        }
+                        className="w-full bg-transparent text-sm font-semibold text-gray-900 placeholder-gray-400 focus:outline-none truncate"
+                      />
+                      <input
+                        type="text"
+                        placeholder="意味（裏）"
+                        value={row.definition}
+                        onChange={(e) =>
+                          handleStagedCardChange(
+                            row.id,
+                            'definition',
+                            e.target.value
+                          )
+                        }
+                        className="w-full bg-transparent text-xs sm:text-sm text-gray-600 placeholder-gray-400 focus:outline-none truncate"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteStagedCard(row.id)}
+                      aria-label="この単語を削除"
+                      className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition flex-shrink-0"
+                    >
+                      <Trash2 className="w-4 h-4"/>
+                    </button>
+                  </div>
+                ))}
+                <div ref={listEndRef} />
+              </div>
+            )}
+          </div>
+        ) : activeSubTab === 'flashcard' ? (
           /* ==========================================
              フラッシュカード作成
              ========================================== */
@@ -1255,7 +1608,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setImageImportError(null);
+                    setSourceImportError(null);
                     setActiveSheet('flashcard-source');
                   }}
                   className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
@@ -1517,8 +1870,44 @@ export const AddModal: React.FC<AddModalProps> = ({
           下部オーバーレイ アクションバー
          ========================================== */}
       <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-6 pb-5 px-4">
-        <div className="max-w-2xl mx-auto flex items-center gap-3 pointer-events-auto">
-          {activeSubTab === 'flashcard' ? (
+        <div className="max-w-2xl mx-auto flex items-center justify-center gap-3 pointer-events-auto">
+          {activeSubTab === 'source' ? (
+            /* ソースタブ用オーバーレイ：カメラ / 手書き / ＋ソース */
+            <>
+              <button
+                type="button"
+                disabled={isExtractingImages}
+                onClick={() => cameraInputRef.current?.click()}
+                aria-label="カメラで読み取る"
+                title="カメラ"
+                className="w-14 h-14 rounded-full bg-white hover:bg-gray-50 border border-gray-200/70 text-gray-800 shadow-md flex items-center justify-center transition active:scale-95 disabled:opacity-50"
+              >
+                <Camera className="w-5 h-5"/>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleAddEmptyCard}
+                aria-label="手書きで追加"
+                title="手書きで追加"
+                className="w-14 h-14 rounded-full bg-white hover:bg-gray-50 border border-gray-200/70 text-gray-800 shadow-md flex items-center justify-center transition active:scale-95"
+              >
+                <PenLine className="w-5 h-5"/>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSourceImportError(null);
+                  setActiveSheet('add-source');
+                }}
+                className="h-14 px-6 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 font-semibold text-sm shadow-md flex items-center justify-center space-x-2 transition active:scale-95"
+              >
+                <Plus className="w-5 h-5 stroke-[2.2]"/>
+                <span>ソース</span>
+              </button>
+            </>
+          ) : activeSubTab === 'flashcard' ? (
             <>
               <button
                 type="button"
@@ -1576,14 +1965,51 @@ export const AddModal: React.FC<AddModalProps> = ({
       </div>
 
       {/* ==========================================
-          各設定用ボトムアップシート（区切り線なし）
+          各設定・ソース追加用ボトムアップシート
          ========================================== */}
+
+      <BottomSheet
+        isOpen={activeSheet === 'add-source'}
+        onClose={() => setActiveSheet(null)}
+        title="ソースを追加"
+      >
+
+        <div className="space-y-3 pt-2 pb-4">
+          <p className="text-xs text-center text-gray-500 pb-1">
+            ファイルや写真から単語を取り込む
+          </p>
+
+          <button
+            type="button"
+            disabled={isExtractingImages}
+            onClick={() => fileInputRef.current?.click()}
+            className="w-full py-4 px-5 rounded-full bg-[#F3F4F6] hover:bg-[#E9ECEF] text-gray-900 text-sm font-semibold flex items-center justify-center space-x-2.5 transition active:scale-[0.99] disabled:opacity-50"
+          >
+            <FileText className="w-5 h-5 text-gray-700"/>
+            <span>ファイル</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isExtractingImages}
+            onClick={() => galleryInputRef.current?.click()}
+            className="w-full py-4 px-5 rounded-full bg-[#F3F4F6] hover:bg-[#E9ECEF] text-gray-900 text-sm font-semibold flex items-center justify-center space-x-2.5 transition active:scale-[0.99] disabled:opacity-50"
+          >
+            <ImagePlus className="w-5 h-5 text-gray-700"/>
+            <span>写真</span>
+          </button>
+
+          <p className="text-[11px] text-center text-gray-400 pt-2">
+            CSV・TSV・テキストファイル、または単語帳の写真に対応しています
+          </p>
+        </div>
+      </BottomSheet>
 
       {/* フラッシュカード: 発音設定シート */}
       <BottomSheet
         isOpen={activeSheet === 'flashcard-tts'}
-        title="発音を選択"
         onClose={() => setActiveSheet(null)}
+        title="発音を選択"
       >
 
         <div className="space-y-1">
@@ -1615,9 +2041,9 @@ export const AddModal: React.FC<AddModalProps> = ({
 
       {/* フラッシュカード: 発音モデル選択シート */}
       <BottomSheet
-        isOpen={activeSheet === 'flashcard-tts-model'}
-        title="発音モデルを選択"
-        onClose={() => setActiveSheet(null)}
+         isOpen={activeSheet === 'flashcard-tts-model'}
+         onClose={() => setActiveSheet(null)}
+         title="発音モデルを選択"
       >
         <div className="space-y-1">
           {ttsProviderOptions.map((opt) => {
@@ -1647,217 +2073,102 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       </BottomSheet>
 
-            {/* フラッシュカード: ソースシート（上部ボタン固定＋リストのみスクロール） */}
+      {/* フラッシュカード: ソースを選択シート（チェックボックス選択UI） */}
       <BottomSheet
         isOpen={activeSheet === 'flashcard-source'}
-        title="ソース"
-        onClose={() => {
-          if (!isExtractingImages) {
-            setActiveSheet(null);
-          }
-        }}
-                fixedHeader={
-          <div className="space-y-3">
-            {/* 非表示ファイルインプット */}
-            <input
-              ref={cameraInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onChange={handleImageFilesSelected}
-              className="hidden"
-            />
-            <input
-              ref={galleryInputRef}
-              type="file"
-              accept="image/*"
-              multiple
-              onChange={handleImageFilesSelected}
-              className="hidden"
-            />
-
-            {/* カメラ / 写真 ボタン（上部固定） */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                disabled={isExtractingImages}
-                onClick={() => cameraInputRef.current?.click()}
-                className="flex flex-col items-center justify-center gap-1.5 py-3.5 px-2 rounded-2xl bg-[#F7F8FA] hover:bg-[#EAF4FF] border border-gray-200/80 text-gray-800 transition active:scale-[0.98] disabled:opacity-50"
-              >
-                <Camera className="w-5 h-5 text-gray-700" />
-                <span className="text-xs font-semibold">カメラ</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={isExtractingImages}
-                onClick={() => galleryInputRef.current?.click()}
-                className="flex flex-col items-center justify-center gap-1.5 py-3.5 px-2 rounded-2xl bg-[#F7F8FA] hover:bg-[#EAF4FF] border border-gray-200/80 text-gray-800 transition active:scale-[0.98] disabled:opacity-50"
-              >
-                <ImagePlus className="w-5 h-5 text-gray-700" />
-                <span className="text-xs font-semibold">写真</span>
-              </button>
-            </div>
-
-            {/* 選択済み画像プレビュー＆読み取りボタン */}
-            {selectedImages.length > 0 && (
-              <div className="space-y-2.5 pt-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-gray-500">
-                    選択中の画像（{selectedImages.length}枚）
-                  </span>
-                  <button
-                    type="button"
-                    disabled={isExtractingImages}
-                    onClick={clearSelectedImages}
-                    className="text-xs text-gray-400 hover:text-rose-600 transition disabled:opacity-50"
-                  >
-                    すべてクリア
-                  </button>
-                </div>
-                <div className="flex gap-2 overflow-x-auto pb-1">
-                  {selectedImages.map((item) => (
-                    <div
-                      key={item.id}
-                      className="relative w-16 h-16 flex-shrink-0 rounded-xl overflow-hidden bg-gray-100 border border-gray-200/70"
-                    >
-                      <img
-                        src={item.previewUrl}
-                        alt="選択された画像"
-                        className="w-full h-full object-cover"
-                      />
-                      <button
-                        type="button"
-                        disabled={isExtractingImages}
-                        onClick={() => handleRemoveSelectedImage(item.id)}
-                        aria-label="画像を削除"
-                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center transition disabled:opacity-50"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={handleExtractCardsFromImages}
-                  disabled={isExtractingImages}
-                  className="w-full py-2.5 bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 text-xs font-semibold rounded-full flex items-center justify-center space-x-2 transition active:scale-[0.98]"
-                >
-                  {isExtractingImages ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>画像を読み取り中...</span>
-                    </>
-                  ) : (
-                    <span>画像から単語を読み取る</span>
-                  )}
-                </button>
-              </div>
-            )}
-
-            {/* エラーメッセージ */}
-            {imageImportError && (
-              <div className="flex items-start justify-between gap-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl px-3.5 py-2.5 text-xs">
-                <div className="flex items-start space-x-2">
-                  <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                  <span>{imageImportError}</span>
-                </div>
-                {!settings.geminiApiKey?.trim() && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveSheet(null);
-                      onNavigateToSettings();
-                    }}
-                    className="flex items-center space-x-1 font-bold text-rose-800 hover:underline flex-shrink-0"
-                  >
-                    <Settings className="w-3.5 h-3.5" />
-                    <span>設定へ</span>
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        }
-      >
-        {/* スクロール領域：カードリスト＋最下部の点線枠「手動で作成」ボタン */}
-        <div className="space-y-3 pb-2">
-          {stagedCards.map((row) => (
-            <div
-              key={row.id}
-              className="bg-[#F7F8FA] border border-gray-200/70 rounded-3xl p-4"
-            >
-              <div className="flex items-center justify-end mb-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleDeleteStagedCard(row.id)}
-                  className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition"
-                  title="このカードを削除"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <div className="mb-1 pl-1">
-                    <span className="text-[11px] font-semibold text-gray-500">
-                      表面
-                    </span>
-                  </div>
-                  <input
-                    type="text"
-                    placeholder="表を入力"
-                    value={row.term}
-                    onChange={(e) =>
-                      handleStagedCardChange(row.id, 'term', e.target.value)
-                    }
-                    className="w-full bg-white border border-gray-200 rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] transition"
-                  />
-                </div>
-
-                <div>
-                  <div className="mb-1 pl-1">
-                    <span className="text-[11px] font-semibold text-gray-500">
-                      裏面
-                    </span>
-                  </div>
-                  <input
-                    type="text"
-                    placeholder="裏を入力"
-                    value={row.definition}
-                    onChange={(e) =>
-                      handleStagedCardChange(
-                        row.id,
-                        'definition',
-                        e.target.value
-                      )
-                    }
-                    className="w-full bg-white border border-gray-200 rounded-2xl px-3.5 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] transition"
-                  />
-                </div>
-              </div>
-            </div>
-          ))}
-
-          {/* 点線枠「手動で作成」ボタン（常に最後のカードの下に表示） */}
+        onClose={() => setActiveSheet(null)}
+        title="ソースを選択"
+        rightAction={
           <button
             type="button"
-            onClick={handleAddEmptyCard}
-            className="w-full py-4 px-4 rounded-3xl border-2 border-dashed border-gray-300 hover:border-[#7BBFFF] hover:bg-[#F7FBFF] text-gray-500 hover:text-gray-800 flex items-center justify-center space-x-2 text-sm font-semibold transition active:scale-[0.99]"
+            onClick={() => setActiveSheet(null)}
+            aria-label="選択を確定"
+            className="w-9 h-9 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] flex items-center justify-center text-gray-900 transition"
           >
-            <Plus className="w-4 h-4" />
-            <span>手動で作成</span>
-          </button>
-        </div>
+             <Check className="w-4 h-4 stroke-[2.4]" />
+    </button>
+  }
+>
+
+        {stagedCards.length === 0 ? (
+          <div className="py-12 text-center space-y-3">
+            <p className="text-sm text-gray-500">
+              ソースタブに単語が追加されていません
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSheet(null);
+                setActiveSubTab('source');
+              }}
+              className="px-5 py-2.5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 text-xs font-semibold transition"
+            >
+              ソースタブで単語を追加する
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-1 pb-2">
+            {/* すべて選択 */}
+            <button
+              type="button"
+              onClick={handleToggleAllStagedSelected}
+              className="w-full flex items-center justify-between px-3 py-3.5 hover:bg-gray-50 rounded-xl text-left transition"
+            >
+              <span className="text-sm font-semibold text-gray-900">
+                すべて選択
+              </span>
+              <span
+                className={`w-5 h-5 rounded-md flex items-center justify-center transition ${
+                  isAllStagedSelected
+                    ? 'bg-gray-900 text-white'
+                    : 'border-2 border-gray-300 bg-white'
+                }`}
+              >
+                {isAllStagedSelected && (
+                  <Check className="w-3.5 h-3.5 stroke-[2.8]"/>
+                )}
+              </span>
+            </button>
+
+            {/* 各単語行 */}
+            {stagedCards.map((row) => {
+              const checked = row.selected !== false;
+              return (
+                <button
+                  key={row.id}
+                  type="button"
+                  onClick={() => handleToggleStagedCardSelected(row.id)}
+                  className="w-full flex items-center justify-between px-3 py-3 hover:bg-gray-50 rounded-xl text-left transition gap-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-semibold text-gray-900 truncate">
+                      {row.term.trim() || '（未入力の単語）'}
+                    </div>
+                    <div className="text-xs text-gray-500 truncate mt-0.5">
+                      {row.definition.trim() || '（意味未入力）'}
+                    </div>
+                  </div>
+                  <span
+                    className={`w-5 h-5 rounded-md flex items-center justify-center flex-shrink-0 transition ${
+                      checked
+                        ? 'bg-gray-900 text-white'
+                        : 'border-2 border-gray-300 bg-white'
+                    }`}
+                  >
+                    {checked && <Check className="w-3.5 h-3.5 stroke-[2.8]"/>}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </BottomSheet>
 
       {/* フラッシュカード: 追加済みリストシート（最上部まで展開） */}
       <BottomSheet
         isOpen={activeSheet === 'flashcard-list'}
-        title={`単語リスト（${totalCardCount}枚）`}
         onClose={() => setActiveSheet(null)}
+        title={`単語リスト（${totalCardCount}枚）`}
         fullHeight
       >
         {stagedCards.length === 0 ? (
@@ -1878,7 +2189,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition"
                     title="このカードを削除"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Trash2 className="w-4 h-4"/>
                   </button>
                 </div>
 
@@ -1930,8 +2241,8 @@ export const AddModal: React.FC<AddModalProps> = ({
       {/* 1. 生成モデル選択シート */}
       <BottomSheet
         isOpen={activeSheet === 'model'}
-        title="生成モデルを選択"
         onClose={() => setActiveSheet(null)}
+        title="生成モデルを選択"
       >
         <div className="space-y-1">
           {STORY_MODEL_OPTIONS.map((opt) => {
@@ -1955,7 +2266,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   </div>
                 </div>
                 {active && (
-                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
+                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0"/>
                 )}
               </button>
             );
@@ -1966,8 +2277,8 @@ export const AddModal: React.FC<AddModalProps> = ({
       {/* 2. 発音モデル選択シート */}
       <BottomSheet
         isOpen={activeSheet === 'tts'}
-        title="発音モデルを選択"
         onClose={() => setActiveSheet(null)}
+        title="発音モデルを選択"
       >
         <div className="space-y-1">
           {ttsProviderOptions.map((opt) => {
@@ -1990,7 +2301,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   <div className="text-xs text-gray-500 mt-0.5">{opt.sub}</div>
                 </div>
                 {active && (
-                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
+                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0"/>
                 )}
               </button>
             );
@@ -2001,8 +2312,8 @@ export const AddModal: React.FC<AddModalProps> = ({
       {/* 3. CEFR選択シート（サブタイトルなし・詰めたレイアウト） */}
       <BottomSheet
         isOpen={activeSheet === 'cefr'}
-        title="CEFRを選択"
         onClose={() => setActiveSheet(null)}
+        title="CEFRを選択"
       >
         <div className="space-y-0.5">
           {CEFR_LEVEL_ORDER.map((level) => {
@@ -2022,7 +2333,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   {level}
                 </span>
                 {active && (
-                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
+                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0"/>
                 )}
               </button>
             );
@@ -2033,8 +2344,8 @@ export const AddModal: React.FC<AddModalProps> = ({
       {/* 4. 長さ選択シート（短め / 標準 / 長め・語数非表示） */}
       <BottomSheet
         isOpen={activeSheet === 'length'}
-        title="長さを選択"
         onClose={() => setActiveSheet(null)}
+        title="長さを選択"
       >
         <div className="space-y-0.5">
           {LENGTH_OPTIONS.map((opt) => {
@@ -2054,7 +2365,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   {opt.label}
                 </span>
                 {active && (
-                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
+                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0"/>
                 )}
               </button>
             );
@@ -2065,8 +2376,8 @@ export const AddModal: React.FC<AddModalProps> = ({
       {/* 5. ソース選択シート（デッキ・ステータス・単語CEFR） */}
       <BottomSheet
         isOpen={activeSheet === 'source'}
-        title="ソースを選択"
         onClose={() => setActiveSheet(null)}
+        title="ソースを選択"
       >
         <div className="space-y-5">
           {/* 学習ステータス */}
@@ -2193,7 +2504,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             <p className="text-xs font-semibold text-gray-500">対象の単語帳</p>
 
             <div className="relative">
-              <Search className="w-4 h-4 text-gray-400 absolute left-4 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-gray-400 absolute left-4 top-1/2 -translate-y-1/2"/>
               <input
                 type="text"
                 value={deckSearchQuery}
@@ -2222,7 +2533,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     </span>
                   </div>
                   {storyDeckId === 'all' && (
-                    <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
+                    <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0"/>
                   )}
                 </button>
               )}
@@ -2249,7 +2560,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                       </span>
                     </div>
                     {active && (
-                      <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
+                      <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0"/>
                     )}
                   </button>
                 );
@@ -2261,3 +2572,4 @@ export const AddModal: React.FC<AddModalProps> = ({
     </div>
   );
 };
+
