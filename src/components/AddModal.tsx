@@ -26,6 +26,7 @@ import {
   Plus,
   PenLine,
   FileText,
+  Layers,
 } from 'lucide-react';
 import type {
   Deck,
@@ -115,11 +116,14 @@ interface SelectedImageItem {
 }
 
 type TTSMode = 'front' | 'back' | 'both' | 'none';
-type CreateSubTab = 'source' | 'flashcard' | 'story';
+type CreateSubTab = 'source' | 'lab';
+type InitialSubTabProp = 'source' | 'lab' | 'flashcard' | 'story';
 type TargetCefrFilterValue = StoryCefrLevelType | 'UNSET';
 type BottomSheetType =
   | null
   | 'add-source'
+  | 'flashcard-creator'
+  | 'story-creator'
   | 'model'
   | 'tts'
   | 'cefr'
@@ -486,6 +490,7 @@ interface BottomSheetProps {
   fullHeight?: boolean;
   rightAction?: React.ReactNode;
   fixedHeader?: React.ReactNode;
+  footer?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -496,6 +501,7 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
   fullHeight = false,
   rightAction,
   fixedHeader,
+  footer,
   children,
 }) => {
   const [dragY, setDragY] = useState(0);
@@ -597,9 +603,20 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
         )}
 
         {/* シート本文（リストのみスクロール） */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-2 pb-8">
+        <div
+          className={`flex-1 min-h-0 overflow-y-auto px-5 py-2 ${
+            footer ? 'pb-4' : 'pb-8'
+          }`}
+        >
           {children}
         </div>
+
+        {/* 下部固定フッター */}
+        {footer && (
+          <div className="flex-shrink-0 px-5 pt-2 pb-6 bg-white border-t border-gray-100">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -611,7 +628,7 @@ interface AddModalProps {
   stories?: GeneratedStory[];
   settings: AppSettings;
   defaultDeckId?: string;
-  initialSubTab?: CreateSubTab;
+  initialSubTab?: InitialSubTabProp;
   onCreateSet: (
     deckInfo: { name: string; description: string; existingDeckId?: string },
     cards: { term: string; definition: string }[],
@@ -639,7 +656,33 @@ export const AddModal: React.FC<AddModalProps> = ({
   onOpenSidebar,
   onClose,
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<CreateSubTab>(initialSubTab);
+  const [activeSubTab, setActiveSubTab] = useState<CreateSubTab>(() =>
+    initialSubTab === 'source' ? 'source' : 'lab'
+  );
+
+  // ボトムシート管理（共通）
+  const [activeSheet, setActiveSheet] = useState<BottomSheetType>(() => {
+    if (initialSubTab === 'flashcard') return 'flashcard-creator';
+    if (initialSubTab === 'story') return 'story-creator';
+    return null;
+  });
+  // サブシートを閉じたときに戻る親シート
+  const [returnSheet, setReturnSheet] = useState<BottomSheetType>(null);
+  const [deckSearchQuery, setDeckSearchQuery] = useState('');
+
+  const openSubSheet = (sheet: BottomSheetType, parent: BottomSheetType) => {
+    setReturnSheet(parent);
+    setActiveSheet(sheet);
+  };
+
+  const closeSubSheet = () => {
+    if (returnSheet) {
+      setActiveSheet(returnSheet);
+      setReturnSheet(null);
+    } else {
+      setActiveSheet(null);
+    }
+  };
 
   // ==========================================
   // ソース・フラッシュカード作成用ステート
@@ -665,8 +708,6 @@ export const AddModal: React.FC<AddModalProps> = ({
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
-
-
   const selectedImagesRef = useRef<SelectedImageItem[]>([]);
 
   useEffect(() => {
@@ -730,10 +771,6 @@ export const AddModal: React.FC<AddModalProps> = ({
   >(null);
   const [storyErrorMsg, setStoryErrorMsg] = useState<string | null>(null);
   const [storySuccessMsg, setStorySuccessMsg] = useState<string | null>(null);
-
-  // ボトムシート管理（共通）
-  const [activeSheet, setActiveSheet] = useState<BottomSheetType>(null);
-  const [deckSearchQuery, setDeckSearchQuery] = useState('');
 
   // ソース単語用CEFRキャッシュ＆複数選択フィルタ
   const [cefrMap, setCefrMap] = useState<Record<string, StoryCefrLevelType>>(
@@ -863,7 +900,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       enableFrontTTS: mode === 'front' || mode === 'both',
       enableBackTTS: mode === 'back' || mode === 'both',
     });
-    setActiveSheet(null);
+    closeSubSheet();
   };
 
   const getModeLabel = (mode: TTSMode) => {
@@ -902,7 +939,6 @@ export const AddModal: React.FC<AddModalProps> = ({
       }
       setActiveSubTab('source');
     }
-    // 同じファイルを再度選択できるようにリセット
     e.target.value = '';
   };
 
@@ -1049,6 +1085,8 @@ export const AddModal: React.FC<AddModalProps> = ({
       flashcardTtsProvider,
       autoStudy
     );
+    setReturnSheet(null);
+    setActiveSheet(null);
   };
 
   // --- ストーリー生成用の単語フィルタリング ---
@@ -1246,6 +1284,9 @@ export const AddModal: React.FC<AddModalProps> = ({
       onStoryCreated(generated, autoOpen);
       if (!autoOpen) {
         setStorySuccessMsg('ストーリーを生成しました。');
+      } else {
+        setReturnSheet(null);
+        setActiveSheet(null);
       }
     } catch (err: any) {
       setStoryErrorMsg(err?.message || 'ストーリーの生成に失敗しました。');
@@ -1284,7 +1325,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       />
 
       {/* ==========================================
-          1. 最上部ヘッダー（スクロールで上に押し出される）
+          1. 最上部ヘッダー
          ========================================== */}
       <div className="px-4 sm:px-6 pt-3 pb-1 max-w-2xl mx-auto flex items-center space-x-2">
         {onClose ? (
@@ -1313,11 +1354,11 @@ export const AddModal: React.FC<AddModalProps> = ({
       </div>
 
       {/* ==========================================
-          2. ピル型セグメントボタン（ソース / フラッシュカード / ストーリー）
+          2. ピル型セグメントボタン（ソース / ラボ）
          ========================================== */}
       <div className="sticky top-0 z-30 pointer-events-none bg-gradient-to-b from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-2 pb-3 px-4 sm:px-6">
         <div className="max-w-2xl mx-auto pointer-events-auto">
-          <div className="grid grid-cols-3 bg-[#E9ECEF]/95 backdrop-blur-sm p-1 rounded-full">
+          <div className="grid grid-cols-2 bg-[#E9ECEF]/95 backdrop-blur-sm p-1 rounded-full">
             <button
               type="button"
               onClick={() => setActiveSubTab('source')}
@@ -1331,32 +1372,21 @@ export const AddModal: React.FC<AddModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setActiveSubTab('flashcard')}
+              onClick={() => setActiveSubTab('lab')}
               className={`py-2.5 rounded-full text-sm font-semibold transition-all ${
-                activeSubTab === 'flashcard'
+                activeSubTab === 'lab'
                   ? 'bg-white text-gray-900 shadow-xs'
                   : 'text-gray-500 hover:text-gray-800'
               }`}
             >
-              フラッシュカード
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('story')}
-              className={`py-2.5 rounded-full text-sm font-semibold transition-all ${
-                activeSubTab === 'story'
-                  ? 'bg-white text-gray-900 shadow-xs'
-                  : 'text-gray-500 hover:text-gray-800'
-              }`}
-            >
-              ストーリー
+              ラボ
             </button>
           </div>
         </div>
       </div>
 
       {/* ==========================================
-          3. メインコンテンツ（フラット画面）
+          3. メインコンテンツ
          ========================================== */}
       <div className="space-y-4 pb-32 pt-1 px-4 sm:px-6 max-w-2xl mx-auto">
         {activeSubTab === 'source' ? (
@@ -1510,462 +1540,97 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             )}
           </div>
-        ) : activeSubTab === 'flashcard' ? (
-          /* ==========================================
-             フラッシュカード作成
-             ========================================== */
-          <div className="space-y-5">
-            {/* フォルダ選択ドロップダウンのみ */}
-            <div className="space-y-2.5">
-              <div className="relative">
-                <Folder className="w-4 h-4 text-gray-500 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"/>
-                <select
-                  value={selectedDeckId}
-                  onChange={(e) => setSelectedDeckId(e.target.value)}
-                  aria-label="保存先フォルダを選択"
-                  className="w-full appearance-none bg-white border border-gray-200/70 rounded-2xl pl-11 pr-10 py-3.5 text-sm text-gray-900 font-semibold focus:outline-none focus:border-[#7BBFFF] transition"
-                >
-                  <option value={NEW_DECK_VALUE}>新規セットを作成</option>
-                  {decks.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="w-4 h-4 text-gray-400 absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none"/>
-              </div>
-
-              {isNewDeck && (
-                <div className="space-y-2">
-                  <input
-                    type="text"
-                    placeholder="タイトル"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    className="w-full bg-white border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-3 text-sm text-gray-900 placeholder-gray-400 font-semibold outline-none transition"
-                  />
-                  <input
-                    type="text"
-                    placeholder="説明を追加（任意）"
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    className="w-full bg-white border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-2.5 text-xs text-gray-900 placeholder-gray-400 outline-none transition"
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* 設定リスト（ストーリー作成と同じUI） */}
-            <div className="space-y-2.5">
-              <p className="text-xs font-semibold text-gray-500 px-1">設定</p>
-
-              <div className="bg-white rounded-[24px] border border-gray-200/60 overflow-hidden py-1">
-                {/* 1. 発音 */}
-                <button
-                  type="button"
-                  onClick={() => setActiveSheet('flashcard-tts')}
-                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
-                >
-                  <div className="flex items-center space-x-3.5 min-w-0">
-                    {currentMode !== 'none' ? (
-                      <Volume2 className="w-5 h-5 text-gray-700 flex-shrink-0"/>
-                    ) : (
-                      <VolumeX className="w-5 h-5 text-gray-400 flex-shrink-0"/>
-                    )}
-                    <span className="text-sm font-medium text-gray-900">
-                      発音
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
-                    <span className="text-sm truncate">
-                      {getModeLabel(currentMode)}
-                    </span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
-                  </div>
-                </button>
-
-                {/* 2. 発音モデル */}
-                <button
-                  type="button"
-                  onClick={() => setActiveSheet('flashcard-tts-model')}
-                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
-                >
-                  <div className="flex items-center space-x-3.5 min-w-0">
-                    <PronunciationModelIcon className="w-6 h-6 text-gray-700 flex-shrink-0"/>
-                    <span className="text-sm font-medium text-gray-900">
-                      発音モデル
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
-                    <span className="text-sm truncate">
-                      {selectedFlashcardTtsLabel}
-                    </span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
-                  </div>
-                </button>
-
-                {/* 3. ソース */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSourceImportError(null);
-                    setActiveSheet('flashcard-source');
-                  }}
-                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
-                >
-                  <div className="flex items-center space-x-3.5 min-w-0">
-                    <SourceIcon className="w-6 h-6 text-gray-700 flex-shrink-0"/>
-                    <span className="text-sm font-medium text-gray-900">
-                      ソース
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
-                    <span className="text-sm truncate font-mono">
-                      {totalCardCount}枚
-                    </span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
-                  </div>
-                </button>
-              </div>
-            </div>
-          </div>
         ) : (
           /* ==========================================
-             ストーリー生成
+             ラボ（2列ピル型ボタンで各作成シートを起動）
              ========================================== */
-          <div className="space-y-5">
-            {/* 形式（通常リーディング / WPM測定） */}
-            <div className="space-y-2.5">
-              <p className="text-xs font-semibold text-gray-500 px-1">形式</p>
-
-              {/* 通常リーディング */}
+          <div className="pt-2 space-y-5">
+            <div className="grid grid-cols-2 gap-3">
+              {/* フラッシュカード */}
               <button
                 type="button"
-                onClick={() => setStoryWpmMode(false)}
-                className={`w-full text-left rounded-[24px] p-5 transition-all ${
-                  !storyWpmMode
-                    ? 'bg-[#D8EEFF] text-gray-900'
-                    : 'bg-white text-gray-900 border border-gray-200/60 hover:bg-gray-50/80'
-                }`}
+                onClick={() => {
+                  setReturnSheet(null);
+                  setActiveSheet('flashcard-creator');
+                }}
+                className="flex items-center gap-3 px-4 py-4 rounded-full bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center space-x-2.5">
-                      <BookOpen className="w-5 h-5 text-gray-800 flex-shrink-0"/>
-                      <span className="text-base font-bold text-gray-900">
-                        通常のストーリー
-                      </span>
-                    </div>
-                    <p className="text-xs sm:text-sm text-gray-700 leading-relaxed">
-                      ソースの単語を自然な文脈で組み込んだ英語ストーリーで、じっくり精読・多読するのに最適です。
-                    </p>
-                  </div>
-                  <div
-                    className={`w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5 transition ${
-                      !storyWpmMode ? 'bg-white text-gray-900' : 'bg-gray-200/80'
-                    }`}
-                  >
-                    {!storyWpmMode && (
-                      <Check className="w-3.5 h-3.5 stroke-[2.5]"/>
-                    )}
-                  </div>
-                </div>
-              </button>
-
-              {/* WPM測定モード */}
-              <button
-                type="button"
-                onClick={() => setStoryWpmMode(true)}
-                className={`w-full text-left rounded-[24px] p-5 transition-all ${
-                  storyWpmMode
-                    ? 'bg-[#D8EEFF] text-gray-900'
-                    : 'bg-white text-gray-900 border border-gray-200/60 hover:bg-gray-50/80'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center space-x-2.5">
-                      <Timer className="w-5 h-5 text-gray-800 flex-shrink-0"/>
-                      <span className="text-base font-bold text-gray-900">
-                        WPM測定ストーリー
-                      </span>
-                    </div>
-                    <p className="text-xs sm:text-sm text-gray-700 leading-relaxed">
-                      ストップウォッチで読解速度（WPM）と理解度テストを計測し、速読力を鍛えます。
-                    </p>
-                  </div>
-                  <div
-                    className={`w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5 transition ${
-                      storyWpmMode ? 'bg-white text-gray-900' : 'bg-gray-200/80'
-                    }`}
-                  >
-                    {storyWpmMode && (
-                      <Check className="w-3.5 h-3.5 stroke-[2.5]"/>
-                    )}
-                  </div>
-                </div>
-              </button>
-            </div>
-
-            {/* 設定リスト（区切り線なし・順番: 生成モデル → 発音モデル → CEFR → 長さ → ソース） */}
-            <div className="space-y-2.5">
-              <p className="text-xs font-semibold text-gray-500 px-1">設定</p>
-
-              <div className="bg-white rounded-[24px] border border-gray-200/60 overflow-hidden py-1">
-                {/* 1. 生成モデル */}
-                <button
-                  type="button"
-                  onClick={() => setActiveSheet('model')}
-                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
-                >
-                  <div className="flex items-center space-x-3.5 min-w-0">
-                    <Cpu className="w-5 h-5 text-gray-700 flex-shrink-0"/>
-                    <span className="text-sm font-medium text-gray-900">
-                      生成モデル
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
-                    <span className="text-sm truncate">{selectedModelLabel}</span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
-                  </div>
-                </button>
-
-                {/* 2. 発音モデル */}
-                <button
-                  type="button"
-                  onClick={() => setActiveSheet('tts')}
-                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
-                >
-                  <div className="flex items-center space-x-3.5 min-w-0">
-                    <PronunciationModelIcon className="w-6 h-6 text-gray-700 flex-shrink-0"/>
-                    <span className="text-sm font-medium text-gray-900">
-                      発音モデル
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
-                    <span className="text-sm truncate">{selectedTtsLabel}</span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
-                  </div>
-                </button>
-
-                {/* 3. CEFR */}
-                <button
-                  type="button"
-                  onClick={() => setActiveSheet('cefr')}
-                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
-                >
-                  <div className="flex items-center space-x-3.5 min-w-0">
-                    <Languages className="w-5 h-5 text-gray-700 flex-shrink-0"/>
-                    <span className="text-sm font-medium text-gray-900">
-                      CEFR
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
-                    <span className="text-sm truncate">{storyCefrLevel}</span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
-                  </div>
-                </button>
-
-                {/* 4. 長さ */}
-                <button
-                  type="button"
-                  onClick={() => setActiveSheet('length')}
-                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
-                >
-                  <div className="flex items-center space-x-3.5 min-w-0">
-                    <Clock className="w-5 h-5 text-gray-700 flex-shrink-0"/>
-                    <span className="text-sm font-medium text-gray-900">
-                      長さ
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
-                    <span className="text-sm truncate">
-                      {selectedLengthLabel}
-                    </span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
-                  </div>
-                </button>
-
-                {/* 5. ソース */}
-                <button
-                  type="button"
-                  onClick={() => setActiveSheet('source')}
-                  className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
-                >
-                  <div className="flex items-center space-x-3.5 min-w-0">
-                    <SourceIcon className="w-6 h-6 text-gray-700 flex-shrink-0"/>
-                    <span className="text-sm font-medium text-gray-900">
-                      ソース
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
-                    <span className="text-sm truncate max-w-[180px] sm:max-w-[260px]">
-                      {selectedDeckName}・{selectedStatusLabel}（
-                      {targetStoryCards.length}語）
-                    </span>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
-                  </div>
-                </button>
-              </div>
-            </div>
-
-            {/* 選択中のCEFR絞り込みバッジ表示（設定時のみ） */}
-            {targetCefrFilters.length > 0 && (
-              <div className="flex items-center flex-wrap gap-1.5 px-1">
-                <span className="text-[11px] text-gray-500 mr-1">
-                  単語CEFR絞り込み:
+                <span className="w-9 h-9 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center flex-shrink-0">
+                  <Layers className="w-5 h-5"/>
                 </span>
-                {targetCefrFilters.map((v) => (
-                  <span
-                    key={v}
-                    className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#D8EEFF] text-gray-800"
-                  >
-                    {v === 'UNSET' ? '未設定' : v}
-                  </span>
-                ))}
-              </div>
-            )}
+                <span className="text-sm font-semibold text-gray-900 truncate">
+                  フラッシュカード
+                </span>
+              </button>
 
-            {/* 完了・エラー・警告メッセージ */}
-            {storySuccessMsg && (
-              <div className="flex items-center space-x-2 bg-[#D8EEFF] text-gray-900 rounded-2xl px-4 py-3 text-xs font-semibold">
-                <Check className="w-4 h-4 flex-shrink-0"/>
-                <span>{storySuccessMsg}</span>
-              </div>
-            )}
-
-            {storyErrorMsg && (
-              <div className="flex items-start justify-between gap-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl px-4 py-3 text-xs">
-                <div className="flex items-start space-x-2">
-                  <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5"/>
-                  <span>{storyErrorMsg}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={onNavigateToSettings}
-                  className="flex items-center space-x-1 font-bold text-rose-800 hover:underline flex-shrink-0"
-                >
-                  <Settings className="w-3.5 h-3.5"/>
-                  <span>設定へ</span>
-                </button>
-              </div>
-            )}
-
-            {cards.length === 0 ? (
-              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200/80 rounded-2xl px-4 py-3">
-                単語がまだ登録されていません。先に「フラッシュカード」から単語を追加してください。
-              </p>
-            ) : (
-              targetStoryCards.length === 0 && (
-                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200/80 rounded-2xl px-4 py-3">
-                  選択した単語帳・ステータス・単語CEFRに一致する単語がありません。ソースの条件を変更してください。
-                </p>
-              )
-            )}
+              {/* ストーリー */}
+              <button
+                type="button"
+                onClick={() => {
+                  setStoryErrorMsg(null);
+                  setStorySuccessMsg(null);
+                  setReturnSheet(null);
+                  setActiveSheet('story-creator');
+                }}
+                className="flex items-center gap-3 px-4 py-4 rounded-full bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
+              >
+                <span className="w-9 h-9 rounded-full bg-purple-50 text-purple-600 flex items-center justify-center flex-shrink-0">
+                  <BookOpen className="w-5 h-5"/>
+                </span>
+                <span className="text-sm font-semibold text-gray-900 truncate">
+                  ストーリー
+                </span>
+              </button>
+            </div>
           </div>
         )}
       </div>
 
       {/* ==========================================
-          下部オーバーレイ アクションバー
+          下部オーバーレイ アクションバー（ソースタブのみ）
          ========================================== */}
-      <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-6 pb-5 px-4">
-        <div className="max-w-2xl mx-auto flex items-center justify-center gap-3 pointer-events-auto">
-          {activeSubTab === 'source' ? (
-            /* ソースタブ用オーバーレイ：カメラ / 手書き / ＋ソース */
-            <>
-              <button
-                type="button"
-                disabled={isExtractingImages}
-                onClick={() => cameraInputRef.current?.click()}
-                aria-label="カメラで読み取る"
-                title="カメラ"
-                className="w-14 h-14 rounded-full bg-white hover:bg-gray-50 border border-gray-200/70 text-gray-800 shadow-md flex items-center justify-center transition active:scale-95 disabled:opacity-50"
-              >
-                <Camera className="w-5 h-5"/>
-              </button>
+      {activeSubTab === 'source' && (
+        <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-6 pb-5 px-4">
+          <div className="max-w-2xl mx-auto flex items-center justify-center gap-3 pointer-events-auto">
+            <button
+              type="button"
+              disabled={isExtractingImages}
+              onClick={() => cameraInputRef.current?.click()}
+              aria-label="カメラで読み取る"
+              title="カメラ"
+              className="w-14 h-14 rounded-full bg-white hover:bg-gray-50 border border-gray-200/70 text-gray-800 shadow-md flex items-center justify-center transition active:scale-95 disabled:opacity-50"
+            >
+              <Camera className="w-5 h-5"/>
+            </button>
 
-              <button
-                type="button"
-                onClick={handleAddEmptyCard}
-                aria-label="手書きで追加"
-                title="手書きで追加"
-                className="w-14 h-14 rounded-full bg-white hover:bg-gray-50 border border-gray-200/70 text-gray-800 shadow-md flex items-center justify-center transition active:scale-95"
-              >
-                <PenLine className="w-5 h-5"/>
-              </button>
+            <button
+              type="button"
+              onClick={handleAddEmptyCard}
+              aria-label="手書きで追加"
+              title="手書きで追加"
+              className="w-14 h-14 rounded-full bg-white hover:bg-gray-50 border border-gray-200/70 text-gray-800 shadow-md flex items-center justify-center transition active:scale-95"
+            >
+              <PenLine className="w-5 h-5"/>
+            </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setSourceImportError(null);
-                  setActiveSheet('add-source');
-                }}
-                className="h-14 px-6 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 font-semibold text-sm shadow-md flex items-center justify-center space-x-2 transition active:scale-95"
-              >
-                <Plus className="w-5 h-5 stroke-[2.2]"/>
-                <span>ソース</span>
-              </button>
-            </>
-          ) : activeSubTab === 'flashcard' ? (
-            <>
-              <button
-                type="button"
-                onClick={() => setActiveSheet('flashcard-list')}
-                aria-label="追加済みリストを開く"
-                className="py-3.5 px-4 rounded-full bg-white hover:bg-gray-50 border border-gray-200/80 text-gray-800 font-semibold text-sm shadow-sm flex items-center justify-center space-x-1.5 flex-shrink-0 transition active:scale-[0.98]"
-              >
-                <List className="w-4 h-4 text-gray-700"/>
-                <span>リスト</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSaveCards(false)}
-                disabled={totalCardCount === 0}
-                className="flex-1 py-3.5 px-5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 font-semibold text-sm shadow-sm transition active:scale-[0.98]"
-              >
-                {totalCardCount}枚のカードを生成する
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => handleGenerateStory(false)}
-                disabled={isGeneratingStory || targetStoryCards.length === 0}
-                className="flex-1 py-3.5 px-5 rounded-full bg-white hover:bg-gray-50 disabled:bg-gray-100 disabled:text-gray-400 border border-gray-200/80 text-gray-800 font-semibold text-sm shadow-sm flex items-center justify-center space-x-2 transition active:scale-[0.98]"
-              >
-                {isGeneratingStory && generatingAction === 'save' ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin"/>
-                    <span>生成中...</span>
-                  </>
-                ) : (
-                  <span>生成する</span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleGenerateStory(true)}
-                disabled={isGeneratingStory || targetStoryCards.length === 0}
-                className="flex-1 py-3.5 px-5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 font-semibold text-sm shadow-sm flex items-center justify-center space-x-2 transition active:scale-[0.98]"
-              >
-                {isGeneratingStory && generatingAction === 'open' ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin"/>
-                    <span>生成中...</span>
-                  </>
-                ) : (
-                  <span>生成して開く</span>
-                )}
-              </button>
-            </>
-          )}
+            <button
+              type="button"
+              onClick={() => {
+                setSourceImportError(null);
+                setReturnSheet(null);
+                setActiveSheet('add-source');
+              }}
+              className="h-14 px-6 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 font-semibold text-sm shadow-md flex items-center justify-center space-x-2 transition active:scale-95"
+            >
+              <Plus className="w-5 h-5 stroke-[2.2]"/>
+              <span>ソース</span>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* ==========================================
-          各設定・ソース追加用ボトムアップシート
+          各作成・設定・ソース追加用ボトムアップシート
          ========================================== */}
 
       <BottomSheet
@@ -2005,10 +1670,435 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       </BottomSheet>
 
+      {/* ラボ: フラッシュカード作成シート */}
+      <BottomSheet
+        isOpen={activeSheet === 'flashcard-creator'}
+        onClose={() => {
+          setReturnSheet(null);
+          setActiveSheet(null);
+        }}
+        title="フラッシュカードを作成"
+        footer={
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => openSubSheet('flashcard-list', 'flashcard-creator')}
+              aria-label="追加済みリストを開く"
+              className="py-3.5 px-4 rounded-full bg-white hover:bg-gray-50 border border-gray-200/80 text-gray-800 font-semibold text-sm shadow-sm flex items-center justify-center space-x-1.5 flex-shrink-0 transition active:scale-[0.98]"
+            >
+              <List className="w-4 h-4 text-gray-700"/>
+              <span>リスト</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSaveCards(false)}
+              disabled={totalCardCount === 0}
+              className="flex-1 py-3.5 px-5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 font-semibold text-sm shadow-sm transition active:scale-[0.98]"
+            >
+              {totalCardCount}枚のカードを生成する
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-5 pt-1">
+          {/* フォルダ選択ドロップダウン */}
+          <div className="space-y-2.5">
+            <div className="relative">
+              <Folder className="w-4 h-4 text-gray-500 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"/>
+              <select
+                value={selectedDeckId}
+                onChange={(e) => setSelectedDeckId(e.target.value)}
+                aria-label="保存先フォルダを選択"
+                className="w-full appearance-none bg-[#F7F8FA] border border-gray-200/70 rounded-2xl pl-11 pr-10 py-3.5 text-sm text-gray-900 font-semibold focus:outline-none focus:border-[#7BBFFF] transition"
+              >
+                <option value={NEW_DECK_VALUE}>新規セットを作成</option>
+                {decks.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="w-4 h-4 text-gray-400 absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none"/>
+            </div>
+
+            {isNewDeck && (
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  placeholder="タイトル"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  className="w-full bg-[#F7F8FA] border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-3 text-sm text-gray-900 placeholder-gray-400 font-semibold outline-none transition"
+                />
+                <input
+                  type="text"
+                  placeholder="説明を追加（任意）"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  className="w-full bg-[#F7F8FA] border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-2.5 text-xs text-gray-900 placeholder-gray-400 outline-none transition"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* 設定リスト */}
+          <div className="space-y-2.5">
+            <p className="text-xs font-semibold text-gray-500 px-1">設定</p>
+
+            <div className="bg-[#F7F8FA] rounded-[24px] border border-gray-200/60 overflow-hidden py-1">
+              {/* 1. 発音 */}
+              <button
+                type="button"
+                onClick={() => openSubSheet('flashcard-tts', 'flashcard-creator')}
+                className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-100/80 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0">
+                  {currentMode !== 'none' ? (
+                    <Volume2 className="w-5 h-5 text-gray-700 flex-shrink-0"/>
+                  ) : (
+                    <VolumeX className="w-5 h-5 text-gray-400 flex-shrink-0"/>
+                  )}
+                  <span className="text-sm font-medium text-gray-900">
+                    発音
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
+                  <span className="text-sm truncate">
+                    {getModeLabel(currentMode)}
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
+                </div>
+              </button>
+
+              {/* 2. 発音モデル */}
+              <button
+                type="button"
+                onClick={() =>
+                  openSubSheet('flashcard-tts-model', 'flashcard-creator')
+                }
+                className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-100/80 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0">
+                  <PronunciationModelIcon className="w-6 h-6 text-gray-700 flex-shrink-0"/>
+                  <span className="text-sm font-medium text-gray-900">
+                    発音モデル
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
+                  <span className="text-sm truncate">
+                    {selectedFlashcardTtsLabel}
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
+                </div>
+              </button>
+
+              {/* 3. ソース */}
+              <button
+                type="button"
+                onClick={() => {
+                  setSourceImportError(null);
+                  openSubSheet('flashcard-source', 'flashcard-creator');
+                }}
+                className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-100/80 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0">
+                  <SourceIcon className="w-6 h-6 text-gray-700 flex-shrink-0"/>
+                  <span className="text-sm font-medium text-gray-900">
+                    ソース
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
+                  <span className="text-sm truncate font-mono">
+                    {totalCardCount}枚
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      </BottomSheet>
+
+      {/* ラボ: ストーリー作成シート */}
+      <BottomSheet
+        isOpen={activeSheet === 'story-creator'}
+        onClose={() => {
+          setReturnSheet(null);
+          setActiveSheet(null);
+        }}
+        title="ストーリーを生成"
+        footer={
+
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => handleGenerateStory(false)}
+              disabled={isGeneratingStory || targetStoryCards.length === 0}
+              className="flex-1 py-3.5 px-5 rounded-full bg-white hover:bg-gray-50 disabled:bg-gray-100 disabled:text-gray-400 border border-gray-200/80 text-gray-800 font-semibold text-sm shadow-sm flex items-center justify-center space-x-2 transition active:scale-[0.98]"
+            >
+              {isGeneratingStory && generatingAction === 'save' ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin"/>
+                  <span>生成中...</span>
+                </>
+              ) : (
+                <span>生成する</span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleGenerateStory(true)}
+              disabled={isGeneratingStory || targetStoryCards.length === 0}
+              className="flex-1 py-3.5 px-5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 font-semibold text-sm shadow-sm flex items-center justify-center space-x-2 transition active:scale-[0.98]"
+            >
+              {isGeneratingStory && generatingAction === 'open' ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin"/>
+                  <span>生成中...</span>
+                </>
+              ) : (
+                <span>生成して開く</span>
+              )}
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-5 pt-1">
+          {/* 形式（通常リーディング / WPM測定） */}
+          <div className="space-y-2.5">
+            <p className="text-xs font-semibold text-gray-500 px-1">形式</p>
+
+            {/* 通常リーディング */}
+            <button
+              type="button"
+              onClick={() => setStoryWpmMode(false)}
+              className={`w-full text-left rounded-[24px] p-4 transition-all ${
+                !storyWpmMode
+                  ? 'bg-[#D8EEFF] text-gray-900'
+                  : 'bg-[#F7F8FA] text-gray-900 border border-gray-200/60 hover:bg-gray-100/80'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center space-x-2">
+                    <BookOpen className="w-5 h-5 text-gray-800 flex-shrink-0"/>
+                    <span className="text-sm sm:text-base font-bold text-gray-900">
+                      通常のストーリー
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-700 leading-relaxed">
+                    ソースの単語を自然な文脈で組み込んだ英語ストーリーで、じっくり精読・多読するのに最適です。
+                  </p>
+                </div>
+                <div
+                  className={`w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5 transition ${
+                    !storyWpmMode ? 'bg-white text-gray-900' : 'bg-gray-200/80'
+                  }`}
+                >
+                  {!storyWpmMode && (
+                    <Check className="w-3.5 h-3.5 stroke-[2.5]"/>
+                  )}
+                </div>
+              </div>
+            </button>
+
+            {/* WPM測定モード */}
+            <button
+              type="button"
+              onClick={() => setStoryWpmMode(true)}
+              className={`w-full text-left rounded-[24px] p-4 transition-all ${
+                storyWpmMode
+                  ? 'bg-[#D8EEFF] text-gray-900'
+                  : 'bg-[#F7F8FA] text-gray-900 border border-gray-200/60 hover:bg-gray-100/80'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center space-x-2">
+                    <Timer className="w-5 h-5 text-gray-800 flex-shrink-0"/>
+                    <span className="text-sm sm:text-base font-bold text-gray-900">
+                      WPM測定ストーリー
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-700 leading-relaxed">
+                    ストップウォッチで読解速度（WPM）と理解度テストを計測し、速読力を鍛えます。
+                  </p>
+                </div>
+                <div
+                  className={`w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5 transition ${
+                    storyWpmMode ? 'bg-white text-gray-900' : 'bg-gray-200/80'
+                  }`}
+                >
+                  {storyWpmMode && (
+                    <Check className="w-3.5 h-3.5 stroke-[2.5]"/>
+                  )}
+                </div>
+              </div>
+            </button>
+          </div>
+
+          {/* 設定リスト */}
+          <div className="space-y-2.5">
+            <p className="text-xs font-semibold text-gray-500 px-1">設定</p>
+
+            <div className="bg-[#F7F8FA] rounded-[24px] border border-gray-200/60 overflow-hidden py-1">
+              {/* 1. 生成モデル */}
+              <button
+                type="button"
+                onClick={() => openSubSheet('model', 'story-creator')}
+                className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-100/80 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0">
+                  <Cpu className="w-5 h-5 text-gray-700 flex-shrink-0"/>
+                  <span className="text-sm font-medium text-gray-900">
+                    生成モデル
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
+                  <span className="text-sm truncate">{selectedModelLabel}</span>
+                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
+                </div>
+              </button>
+
+              {/* 2. 発音モデル */}
+              <button
+                type="button"
+                onClick={() => openSubSheet('tts', 'story-creator')}
+                className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-100/80 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0">
+                  <PronunciationModelIcon className="w-6 h-6 text-gray-700 flex-shrink-0"/>
+                  <span className="text-sm font-medium text-gray-900">
+                    発音モデル
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
+                  <span className="text-sm truncate">{selectedTtsLabel}</span>
+                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
+                </div>
+              </button>
+
+              {/* 3. CEFR */}
+              <button
+                type="button"
+                onClick={() => openSubSheet('cefr', 'story-creator')}
+                className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-100/80 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0">
+                  <Languages className="w-5 h-5 text-gray-700 flex-shrink-0"/>
+                  <span className="text-sm font-medium text-gray-900">
+                    CEFR
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
+                  <span className="text-sm truncate">{storyCefrLevel}</span>
+                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
+                </div>
+              </button>
+
+              {/* 4. 長さ */}
+              <button
+                type="button"
+                onClick={() => openSubSheet('length', 'story-creator')}
+                className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-100/80 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0">
+                  <Clock className="w-5 h-5 text-gray-700 flex-shrink-0"/>
+                  <span className="text-sm font-medium text-gray-900">
+                    長さ
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
+                  <span className="text-sm truncate">
+                    {selectedLengthLabel}
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
+                </div>
+              </button>
+
+              {/* 5. ソース */}
+              <button
+                type="button"
+                onClick={() => openSubSheet('source', 'story-creator')}
+                className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-100/80 transition text-left"
+              >
+                <div className="flex items-center space-x-3.5 min-w-0">
+                  <SourceIcon className="w-6 h-6 text-gray-700 flex-shrink-0"/>
+                  <span className="text-sm font-medium text-gray-900">
+                    ソース
+                  </span>
+                </div>
+                <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
+                  <span className="text-sm truncate max-w-[160px] sm:max-w-[240px]">
+                    {selectedDeckName}・{selectedStatusLabel}（
+                    {targetStoryCards.length}語）
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {/* 選択中のCEFR絞り込みバッジ表示（設定時のみ） */}
+          {targetCefrFilters.length > 0 && (
+            <div className="flex items-center flex-wrap gap-1.5 px-1">
+              <span className="text-[11px] text-gray-500 mr-1">
+                単語CEFR絞り込み:
+              </span>
+              {targetCefrFilters.map((v) => (
+                <span
+                  key={v}
+                  className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#D8EEFF] text-gray-800"
+                >
+                  {v === 'UNSET' ? '未設定' : v}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* 完了・エラー・警告メッセージ */}
+          {storySuccessMsg && (
+            <div className="flex items-center space-x-2 bg-[#D8EEFF] text-gray-900 rounded-2xl px-4 py-3 text-xs font-semibold">
+              <Check className="w-4 h-4 flex-shrink-0"/>
+              <span>{storySuccessMsg}</span>
+            </div>
+          )}
+
+          {storyErrorMsg && (
+            <div className="flex items-start justify-between gap-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl px-4 py-3 text-xs">
+              <div className="flex items-start space-x-2">
+                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5"/>
+                <span>{storyErrorMsg}</span>
+              </div>
+              <button
+                type="button"
+                onClick={onNavigateToSettings}
+                className="flex items-center space-x-1 font-bold text-rose-800 hover:underline flex-shrink-0"
+              >
+                <Settings className="w-3.5 h-3.5"/>
+                <span>設定へ</span>
+              </button>
+            </div>
+          )}
+
+          {cards.length === 0 ? (
+            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200/80 rounded-2xl px-4 py-3">
+              単語がまだ登録されていません。先に「フラッシュカード」から単語を追加してください。
+            </p>
+          ) : (
+            targetStoryCards.length === 0 && (
+              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200/80 rounded-2xl px-4 py-3">
+                選択した単語帳・ステータス・単語CEFRに一致する単語がありません。ソースの条件を変更してください。
+              </p>
+            )
+          )}
+        </div>
+      </BottomSheet>
+
       {/* フラッシュカード: 発音設定シート */}
       <BottomSheet
         isOpen={activeSheet === 'flashcard-tts'}
-        onClose={() => setActiveSheet(null)}
+        onClose={closeSubSheet}
         title="発音を選択"
       >
 
@@ -2041,9 +2131,9 @@ export const AddModal: React.FC<AddModalProps> = ({
 
       {/* フラッシュカード: 発音モデル選択シート */}
       <BottomSheet
-         isOpen={activeSheet === 'flashcard-tts-model'}
-         onClose={() => setActiveSheet(null)}
-         title="発音モデルを選択"
+        isOpen={activeSheet === 'flashcard-tts-model'}
+        onClose={closeSubSheet}
+        title="発音モデルを選択"
       >
         <div className="space-y-1">
           {ttsProviderOptions.map((opt) => {
@@ -2054,7 +2144,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 type="button"
                 onClick={() => {
                   setFlashcardTtsProvider(opt.value);
-                  setActiveSheet(null);
+                  closeSubSheet();
                 }}
                 className="w-full flex items-center justify-between px-3 py-3 hover:bg-gray-50 rounded-xl text-left transition"
               >
@@ -2076,20 +2166,19 @@ export const AddModal: React.FC<AddModalProps> = ({
       {/* フラッシュカード: ソースを選択シート（チェックボックス選択UI） */}
       <BottomSheet
         isOpen={activeSheet === 'flashcard-source'}
-        onClose={() => setActiveSheet(null)}
+        onClose={closeSubSheet}
         title="ソースを選択"
         rightAction={
           <button
             type="button"
-            onClick={() => setActiveSheet(null)}
+            onClick={closeSubSheet}
             aria-label="選択を確定"
             className="w-9 h-9 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] flex items-center justify-center text-gray-900 transition"
           >
-             <Check className="w-4 h-4 stroke-[2.4]" />
-    </button>
-  }
->
-
+            <Check className="w-4 h-4 stroke-[2.4]"/>
+          </button>
+        }
+      >
         {stagedCards.length === 0 ? (
           <div className="py-12 text-center space-y-3">
             <p className="text-sm text-gray-500">
@@ -2098,6 +2187,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             <button
               type="button"
               onClick={() => {
+                setReturnSheet(null);
                 setActiveSheet(null);
                 setActiveSubTab('source');
               }}
@@ -2167,10 +2257,11 @@ export const AddModal: React.FC<AddModalProps> = ({
       {/* フラッシュカード: 追加済みリストシート（最上部まで展開） */}
       <BottomSheet
         isOpen={activeSheet === 'flashcard-list'}
-        onClose={() => setActiveSheet(null)}
+        onClose={closeSubSheet}
         title={`単語リスト（${totalCardCount}枚）`}
         fullHeight
       >
+
         {stagedCards.length === 0 ? (
           <div className="py-16 text-center text-sm text-gray-400">
             追加された単語はまだありません
@@ -2241,7 +2332,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       {/* 1. 生成モデル選択シート */}
       <BottomSheet
         isOpen={activeSheet === 'model'}
-        onClose={() => setActiveSheet(null)}
+        onClose={closeSubSheet}
         title="生成モデルを選択"
       >
         <div className="space-y-1">
@@ -2253,7 +2344,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 type="button"
                 onClick={() => {
                   setStoryModel(opt.value);
-                  setActiveSheet(null);
+                  closeSubSheet();
                 }}
                 className="w-full flex items-center justify-between px-3 py-3 hover:bg-gray-50 rounded-xl text-left transition"
               >
@@ -2277,7 +2368,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       {/* 2. 発音モデル選択シート */}
       <BottomSheet
         isOpen={activeSheet === 'tts'}
-        onClose={() => setActiveSheet(null)}
+        onClose={closeSubSheet}
         title="発音モデルを選択"
       >
         <div className="space-y-1">
@@ -2290,7 +2381,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 onClick={() => {
                   setStoryErrorMsg(null);
                   setStoryTtsProvider(opt.value);
-                  setActiveSheet(null);
+                  closeSubSheet();
                 }}
                 className="w-full flex items-center justify-between px-3 py-3 hover:bg-gray-50 rounded-xl text-left transition"
               >
@@ -2309,10 +2400,10 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       </BottomSheet>
 
-      {/* 3. CEFR選択シート（サブタイトルなし・詰めたレイアウト） */}
+      {/* 3. CEFR選択シート */}
       <BottomSheet
         isOpen={activeSheet === 'cefr'}
-        onClose={() => setActiveSheet(null)}
+        onClose={closeSubSheet}
         title="CEFRを選択"
       >
         <div className="space-y-0.5">
@@ -2325,7 +2416,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 onClick={() => {
                   setStoryErrorMsg(null);
                   setStoryCefrLevel(level);
-                  setActiveSheet(null);
+                  closeSubSheet();
                 }}
                 className="w-full flex items-center justify-between px-3 py-3 hover:bg-gray-50 rounded-xl text-left transition"
               >
@@ -2341,10 +2432,10 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       </BottomSheet>
 
-      {/* 4. 長さ選択シート（短め / 標準 / 長め・語数非表示） */}
+      {/* 4. 長さ選択シート */}
       <BottomSheet
         isOpen={activeSheet === 'length'}
-        onClose={() => setActiveSheet(null)}
+        onClose={closeSubSheet}
         title="長さを選択"
       >
         <div className="space-y-0.5">
@@ -2357,7 +2448,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 onClick={() => {
                   setStoryErrorMsg(null);
                   setStoryLength(opt.value);
-                  setActiveSheet(null);
+                  closeSubSheet();
                 }}
                 className="w-full flex items-center justify-between px-3 py-3.5 hover:bg-gray-50 rounded-xl text-left transition"
               >
@@ -2376,7 +2467,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       {/* 5. ソース選択シート（デッキ・ステータス・単語CEFR） */}
       <BottomSheet
         isOpen={activeSheet === 'source'}
-        onClose={() => setActiveSheet(null)}
+        onClose={closeSubSheet}
         title="ソースを選択"
       >
         <div className="space-y-5">
@@ -2499,7 +2590,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             </div>
           )}
 
-          {/* 単語帳検索＆選択リスト（区切り線なし） */}
+          {/* 単語帳検索＆選択リスト */}
           <div className="space-y-2.5">
             <p className="text-xs font-semibold text-gray-500">対象の単語帳</p>
 
