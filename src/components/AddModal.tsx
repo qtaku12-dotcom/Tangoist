@@ -49,11 +49,11 @@ import {
 } from '../services/dictionaryService';
 
 const PronunciationModelIcon: React.FC<{ className?: string }> = ({
-  className = 'w-5 h-5',
+  className = 'w-6 h-6',
 }) => (
   <svg
     xmlns="http://www.w3.org/2000/svg"
-    viewBox="0 0 100 100"
+    viewBox="14 24 62 58"
     className={className}
     aria-hidden="true"
   >
@@ -75,11 +75,11 @@ const PronunciationModelIcon: React.FC<{ className?: string }> = ({
 );
 
 const SourceIcon: React.FC<{ className?: string }> = ({
-  className = 'w-5 h-5',
+  className = 'w-6 h-6',
 }) => (
   <svg
     xmlns="http://www.w3.org/2000/svg"
-    viewBox="0 0 24 24"
+    viewBox="2 3 20 19"
     fill="none"
     stroke="currentColor"
     strokeWidth="1.8"
@@ -977,7 +977,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
-                    <PronunciationModelIcon className="w-5 h-5 text-gray-700 flex-shrink-0" />
+                    <PronunciationModelIcon className="w-6 h-6 text-gray-700 flex-shrink-0" />
                     <span className="text-sm font-medium text-gray-900">
                       発音モデル
                     </span>
@@ -1120,7 +1120,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
-                    <PronunciationModelIcon className="w-5 h-5 text-gray-700 flex-shrink-0" />
+                    <PronunciationModelIcon className="w-6 h-6 text-gray-700 flex-shrink-0" />
                     <span className="text-sm font-medium text-gray-900">
                       発音モデル
                     </span>
@@ -1176,7 +1176,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-50 transition text-left"
                 >
                   <div className="flex items-center space-x-3.5 min-w-0">
-                    <SourceIcon className="w-5 h-5 text-gray-700 flex-shrink-0" />
+                    <SourceIcon className="w-6 h-6 text-gray-700 flex-shrink-0" />
                     <span className="text-sm font-medium text-gray-900">
                       ソース
                     </span>
