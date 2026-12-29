@@ -166,7 +166,7 @@ const STORY_MODEL_OPTIONS: {
 ];
 
 // 画像OCR用に使用するGemini APIモデルID（必要に応じてstoryService側のマッピングに合わせて調整してください）
-const IMAGE_OCR_GEMINI_MODEL = 'gemini-2.5-flash';
+const IMAGE_OCR_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 const LENGTH_OPTIONS: { value: number; label: string }[] = [
   { value: 250, label: '短め' },
