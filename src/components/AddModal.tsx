@@ -2258,9 +2258,9 @@ export const AddModal: React.FC<AddModalProps> = ({
                 setReturnSheet(null);
                 setActiveSheet('add-source');
               }}
-              className="w-16 h-16 rounded-2xl bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 shadow-md flex items-center justify-center transition active:scale-95"
+              className="w-20 h-20 rounded-2xl bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 shadow-md flex items-center justify-center transition active:scale-95"
             >
-              <Plus className="w-7 h-7 stroke-[2.4]" />
+              <Plus className="w-8 h-8 stroke-[2.4]" />
             </button>
           </div>
         </div>
