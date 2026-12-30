@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, startTransition } from 'react';
 import { State } from 'ts-fsrs';
 import {
   Volume2,
@@ -136,6 +136,26 @@ const NotebookFlashcardIcon: React.FC<{ className?: string }> = ({
   </svg>
 );
 
+/** ストーリー用アイコン（ページめくれ見開き本） */
+const ComicStoryIcon: React.FC<{ className?: string }> = ({
+  className = 'w-[22px] h-[22px]',
+}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M12 7.2C10.2 5.7 8 5.2 5.2 5.2C3.9 5.2 3 6.2 3 7.6V16.4C3 17.8 3.9 18.6 5.2 18.6C7.8 18.6 10.2 19 12 20.4V7.2Z" />
+    <path d="M12 7.2C13.3 5.7 14.9 4.4 16.3 3.7C17.1 3.3 17.8 3.9 17.8 4.8V13.2C17.8 14.7 17.1 15.7 15.9 16.6C14.4 17.7 13.1 18.9 12 20.4" />
+    <path d="M17.8 5.2H18.8C20.1 5.2 21 6.2 21 7.6V16.4C21 17.8 20.1 18.6 18.8 18.6C16.3 18.6 14 19.1 12 20.4" />
+  </svg>
+);
+
 export interface CardRow {
   id: string;
   term: string;
@@ -171,7 +191,8 @@ type BottomSheetType =
   | 'flashcard-list';
 
 const NEW_DECK_VALUE = '__new__';
-
+const SOURCE_PAGE_SIZE = 40;
+const SOURCE_LOAD_MORE_DELAY_MS = 120;
 const STORY_TARGET_CEFR_PREFS_KEY = 'tangoist_story_target_cefr_filters_v1';
 const CEFR_LEVEL_ORDER: StoryCefrLevelType[] = [
   'A1',
@@ -835,6 +856,64 @@ export const AddModal: React.FC<AddModalProps> = ({
     return sourceSortOrder === 'newest' ? list.reverse() : list;
   }, [stagedCards, sourceSortOrder]);
 
+    const [sourceVisibleCount, setSourceVisibleCount] =
+    useState<number>(SOURCE_PAGE_SIZE);
+  const sourceLoadMoreRef = useRef<HTMLDivElement | null>(null);
+
+  // 並び順やノートブック切り替え時に表示件数をリセット
+  useEffect(() => {
+    setSourceVisibleCount(SOURCE_PAGE_SIZE);
+  }, [sourceSortOrder, selectedDeckId, viewMode]);
+
+  const visibleSortedStagedCards = useMemo(
+    () => sortedStagedCards.slice(0, sourceVisibleCount),
+    [sortedStagedCards, sourceVisibleCount]
+  );
+  const hasMoreSourceCards = sourceVisibleCount < sortedStagedCards.length;
+
+  // サイドバーと同じ方式で40件ずつ追加読み込み
+  useEffect(() => {
+    if (
+      viewMode !== 'editor' ||
+      activeSubTab !== 'source' ||
+      !hasMoreSourceCards
+    ) {
+      return;
+    }
+    const target = sourceLoadMoreRef.current;
+    if (!target) return;
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let triggered = false;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && !triggered) {
+          triggered = true;
+          timer = setTimeout(() => {
+            startTransition(() => {
+              setSourceVisibleCount((prev) =>
+                Math.min(prev + SOURCE_PAGE_SIZE, sortedStagedCards.length)
+              );
+            });
+          }, SOURCE_LOAD_MORE_DELAY_MS);
+        }
+      },
+      { rootMargin: '80px' }
+    );
+
+    observer.observe(target);
+    return () => {
+      observer.disconnect();
+      if (timer) clearTimeout(timer);
+    };
+  }, [
+    viewMode,
+    activeSubTab,
+    hasMoreSourceCards,
+    sortedStagedCards.length,
+    sourceVisibleCount,
+  ]);
 
   // カメラ・写真・ファイルから追加用ステート
   const [selectedImages, setSelectedImages] = useState<SelectedImageItem[]>([]);
@@ -1875,12 +1954,12 @@ export const AddModal: React.FC<AddModalProps> = ({
                   )}
                 </div>
 
-                {/* 枠線なし単語リスト */}
+                {/* 枠線なし単語リスト（40件ずつ遅延読み込み） */}
                 <div className="space-y-0.5">
-                  {sortedStagedCards.map((row) => (
+                  {visibleSortedStagedCards.map((row) => (
                     <div
                       key={row.id}
-                      className="group flex items-center gap-3.5 px-1 py-2.5 rounded-2xl hover:bg-gray-200/40 transition"
+                      className="group flex items-center gap-3.5 px-1 py-2.5 rounded-xl hover:bg-gray-200/40 transition"
                     >
                       <div className="w-8 h-8 flex items-center justify-center text-gray-700 flex-shrink-0">
                         <NotebookFlashcardIcon className="w-[22px] h-[22px]" />
@@ -1925,6 +2004,16 @@ export const AddModal: React.FC<AddModalProps> = ({
                       </button>
                     </div>
                   ))}
+
+                  {hasMoreSourceCards && (
+                    <div
+                      ref={sourceLoadMoreRef}
+                      className="flex items-center justify-center py-4 text-gray-400"
+                      aria-label="読み込み中"
+                    >
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                    </div>
+                  )}
                   <div ref={listEndRef} />
                 </div>
               </div>
@@ -1932,9 +2021,9 @@ export const AddModal: React.FC<AddModalProps> = ({
           </div>
         ) : (
         /* ==========================================
-             ラボ（2列ピル型ボタン + 関連ストーリー一覧）
+             ラボ（2列ボタン + 枠線なしストーリー一覧）
              ========================================== */
-          <div className="pt-2 space-y-6">
+          <div className="pt-2 space-y-5">
             <div className="grid grid-cols-2 gap-3">
               {/* フラッシュカード */}
               <button
@@ -1943,10 +2032,10 @@ export const AddModal: React.FC<AddModalProps> = ({
                   setReturnSheet(null);
                   setActiveSheet('flashcard-creator');
                 }}
-                className="flex items-center gap-3 px-4 py-4 rounded-full bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
+                className="flex items-center gap-3 px-4 py-3.5 rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
               >
-                <span className="w-9 h-9 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center flex-shrink-0">
-                  <Layers className="w-5 h-5" />
+                <span className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center flex-shrink-0">
+                  <NotebookFlashcardIcon className="w-[22px] h-[22px]" />
                 </span>
                 <span className="text-sm font-semibold text-gray-900 truncate">
                   フラッシュカード
@@ -1962,10 +2051,10 @@ export const AddModal: React.FC<AddModalProps> = ({
                   setReturnSheet(null);
                   setActiveSheet('story-creator');
                 }}
-                className="flex items-center gap-3 px-4 py-4 rounded-full bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
+                className="flex items-center gap-3 px-4 py-3.5 rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
               >
-                <span className="w-9 h-9 rounded-full bg-purple-50 text-purple-600 flex items-center justify-center flex-shrink-0">
-                  <BookOpen className="w-5 h-5" />
+                <span className="w-9 h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center flex-shrink-0">
+                  <ComicStoryIcon className="w-[22px] h-[22px]" />
                 </span>
                 <span className="text-sm font-semibold text-gray-900 truncate">
                   ストーリー
@@ -1973,62 +2062,51 @@ export const AddModal: React.FC<AddModalProps> = ({
               </button>
             </div>
 
-            {/* このノートブックの単語が使われたストーリー一覧 */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between px-1">
-                <p className="text-xs font-semibold text-gray-500">
-                  このノートブックのストーリー
+            {/* 関連ストーリー一覧（見出し・件数・枠線なし） */}
+            {currentNotebookStories.length === 0 ? (
+              <div className="py-12 text-center bg-white rounded-2xl space-y-1.5">
+                <p className="text-sm font-semibold text-gray-600">
+                  関連ストーリーがまだありません
                 </p>
-                <span className="text-xs font-mono text-gray-400">
-                  {currentNotebookStories.length}件
-                </span>
+                <p className="text-xs text-gray-400">
+                  上の「ストーリー」から単語を使ったストーリーを生成できます
+                </p>
               </div>
-
-              {currentNotebookStories.length === 0 ? (
-                <div className="py-12 text-center bg-white rounded-[24px] border border-gray-200/60 space-y-1.5">
-                  <p className="text-sm font-semibold text-gray-600">
-                    関連ストーリーがまだありません
-                  </p>
-                  <p className="text-xs text-gray-400">
-                    上の「ストーリー」から単語を使ったストーリーを生成できます
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {currentNotebookStories.map((story) => (
-                    <div
-                      key={story.id}
-                      onClick={() => onStoryCreated(story, true)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          onStoryCreated(story, true);
-                        }
-                      }}
-                      className="w-full p-4 rounded-[20px] bg-white hover:bg-gray-50 border border-gray-200/70 transition cursor-pointer flex items-center gap-3.5"
-                    >
-                      <div className="w-9 h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center flex-shrink-0">
-                        <BookOpen className="w-4 h-4" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="text-sm font-bold text-gray-900 truncate">
-                          {story.titleEn}
-                        </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+            ) : (
+              <div className="space-y-1">
+                {currentNotebookStories.map((story) => (
+                  <div
+                    key={story.id}
+                    onClick={() => onStoryCreated(story, true)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        onStoryCreated(story, true);
+                      }
+                    }}
+                    className="w-full px-3 py-3 rounded-xl hover:bg-gray-200/50 transition cursor-pointer flex items-center gap-3.5"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center flex-shrink-0">
+                      <ComicStoryIcon className="w-5 h-5" />
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-bold text-gray-900 truncate">
+                        {story.titleEn}
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
 
-      {/* ==========================================
+      /* ==========================================
           下部オーバーレイ アクションバー（ソースタブのみ）
-         ========================================== */}
+         ========================================== */
       {activeSubTab === 'source' && (
         <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-6 pb-5 px-4">
           <div className="max-w-2xl mx-auto flex items-center justify-center gap-3 pointer-events-auto">
