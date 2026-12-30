@@ -15,7 +15,6 @@ import {
   ChevronDown,
   ChevronRight,
   Check,
-  BookOpen,
   Loader2,
   AlertCircle,
   Settings,
@@ -68,6 +67,7 @@ import {
   SourceIcon,
   NotebookFlashcardIcon,
   ComicStoryIcon,
+  NotebookIcon,
 } from './Icons';
 
 export interface CardRow {
@@ -1595,7 +1595,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 }}
                 className="w-full p-4 rounded-2xl bg-[#EEF0F4]/90 hover:bg-[#E5E8EE] transition cursor-pointer flex items-center gap-3.5"
               >
-                <BookOpen className="w-5 h-5 text-gray-700 flex-shrink-0" />
+                <NotebookIcon className="w-5 h-5 text-gray-700 flex-shrink-0" />
 
                 <div className="flex-1 min-w-0 space-y-0.5">
                   <div className="text-sm sm:text-base font-normal text-gray-900 truncate">
@@ -1628,7 +1628,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               onClick={handleOpenNewNotebook}
               className="h-14 px-7 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 font-semibold text-sm shadow-md flex items-center justify-center space-x-2 transition active:scale-95"
             >
-              <Plus className="w-5 h-5 stroke-[2.2]" />
+              <NotebookIcon className="w-5 h-5" />
               <span>作成する</span>
             </button>
           </div>

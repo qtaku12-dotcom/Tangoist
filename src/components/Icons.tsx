@@ -124,3 +124,37 @@ export const GeminiFilterIcon: React.FC<IconProps> = ({
     />
   </svg>
 );
+
+/** ノートブック用アイコン */
+export const NotebookIcon: React.FC<IconProps> = ({
+  className = 'w-5 h-5',
+}) => (
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 100 100"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="6.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path
+      d="M 65.5 30.8
+         L 69.5 34.5
+         L 69.5 67.5
+         Q 69.5 74.5 62.5 74.5
+         L 37.5 74.5
+         Q 30.5 74.5 30.5 67.5
+         L 30.5 35.5
+         Q 30.5 29.8 35.8 27.6
+         L 51.8 21.1
+         Q 59.0 18.2 59.0 25.8
+         L 59.0 54.8
+         Q 59.0 60.5 53.7 62.6
+         L 40.5 67.9"
+    />
+  </svg>
+);
+
