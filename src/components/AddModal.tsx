@@ -661,12 +661,12 @@ export const AddModal: React.FC<AddModalProps> = ({
   onOpenSidebar,
   onClose,
 }) => {
-  // 画面モード: 初期はマイノートブック一覧（flashcard/story直接指定時はeditor）
-  const [viewMode, setViewMode] = useState<ViewMode>(() =>
+    // 画面モード: 新規追加ボタン押下時は常にマイノートブック一覧を開く
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
     initialSubTab === 'flashcard' || initialSubTab === 'story'
       ? 'editor'
       : 'list'
-  );
+      
   const [notebookTab, setNotebookTab] =
     useState<NotebookListTab>('my-notebooks');
   const [notebookSearchQuery, setNotebookSearchQuery] = useState('');
@@ -711,21 +711,13 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [flashcardTtsProvider, setFlashcardTtsProvider] =
     useState<TTSProvider>('web-speech');
 
-  // マイノートブック一覧データの生成（単語・ストーリー・フラッシュカードのセット）
+    // マイノートブック一覧データの生成（ソース数は登録されている単語数のみ）
   const notebooks = useMemo(() => {
     return decks.map((deck) => {
       const deckCards = cards.filter((c) => c.deckId === deck.id);
-      const cardTerms = new Set(
-        deckCards.map((c) => c.term.toLowerCase().trim())
-      );
-
-      const relatedStories = stories.filter((story) => {
-        const text = (story.titleEn || '').toLowerCase();
-        return Array.from(cardTerms).some((term) => term && text.includes(term));
-      });
-
-      const rawDate = (deck as { updatedAt?: string; createdAt?: string })
-        .updatedAt || (deck as { createdAt?: string }).createdAt;
+      const rawDate =
+        (deck as { updatedAt?: string; createdAt?: string }).updatedAt ||
+        (deck as { createdAt?: string }).createdAt;
       const dateLabel = rawDate
         ? new Date(rawDate).toLocaleDateString('ja-JP')
         : '—';
@@ -734,11 +726,27 @@ export const AddModal: React.FC<AddModalProps> = ({
         id: deck.id,
         name: deck.name,
         description: deck.description,
-        sourceCount: deckCards.length + relatedStories.length,
+        sourceCount: deckCards.length,
         dateLabel,
       };
     });
-  }, [decks, cards, stories]);
+  }, [decks, cards]);
+
+  // 選択中ノートブックに登録されている単語が使われたストーリー一覧（ラボタブ表示用）
+  const currentNotebookStories = useMemo(() => {
+    if (selectedDeckId === NEW_DECK_VALUE) return [];
+    const deckCards = cards.filter((c) => c.deckId === selectedDeckId);
+    const cardTerms = new Set(
+      deckCards.map((c) => c.term.toLowerCase().trim()).filter(Boolean)
+    );
+    if (cardTerms.size === 0) return [];
+
+    return stories.filter((story) => {
+      const text = (story.titleEn || '').toLowerCase();
+      return Array.from(cardTerms).some((term) => text.includes(term));
+    });
+  }, [selectedDeckId, cards, stories]);
+
 
   const filteredNotebooks = useMemo(() => {
     const q = notebookSearchQuery.trim().toLowerCase();
@@ -750,24 +758,37 @@ export const AddModal: React.FC<AddModalProps> = ({
     );
   }, [notebooks, notebookSearchQuery]);
 
-  // 新規ノートブック作成モードでエディタを開く
+    // 新規ノートブック作成モードでエディタを開く
   const handleOpenNewNotebook = () => {
     setSelectedDeckId(NEW_DECK_VALUE);
     setTitle('');
     setDescription('');
+    setStagedCards([]);
     setActiveSubTab('source');
     setViewMode('editor');
   };
 
-  // 既存ノートブックを開いてエディタへ移動
+  // 既存ノートブックを開いてエディタへ移動（登録済み単語をソースに配置）
   const handleOpenExistingNotebook = (deckId: string) => {
     setSelectedDeckId(deckId);
     const targetDeck = decks.find((d) => d.id === deckId);
     setTitle(targetDeck?.name || '');
     setDescription(targetDeck?.description || '');
+
+    const existingRows: CardRow[] = cards
+      .filter((c) => c.deckId === deckId)
+      .map((c) => ({
+        id: c.id,
+        term: c.term,
+        definition: c.definition,
+        selected: true,
+      }));
+    setStagedCards(existingRows);
+
     setActiveSubTab('source');
     setViewMode('editor');
   };
+
 
   // 追加済みカード（ソース）リスト
   const [stagedCards, setStagedCards] = useState<CardRow[]>([]);
@@ -1806,10 +1827,10 @@ export const AddModal: React.FC<AddModalProps> = ({
             )}
           </div>
         ) : (
-          /* ==========================================
-             ラボ（2列ピル型ボタンで各作成シートを起動）
+        /* ==========================================
+             ラボ（2列ピル型ボタン + 関連ストーリー一覧）
              ========================================== */
-          <div className="pt-2 space-y-5">
+          <div className="pt-2 space-y-6">
             <div className="grid grid-cols-2 gap-3">
               {/* フラッシュカード */}
               <button
@@ -1821,7 +1842,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 className="flex items-center gap-3 px-4 py-4 rounded-full bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
               >
                 <span className="w-9 h-9 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center flex-shrink-0">
-                  <Layers className="w-5 h-5"/>
+                  <Layers className="w-5 h-5" />
                 </span>
                 <span className="text-sm font-semibold text-gray-900 truncate">
                   フラッシュカード
@@ -1840,12 +1861,62 @@ export const AddModal: React.FC<AddModalProps> = ({
                 className="flex items-center gap-3 px-4 py-4 rounded-full bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
               >
                 <span className="w-9 h-9 rounded-full bg-purple-50 text-purple-600 flex items-center justify-center flex-shrink-0">
-                  <BookOpen className="w-5 h-5"/>
+                  <BookOpen className="w-5 h-5" />
                 </span>
                 <span className="text-sm font-semibold text-gray-900 truncate">
                   ストーリー
                 </span>
               </button>
+            </div>
+
+            {/* このノートブックの単語が使われたストーリー一覧 */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between px-1">
+                <p className="text-xs font-semibold text-gray-500">
+                  このノートブックのストーリー
+                </p>
+                <span className="text-xs font-mono text-gray-400">
+                  {currentNotebookStories.length}件
+                </span>
+              </div>
+
+              {currentNotebookStories.length === 0 ? (
+                <div className="py-12 text-center bg-white rounded-[24px] border border-gray-200/60 space-y-1.5">
+                  <p className="text-sm font-semibold text-gray-600">
+                    関連ストーリーがまだありません
+                  </p>
+                  <p className="text-xs text-gray-400">
+                    上の「ストーリー」から単語を使ったストーリーを生成できます
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {currentNotebookStories.map((story) => (
+                    <div
+                      key={story.id}
+                      onClick={() => onStoryCreated(story, true)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          onStoryCreated(story, true);
+                        }
+                      }}
+                      className="w-full p-4 rounded-[20px] bg-white hover:bg-gray-50 border border-gray-200/70 transition cursor-pointer flex items-center gap-3.5"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center flex-shrink-0">
+                        <BookOpen className="w-4 h-4" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm font-bold text-gray-900 truncate">
+                          {story.titleEn}
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}
