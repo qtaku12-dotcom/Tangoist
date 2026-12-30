@@ -20,6 +20,8 @@ let state = {
 };
 
 let activeCefrFilter = 'ALL';
+let isScanCancelled = false;
+let currentScanSessionId = 0;
 
 const els = {
   toggleSettingsBtn: document.getElementById('toggleSettingsBtn'),
@@ -46,6 +48,9 @@ const els = {
   resultsCountText: document.getElementById('resultsCountText'),
   addAllBtn: document.getElementById('addAllBtn'),
   resultsList: document.getElementById('resultsList'),
+  chunkProgressBar: document.getElementById('chunkProgressBar'),
+  chunkProgressText: document.getElementById('chunkProgressText'),
+  stopScanBtn: document.getElementById('stopScanBtn'),
 };
 
 async function loadState() {
@@ -130,6 +135,17 @@ function setMainError(msg) {
   }
   els.mainErrorBox.textContent = msg;
   els.mainErrorBox.classList.remove('hidden');
+}
+
+function setChunkProgress(visible, text = '') {
+  if (!els.chunkProgressBar || !els.chunkProgressText) return;
+  if (!visible) {
+    els.chunkProgressBar.classList.add('hidden');
+    els.chunkProgressText.textContent = '';
+    return;
+  }
+  els.chunkProgressText.textContent = text;
+  els.chunkProgressBar.classList.remove('hidden');
 }
 
 async function autoSyncFromTangoistTab() {
@@ -324,12 +340,16 @@ async function handleScanPage() {
   setMainError('');
   els.resultsHeader.classList.add('hidden');
   els.resultsList.innerHTML = '';
+  setChunkProgress(false);
 
   if (!state.geminiApiKey || !state.supabaseUrl || !state.accessToken) {
     showView('settings');
     setSyncMessage('先に Tangoist タブとの連携設定を完了してください。', true);
     return;
   }
+
+  const sessionId = ++currentScanSessionId;
+  isScanCancelled = false;
 
   els.scanPageBtn.disabled = true;
   els.loadingBox.classList.remove('hidden');
@@ -359,8 +379,7 @@ async function handleScanPage() {
       throw new Error('ページから英文テキストを取得できませんでした。');
     }
 
-    const knownSet = new Set(state.knownWords);
-
+    // 1単語選択時は従来の即時辞書モード
     if (pageData.mode === 'word') {
       els.loadingText.textContent = `選択中の「${pageData.text}」をAI辞書で解析中...`;
       const item = await lookupWordWithGeminiShared(
@@ -368,6 +387,7 @@ async function handleScanPage() {
         pageData.text,
         pageData.contextSentence || ''
       );
+      if (sessionId !== currentScanSessionId) return;
       state.extractedItems = [item];
       activeCefrFilter = 'ALL';
       els.cefrFilterSelect.value = 'ALL';
@@ -375,16 +395,42 @@ async function handleScanPage() {
       return;
     }
 
-    const relevantKnown = collectRelevantKnownWords(pageData.text, state.knownWords);
-    els.loadingText.textContent = '既習語を除外して重要語を抽出中...';
+    const chunks =
+      Array.isArray(pageData.chunks) && pageData.chunks.length > 0
+        ? pageData.chunks
+        : [pageData.text];
 
-    const systemPrompt = `あなたは英語語彙習得の専門家です。
-与えられた英語記事のテキストから、学習価値のある未知語・重要語彙・熟語（CEFR B1〜C2）を最大 ${FIXED_MAX_WORDS} 個まで幅広くピックアップし、Tangoist単語帳用のJSONデータを生成してください。
+    const knownSet = new Set(state.knownWords || []);
+    const seenNormSet = new Set();
+
+    state.extractedItems = [];
+    activeCefrFilter = 'ALL';
+    els.cefrFilterSelect.value = 'ALL';
+
+    const perChunkMax = chunks.length > 1 ? 15 : FIXED_MAX_WORDS;
+
+    for (let i = 0; i < chunks.length; i++) {
+      if (isScanCancelled || sessionId !== currentScanSessionId) {
+        setChunkProgress(true, `停止済み: ${i} / ${chunks.length} セクション完了`);
+        break;
+      }
+
+      const chunkText = chunks[i];
+      const relevantKnown = collectRelevantKnownWords(chunkText, state.knownWords);
+
+      if (i === 0) {
+        els.loadingText.textContent = `セクション 1 / ${chunks.length} を解析中...`;
+      } else {
+        setChunkProgress(true, `裏で解析中: ${i + 1} / ${chunks.length} セクション`);
+      }
+
+      const systemPrompt = `あなたは英語語彙習得の専門家です。
+与えられた英語記事の一部（セクション）から、学習価値のある未知語・重要語彙・熟語（CEFR B1〜C2）を最大 ${perChunkMax} 個まで抽出し、Tangoist単語帳用のJSONデータを生成してください。
 
 【厳守ルール】
-1. 簡単すぎる基礎語（A1〜A2レベル）や固有名詞は除外し、B1〜C2の重要語・学術語・熟語を漏れなく選んでください。
+1. 簡単すぎる基礎語（A1〜A2レベル）や固有名詞は除外し、B1〜C2の重要語・学術語・熟語を選んでください。
 2. "displayWord" は必ず辞書の見出し語（動詞・名詞・形容詞などの原形）にしてください。
-3. 以下の【除外リスト（すでに単語帳に登録済みの単語）】に含まれる単語（およびその活用形）は絶対に選ばないでください。
+3. 以下の既習語リストおよび既に抽出済みの語（およびその活用形）は絶対に除外してください。
 4. "cefr" は "B1", "B2", "C1", "C2" のいずれかを正確に判定して入れてください。
 5. "meaningJa" は日本の学習者が暗記しやすい簡潔な日本語訳（2〜3個まで・カンマ区切り、最重要義を先頭）にしてください。
 6. "nuanceJa" はコアイメージや語法・ニュアンスの超簡潔な解説（40文字以内目安）にしてください。
@@ -403,42 +449,72 @@ async function handleScanPage() {
   ]
 }`;
 
-    const exclusionText =
-      relevantKnown.length > 0
-        ? `\n\n【除外リスト（すでに単語帳に登録済みの単語）】\n${relevantKnown.join(', ')}`
+      const alreadyExtractedList = Array.from(seenNormSet).slice(-120).join(', ');
+      const exclusionText =
+        relevantKnown.length > 0
+          ? `\n既習語（除外）: ${relevantKnown.join(', ')}`
+          : '';
+      const alreadyText = alreadyExtractedList
+        ? `\n抽出済み（除外）: ${alreadyExtractedList}`
         : '';
 
-    const userPrompt = `記事タイトル: ${pageData.title}\n\n記事テキスト:\n${pageData.text}${exclusionText}`;
+      const userPrompt = `記事タイトル: ${pageData.title || ''}
+セクション: ${i + 1} / ${chunks.length}${exclusionText}${alreadyText}
 
-    const parsed = await callGeminiJson(state, systemPrompt, userPrompt);
-    const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+本文:
+${chunkText}`;
 
-    const seen = new Set();
-    const filtered = [];
-    for (const item of rawItems) {
-      const norm = normalizeWord(item.displayWord);
-      if (!norm || seen.has(norm) || knownSet.has(norm)) continue;
-      seen.add(norm);
-      filtered.push({
-        displayWord: String(item.displayWord || norm).trim(),
-        partOfSpeech: String(item.partOfSpeech || '').trim(),
-        cefr: sanitizeCefr(item.cefr) || 'B2',
-        meaningJa: String(item.meaningJa || '').trim(),
-        nuanceJa: String(item.nuanceJa || '').trim(),
-        contextSnippet: String(item.contextSnippet || '').trim(),
-        alreadyKnown: false,
-      });
+      const parsed = await callGeminiJson(state, systemPrompt, userPrompt);
+      if (isScanCancelled || sessionId !== currentScanSessionId) {
+        setChunkProgress(true, `停止済み: ${i} / ${chunks.length} セクション完了`);
+        break;
+      }
+
+      const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+      let addedInChunk = 0;
+
+      for (const raw of rawItems) {
+        const displayWord = String(raw?.displayWord || '').trim();
+        const norm = normalizeWord(displayWord);
+        if (!norm || knownSet.has(norm) || seenNormSet.has(norm)) continue;
+
+        seenNormSet.add(norm);
+        state.extractedItems.push({
+          displayWord,
+          partOfSpeech: String(raw?.partOfSpeech || '').trim(),
+          cefr: sanitizeCefr(raw?.cefr) || 'B2',
+          meaningJa: String(raw?.meaningJa || '').trim(),
+          nuanceJa: String(raw?.nuanceJa || '').trim(),
+          contextSnippet: String(raw?.contextSnippet || '').trim(),
+          alreadyKnown: false,
+        });
+        addedInChunk++;
+      }
+
+      // 1チャンク目が終わった時点でローディングを閉じ、リストを即表示
+      if (i === 0) {
+        els.loadingBox.classList.add('hidden');
+        els.resultsHeader.classList.remove('hidden');
+      }
+
+      if (addedInChunk > 0 || i === 0) {
+        renderExtractedItems();
+      }
+
+      if (i === chunks.length - 1) {
+        setChunkProgress(true, `完了: ${chunks.length} / ${chunks.length} セクション`);
+      }
     }
-
-    state.extractedItems = filtered;
-    activeCefrFilter = 'ALL';
-    els.cefrFilterSelect.value = 'ALL';
-    renderExtractedItems();
   } catch (err) {
-    setMainError(err.message || '抽出中にエラーが発生しました。');
+    if (sessionId === currentScanSessionId) {
+      setMainError(err.message || '抽出中にエラーが発生しました。');
+      setChunkProgress(false);
+    }
   } finally {
-    els.loadingBox.classList.add('hidden');
-    els.scanPageBtn.disabled = false;
+    if (sessionId === currentScanSessionId) {
+      els.loadingBox.classList.add('hidden');
+      els.scanPageBtn.disabled = false;
+    }
   }
 }
 
@@ -693,6 +769,17 @@ els.deckSelect.addEventListener('change', async () => {
 });
 
 els.scanPageBtn.addEventListener('click', handleScanPage);
+
+if (els.stopScanBtn) {
+  els.stopScanBtn.addEventListener('click', () => {
+    isScanCancelled = true;
+    els.stopScanBtn.disabled = true;
+    els.chunkProgressText.textContent = '停止しています...';
+    setTimeout(() => {
+      els.stopScanBtn.disabled = false;
+    }, 800);
+  });
+}
 
 els.addAllBtn.addEventListener('click', async () => {
   const targets = getFilteredItems().filter((i) => !i.alreadyKnown);

@@ -80,6 +80,12 @@
         <!-- エラー表示 -->
         <div id="mainErrorBox" class="error-box hidden"></div>
 
+        <!-- チャンク抽出の進捗バー -->
+        <div id="chunkProgressBar" class="chunk-progress-bar hidden">
+          <span id="chunkProgressText">解析中: 0 / 0</span>
+          <button id="stopScanBtn" class="btn-mini-danger" type="button">停止</button>
+        </div>
+
         <!-- 抽出結果ヘッダー：件数・フィルタードロップダウン・一括追加を1行に配置 -->
         <div id="resultsHeader" class="results-header hidden">
           <span id="resultsCountText" class="results-count">0語</span>

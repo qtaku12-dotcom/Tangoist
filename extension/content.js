@@ -1,4 +1,32 @@
 (() => {
+  const MAX_CHUNK_CHARS = 2800;
+
+  function splitIntoChunks(text, maxChars = MAX_CHUNK_CHARS) {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return [];
+    if (clean.length <= maxChars) return [clean];
+
+    const sentences = clean.match(/[^.!?]+[.!?]+["']?|\S+$/g) || [clean];
+    const chunks = [];
+    let current = '';
+
+    for (const s of sentences) {
+      const part = s.trim();
+      if (!part) continue;
+
+      if (current.length + part.length + 1 > maxChars && current.length > 0) {
+        chunks.push(current.trim());
+        current = part;
+      } else {
+        current = current ? `${current} ${part}` : part;
+      }
+    }
+    if (current.trim()) {
+      chunks.push(current.trim());
+    }
+    return chunks;
+  }
+
   const selection = window.getSelection ? window.getSelection().toString().trim() : '';
   if (selection.length > 0) {
     // 選択箇所の周辺文脈（1文程度）も取得しておく
@@ -11,12 +39,14 @@
       }
     } catch (_) {}
 
+    const isWord = selection.length <= 45 && selection.split(/\s+/).length <= 5;
     return {
       title: document.title || '',
       url: location.href,
-      text: selection.slice(0, 14000),
+      text: selection,
+      chunks: isWord ? [] : splitIntoChunks(selection),
       contextSentence,
-      mode: selection.length <= 45 && selection.split(/\s+/).length <= 5 ? 'word' : 'selection',
+      mode: isWord ? 'word' : 'selection',
     };
   }
 
@@ -28,7 +58,7 @@
     'main',
     '.article-body',
     '.content-body',
-    '.post-content'
+    '.post-content',
   ];
 
   let root = null;
@@ -45,10 +75,10 @@
 
   const excludedTags = new Set([
     'NAV', 'HEADER', 'FOOTER', 'ASIDE', 'SCRIPT', 'STYLE',
-    'NOSCRIPT', 'BUTTON', 'FORM', 'SVG', 'IFRAME', 'SELECT', 'OPTION'
+    'NOSCRIPT', 'BUTTON', 'FORM', 'SVG', 'IFRAME', 'SELECT', 'OPTION',
   ]);
 
-  const chunks = [];
+  const parts = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       const val = node.nodeValue;
@@ -67,20 +97,21 @@
         parent = parent.parentElement;
       }
       return NodeFilter.FILTER_ACCEPT;
-    }
+    },
   });
 
   let current;
   while ((current = walker.nextNode())) {
-    chunks.push(current.nodeValue.trim());
+    parts.push(current.nodeValue.trim());
   }
 
-  const cleanText = chunks.join(' ').replace(/\s+/g, ' ').trim();
+  const cleanText = parts.join(' ').replace(/\s+/g, ' ').trim();
 
   return {
     title: document.title || '',
     url: location.href,
-    text: cleanText.slice(0, 14000),
+    text: cleanText,
+    chunks: splitIntoChunks(cleanText),
     contextSentence: '',
     mode: 'page',
   };
