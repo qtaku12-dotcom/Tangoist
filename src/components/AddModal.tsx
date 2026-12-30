@@ -30,6 +30,7 @@ import {
   Sparkles,
   Play,
   Bookmark,
+  ListFilter,
 } from 'lucide-react';
 import type {
   Deck,
@@ -102,6 +103,36 @@ const SourceIcon: React.FC<{ className?: string }> = ({
     <path d="M12.5 8.5 H17.5 A3 3 0 0 1 20.5 11.5 V15.2 A1.5 1.5 0 0 1 20.0 16.3 L16.3 20.0 A1.5 1.5 0 0 1 15.2 20.5 H12.5 A3 3 0 0 1 9.5 17.5 V11.5 A3 3 0 0 1 12.5 8.5 Z" />
     {/* 手前の付箋（右下の折り返し） */}
     <path d="M15.5 20.4 V17.0 A1.5 1.5 0 0 1 17.0 15.5 H20.4" />
+  </svg>
+);
+
+const NotebookFlashcardIcon: React.FC<{ className?: string }> = ({
+  className = 'w-[22px] h-[22px]',
+}) => (
+  <svg
+    viewBox="2 2.5 20 19"
+    fill="none"
+    className={className}
+    aria-hidden="true"
+  >
+    <rect
+      x="4.5"
+      y="5.5"
+      width="9"
+      height="13.5"
+      rx="1.8"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      transform="rotate(-20 9 12.25)"
+    />
+    <path
+      d="M12.9 4.8C14.1 4.8 15.1 5.6 15.3 6.8L16.3 12.4L12.9 4.8Z"
+      fill="currentColor"
+    />
+    <path
+      d="M16.9 6.6C18.1 7.1 18.7 8.4 18.3 9.6L16.8 14.2L16.9 6.6Z"
+      fill="currentColor"
+    />
   </svg>
 );
 
@@ -666,7 +697,7 @@ export const AddModal: React.FC<AddModalProps> = ({
     initialSubTab === 'flashcard' || initialSubTab === 'story'
       ? 'editor'
       : 'list'
-      
+
   const [notebookTab, setNotebookTab] =
     useState<NotebookListTab>('my-notebooks');
   const [notebookSearchQuery, setNotebookSearchQuery] = useState('');
@@ -792,6 +823,18 @@ export const AddModal: React.FC<AddModalProps> = ({
 
   // 追加済みカード（ソース）リスト
   const [stagedCards, setStagedCards] = useState<CardRow[]>([]);
+
+  const [sourceSortOrder, setSourceSortOrder] = useState<'newest' | 'oldest'>(
+    'newest'
+  );
+  const [isSourceSortMenuOpen, setIsSourceSortMenuOpen] = useState(false);
+
+  const sortedStagedCards = useMemo(() => {
+    const list = [...stagedCards];
+    // 新しい順（配列の末尾に追加されたものを上に表示） / 古い順（追加順）
+    return sourceSortOrder === 'newest' ? list.reverse() : list;
+  }, [stagedCards, sourceSortOrder]);
+
 
   // カメラ・写真・ファイルから追加用ステート
   const [selectedImages, setSelectedImages] = useState<SelectedImageItem[]>([]);
@@ -1763,7 +1806,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             {stagedCards.length === 0 ? (
               <div className="py-20 text-center space-y-3">
                 <div className="w-12 h-12 rounded-2xl bg-white border border-gray-200/70 mx-auto flex items-center justify-center text-gray-400">
-                  <SourceIcon className="w-6 h-6"/>
+                  <SourceIcon className="w-6 h-6" />
                 </div>
                 <div className="space-y-1">
                   <p className="text-sm font-semibold text-gray-700">
@@ -1777,52 +1820,113 @@ export const AddModal: React.FC<AddModalProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="space-y-1.5">
-                {stagedCards.map((row, idx) => (
-                  <div
-                    key={row.id}
-                    className="group flex items-center gap-3 px-3.5 py-2.5 rounded-2xl bg-white border border-gray-200/60 hover:border-gray-300/80 transition"
+              <div className="space-y-1">
+                {/* ソース数＆並び替えフィルター */}
+                <div className="relative flex items-center justify-between px-1 pb-2">
+                  <span className="text-sm font-semibold text-gray-700">
+                    ソース（{stagedCards.length}）
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsSourceSortMenuOpen((prev) => !prev)}
+                    aria-label="並び替え"
+                    className="p-2 -mr-2 rounded-full text-gray-700 hover:bg-gray-200/70 transition active:scale-95"
                   >
-                    <div className="w-7 h-7 rounded-full bg-[#F2F4F7] text-gray-500 text-xs font-mono font-semibold flex items-center justify-center flex-shrink-0">
-                      {idx + 1}
-                    </div>
+                    <ListFilter className="w-5 h-5" />
+                  </button>
 
-                    <div className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-1.5 sm:gap-3">
-                      <input
-                        type="text"
-                        placeholder="単語（表）"
-                        value={row.term}
-                        onChange={(e) =>
-                          handleStagedCardChange(row.id, 'term', e.target.value)
-                        }
-                        className="w-full bg-transparent text-sm font-semibold text-gray-900 placeholder-gray-400 focus:outline-none truncate"
+                  {isSourceSortMenuOpen && (
+                    <>
+                      {/* メニュー外タップで閉じる透明オーバーレイ */}
+                      <div
+                        className="fixed inset-0 z-40"
+                        onClick={() => setIsSourceSortMenuOpen(false)}
                       />
-                      <input
-                        type="text"
-                        placeholder="意味（裏）"
-                        value={row.definition}
-                        onChange={(e) =>
-                          handleStagedCardChange(
-                            row.id,
-                            'definition',
-                            e.target.value
-                          )
-                        }
-                        className="w-full bg-transparent text-xs sm:text-sm text-gray-600 placeholder-gray-400 focus:outline-none truncate"
-                      />
-                    </div>
+                      <div className="absolute right-0 top-10 z-50 w-52 bg-white rounded-3xl shadow-xl border border-gray-100 py-2 overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSourceSortOrder('newest');
+                            setIsSourceSortMenuOpen(false);
+                          }}
+                          className="w-full px-5 py-3.5 text-left text-sm font-medium text-gray-900 hover:bg-gray-50 flex items-center justify-between transition"
+                        >
+                          <span>新しい順</span>
+                          {sourceSortOrder === 'newest' && (
+                            <Check className="w-4 h-4 text-gray-900 stroke-[2.2]" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSourceSortOrder('oldest');
+                            setIsSourceSortMenuOpen(false);
+                          }}
+                          className="w-full px-5 py-3.5 text-left text-sm font-medium text-gray-900 hover:bg-gray-50 flex items-center justify-between transition"
+                        >
+                          <span>古い順</span>
+                          {sourceSortOrder === 'oldest' && (
+                            <Check className="w-4 h-4 text-gray-900 stroke-[2.2]" />
+                          )}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
 
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteStagedCard(row.id)}
-                      aria-label="この単語を削除"
-                      className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition flex-shrink-0"
+                {/* 枠線なし単語リスト */}
+                <div className="space-y-0.5">
+                  {sortedStagedCards.map((row) => (
+                    <div
+                      key={row.id}
+                      className="group flex items-center gap-3.5 px-1 py-2.5 rounded-2xl hover:bg-gray-200/40 transition"
                     >
-                      <Trash2 className="w-4 h-4"/>
-                    </button>
-                  </div>
-                ))}
-                <div ref={listEndRef} />
+                      <div className="w-8 h-8 flex items-center justify-center text-gray-700 flex-shrink-0">
+                        <NotebookFlashcardIcon className="w-[22px] h-[22px]" />
+                      </div>
+
+                      <div className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-0.5 sm:gap-3">
+                        <input
+                          type="text"
+                          placeholder="単語（表）"
+                          value={row.term}
+                          onChange={(e) =>
+                            handleStagedCardChange(
+                              row.id,
+                              'term',
+                              e.target.value
+                            )
+                          }
+                          className="w-full bg-transparent text-sm font-semibold text-gray-900 placeholder-gray-400 focus:outline-none truncate"
+                        />
+                        <input
+                          type="text"
+                          placeholder="意味（裏）"
+                          value={row.definition}
+                          onChange={(e) =>
+                            handleStagedCardChange(
+                              row.id,
+                              'definition',
+                              e.target.value
+                            )
+                          }
+                          className="w-full bg-transparent text-xs sm:text-sm text-gray-500 placeholder-gray-400 focus:outline-none truncate"
+                        />
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteStagedCard(row.id)}
+                        aria-label="この単語を削除"
+                        className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition flex-shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                  <div ref={listEndRef} />
+                </div>
               </div>
             )}
           </div>
