@@ -37,6 +37,7 @@ import {
   MoreVertical,
   Pencil,
   MessageSquareWarning,
+  Mic,
 } from 'lucide-react';
 import {
   NotebookIcon,
@@ -920,6 +921,7 @@ export const AddModal: React.FC<AddModalProps> = ({
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
 
   const isNewDeck = selectedDeckId === NEW_DECK_VALUE;
@@ -1250,6 +1252,15 @@ export const AddModal: React.FC<AddModalProps> = ({
     if (imageFiles.length > 0) {
       await extractCardsAndAppend(imageFiles);
     }
+  };
+
+  const handleAudioFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    e.target.value = '';
+    setActiveSheet(null);
+    setActiveSubTab('source');
+    setSourceImportError('録音からの単語抽出機能は準備中です。');
   };
 
   const handleSaveCards = (autoStudy = false) => {
@@ -1696,6 +1707,14 @@ export const AddModal: React.FC<AddModalProps> = ({
         onChange={handleDocumentFilesSelected}
         className="hidden"
       />
+      <input
+        ref={audioInputRef}
+        type="file"
+        accept="audio/*"
+        capture="user"
+        onChange={handleAudioFileSelected}
+        className="hidden"
+      />
 
       {/* 1. 最上部ヘッダー */}
       <div className="px-4 sm:px-6 pt-3 pb-1 max-w-2xl mx-auto flex items-center justify-between gap-2 relative">
@@ -1848,7 +1867,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     ソースがまだありません
                   </p>
                   <p className="text-xs text-gray-400 leading-relaxed">
-                    下のボタンからカメラ・手書き・ファイル・写真で
+                    右下のボタンからカメラ・写真・録音・テキストで
                     <br />
                     単語を追加してください
                   </p>
@@ -2047,29 +2066,8 @@ export const AddModal: React.FC<AddModalProps> = ({
       </div>
 
       {activeSubTab === 'source' && (
-        <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-6 pb-5 px-4">
-          <div className="max-w-2xl mx-auto flex items-center justify-center gap-3 pointer-events-auto">
-            <button
-              type="button"
-              disabled={isExtractingImages}
-              onClick={() => cameraInputRef.current?.click()}
-              aria-label="カメラで読み取る"
-              title="カメラ"
-              className="w-14 h-14 rounded-full bg-white hover:bg-gray-50 border border-gray-200/70 text-gray-800 shadow-md flex items-center justify-center transition active:scale-95 disabled:opacity-50"
-            >
-              <Camera className="w-5 h-5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleAddEmptyCard}
-              aria-label="手書きで追加"
-              title="手書きで追加"
-              className="w-14 h-14 rounded-full bg-white hover:bg-gray-50 border border-gray-200/70 text-gray-800 shadow-md flex items-center justify-center transition active:scale-95"
-            >
-              <PenLine className="w-5 h-5" />
-            </button>
-
+        <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-6 pb-5 px-4 sm:px-6">
+          <div className="max-w-2xl mx-auto flex items-center justify-end pointer-events-auto">
             <button
               type="button"
               onClick={() => {
@@ -2222,17 +2220,17 @@ export const AddModal: React.FC<AddModalProps> = ({
       >
         <div className="space-y-3 pt-2 pb-4">
           <p className="text-xs text-center text-gray-500 pb-1">
-            ファイルや写真から単語を取り込む
+            カメラ・写真・録音・テキストから単語を取り込む
           </p>
 
           <button
             type="button"
             disabled={isExtractingImages}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => cameraInputRef.current?.click()}
             className="w-full py-4 px-5 rounded-full bg-[#F3F4F6] hover:bg-[#E9ECEF] text-gray-900 text-sm font-semibold flex items-center justify-center space-x-2.5 transition active:scale-[0.99] disabled:opacity-50"
           >
-            <FileText className="w-5 h-5 text-gray-700" />
-            <span>ファイル</span>
+            <Camera className="w-5 h-5 text-gray-700" />
+            <span>カメラ</span>
           </button>
 
           <button
@@ -2245,8 +2243,31 @@ export const AddModal: React.FC<AddModalProps> = ({
             <span>写真</span>
           </button>
 
+          <button
+            type="button"
+            disabled={isExtractingImages}
+            onClick={() => audioInputRef.current?.click()}
+            className="w-full py-4 px-5 rounded-full bg-[#F3F4F6] hover:bg-[#E9ECEF] text-gray-900 text-sm font-semibold flex items-center justify-center space-x-2.5 transition active:scale-[0.99] disabled:opacity-50"
+          >
+            <Mic className="w-5 h-5 text-gray-700" />
+            <span>録音</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveSheet(null);
+              setActiveSubTab('source');
+              handleAddEmptyCard();
+            }}
+            className="w-full py-4 px-5 rounded-full bg-[#F3F4F6] hover:bg-[#E9ECEF] text-gray-900 text-sm font-semibold flex items-center justify-center space-x-2.5 transition active:scale-[0.99]"
+          >
+            <PenLine className="w-5 h-5 text-gray-700" />
+            <span>テキスト</span>
+          </button>
+
           <p className="text-[11px] text-center text-gray-400 pt-2">
-            CSV・TSV・テキストファイル、または単語帳の写真に対応しています
+            単語帳の撮影・写真・録音、または手入力で追加できます
           </p>
         </div>
       </BottomSheet>
