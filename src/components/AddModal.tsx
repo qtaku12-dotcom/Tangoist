@@ -1554,8 +1554,8 @@ export const AddModal: React.FC<AddModalProps> = ({
   // 新規追加を押した直後の画面：マイノートブック一覧
   // ==========================================
   if (viewMode === 'list') {
-    return (
-      <div className="min-h-full bg-white text-gray-900 pb-28">
+   return (
+    <div className="min-h-screen bg-white text-gray-900 pb-28">
         <div className="px-4 sm:px-6 pt-3 pb-2 max-w-2xl mx-auto flex items-center justify-between">
           <div>
             {onOpenSidebar ? (

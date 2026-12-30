@@ -924,6 +924,243 @@ export const WritingSheet: React.FC<WritingSheetProps> = ({
 };
 </file>
 
+<file path="src/services/fsrsService.ts">
+import {
+  fsrs,
+  createEmptyCard,
+  Rating,
+  State,
+  type Card as FSRSCard,
+  type Grade,
+  type RecordLogItem,
+  generatorParameters
+} from 'ts-fsrs';
+import type { Flashcard, ReviewHistory, ReviewRating } from '../types';
+
+/**
+ * Creates a configured FSRS scheduler instance
+ */
+export function getFSRS(requestRetention = 0.9, maximumInterval = 36500) {
+  const params = generatorParameters({
+    request_retention: requestRetention,
+    maximum_interval: maximumInterval,
+  });
+  return fsrs(params);
+}
+
+/**
+ * Creates an initial empty FSRS card record
+ */
+export function createNewFSRSCard(now = new Date()): FSRSCard {
+  return createEmptyCard(now);
+}
+
+/**
+ * Given a card and a review rating, returns the updated FSRS card and log
+ */
+export function reviewCard(
+  card: FSRSCard,
+  rating: ReviewRating,
+  reviewTime = new Date(),
+  requestRetention = 0.9
+): { card: FSRSCard; log: RecordLogItem['log'] } {
+  const scheduler = getFSRS(requestRetention);
+  const scheduled = scheduler.repeat(card, reviewTime);
+  const result = scheduled[rating];
+  return {
+    card: result.card,
+    log: result.log,
+  };
+}
+
+export function getNextIntervalPreviews(
+  card: FSRSCard,
+  reviewTime = new Date(),
+  requestRetention = 0.9
+): Record<Grade, { intervalStr: string; due: Date }> {
+  const scheduler = getFSRS(requestRetention);
+  const scheduled = scheduler.repeat(card, reviewTime);
+
+  const getStr = (due: Date): string => {
+    const diffMs = due.getTime() - reviewTime.getTime();
+    const diffMins = Math.round(diffMs / (1000 * 60));
+    if (diffMins < 60) {
+      const m = Math.max(1, diffMins);
+      return `${m} ${m === 1 ? 'min' : 'mins'}`;
+    }
+    const diffHours = Math.round(diffMins / 60);
+    if (diffHours < 24) {
+      return `${diffHours} ${diffHours === 1 ? 'hour' : 'hours'}`;
+    }
+    const diffDays = Math.round(diffHours / 24);
+    if (diffDays < 7) {
+      return `${diffDays} ${diffDays === 1 ? 'day' : 'days'}`;
+    }
+    if (diffDays < 30) {
+      const diffWeeks = Math.round(diffDays / 7);
+      return `${diffWeeks} ${diffWeeks === 1 ? 'week' : 'weeks'}`;
+    }
+    const diffMonths = Math.round(diffDays / 30);
+    if (diffMonths < 12) {
+      return `${diffMonths} ${diffMonths === 1 ? 'month' : 'months'}`;
+    }
+    const diffYears = Math.round(diffDays / 365);
+    return `${diffYears} ${diffYears === 1 ? 'year' : 'years'}`;
+  };
+
+  return {
+    [Rating.Again]: {
+      intervalStr: getStr(new Date(scheduled[Rating.Again].card.due)),
+      due: new Date(scheduled[Rating.Again].card.due),
+    },
+    [Rating.Hard]: {
+      intervalStr: getStr(new Date(scheduled[Rating.Hard].card.due)),
+      due: new Date(scheduled[Rating.Hard].card.due),
+    },
+    [Rating.Good]: {
+      intervalStr: getStr(new Date(scheduled[Rating.Good].card.due)),
+      due: new Date(scheduled[Rating.Good].card.due),
+    },
+    [Rating.Easy]: {
+      intervalStr: getStr(new Date(scheduled[Rating.Easy].card.due)),
+      due: new Date(scheduled[Rating.Easy].card.due),
+    },
+  };
+}
+
+export function isCardDue(card: Flashcard, now = new Date()): boolean {
+  if (card.fsrs.state === State.New) {
+    return true;
+  }
+  const dueDate = new Date(card.fsrs.due);
+  return dueDate.getTime() <= now.getTime();
+}
+
+export function getStateBadge(state: State): { label: string; color: string } {
+  switch (state) {
+    case State.New:
+      return { label: '新規', color: 'bg-blue-500/20 text-blue-300 border-blue-500/30' };
+    case State.Learning:
+      return { label: '学習中', color: 'bg-amber-500/20 text-amber-300 border-amber-500/30' };
+    case State.Review:
+      return { label: '復習', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' };
+    case State.Relearning:
+      return { label: '再学習', color: 'bg-rose-500/20 text-rose-300 border-rose-500/30' };
+    default:
+      return { label: '通常', color: 'bg-slate-500/20 text-slate-300 border-slate-500/30' };
+  }
+}
+
+export function getFSRSDueCards(
+  cards: Flashcard[],
+  newCardsPerDay: number,
+  todayNewCount = 0,
+  now = new Date()
+): {
+  dueCards: Flashcard[];
+  newCards: Flashcard[];
+  learningCards: Flashcard[];
+  reviewCards: Flashcard[];
+} {
+  const learningCards = cards.filter(
+    (c) =>
+      (c.fsrs.state === State.Learning || c.fsrs.state === State.Relearning) &&
+      new Date(c.fsrs.due).getTime() <= now.getTime()
+  );
+
+  const reviewCards = cards.filter(
+    (c) =>
+      c.fsrs.state === State.Review &&
+      new Date(c.fsrs.due).getTime() <= now.getTime()
+  );
+
+  // 未学習の新規カード
+  const allNewCards = cards.filter((c) => c.fsrs.state === State.New);
+
+  // 残り新規カード枠（-1 または 9999以上は無制限）
+  const isUnlimited = newCardsPerDay < 0 || newCardsPerDay >= 9999;
+  const remainingQuota = isUnlimited
+    ? allNewCards.length
+    : Math.max(0, newCardsPerDay - todayNewCount);
+
+  const newCards = allNewCards.slice(0, remainingQuota);
+
+  return {
+    dueCards: [...learningCards, ...reviewCards, ...newCards],
+    newCards,
+    learningCards,
+    reviewCards,
+  };
+}
+
+/**
+ * 当日（0:00〜23:59）に復習予定のカード、および今日すでに復習したカードを抽出する。
+ * 早朝で未消化のカードがなくても、夜に消化し終えた後でもターゲット単語を取得できる。
+ */
+export function getTodayStoryTargetCards(
+  cards: Flashcard[],
+  reviewLogs: ReviewHistory[],
+  now = new Date()
+): Flashcard[] {
+  const startOfToday = new Date(now);
+  startOfToday.setHours(0, 0, 0, 0);
+  const startOfTodayMs = startOfToday.getTime();
+
+  const endOfToday = new Date(now);
+  endOfToday.setHours(23, 59, 59, 999);
+  const endOfTodayMs = endOfToday.getTime();
+
+  // 今日すでに復習したカードIDを収集
+  const reviewedTodayIds = new Set<string>();
+  for (const log of reviewLogs) {
+    const logTime = new Date(log.reviewedAt).getTime();
+    if (logTime >= startOfTodayMs && logTime <= endOfTodayMs) {
+      reviewedTodayIds.add(log.cardId);
+    }
+  }
+
+  // ① 今日すでに復習済み または ② 今日中（23:59:59まで）に期日が来る学習中・復習カード
+  const todayTargets = cards.filter((c) => {
+    if (reviewedTodayIds.has(c.id)) return true;
+    if (c.fsrs.state !== State.New) {
+      const dueTime = new Date(c.fsrs.due).getTime();
+      return dueTime <= endOfTodayMs;
+    }
+    return false;
+  });
+
+  // 万が一該当が0枚（新規カードのみ等）なら全カードをフォールバックとして返す
+  return todayTargets.length > 0 ? todayTargets : cards;
+}
+
+/**
+ * 当日（0:00〜23:59）に Passive mode で復習したカードのみを抽出する（Active mode 用）
+ */
+export function getTodayReviewedCards(
+  cards: Flashcard[],
+  reviewLogs: ReviewHistory[],
+  now = new Date()
+): Flashcard[] {
+  const startOfToday = new Date(now);
+  startOfToday.setHours(0, 0, 0, 0);
+  const startOfTodayMs = startOfToday.getTime();
+
+  const endOfToday = new Date(now);
+  endOfToday.setHours(23, 59, 59, 999);
+  const endOfTodayMs = endOfToday.getTime();
+
+  const reviewedTodayIds = new Set<string>();
+  for (const log of reviewLogs) {
+    const logTime = new Date(log.reviewedAt).getTime();
+    if (logTime >= startOfTodayMs && logTime <= endOfTodayMs) {
+      reviewedTodayIds.add(log.cardId);
+    }
+  }
+
+  return cards.filter((c) => reviewedTodayIds.has(c.id));
+}
+</file>
+
 <file path="src/services/pushService.ts">
 import { supabase } from './supabase';
 
@@ -2357,243 +2594,6 @@ export async function upsertStoriesToSupabase(
   if (retryErr2) {
     console.error('storiesのクラウド保存に完全に失敗:', retryErr2);
   }
-}
-</file>
-
-<file path="src/services/fsrsService.ts">
-import {
-  fsrs,
-  createEmptyCard,
-  Rating,
-  State,
-  type Card as FSRSCard,
-  type Grade,
-  type RecordLogItem,
-  generatorParameters
-} from 'ts-fsrs';
-import type { Flashcard, ReviewHistory, ReviewRating } from '../types';
-
-/**
- * Creates a configured FSRS scheduler instance
- */
-export function getFSRS(requestRetention = 0.9, maximumInterval = 36500) {
-  const params = generatorParameters({
-    request_retention: requestRetention,
-    maximum_interval: maximumInterval,
-  });
-  return fsrs(params);
-}
-
-/**
- * Creates an initial empty FSRS card record
- */
-export function createNewFSRSCard(now = new Date()): FSRSCard {
-  return createEmptyCard(now);
-}
-
-/**
- * Given a card and a review rating, returns the updated FSRS card and log
- */
-export function reviewCard(
-  card: FSRSCard,
-  rating: ReviewRating,
-  reviewTime = new Date(),
-  requestRetention = 0.9
-): { card: FSRSCard; log: RecordLogItem['log'] } {
-  const scheduler = getFSRS(requestRetention);
-  const scheduled = scheduler.repeat(card, reviewTime);
-  const result = scheduled[rating];
-  return {
-    card: result.card,
-    log: result.log,
-  };
-}
-
-export function getNextIntervalPreviews(
-  card: FSRSCard,
-  reviewTime = new Date(),
-  requestRetention = 0.9
-): Record<Grade, { intervalStr: string; due: Date }> {
-  const scheduler = getFSRS(requestRetention);
-  const scheduled = scheduler.repeat(card, reviewTime);
-
-  const getStr = (due: Date): string => {
-    const diffMs = due.getTime() - reviewTime.getTime();
-    const diffMins = Math.round(diffMs / (1000 * 60));
-    if (diffMins < 60) {
-      const m = Math.max(1, diffMins);
-      return `${m} ${m === 1 ? 'min' : 'mins'}`;
-    }
-    const diffHours = Math.round(diffMins / 60);
-    if (diffHours < 24) {
-      return `${diffHours} ${diffHours === 1 ? 'hour' : 'hours'}`;
-    }
-    const diffDays = Math.round(diffHours / 24);
-    if (diffDays < 7) {
-      return `${diffDays} ${diffDays === 1 ? 'day' : 'days'}`;
-    }
-    if (diffDays < 30) {
-      const diffWeeks = Math.round(diffDays / 7);
-      return `${diffWeeks} ${diffWeeks === 1 ? 'week' : 'weeks'}`;
-    }
-    const diffMonths = Math.round(diffDays / 30);
-    if (diffMonths < 12) {
-      return `${diffMonths} ${diffMonths === 1 ? 'month' : 'months'}`;
-    }
-    const diffYears = Math.round(diffDays / 365);
-    return `${diffYears} ${diffYears === 1 ? 'year' : 'years'}`;
-  };
-
-  return {
-    [Rating.Again]: {
-      intervalStr: getStr(new Date(scheduled[Rating.Again].card.due)),
-      due: new Date(scheduled[Rating.Again].card.due),
-    },
-    [Rating.Hard]: {
-      intervalStr: getStr(new Date(scheduled[Rating.Hard].card.due)),
-      due: new Date(scheduled[Rating.Hard].card.due),
-    },
-    [Rating.Good]: {
-      intervalStr: getStr(new Date(scheduled[Rating.Good].card.due)),
-      due: new Date(scheduled[Rating.Good].card.due),
-    },
-    [Rating.Easy]: {
-      intervalStr: getStr(new Date(scheduled[Rating.Easy].card.due)),
-      due: new Date(scheduled[Rating.Easy].card.due),
-    },
-  };
-}
-
-export function isCardDue(card: Flashcard, now = new Date()): boolean {
-  if (card.fsrs.state === State.New) {
-    return true;
-  }
-  const dueDate = new Date(card.fsrs.due);
-  return dueDate.getTime() <= now.getTime();
-}
-
-export function getStateBadge(state: State): { label: string; color: string } {
-  switch (state) {
-    case State.New:
-      return { label: '新規', color: 'bg-blue-500/20 text-blue-300 border-blue-500/30' };
-    case State.Learning:
-      return { label: '学習中', color: 'bg-amber-500/20 text-amber-300 border-amber-500/30' };
-    case State.Review:
-      return { label: '復習', color: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' };
-    case State.Relearning:
-      return { label: '再学習', color: 'bg-rose-500/20 text-rose-300 border-rose-500/30' };
-    default:
-      return { label: '通常', color: 'bg-slate-500/20 text-slate-300 border-slate-500/30' };
-  }
-}
-
-export function getFSRSDueCards(
-  cards: Flashcard[],
-  newCardsPerDay: number,
-  todayNewCount = 0,
-  now = new Date()
-): {
-  dueCards: Flashcard[];
-  newCards: Flashcard[];
-  learningCards: Flashcard[];
-  reviewCards: Flashcard[];
-} {
-  const learningCards = cards.filter(
-    (c) =>
-      (c.fsrs.state === State.Learning || c.fsrs.state === State.Relearning) &&
-      new Date(c.fsrs.due).getTime() <= now.getTime()
-  );
-
-  const reviewCards = cards.filter(
-    (c) =>
-      c.fsrs.state === State.Review &&
-      new Date(c.fsrs.due).getTime() <= now.getTime()
-  );
-
-  // 未学習の新規カード
-  const allNewCards = cards.filter((c) => c.fsrs.state === State.New);
-
-  // 残り新規カード枠（-1 または 9999以上は無制限）
-  const isUnlimited = newCardsPerDay < 0 || newCardsPerDay >= 9999;
-  const remainingQuota = isUnlimited
-    ? allNewCards.length
-    : Math.max(0, newCardsPerDay - todayNewCount);
-
-  const newCards = allNewCards.slice(0, remainingQuota);
-
-  return {
-    dueCards: [...learningCards, ...reviewCards, ...newCards],
-    newCards,
-    learningCards,
-    reviewCards,
-  };
-}
-
-/**
- * 当日（0:00〜23:59）に復習予定のカード、および今日すでに復習したカードを抽出する。
- * 早朝で未消化のカードがなくても、夜に消化し終えた後でもターゲット単語を取得できる。
- */
-export function getTodayStoryTargetCards(
-  cards: Flashcard[],
-  reviewLogs: ReviewHistory[],
-  now = new Date()
-): Flashcard[] {
-  const startOfToday = new Date(now);
-  startOfToday.setHours(0, 0, 0, 0);
-  const startOfTodayMs = startOfToday.getTime();
-
-  const endOfToday = new Date(now);
-  endOfToday.setHours(23, 59, 59, 999);
-  const endOfTodayMs = endOfToday.getTime();
-
-  // 今日すでに復習したカードIDを収集
-  const reviewedTodayIds = new Set<string>();
-  for (const log of reviewLogs) {
-    const logTime = new Date(log.reviewedAt).getTime();
-    if (logTime >= startOfTodayMs && logTime <= endOfTodayMs) {
-      reviewedTodayIds.add(log.cardId);
-    }
-  }
-
-  // ① 今日すでに復習済み または ② 今日中（23:59:59まで）に期日が来る学習中・復習カード
-  const todayTargets = cards.filter((c) => {
-    if (reviewedTodayIds.has(c.id)) return true;
-    if (c.fsrs.state !== State.New) {
-      const dueTime = new Date(c.fsrs.due).getTime();
-      return dueTime <= endOfTodayMs;
-    }
-    return false;
-  });
-
-  // 万が一該当が0枚（新規カードのみ等）なら全カードをフォールバックとして返す
-  return todayTargets.length > 0 ? todayTargets : cards;
-}
-
-/**
- * 当日（0:00〜23:59）に Passive mode で復習したカードのみを抽出する（Active mode 用）
- */
-export function getTodayReviewedCards(
-  cards: Flashcard[],
-  reviewLogs: ReviewHistory[],
-  now = new Date()
-): Flashcard[] {
-  const startOfToday = new Date(now);
-  startOfToday.setHours(0, 0, 0, 0);
-  const startOfTodayMs = startOfToday.getTime();
-
-  const endOfToday = new Date(now);
-  endOfToday.setHours(23, 59, 59, 999);
-  const endOfTodayMs = endOfToday.getTime();
-
-  const reviewedTodayIds = new Set<string>();
-  for (const log of reviewLogs) {
-    const logTime = new Date(log.reviewedAt).getTime();
-    if (logTime >= startOfTodayMs && logTime <= endOfTodayMs) {
-      reviewedTodayIds.add(log.cardId);
-    }
-  }
-
-  return cards.filter((c) => reviewedTodayIds.has(c.id));
 }
 </file>
 
@@ -4419,6 +4419,318 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 };
 </file>
 
+<file path="src/services/storageService.ts">
+import type {
+  Deck,
+  Flashcard,
+  AppSettings,
+  ReviewHistory,
+  GeneratedStory,
+  TTSProvider,
+} from '../types';
+
+const BYOK_KEYS_STORAGE_KEY = 'tangoist_byok_keys';
+const LEGACY_SETTINGS_KEY = 'tangoist_settings';
+
+const DEFAULT_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL';
+const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
+
+const VALID_CEFR_LEVELS = new Set(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']);
+
+function sanitizeCefrLevel(raw: any): GeneratedStory['cefrLevel'] {
+  if (typeof raw === 'string' && VALID_CEFR_LEVELS.has(raw.toUpperCase())) {
+    return raw.toUpperCase() as GeneratedStory['cefrLevel'];
+  }
+  return undefined;
+}
+
+function sanitizeTTSProvider(raw: any, hasAudioUrl: boolean): TTSProvider {
+  if (raw === 'elevenlabs' || raw === 'gemini-tts' || raw === 'web-speech') {
+    return raw;
+  }
+  return hasAudioUrl ? 'elevenlabs' : 'web-speech';
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  elevenlabsApiKey: '',
+  elevenlabsVoiceId: DEFAULT_ELEVENLABS_VOICE_ID,
+  llmProvider: 'gemini',
+  geminiApiKey: '',
+  speechRate: 1.0,
+  autoPlayTTS: true,
+  enableFrontTTS: true,
+  enableBackTTS: true,
+  requestRetention: 0.9,
+  maximumInterval: 36500,
+  newCardsPerDay: 20,
+  notifyEnabled: false,
+  notifyAutoAccumulate: true,
+  notifyMinDueCards: 5,
+  notifyTimes: ['08:00', '20:00'],
+  notifyMaxPerDay: 3,
+  usageStats: {},
+};
+
+/**
+ * BYOK（APIキー）のみを localStorage から取得
+ * （初回移行時は旧 tangoist_settings から自動引き継ぎ）
+ */
+export function getStoredApiKeys(): {
+  geminiApiKey: string;
+  elevenlabsApiKey: string;
+} {
+  if (typeof window === 'undefined') {
+    return { geminiApiKey: '', elevenlabsApiKey: '' };
+  }
+  try {
+    const raw = localStorage.getItem(BYOK_KEYS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        geminiApiKey: typeof parsed.geminiApiKey === 'string' ? parsed.geminiApiKey : '',
+        elevenlabsApiKey:
+          typeof parsed.elevenlabsApiKey === 'string' ? parsed.elevenlabsApiKey : '',
+      };
+    }
+
+    // 旧設定からの初回引き継ぎ
+    const legacyRaw = localStorage.getItem(LEGACY_SETTINGS_KEY);
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw);
+      const migrated = {
+        geminiApiKey: typeof legacy.geminiApiKey === 'string' ? legacy.geminiApiKey : '',
+        elevenlabsApiKey:
+          typeof legacy.elevenlabsApiKey === 'string' ? legacy.elevenlabsApiKey : '',
+      };
+      if (migrated.geminiApiKey || migrated.elevenlabsApiKey) {
+        saveApiKeys(migrated.geminiApiKey, migrated.elevenlabsApiKey);
+      }
+      return migrated;
+    }
+  } catch {
+    // 読み込み失敗時は空を返す
+  }
+  return { geminiApiKey: '', elevenlabsApiKey: '' };
+}
+
+/**
+ * BYOK（APIキー）のみを localStorage に保存
+ */
+export function saveApiKeys(
+  geminiApiKey = '',
+  elevenlabsApiKey = ''
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(
+      BYOK_KEYS_STORAGE_KEY,
+      JSON.stringify({
+        geminiApiKey,
+        elevenlabsApiKey,
+      })
+    );
+  } catch {
+    // 無視
+  }
+}
+
+/**
+ * 初期設定（デフォルト設定 ＋ ローカル保存済みのBYOKキー）
+ */
+export function getInitialSettings(): AppSettings {
+  const keys = getStoredApiKeys();
+  return {
+    ...DEFAULT_SETTINGS,
+    geminiApiKey: keys.geminiApiKey,
+    elevenlabsApiKey: keys.elevenlabsApiKey,
+  };
+}
+
+/**
+ * クラウドに保存する設定項目のみを抽出（BYOK APIキーは除外）
+ */
+export function extractCloudSettings(settings: AppSettings): Partial<AppSettings> {
+  return {
+    elevenlabsVoiceId: settings.elevenlabsVoiceId,
+    speechRate: settings.speechRate,
+    autoPlayTTS: settings.autoPlayTTS,
+    enableFrontTTS: settings.enableFrontTTS,
+    enableBackTTS: settings.enableBackTTS,
+    requestRetention: settings.requestRetention,
+    maximumInterval: settings.maximumInterval,
+    newCardsPerDay: settings.newCardsPerDay,
+    notifyEnabled: settings.notifyEnabled,
+    notifyAutoAccumulate: settings.notifyAutoAccumulate,
+    notifyMinDueCards: settings.notifyMinDueCards,
+    notifyTimes: settings.notifyTimes,
+    notifyMaxPerDay: settings.notifyMaxPerDay,
+    usageStats: settings.usageStats ?? {},
+  };
+}
+
+/**
+ * クラウドの設定とローカルのBYOK APIキーを統合
+ */
+export function mergeCloudSettings(
+  cloudSettings: Partial<AppSettings>
+): AppSettings {
+  const keys = getStoredApiKeys();
+
+  const merged: AppSettings = {
+    ...DEFAULT_SETTINGS,
+    ...cloudSettings,
+    usageStats:
+      cloudSettings.usageStats && typeof cloudSettings.usageStats === 'object'
+        ? cloudSettings.usageStats
+        : {},
+    elevenlabsApiKey: keys.elevenlabsApiKey,
+    geminiApiKey: keys.geminiApiKey,
+    llmProvider: 'gemini',
+  };
+
+  if (
+    !merged.elevenlabsVoiceId ||
+    merged.elevenlabsVoiceId === LEGACY_ELEVENLABS_VOICE_ID
+  ) {
+    merged.elevenlabsVoiceId = DEFAULT_ELEVENLABS_VOICE_ID;
+  }
+
+  return merged;
+}
+
+/**
+ * 復習ログエントリを生成（メモリ上のみ・保存はSupabaseで行う）
+ */
+export function createReviewLogEntry(
+  log: Omit<ReviewHistory, 'id' | 'reviewedAt'>
+): ReviewHistory {
+  return {
+    ...log,
+    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    reviewedAt: new Date().toISOString(),
+  };
+}
+
+export function mapDBToDeck(row: any): Deck {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    color: row.color,
+    icon: row.icon,
+    createdAt: row.created_at,
+  };
+}
+
+export function mapDBToCard(row: any): Flashcard {
+  const hasAudio = Boolean(row.front_audio_url || row.back_audio_url);
+  return {
+    id: row.id,
+    deckId: row.deck_id,
+    term: row.term,
+    definition: row.definition,
+    ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
+    frontAudioUrl: row.front_audio_url,
+    backAudioUrl: row.back_audio_url,
+    createdAt: row.created_at,
+    fsrs: {
+      ...row.fsrs,
+      due: new Date(row.fsrs.due),
+      last_review: row.fsrs.last_review ? new Date(row.fsrs.last_review) : undefined,
+    },
+  };
+}
+
+export function mapDBToReviewLog(row: any): ReviewHistory {
+  return {
+    id: row.id,
+    cardId: row.card_id,
+    deckId: row.deck_id,
+    rating: row.rating,
+    reviewedAt: row.reviewed_at || row.created_at || new Date().toISOString(),
+  };
+}
+
+export function getTodayNewCardsCount(
+  cards: Flashcard[],
+  logs: ReviewHistory[] = []
+): number {
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const startOfTodayMs = startOfToday.getTime();
+
+  const firstReviewTimes = new Map<string, number>();
+  logs.forEach((log) => {
+    const time = new Date(log.reviewedAt).getTime();
+    const prev = firstReviewTimes.get(log.cardId);
+    if (prev === undefined || time < prev) {
+      firstReviewTimes.set(log.cardId, time);
+    }
+  });
+
+  let count = 0;
+  firstReviewTimes.forEach((firstTime) => {
+    if (firstTime >= startOfTodayMs) {
+      count++;
+    }
+  });
+
+  cards.forEach((card) => {
+    if (!firstReviewTimes.has(card.id) && card.fsrs.last_review) {
+      const lrTime = new Date(card.fsrs.last_review).getTime();
+      if (lrTime >= startOfTodayMs && card.fsrs.reps === 1) {
+        count++;
+      }
+    }
+  });
+
+  return count;
+}
+
+export function mapDBToStory(row: any): GeneratedStory {
+  const hasAudio = Boolean(row.audio_url);
+  const sentences = Array.isArray(row.sentences) ? row.sentences : [];
+  return {
+    id: row.id,
+    titleEn: row.title_en,
+    titleJa: row.title_ja,
+    sentences,
+    usedTerms: Array.isArray(row.used_terms) ? row.used_terms : [],
+    model: row.model,
+    length: row.length,
+    cefrLevel: sanitizeCefrLevel(row.cefr_level),
+    ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
+    audioUrl: row.audio_url ?? undefined,
+    wordTimings: Array.isArray(row.word_timings) ? row.word_timings : undefined,
+    lookedUpWords: Array.isArray(row.looked_up_words) ? row.looked_up_words : [],
+    totalWordCount:
+      typeof row.total_word_count === 'number' && row.total_word_count > 0
+        ? row.total_word_count
+        : undefined,
+    uniqueWordCount:
+      typeof row.unique_word_count === 'number' && row.unique_word_count > 0
+        ? row.unique_word_count
+        : undefined,
+    comprehensionRate:
+      typeof row.comprehension_rate === 'number'
+        ? row.comprehension_rate
+        : undefined,
+    wpmMode: Boolean(row.wpm_mode),
+    measuredWpm:
+      typeof row.measured_wpm === 'number' ? row.measured_wpm : undefined,
+    readingSeconds:
+      typeof row.reading_seconds === 'number' ? row.reading_seconds : undefined,
+    quizCorrectCount:
+      typeof row.quiz_correct_count === 'number' ? row.quiz_correct_count : undefined,
+    comprehensionQuestions: Array.isArray(row.comprehension_questions)
+      ? row.comprehension_questions
+      : undefined,
+    readAt: row.read_at ?? undefined,
+    createdAt: row.created_at,
+  };
+}
+</file>
+
 <file path="src/services/writingService.ts">
 import type {
   AppSettings,
@@ -4979,1322 +5291,6 @@ document.addEventListener('click', (event) => {
     showLookupPopup(event);
   }
 });
-</file>
-
-<file path="src/components/Icons.tsx">
-import React from 'react';
-
-interface IconProps {
-  className?: string;
-}
-
-/** 発音モデル用アイコン */
-export const PronunciationModelIcon: React.FC<IconProps> = ({
-  className = 'w-6 h-6',
-}) => (
-  <svg
-    xmlns="http://www.w3.org/2000/svg"
-    viewBox="14 24 62 58"
-    className={className}
-    aria-hidden="true"
-  >
-    <g
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="4.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M 41.5 29.5 C 44 33, 47.5 36.5, 50.5 39.5 C 52 41, 51.5 43.5, 49.5 44.5 C 47.5 45.5, 45.5 45.5, 44.5 47 C 43.5 48.5, 45.5 50.5, 45.5 52.5 C 45.5 54.5, 42 56, 38.5 57.5 C 36 58.5, 35.5 60.5, 37.5 61.5 C 39.5 62.5, 41 64.5, 40.5 68 C 40 72, 37 74.5, 32 74.5 L 19 73.5" />
-      <path d="M 58.5 50.5 A 14 14 0 0 1 58.5 68.5" />
-      <path d="M 65.5 42.5 A 24 24 0 0 1 65.5 76.5" />
-    </g>
-  </svg>
-);
-
-/** ソース用アイコン */
-export const SourceIcon: React.FC<IconProps> = ({
-  className = 'w-6 h-6',
-}) => (
-  <svg
-    xmlns="http://www.w3.org/2000/svg"
-    viewBox="2 3 20 19"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.8"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    className={className}
-    aria-hidden="true"
-  >
-    <path d="M5.6 15.6 L3.4 9.2 A2.5 2.5 0 0 1 5.0 6.1 L10.6 4.2 A2.5 2.5 0 0 1 13.7 5.8 L14.1 7.0" />
-    <path d="M12.5 8.5 H17.5 A3 3 0 0 1 20.5 11.5 V15.2 A1.5 1.5 0 0 1 20.0 16.3 L16.3 20.0 A1.5 1.5 0 0 1 15.2 20.5 H12.5 A3 3 0 0 1 9.5 17.5 V11.5 A3 3 0 0 1 12.5 8.5 Z" />
-    <path d="M15.5 20.4 V17.0 A1.5 1.5 0 0 1 17.0 15.5 H20.4" />
-  </svg>
-);
-
-/** フラッシュカード用アイコン */
-export const NotebookFlashcardIcon: React.FC<IconProps> = ({
-  className = 'w-[22px] h-[22px]',
-}) => (
-  <svg viewBox="2 2.5 20 19" fill="none" className={className} aria-hidden="true">
-    <rect
-      x="4.5"
-      y="5.5"
-      width="9"
-      height="13.5"
-      rx="1.8"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      transform="rotate(-20 9 12.25)"
-    />
-    <path d="M12.9 4.8C14.1 4.8 15.1 5.6 15.3 6.8L16.3 12.4L12.9 4.8Z" fill="currentColor" />
-    <path d="M16.9 6.6C18.1 7.1 18.7 8.4 18.3 9.6L16.8 14.2L16.9 6.6Z" fill="currentColor" />
-  </svg>
-);
-
-/** ストーリー用アイコン */
-export const ComicStoryIcon: React.FC<IconProps> = ({
-  className = 'w-[22px] h-[22px]',
-}) => (
-  <svg
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.8"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    className={className}
-    aria-hidden="true"
-  >
-    <path d="M12 7.2C10.2 5.7 8 5.2 5.2 5.2C3.9 5.2 3 6.2 3 7.6V16.4C3 17.8 3.9 18.6 5.2 18.6C7.8 18.6 10.2 19 12 20.4V7.2Z" />
-    <path d="M12 7.2C13.3 5.7 14.9 4.4 16.3 3.7C17.1 3.3 17.8 3.9 17.8 4.8V13.2C17.8 14.7 17.1 15.7 15.9 16.6C14.4 17.7 13.1 18.9 12 20.4" />
-    <path d="M17.8 5.2H18.8C20.1 5.2 21 6.2 21 7.6V16.4C21 17.8 20.1 18.6 18.8 18.6C16.3 18.6 14 19.1 12 20.4" />
-  </svg>
-);
-
-/** ライブラリ用アイコン */
-export const CustomLibraryIcon: React.FC<IconProps> = ({
-  className = 'w-[22px] h-[22px]',
-}) => (
-  <svg
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    className={className}
-    aria-hidden="true"
-  >
-    <rect x="4" y="4" width="5.2" height="5.2" rx="0.8" transform="rotate(45 6.6 6.6)" />
-    <path d="M17.5 3.6 L20.7 9.4 H14.3 Z" />
-    <circle cx="6.6" cy="17.4" r="3.1" />
-    <rect x="14.4" y="14.3" width="6.2" height="6.2" rx="1" />
-  </svg>
-);
-
-/** フィルター用アイコン */
-export const GeminiFilterIcon: React.FC<IconProps> = ({
-  className = 'w-[22px] h-[22px]',
-}) => (
-  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-    <path
-      d="M5.5 4.5H18.5C19.4 4.5 19.9 5.5 19.3 6.2L14 12.5V18.5C14 19.6 13.1 20.5 12 20.5C10.9 20.5 10 19.6 10 18.5V12.5L4.7 6.2C4.1 5.5 4.6 4.5 5.5 4.5Z"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
-);
-
-/** ノートブック用アイコン */
-export const NotebookIcon: React.FC<IconProps> = ({
-  className = 'w-5 h-5',
-}) => (
-  <svg
-    xmlns="http://www.w3.org/2000/svg"
-    viewBox="24 14 52 67" 
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="6.5"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    className={className}
-    aria-hidden="true"
-  >
-    <path
-      d="M 65.5 30.8
-         L 69.5 34.5
-         L 69.5 67.5
-         Q 69.5 74.5 62.5 74.5
-         L 37.5 74.5
-         Q 30.5 74.5 30.5 67.5
-         L 30.5 35.5
-         Q 30.5 29.8 35.8 27.6
-         L 51.8 21.1
-         Q 59.0 18.2 59.0 25.8
-         L 59.0 54.8
-         Q 59.0 60.5 53.7 62.6
-         L 40.5 67.9"
-    />
-  </svg>
-);
-</file>
-
-<file path="src/services/storageService.ts">
-import type {
-  Deck,
-  Flashcard,
-  AppSettings,
-  ReviewHistory,
-  GeneratedStory,
-  TTSProvider,
-} from '../types';
-
-const BYOK_KEYS_STORAGE_KEY = 'tangoist_byok_keys';
-const LEGACY_SETTINGS_KEY = 'tangoist_settings';
-
-const DEFAULT_ELEVENLABS_VOICE_ID = 'EXAVITQu4vr4xnSDxMaL';
-const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
-
-const VALID_CEFR_LEVELS = new Set(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']);
-
-function sanitizeCefrLevel(raw: any): GeneratedStory['cefrLevel'] {
-  if (typeof raw === 'string' && VALID_CEFR_LEVELS.has(raw.toUpperCase())) {
-    return raw.toUpperCase() as GeneratedStory['cefrLevel'];
-  }
-  return undefined;
-}
-
-function sanitizeTTSProvider(raw: any, hasAudioUrl: boolean): TTSProvider {
-  if (raw === 'elevenlabs' || raw === 'gemini-tts' || raw === 'web-speech') {
-    return raw;
-  }
-  return hasAudioUrl ? 'elevenlabs' : 'web-speech';
-}
-
-export const DEFAULT_SETTINGS: AppSettings = {
-  elevenlabsApiKey: '',
-  elevenlabsVoiceId: DEFAULT_ELEVENLABS_VOICE_ID,
-  llmProvider: 'gemini',
-  geminiApiKey: '',
-  speechRate: 1.0,
-  autoPlayTTS: true,
-  enableFrontTTS: true,
-  enableBackTTS: true,
-  requestRetention: 0.9,
-  maximumInterval: 36500,
-  newCardsPerDay: 20,
-  notifyEnabled: false,
-  notifyAutoAccumulate: true,
-  notifyMinDueCards: 5,
-  notifyTimes: ['08:00', '20:00'],
-  notifyMaxPerDay: 3,
-  usageStats: {},
-};
-
-/**
- * BYOK（APIキー）のみを localStorage から取得
- * （初回移行時は旧 tangoist_settings から自動引き継ぎ）
- */
-export function getStoredApiKeys(): {
-  geminiApiKey: string;
-  elevenlabsApiKey: string;
-} {
-  if (typeof window === 'undefined') {
-    return { geminiApiKey: '', elevenlabsApiKey: '' };
-  }
-  try {
-    const raw = localStorage.getItem(BYOK_KEYS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      return {
-        geminiApiKey: typeof parsed.geminiApiKey === 'string' ? parsed.geminiApiKey : '',
-        elevenlabsApiKey:
-          typeof parsed.elevenlabsApiKey === 'string' ? parsed.elevenlabsApiKey : '',
-      };
-    }
-
-    // 旧設定からの初回引き継ぎ
-    const legacyRaw = localStorage.getItem(LEGACY_SETTINGS_KEY);
-    if (legacyRaw) {
-      const legacy = JSON.parse(legacyRaw);
-      const migrated = {
-        geminiApiKey: typeof legacy.geminiApiKey === 'string' ? legacy.geminiApiKey : '',
-        elevenlabsApiKey:
-          typeof legacy.elevenlabsApiKey === 'string' ? legacy.elevenlabsApiKey : '',
-      };
-      if (migrated.geminiApiKey || migrated.elevenlabsApiKey) {
-        saveApiKeys(migrated.geminiApiKey, migrated.elevenlabsApiKey);
-      }
-      return migrated;
-    }
-  } catch {
-    // 読み込み失敗時は空を返す
-  }
-  return { geminiApiKey: '', elevenlabsApiKey: '' };
-}
-
-/**
- * BYOK（APIキー）のみを localStorage に保存
- */
-export function saveApiKeys(
-  geminiApiKey = '',
-  elevenlabsApiKey = ''
-): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(
-      BYOK_KEYS_STORAGE_KEY,
-      JSON.stringify({
-        geminiApiKey,
-        elevenlabsApiKey,
-      })
-    );
-  } catch {
-    // 無視
-  }
-}
-
-/**
- * 初期設定（デフォルト設定 ＋ ローカル保存済みのBYOKキー）
- */
-export function getInitialSettings(): AppSettings {
-  const keys = getStoredApiKeys();
-  return {
-    ...DEFAULT_SETTINGS,
-    geminiApiKey: keys.geminiApiKey,
-    elevenlabsApiKey: keys.elevenlabsApiKey,
-  };
-}
-
-/**
- * クラウドに保存する設定項目のみを抽出（BYOK APIキーは除外）
- */
-export function extractCloudSettings(settings: AppSettings): Partial<AppSettings> {
-  return {
-    elevenlabsVoiceId: settings.elevenlabsVoiceId,
-    speechRate: settings.speechRate,
-    autoPlayTTS: settings.autoPlayTTS,
-    enableFrontTTS: settings.enableFrontTTS,
-    enableBackTTS: settings.enableBackTTS,
-    requestRetention: settings.requestRetention,
-    maximumInterval: settings.maximumInterval,
-    newCardsPerDay: settings.newCardsPerDay,
-    notifyEnabled: settings.notifyEnabled,
-    notifyAutoAccumulate: settings.notifyAutoAccumulate,
-    notifyMinDueCards: settings.notifyMinDueCards,
-    notifyTimes: settings.notifyTimes,
-    notifyMaxPerDay: settings.notifyMaxPerDay,
-    usageStats: settings.usageStats ?? {},
-  };
-}
-
-/**
- * クラウドの設定とローカルのBYOK APIキーを統合
- */
-export function mergeCloudSettings(
-  cloudSettings: Partial<AppSettings>
-): AppSettings {
-  const keys = getStoredApiKeys();
-
-  const merged: AppSettings = {
-    ...DEFAULT_SETTINGS,
-    ...cloudSettings,
-    usageStats:
-      cloudSettings.usageStats && typeof cloudSettings.usageStats === 'object'
-        ? cloudSettings.usageStats
-        : {},
-    elevenlabsApiKey: keys.elevenlabsApiKey,
-    geminiApiKey: keys.geminiApiKey,
-    llmProvider: 'gemini',
-  };
-
-  if (
-    !merged.elevenlabsVoiceId ||
-    merged.elevenlabsVoiceId === LEGACY_ELEVENLABS_VOICE_ID
-  ) {
-    merged.elevenlabsVoiceId = DEFAULT_ELEVENLABS_VOICE_ID;
-  }
-
-  return merged;
-}
-
-/**
- * 復習ログエントリを生成（メモリ上のみ・保存はSupabaseで行う）
- */
-export function createReviewLogEntry(
-  log: Omit<ReviewHistory, 'id' | 'reviewedAt'>
-): ReviewHistory {
-  return {
-    ...log,
-    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    reviewedAt: new Date().toISOString(),
-  };
-}
-
-export function mapDBToDeck(row: any): Deck {
-  return {
-    id: row.id,
-    name: row.name,
-    description: row.description,
-    color: row.color,
-    icon: row.icon,
-    createdAt: row.created_at,
-  };
-}
-
-export function mapDBToCard(row: any): Flashcard {
-  const hasAudio = Boolean(row.front_audio_url || row.back_audio_url);
-  return {
-    id: row.id,
-    deckId: row.deck_id,
-    term: row.term,
-    definition: row.definition,
-    ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
-    frontAudioUrl: row.front_audio_url,
-    backAudioUrl: row.back_audio_url,
-    createdAt: row.created_at,
-    fsrs: {
-      ...row.fsrs,
-      due: new Date(row.fsrs.due),
-      last_review: row.fsrs.last_review ? new Date(row.fsrs.last_review) : undefined,
-    },
-  };
-}
-
-export function mapDBToReviewLog(row: any): ReviewHistory {
-  return {
-    id: row.id,
-    cardId: row.card_id,
-    deckId: row.deck_id,
-    rating: row.rating,
-    reviewedAt: row.reviewed_at || row.created_at || new Date().toISOString(),
-  };
-}
-
-export function getTodayNewCardsCount(
-  cards: Flashcard[],
-  logs: ReviewHistory[] = []
-): number {
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
-  const startOfTodayMs = startOfToday.getTime();
-
-  const firstReviewTimes = new Map<string, number>();
-  logs.forEach((log) => {
-    const time = new Date(log.reviewedAt).getTime();
-    const prev = firstReviewTimes.get(log.cardId);
-    if (prev === undefined || time < prev) {
-      firstReviewTimes.set(log.cardId, time);
-    }
-  });
-
-  let count = 0;
-  firstReviewTimes.forEach((firstTime) => {
-    if (firstTime >= startOfTodayMs) {
-      count++;
-    }
-  });
-
-  cards.forEach((card) => {
-    if (!firstReviewTimes.has(card.id) && card.fsrs.last_review) {
-      const lrTime = new Date(card.fsrs.last_review).getTime();
-      if (lrTime >= startOfTodayMs && card.fsrs.reps === 1) {
-        count++;
-      }
-    }
-  });
-
-  return count;
-}
-
-export function mapDBToStory(row: any): GeneratedStory {
-  const hasAudio = Boolean(row.audio_url);
-  const sentences = Array.isArray(row.sentences) ? row.sentences : [];
-  return {
-    id: row.id,
-    titleEn: row.title_en,
-    titleJa: row.title_ja,
-    sentences,
-    usedTerms: Array.isArray(row.used_terms) ? row.used_terms : [],
-    model: row.model,
-    length: row.length,
-    cefrLevel: sanitizeCefrLevel(row.cefr_level),
-    ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
-    audioUrl: row.audio_url ?? undefined,
-    wordTimings: Array.isArray(row.word_timings) ? row.word_timings : undefined,
-    lookedUpWords: Array.isArray(row.looked_up_words) ? row.looked_up_words : [],
-    totalWordCount:
-      typeof row.total_word_count === 'number' && row.total_word_count > 0
-        ? row.total_word_count
-        : undefined,
-    uniqueWordCount:
-      typeof row.unique_word_count === 'number' && row.unique_word_count > 0
-        ? row.unique_word_count
-        : undefined,
-    comprehensionRate:
-      typeof row.comprehension_rate === 'number'
-        ? row.comprehension_rate
-        : undefined,
-    wpmMode: Boolean(row.wpm_mode),
-    measuredWpm:
-      typeof row.measured_wpm === 'number' ? row.measured_wpm : undefined,
-    readingSeconds:
-      typeof row.reading_seconds === 'number' ? row.reading_seconds : undefined,
-    quizCorrectCount:
-      typeof row.quiz_correct_count === 'number' ? row.quiz_correct_count : undefined,
-    comprehensionQuestions: Array.isArray(row.comprehension_questions)
-      ? row.comprehension_questions
-      : undefined,
-    readAt: row.read_at ?? undefined,
-    createdAt: row.created_at,
-  };
-}
-</file>
-
-<file path="src/services/dictionaryService.ts">
-import { supabase, fetchAllPages } from './supabase';
-import type { AppSettings, DictionaryEntry, StoryCefrLevelType } from '../types';
-import { callGeminiJson, requireGeminiApiKey } from './geminiClient';
-
-const CEFR_CACHE_TTL_MS = 30_000;
-const cefrListeners = new Set<() => void>();
-let cachedCefrMap: Record<string, StoryCefrLevelType> | null = null;
-let lastCefrFetchAt = 0;
-let inFlightCefrPromise: Promise<Record<string, StoryCefrLevelType>> | null = null;
-
-export function normalizeDictionaryWord(raw: string): string {
-  return raw
-    .trim()
-    .replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '')
-    .toLowerCase();
-}
-
-export function sanitizeCefrLevel(raw: unknown): StoryCefrLevelType | undefined {
-  if (typeof raw !== 'string') return undefined;
-  const match = raw.toUpperCase().match(/\b(A1|A2|B1|B2|C1|C2)\b/);
-  return match ? (match[1] as StoryCefrLevelType) : undefined;
-}
-
-function notifyCefrListeners(): void {
-  cefrListeners.forEach((listener) => listener());
-}
-
-function updateCefrCacheEntry(word: string, cefr: StoryCefrLevelType): void {
-  const normalized = normalizeDictionaryWord(word);
-  if (!normalized) return;
-  if (!cachedCefrMap) {
-    cachedCefrMap = {};
-  }
-  if (cachedCefrMap[normalized] === cefr) return;
-  cachedCefrMap = { ...cachedCefrMap, [normalized]: cefr };
-  notifyCefrListeners();
-}
-
-export function getCachedDictionaryCefrMap(): Record<string, StoryCefrLevelType> {
-  return cachedCefrMap ?? {};
-}
-
-export function subscribeDictionaryCefrMap(listener: () => void): () => void {
-  cefrListeners.add(listener);
-  return () => {
-    cefrListeners.delete(listener);
-  };
-}
-
-export function getCardCefr(
-  term: string,
-  cefrMap: Record<string, StoryCefrLevelType>
-): StoryCefrLevelType | undefined {
-  const normalized = normalizeDictionaryWord(term);
-  if (!normalized) return undefined;
-  return cefrMap[normalized];
-}
-
-export async function loadDictionaryCefrMap(
-  forceRefresh = false
-): Promise<Record<string, StoryCefrLevelType>> {
-  if (
-    !forceRefresh &&
-    cachedCefrMap &&
-    Date.now() - lastCefrFetchAt < CEFR_CACHE_TTL_MS
-  ) {
-    return cachedCefrMap;
-  }
-
-  if (inFlightCefrPromise) {
-    return inFlightCefrPromise;
-  }
-
-  inFlightCefrPromise = (async () => {
-    const PAGE_SIZE = 1000;
-    let from = 0;
-    const nextMap: Record<string, StoryCefrLevelType> = {};
-
-// loadDictionaryCefrMap 内の try ブロックを以下に置き換え
-    try {
-       const data = await fetchAllPages<{ word: string; cefr: unknown }>(
-         'dictionary_entries',
-         {
-            select: 'word, cefr',
-            orderBy: [{ column: 'word', ascending: true }],
-         }
-       );
-
-      for (const row of data) {
-         const level = sanitizeCefrLevel(row.cefr);
-         const norm = normalizeDictionaryWord(String(row.word || ''));
-         if (norm && level) {
-            nextMap[norm] = level;
-         }
-       }
-
-       cachedCefrMap = nextMap;
-       lastCefrFetchAt = Date.now();
-       notifyCefrListeners();
-       return cachedCefrMap;
-     } catch (error: any) {
-       console.warn('dictionary_entries CEFR取得スキップ:', error?.message || error);
-       return cachedCefrMap ?? {};
-     } finally {
-       inFlightCefrPromise = null;
-     }
-
-  })();
-
-  return inFlightCefrPromise;
-}
-
-function mapDBToEntry(row: any): DictionaryEntry {
-  return {
-    word: row.word,
-    displayWord: row.display_word || row.word,
-    partOfSpeech: row.part_of_speech || '',
-    cefr: sanitizeCefrLevel(row.cefr),
-    meaningJa: row.meaning_ja || '',
-    nuanceJa: row.nuance_ja || '',
-    createdAt: row.created_at || new Date().toISOString(),
-  };
-}
-
-async function estimateCefrWithGemini(
-  normalizedWord: string,
-  contextSentence: string,
-  apiKey: string
-): Promise<StoryCefrLevelType | undefined> {
-  try {
-    const parsed = await callGeminiJson<{ cefr?: string }>({
-      apiKey,
-      model: 'gemini-3.5-flash-lite',
-      systemPrompt:
-        'あなたは英語語彙レベル判定の専門家です。与えられた英単語・熟語のCEFRレベルを判定し、{"cefr":"B2"} のJSON形式のみで返してください。値は A1, A2, B1, B2, C1, C2 のいずれか1つにしてください。',
-      userPrompt: `単語: ${normalizedWord}${
-        contextSentence ? `\n文脈: ${contextSentence}` : ''
-      }`,
-      thinkingLevel: 'minimal',
-    });
-    return sanitizeCefrLevel(parsed.cefr);
-  } catch {
-    return undefined;
-  }
-}
-
-export async function lookupWordWithGemini(
-  rawWord: string,
-  contextSentence: string,
-  settings: AppSettings
-): Promise<{ entry: DictionaryEntry; fromCache: boolean }> {
-  const normalized = normalizeDictionaryWord(rawWord);
-  if (!normalized) {
-    throw new Error('有効な英単語を選択してください。');
-  }
-
-  // 1. Supabase キャッシュ検索（cefrカラム未作成環境でも動作するようフォールバック）
-  let existingRow: any = null;
-  const { data: rowWithCefr, error: selectErr } = await supabase
-    .from('dictionary_entries')
-    .select(
-      'word, display_word, part_of_speech, cefr, meaning_ja, nuance_ja, created_at'
-    )
-    .eq('word', normalized)
-    .maybeSingle();
-
-  if (selectErr) {
-    const { data: legacyRow } = await supabase
-      .from('dictionary_entries')
-      .select(
-        'word, display_word, part_of_speech, meaning_ja, nuance_ja, created_at'
-      )
-      .eq('word', normalized)
-      .maybeSingle();
-    existingRow = legacyRow;
-  } else {
-    existingRow = rowWithCefr;
-  }
-
-  if (existingRow) {
-    const mapped = mapDBToEntry(existingRow);
-
-    // 既存辞書データにCEFRが未設定の場合のみ、APIキーがあればCEFRを自動補完して保存
-    const apiKey = settings.geminiApiKey?.trim();
-    if (!mapped.cefr && !selectErr && apiKey) {
-      try {
-        const estimated = await estimateCefrWithGemini(
-          normalized,
-          contextSentence,
-          apiKey
-        );
-        if (estimated) {
-          mapped.cefr = estimated;
-          await supabase
-            .from('dictionary_entries')
-            .update({ cefr: estimated })
-            .eq('word', normalized);
-        }
-      } catch (err) {
-        console.warn('CEFR補完スキップ:', err);
-      }
-    }
-
-    if (mapped.cefr) {
-      updateCefrCacheEntry(mapped.word, mapped.cefr);
-    }
-
-    return { entry: mapped, fromCache: true };
-  }
-
-  // 2. 未登録時のみ Gemini API で生成（見出し語・品詞・CEFR・意味・一言コアイメージ）
-  const apiKey = requireGeminiApiKey(settings);
-
-  const systemPrompt = `あなたは英語学習者向けの優れた英和辞典編集者です。
-指定された英単語（または熟語）について、日本の学習者が直感的に理解できる簡潔な辞書データをJSON形式で生成してください。
-文脈（contextSentence）が与えられた場合は、その文脈での意味を最優先に含めつつ、単語の基本的な意味も簡潔にまとめてください。
-
-【出力JSONスキーマ】
-{
-  "displayWord": "見出し語（原形または標準表記）",
-  "partOfSpeech": "品詞（例: 形容詞 / 名詞）",
-  "cefr": "CEFRレベル（A1/A2/B1/B2/C1/C2のいずれか1つ）",
-  "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
-  "nuanceJa": "コアイメージや使い分けの超簡潔な解説（1文のみ・40文字以内目安）"
-}`;
-
-  const userPrompt = `単語: ${normalized}${
-    contextSentence ? `\n文脈: ${contextSentence}` : ''
-  }`;
-
-  const parsed = await callGeminiJson<any>({
-    apiKey,
-    model: 'gemini-3.5-flash-lite',
-    systemPrompt,
-    userPrompt,
-    thinkingLevel: 'minimal',
-  });
-
-  const entry: DictionaryEntry = {
-    word: normalized,
-    displayWord: String(parsed.displayWord || normalized).trim(),
-    partOfSpeech: String(parsed.partOfSpeech || '').trim(),
-    cefr: sanitizeCefrLevel(parsed.cefr),
-    meaningJa: String(parsed.meaningJa || '意味を取得できませんでした').trim(),
-    nuanceJa: String(parsed.nuanceJa || '').trim(),
-    createdAt: new Date().toISOString(),
-  };
-
-  if (entry.cefr) {
-    updateCefrCacheEntry(entry.word, entry.cefr);
-  }
-
-  const { error: upsertErr } = await supabase
-    .from('dictionary_entries')
-    .upsert(
-      {
-        word: entry.word,
-        display_word: entry.displayWord,
-        part_of_speech: entry.partOfSpeech,
-        cefr: entry.cefr ?? null,
-        meaning_ja: entry.meaningJa,
-        nuance_ja: entry.nuanceJa,
-      },
-      { onConflict: 'word' }
-    );
-
-  if (upsertErr) {
-    await supabase
-      .from('dictionary_entries')
-      .upsert(
-        {
-          word: entry.word,
-          display_word: entry.displayWord,
-          part_of_speech: entry.partOfSpeech,
-          meaning_ja: entry.meaningJa,
-          nuance_ja: entry.nuanceJa,
-        },
-        { onConflict: 'word' }
-      )
-      .then(({ error }) => {
-        if (error) console.warn('Supabase辞書保存スキップ:', error.message);
-      });
-  }
-
-  return { entry, fromCache: false };
-}
-</file>
-
-<file path="extension/background.js">
-importScripts('shared.js');
-
-const enableSidePanel = () => {
-  chrome.sidePanel
-    .setPanelBehavior({ openPanelOnActionClick: true })
-    .catch((error) => console.error('SidePanel error:', error));
-};
-
-enableSidePanel();
-chrome.runtime.onInstalled.addListener(enableSidePanel);
-chrome.runtime.onStartup.addListener(enableSidePanel);
-
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (message?.action === 'lookupWord' && message.word) {
-    loadClipperConfig()
-      .then((config) =>
-        lookupWordWithGeminiShared(config, message.word, message.contextSentence || '')
-      )
-      .then((item) => sendResponse({ ok: true, item }))
-      .catch((err) => sendResponse({ ok: false, error: err.message || '検索エラー' }));
-    return true;
-  }
-
-  if (message?.action === 'addWord' && message.item) {
-    loadClipperConfig()
-      .then((config) => {
-        const deckId =
-          config.selectedDeckId &&
-          config.selectedDeckId !== '__auto_create__' &&
-          config.selectedDeckId !== '__new_deck__'
-            ? config.selectedDeckId
-            : config.decks?.[0]?.id;
-        return saveWordsToSupabase(config, [message.item], deckId);
-      })
-      .then(() => sendResponse({ ok: true }))
-      .catch((err) => sendResponse({ ok: false, error: err.message || '保存エラー' }));
-    return true;
-  }
-});
-</file>
-
-<file path="extension/manifest.json">
-{
-  "manifest_version": 3,
-  "name": "Tangoist Clipper",
-  "version": "1.2.0",
-  "description": "Web記事から登録済みの単語を除外して未知語を抽出し、ワンタップで単語帳に追加します。",
-  "permissions": [
-    "activeTab",
-    "scripting",
-    "storage",
-    "tabs",
-    "sidePanel"
-  ],
-  "host_permissions": [
-    "https://*/*",
-    "http://*/*"
-  ],
-  "background": {
-    "service_worker": "background.js"
-  },
-  "content_scripts": [
-    {
-      "matches": ["https://*/*", "http://*/*"],
-      "js": ["click_lookup.js"],
-      "run_at": "document_idle"
-    }
-  ],
-  "side_panel": {
-    "default_path": "popup.html"
-  },
-  "action": {
-    "default_title": "Tangoist Clipper"
-  }
-}
-</file>
-
-<file path="extension/popup.css">
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
-
-body {
-  width: 100%;
-  height: 100vh;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
-  background-color: #f8fafc;
-  color: #0f172a;
-  overflow: hidden;
-}
-
-.app {
-  height: 100vh;
-  display: flex;
-  flex-direction: column;
-  padding: 8px 10px 0;
-  overflow: hidden;
-}
-
-.hidden {
-  display: none !important;
-}
-
-.flex-1 {
-  flex: 1;
-  min-width: 0;
-}
-
-/* 1行目：ドロップダウン ＋ 設定ボタン */
-.top-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.icon-btn {
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  border-radius: 8px;
-  width: 32px;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.icon-btn:hover {
-  background: #e2e8f0;
-}
-
-/* 設定ビューは全体スクロール */
-#settingsView {
-  overflow-y: auto;
-  margin-bottom: 12px;
-}
-
-/* メインビュー：上部固定＋下部リストのみスクロール */
-.main-view {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.main-controls {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.results-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding-top: 6px;
-  padding-bottom: 14px;
-}
-
-.panel {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 10px;
-}
-
-/* 対象ページ(URL)表示バー */
-.active-tab-bar {
-  background: #f1f5f9;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 5px 9px;
-}
-
-.active-tab-title {
-  font-size: 11px;
-  font-weight: 800;
-  color: #0f172a;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.active-tab-url {
-  font-size: 10px;
-  color: #64748b;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  margin-top: 1px;
-}
-
-.section-title {
-  font-size: 13px;
-  font-weight: 800;
-  margin-bottom: 6px;
-}
-
-.help-text {
-  font-size: 11px;
-  color: #64748b;
-  line-height: 1.5;
-  margin-bottom: 10px;
-}
-
-.divider {
-  height: 1px;
-  background: #f1f5f9;
-  margin: 12px 0;
-}
-
-.field {
-  margin-bottom: 9px;
-}
-
-.field label {
-  display: block;
-  font-size: 11px;
-  font-weight: 700;
-  color: #475569;
-  margin-bottom: 4px;
-}
-
-.field input, .field select, .select-input {
-  width: 100%;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  padding: 6px 8px;
-  font-size: 12px;
-  font-weight: 700;
-  color: #0f172a;
-  outline: none;
-  height: 32px;
-}
-
-.field input:focus, .field select:focus, .select-input:focus {
-  border-color: #2563eb;
-}
-
-.btn {
-  border: none;
-  border-radius: 8px;
-  padding: 8px 12px;
-  font-size: 12px;
-  font-weight: 800;
-  cursor: pointer;
-  transition: transform 0.08s ease, background-color 0.15s ease;
-}
-
-.btn:active {
-  transform: scale(0.98);
-}
-
-.btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.btn-full {
-  width: 100%;
-}
-
-.btn-primary {
-  background: #2563eb;
-  color: #ffffff;
-}
-
-.btn-primary:hover:not(:disabled) {
-  background: #1d4ed8;
-}
-
-.btn-dark {
-  background: #0f172a;
-  color: #ffffff;
-}
-
-.btn-dark:hover:not(:disabled) {
-  background: #1e293b;
-}
-
-.btn-outline {
-  background: #f1f5f9;
-  color: #334155;
-  border: 1px solid #cbd5e1;
-}
-
-.scan-btn {
-  padding: 9px 12px;
-  font-size: 12.5px;
-  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.18);
-}
-
-.account-box {
-  font-size: 11px;
-  background: #f1f5f9;
-  color: #334155;
-  padding: 8px 10px;
-  border-radius: 8px;
-  margin: 10px 0;
-  word-break: break-all;
-}
-
-.row-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.status-msg {
-  margin-top: 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.4;
-}
-
-.status-ok {
-  background: #ecfdf5;
-  color: #047857;
-  border: 1px solid #a7f3d0;
-}
-
-.status-err {
-  background: #fff1f2;
-  color: #be123c;
-  border: 1px solid #fecdd3;
-}
-
-.error-box {
-  background: #fff1f2;
-  border: 1px solid #fecdd3;
-  color: #be123c;
-  padding: 7px 10px;
-  border-radius: 8px;
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.loading-box {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 20px 12px;
-  text-align: center;
-  font-size: 12px;
-  font-weight: 700;
-  color: #475569;
-}
-
-.spinner {
-  width: 22px;
-  height: 22px;
-  border: 3px solid #dbeafe;
-  border-top-color: #2563eb;
-  border-radius: 50%;
-  margin: 0 auto 8px;
-  animation: spin 0.75s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-/* 抽出結果ヘッダー（1行：件数 ＋ フィルター ＋ 一括追加） */
-.results-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 2px 2px 5px;
-  border-bottom: 1px solid #e2e8f0;
-}
-
-.results-count {
-  font-size: 11px;
-  font-weight: 800;
-  color: #475569;
-  white-space: nowrap;
-}
-
-.results-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.filter-select-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.filter-icon {
-  position: absolute;
-  left: 7px;
-  width: 12px;
-  height: 12px;
-  color: #475569;
-  pointer-events: none;
-}
-
-.filter-select {
-  appearance: auto;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 999px;
-  padding: 3px 6px 3px 22px;
-  font-size: 11px;
-  font-weight: 800;
-  color: #334155;
-  outline: none;
-  cursor: pointer;
-}
-
-.filter-select:focus {
-  border-color: #2563eb;
-}
-
-.btn-mini-primary {
-  border: none;
-  background: #eff6ff;
-  color: #1d4ed8;
-  border: 1px solid #bfdbfe;
-  font-size: 11px;
-  font-weight: 800;
-  padding: 3px 9px;
-  border-radius: 999px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.btn-mini-primary:hover:not(:disabled) {
-  background: #dbeafe;
-}
-
-.btn-mini-primary:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.results-list {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.word-card {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  padding: 9px 11px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-}
-
-.word-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.word-title-wrap {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.word-term {
-  font-size: 14px;
-  font-weight: 900;
-  color: #0f172a;
-}
-
-.badge-pos {
-  font-size: 10px;
-  font-weight: 700;
-  color: #475569;
-  background: #f1f5f9;
-  border: 1px solid #e2e8f0;
-  padding: 1px 6px;
-  border-radius: 999px;
-}
-
-.badge-cefr {
-  font-size: 10px;
-  font-weight: 800;
-  color: #1d4ed8;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  padding: 1px 6px;
-  border-radius: 999px;
-}
-
-.add-word-btn {
-  border: none;
-  border-radius: 8px;
-  padding: 4px 9px;
-  font-size: 11px;
-  font-weight: 800;
-  background: #2563eb;
-  color: #ffffff;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.add-word-btn:hover:not(:disabled) {
-  background: #1d4ed8;
-}
-
-.add-word-btn.added {
-  background: #059669;
-  color: #ffffff;
-  cursor: default;
-}
-
-.word-meaning {
-  font-size: 12.5px;
-  font-weight: 800;
-  color: #1e293b;
-  margin-top: 4px;
-}
-
-.word-nuance {
-  font-size: 11px;
-  color: #64748b;
-  margin-top: 2px;
-  line-height: 1.35;
-}
-
-.word-snippet {
-  font-size: 10px;
-  color: #64748b;
-  background: #f8fafc;
-  border-left: 2px solid #cbd5e1;
-  padding: 3px 6px;
-  margin-top: 5px;
-  border-radius: 0 6px 6px 0;
-  font-style: italic;
-  line-height: 1.35;
-}
 </file>
 
 <file path="src/components/FlashcardStudy.tsx">
@@ -7454,317 +6450,166 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
 };
 </file>
 
-<file path="src/types/index.ts">
-import type { Card as FSRSCard, Grade } from 'ts-fsrs';
+<file path="src/components/Icons.tsx">
+import React from 'react';
 
-export type ReviewRating = Grade;
-
-export type TTSProvider = 'web-speech' | 'gemini-tts' | 'elevenlabs';
-
-export interface Deck {
-  id: string;
-  name: string;
-  description: string;
-  notebookId?: string;
-  color: string;
-  icon: string;
-  createdAt: string;
+interface IconProps {
+  className?: string;
 }
 
-export interface Flashcard {
-  id: string;
-  deckId: string;
-  term: string;
-  definition: string;
-  ttsProvider: TTSProvider;
-  frontAudioUrl?: string;
-  backAudioUrl?: string;
-  fsrs: FSRSCard;
-  createdAt: string;
-}
+/** 発音モデル用アイコン */
+export const PronunciationModelIcon: React.FC<IconProps> = ({
+  className = 'w-6 h-6',
+}) => (
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="14 24 62 58"
+    className={className}
+    aria-hidden="true"
+  >
+    <g
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="4.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M 41.5 29.5 C 44 33, 47.5 36.5, 50.5 39.5 C 52 41, 51.5 43.5, 49.5 44.5 C 47.5 45.5, 45.5 45.5, 44.5 47 C 43.5 48.5, 45.5 50.5, 45.5 52.5 C 45.5 54.5, 42 56, 38.5 57.5 C 36 58.5, 35.5 60.5, 37.5 61.5 C 39.5 62.5, 41 64.5, 40.5 68 C 40 72, 37 74.5, 32 74.5 L 19 73.5" />
+      <path d="M 58.5 50.5 A 14 14 0 0 1 58.5 68.5" />
+      <path d="M 65.5 42.5 A 24 24 0 0 1 65.5 76.5" />
+    </g>
+  </svg>
+);
 
-export interface ReviewHistory {
-  id: string;
-  cardId: string;
-  deckId: string;
-  rating: ReviewRating;
-  reviewedAt: string;
-}
+/** ソース用アイコン */
+export const SourceIcon: React.FC<IconProps> = ({
+  className = 'w-6 h-6',
+}) => (
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="2 3 20 19"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M5.6 15.6 L3.4 9.2 A2.5 2.5 0 0 1 5.0 6.1 L10.6 4.2 A2.5 2.5 0 0 1 13.7 5.8 L14.1 7.0" />
+    <path d="M12.5 8.5 H17.5 A3 3 0 0 1 20.5 11.5 V15.2 A1.5 1.5 0 0 1 20.0 16.3 L16.3 20.0 A1.5 1.5 0 0 1 15.2 20.5 H12.5 A3 3 0 0 1 9.5 17.5 V11.5 A3 3 0 0 1 12.5 8.5 Z" />
+    <path d="M15.5 20.4 V17.0 A1.5 1.5 0 0 1 17.0 15.5 H20.4" />
+  </svg>
+);
 
-export interface DailyUsageStat {
-  opens: number;
-  seconds: number;
-}
+/** フラッシュカード用アイコン */
+export const NotebookFlashcardIcon: React.FC<IconProps> = ({
+  className = 'w-[22px] h-[22px]',
+}) => (
+  <svg viewBox="2 2.5 20 19" fill="none" className={className} aria-hidden="true">
+    <rect
+      x="4.5"
+      y="5.5"
+      width="9"
+      height="13.5"
+      rx="1.8"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      transform="rotate(-20 9 12.25)"
+    />
+    <path d="M12.9 4.8C14.1 4.8 15.1 5.6 15.3 6.8L16.3 12.4L12.9 4.8Z" fill="currentColor" />
+    <path d="M16.9 6.6C18.1 7.1 18.7 8.4 18.3 9.6L16.8 14.2L16.9 6.6Z" fill="currentColor" />
+  </svg>
+);
 
-export interface AppSettings {
-  elevenlabsApiKey: string;
-  elevenlabsVoiceId: string;
-  llmProvider?: 'gemini';
-  geminiApiKey?: string;
-  speechRate: number;
-  autoPlayTTS: boolean;
-  enableFrontTTS: boolean;
-  enableBackTTS: boolean;
-  requestRetention: number;
-  maximumInterval: number;
-  newCardsPerDay: number;
-  notifyEnabled: boolean;
-  notifyAutoAccumulate: boolean;
-  notifyMinDueCards: number;
-  notifyTimes: string[];
-  notifyMaxPerDay: number;
-  usageStats?: Record<string, DailyUsageStat>;
-}
+/** ストーリー用アイコン */
+export const ComicStoryIcon: React.FC<IconProps> = ({
+  className = 'w-[22px] h-[22px]',
+}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M12 7.2C10.2 5.7 8 5.2 5.2 5.2C3.9 5.2 3 6.2 3 7.6V16.4C3 17.8 3.9 18.6 5.2 18.6C7.8 18.6 10.2 19 12 20.4V7.2Z" />
+    <path d="M12 7.2C13.3 5.7 14.9 4.4 16.3 3.7C17.1 3.3 17.8 3.9 17.8 4.8V13.2C17.8 14.7 17.1 15.7 15.9 16.6C14.4 17.7 13.1 18.9 12 20.4" />
+    <path d="M17.8 5.2H18.8C20.1 5.2 21 6.2 21 7.6V16.4C21 17.8 20.1 18.6 18.8 18.6C16.3 18.6 14 19.1 12 20.4" />
+  </svg>
+);
 
-export type TabType = 'study' | 'story' | 'add' | 'settings';
-export type StudyModeType = 'passive' | 'active';
+/** ライブラリ用アイコン */
+export const CustomLibraryIcon: React.FC<IconProps> = ({
+  className = 'w-[22px] h-[22px]',
+}) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <rect x="4" y="4" width="5.2" height="5.2" rx="0.8" transform="rotate(45 6.6 6.6)" />
+    <path d="M17.5 3.6 L20.7 9.4 H14.3 Z" />
+    <circle cx="6.6" cy="17.4" r="3.1" />
+    <rect x="14.4" y="14.3" width="6.2" height="6.2" rx="1" />
+  </svg>
+);
 
-export type StoryLengthType = number;
-export type StoryThemeType =
-  | 'daily'
-  | 'business'
-  | 'dialogue'
-  | 'mystery'
-  | 'technology'
-  | 'medicine'
-  | 'biology'
-  | 'earth_space'
-  | 'social_science'
-  | 'humanities'
-  | 'law_politics'
-  | 'news_opinion'
-  | 'culture_media'
-  | 'urban_design';
-export type StoryCefrLevelType = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
-export type StorySyntaxType = 'simple' | 'standard' | 'complex';
+/** フィルター用アイコン */
+export const GeminiFilterIcon: React.FC<IconProps> = ({
+  className = 'w-[22px] h-[22px]',
+}) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+    <path
+      d="M5.5 4.5H18.5C19.4 4.5 19.9 5.5 19.3 6.2L14 12.5V18.5C14 19.6 13.1 20.5 12 20.5C10.9 20.5 10 19.6 10 18.5V12.5L4.7 6.2C4.1 5.5 4.6 4.5 5.5 4.5Z"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
 
-export type StoryModelType =
-  | 'gemini-3.5-flash-lite'
-  | 'gemini-3.8-flash'
-  | 'gemini-4-hydrogen';
-
-export type StoryTTSProviderType = TTSProvider;
-
-export type SyntaxRole = 'S' | 'V' | 'O' | 'C' | 'M';
-
-export interface SyntaxNode {
-  role?: SyntaxRole;
-  text?: string;
-  children?: SyntaxNode[];
-}
-
-export interface StorySentence {
-  en: string;
-  ja: string;
-  syntaxNodes?: SyntaxNode[];
-}
-
-export interface WordTiming {
-  word: string;
-  sentenceIdx: number;
-  start: number;
-  end: number;
-}
-
-export interface StoryComprehensionQuestion {
-  questionJa: string;
-  options: string[];
-  correctIndex: number;
-  explanationJa: string;
-}
-
-export interface GeneratedStory {
-  id: string;
-  titleEn: string;
-  titleJa: string;
-  sentences: StorySentence[];
-  usedTerms: string[];
-  model: StoryModelType;
-  length: StoryLengthType;
-  cefrLevel?: StoryCefrLevelType;
-  ttsProvider: StoryTTSProviderType;
-  audioUrl?: string;
-  wordTimings?: WordTiming[];
-  lookedUpWords?: string[];
-  totalWordCount?: number;
-  uniqueWordCount?: number;
-  comprehensionRate?: number;
-  wpmMode?: boolean;
-  measuredWpm?: number;
-  readingSeconds?: number;
-  comprehensionQuestions?: StoryComprehensionQuestion[];
-  quizCorrectCount?: number;
-  readAt?: string;
-  createdAt: string;
-}
-
-export interface DictionaryEntry {
-  word: string;
-  displayWord: string;
-  partOfSpeech: string;
-  cefr?: StoryCefrLevelType;
-  meaningJa: string;
-  nuanceJa: string;
-  createdAt: string;
-}
-
-export type WritingWordLimitType = 'none' | '30-50' | '80-120' | '150-200';
-
-export interface WritingTargetWord {
-  id: string;
-  deckId: string;
-  term: string;
-  definition: string;
-}
-
-export interface WritingPrompt {
-  id: string;
-  topicType: string;
-  promptEn: string;
-  promptJa: string;
-  targetWords: WritingTargetWord[];
-  wordLimit: WritingWordLimitType;
-  createdAt: string;
-}
-
-export interface WritingCorrectionPoint {
-  original: string;
-  corrected: string;
-  category: 'grammar' | 'vocabulary' | 'naturalness' | 'structure';
-  explanationJa: string;
-}
-
-export interface WritingFeedback {
-  score: number;
-  wordCount: number;
-  isWithinWordLimit: boolean;
-  overallCommentJa: string;
-  correctedFullText: string;
-  corrections: WritingCorrectionPoint[];
-  modelAnswerEn: string;
-  modelAnswerJa: string;
-}
-</file>
-
-<file path="extension/popup.html">
-<!DOCTYPE html>
-<html lang="ja">
-<head>
-  <meta charset="UTF-8" />
-  <title>Tangoist Clipper</title>
-  <link rel="stylesheet" href="popup.css" />
-</head>
-<body>
-  <div class="app">
-    <!-- 設定ビュー -->
-    <section id="settingsView" class="panel hidden">
-      <div class="section-title">Tangoist 連携設定</div>
-      <p class="help-text">
-        ブラウザの別タブでログイン済みの <strong>Tangoist</strong> を開いた状態で下のボタンを押すと、認証情報とGemini APIキーを自動取得できます。
-      </p>
-      <button id="autoSyncBtn" class="btn btn-dark btn-full">
-        🔄 開いている Tangoist タブから自動取得
-      </button>
-
-      <div id="syncStatusMsg" class="status-msg hidden"></div>
-
-      <div class="divider"></div>
-
-      <div class="field">
-        <label for="supabaseUrlInput">Supabase URL</label>
-        <input id="supabaseUrlInput" type="text" placeholder="https://xxxx.supabase.co" />
-      </div>
-
-      <div class="field">
-        <label for="supabaseAnonKeyInput">Supabase Anon Key (.env の値)</label>
-        <input id="supabaseAnonKeyInput" type="password" placeholder="eyJhbGci... または sb_publishable_..." />
-      </div>
-
-      <div class="field">
-        <label for="geminiKeyInput">Gemini API Key</label>
-        <input id="geminiKeyInput" type="password" placeholder="AIzaSy..." />
-      </div>
-
-      <div class="field">
-        <label for="geminiModelSelect">抽出モデル</label>
-        <select id="geminiModelSelect">
-          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (高速・推奨)</option>
-          <option value="gemini-3.8-flash">gemini-3.8-flash</option>
-          <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
-          <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-        </select>
-      </div>
-
-      <div class="account-box" id="accountBox">未ログイン（Tangoistタブから自動取得してください）</div>
-
-      <div class="row-actions">
-        <button id="closeSettingsBtn" class="btn btn-outline">戻る</button>
-        <button id="saveSettingsBtn" class="btn btn-primary">設定を保存して同期</button>
-      </div>
-    </section>
-
-    <!-- メインビュー -->
-    <main id="mainView" class="main-view">
-      <!-- 上部固定コントロールエリア -->
-      <div class="main-controls">
-        <!-- 1. フォルダ選択ドロップダウン ＋ 設定ボタン -->
-        <div class="top-row">
-          <select id="deckSelect" class="select-input flex-1" title="追加先フォルダ">
-            <option value="">デッキを読み込み中...</option>
-          </select>
-          <button id="toggleSettingsBtn" class="icon-btn" type="button" title="連携設定">⚙️</button>
-        </div>
-
-        <!-- 2. 対象ページ(URL) -->
-        <div id="activeTabBar" class="active-tab-bar">
-          <div id="activeTabTitle" class="active-tab-title">タブを取得中...</div>
-          <div id="activeTabUrl" class="active-tab-url">-</div>
-        </div>
-
-        <!-- 3. 抽出ボタン -->
-        <button id="scanPageBtn" class="btn btn-primary btn-full scan-btn">
-          ✨ 未知語を抽出
-        </button>
-
-        <!-- エラー表示 -->
-        <div id="mainErrorBox" class="error-box hidden"></div>
-
-        <!-- 抽出結果ヘッダー：件数・フィルタードロップダウン・一括追加を1行に配置 -->
-        <div id="resultsHeader" class="results-header hidden">
-          <span id="resultsCountText" class="results-count">0語</span>
-          <div class="results-actions">
-            <div class="filter-select-wrap" title="CEFRレベルで絞り込み">
-              <svg class="filter-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
-              </svg>
-              <select id="cefrFilterSelect" class="filter-select" aria-label="CEFRフィルター">
-                <option value="ALL">すべて</option>
-                <option value="B1">B1</option>
-                <option value="B2">B2</option>
-                <option value="C1">C1</option>
-                <option value="C2">C2</option>
-              </select>
-            </div>
-            <button id="addAllBtn" class="btn-mini-primary" type="button">すべて追加</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- 4. ここだけがスクロールする単語リスト領域 -->
-      <div class="results-scroll">
-        <div id="loadingBox" class="loading-box hidden">
-          <div class="spinner"></div>
-          <p id="loadingText">既習語を除外して解析中...</p>
-        </div>
-        <div id="resultsList" class="results-list"></div>
-      </div>
-    </main>
-  </div>
-
-    <script src="shared.js"></script>
-  <script src="popup.js"></script>
-</body>
-</html>
+/** ノートブック用アイコン */
+export const NotebookIcon: React.FC<IconProps> = ({
+  className = 'w-5 h-5',
+}) => (
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="24 14 52 67" 
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="6.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path
+      d="M 65.5 30.8
+         L 69.5 34.5
+         L 69.5 67.5
+         Q 69.5 74.5 62.5 74.5
+         L 37.5 74.5
+         Q 30.5 74.5 30.5 67.5
+         L 30.5 35.5
+         Q 30.5 29.8 35.8 27.6
+         L 51.8 21.1
+         Q 59.0 18.2 59.0 25.8
+         L 59.0 54.8
+         Q 59.0 60.5 53.7 62.6
+         L 40.5 67.9"
+    />
+  </svg>
+);
 </file>
 
 <file path="src/components/StoryTab.tsx">
@@ -9757,6 +8602,1040 @@ export const StoryTab: React.FC<StoryTabProps> = ({
 };
 </file>
 
+<file path="src/services/dictionaryService.ts">
+import { supabase, fetchAllPages } from './supabase';
+import type { AppSettings, DictionaryEntry, StoryCefrLevelType } from '../types';
+import { callGeminiJson, requireGeminiApiKey } from './geminiClient';
+
+const CEFR_CACHE_TTL_MS = 30_000;
+const cefrListeners = new Set<() => void>();
+let cachedCefrMap: Record<string, StoryCefrLevelType> | null = null;
+let lastCefrFetchAt = 0;
+let inFlightCefrPromise: Promise<Record<string, StoryCefrLevelType>> | null = null;
+
+export function normalizeDictionaryWord(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '')
+    .toLowerCase();
+}
+
+export function sanitizeCefrLevel(raw: unknown): StoryCefrLevelType | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const match = raw.toUpperCase().match(/\b(A1|A2|B1|B2|C1|C2)\b/);
+  return match ? (match[1] as StoryCefrLevelType) : undefined;
+}
+
+function notifyCefrListeners(): void {
+  cefrListeners.forEach((listener) => listener());
+}
+
+function updateCefrCacheEntry(word: string, cefr: StoryCefrLevelType): void {
+  const normalized = normalizeDictionaryWord(word);
+  if (!normalized) return;
+  if (!cachedCefrMap) {
+    cachedCefrMap = {};
+  }
+  if (cachedCefrMap[normalized] === cefr) return;
+  cachedCefrMap = { ...cachedCefrMap, [normalized]: cefr };
+  notifyCefrListeners();
+}
+
+export function getCachedDictionaryCefrMap(): Record<string, StoryCefrLevelType> {
+  return cachedCefrMap ?? {};
+}
+
+export function subscribeDictionaryCefrMap(listener: () => void): () => void {
+  cefrListeners.add(listener);
+  return () => {
+    cefrListeners.delete(listener);
+  };
+}
+
+export function getCardCefr(
+  term: string,
+  cefrMap: Record<string, StoryCefrLevelType>
+): StoryCefrLevelType | undefined {
+  const normalized = normalizeDictionaryWord(term);
+  if (!normalized) return undefined;
+  return cefrMap[normalized];
+}
+
+export async function loadDictionaryCefrMap(
+  forceRefresh = false
+): Promise<Record<string, StoryCefrLevelType>> {
+  if (
+    !forceRefresh &&
+    cachedCefrMap &&
+    Date.now() - lastCefrFetchAt < CEFR_CACHE_TTL_MS
+  ) {
+    return cachedCefrMap;
+  }
+
+  if (inFlightCefrPromise) {
+    return inFlightCefrPromise;
+  }
+
+  inFlightCefrPromise = (async () => {
+    const PAGE_SIZE = 1000;
+    let from = 0;
+    const nextMap: Record<string, StoryCefrLevelType> = {};
+
+// loadDictionaryCefrMap 内の try ブロックを以下に置き換え
+    try {
+       const data = await fetchAllPages<{ word: string; cefr: unknown }>(
+         'dictionary_entries',
+         {
+            select: 'word, cefr',
+            orderBy: [{ column: 'word', ascending: true }],
+         }
+       );
+
+      for (const row of data) {
+         const level = sanitizeCefrLevel(row.cefr);
+         const norm = normalizeDictionaryWord(String(row.word || ''));
+         if (norm && level) {
+            nextMap[norm] = level;
+         }
+       }
+
+       cachedCefrMap = nextMap;
+       lastCefrFetchAt = Date.now();
+       notifyCefrListeners();
+       return cachedCefrMap;
+     } catch (error: any) {
+       console.warn('dictionary_entries CEFR取得スキップ:', error?.message || error);
+       return cachedCefrMap ?? {};
+     } finally {
+       inFlightCefrPromise = null;
+     }
+
+  })();
+
+  return inFlightCefrPromise;
+}
+
+function mapDBToEntry(row: any): DictionaryEntry {
+  return {
+    word: row.word,
+    displayWord: row.display_word || row.word,
+    partOfSpeech: row.part_of_speech || '',
+    cefr: sanitizeCefrLevel(row.cefr),
+    meaningJa: row.meaning_ja || '',
+    nuanceJa: row.nuance_ja || '',
+    createdAt: row.created_at || new Date().toISOString(),
+  };
+}
+
+async function estimateCefrWithGemini(
+  normalizedWord: string,
+  contextSentence: string,
+  apiKey: string
+): Promise<StoryCefrLevelType | undefined> {
+  try {
+    const parsed = await callGeminiJson<{ cefr?: string }>({
+      apiKey,
+      model: 'gemini-3.5-flash-lite',
+      systemPrompt:
+        'あなたは英語語彙レベル判定の専門家です。与えられた英単語・熟語のCEFRレベルを判定し、{"cefr":"B2"} のJSON形式のみで返してください。値は A1, A2, B1, B2, C1, C2 のいずれか1つにしてください。',
+      userPrompt: `単語: ${normalizedWord}${
+        contextSentence ? `\n文脈: ${contextSentence}` : ''
+      }`,
+      thinkingLevel: 'minimal',
+    });
+    return sanitizeCefrLevel(parsed.cefr);
+  } catch {
+    return undefined;
+  }
+}
+
+export async function lookupWordWithGemini(
+  rawWord: string,
+  contextSentence: string,
+  settings: AppSettings
+): Promise<{ entry: DictionaryEntry; fromCache: boolean }> {
+  const normalized = normalizeDictionaryWord(rawWord);
+  if (!normalized) {
+    throw new Error('有効な英単語を選択してください。');
+  }
+
+  // 1. Supabase キャッシュ検索（cefrカラム未作成環境でも動作するようフォールバック）
+  let existingRow: any = null;
+  const { data: rowWithCefr, error: selectErr } = await supabase
+    .from('dictionary_entries')
+    .select(
+      'word, display_word, part_of_speech, cefr, meaning_ja, nuance_ja, created_at'
+    )
+    .eq('word', normalized)
+    .maybeSingle();
+
+  if (selectErr) {
+    const { data: legacyRow } = await supabase
+      .from('dictionary_entries')
+      .select(
+        'word, display_word, part_of_speech, meaning_ja, nuance_ja, created_at'
+      )
+      .eq('word', normalized)
+      .maybeSingle();
+    existingRow = legacyRow;
+  } else {
+    existingRow = rowWithCefr;
+  }
+
+  if (existingRow) {
+    const mapped = mapDBToEntry(existingRow);
+
+    // 既存辞書データにCEFRが未設定の場合のみ、APIキーがあればCEFRを自動補完して保存
+    const apiKey = settings.geminiApiKey?.trim();
+    if (!mapped.cefr && !selectErr && apiKey) {
+      try {
+        const estimated = await estimateCefrWithGemini(
+          normalized,
+          contextSentence,
+          apiKey
+        );
+        if (estimated) {
+          mapped.cefr = estimated;
+          await supabase
+            .from('dictionary_entries')
+            .update({ cefr: estimated })
+            .eq('word', normalized);
+        }
+      } catch (err) {
+        console.warn('CEFR補完スキップ:', err);
+      }
+    }
+
+    if (mapped.cefr) {
+      updateCefrCacheEntry(mapped.word, mapped.cefr);
+    }
+
+    return { entry: mapped, fromCache: true };
+  }
+
+  // 2. 未登録時のみ Gemini API で生成（見出し語・品詞・CEFR・意味・一言コアイメージ）
+  const apiKey = requireGeminiApiKey(settings);
+
+  const systemPrompt = `あなたは英語学習者向けの優れた英和辞典編集者です。
+指定された英単語（または熟語）について、日本の学習者が直感的に理解できる簡潔な辞書データをJSON形式で生成してください。
+文脈（contextSentence）が与えられた場合は、その文脈での意味を最優先に含めつつ、単語の基本的な意味も簡潔にまとめてください。
+
+【出力JSONスキーマ】
+{
+  "displayWord": "見出し語（原形または標準表記）",
+  "partOfSpeech": "品詞（例: 形容詞 / 名詞）",
+  "cefr": "CEFRレベル（A1/A2/B1/B2/C1/C2のいずれか1つ）",
+  "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
+  "nuanceJa": "コアイメージや使い分けの超簡潔な解説（1文のみ・40文字以内目安）"
+}`;
+
+  const userPrompt = `単語: ${normalized}${
+    contextSentence ? `\n文脈: ${contextSentence}` : ''
+  }`;
+
+  const parsed = await callGeminiJson<any>({
+    apiKey,
+    model: 'gemini-3.5-flash-lite',
+    systemPrompt,
+    userPrompt,
+    thinkingLevel: 'minimal',
+  });
+
+  const entry: DictionaryEntry = {
+    word: normalized,
+    displayWord: String(parsed.displayWord || normalized).trim(),
+    partOfSpeech: String(parsed.partOfSpeech || '').trim(),
+    cefr: sanitizeCefrLevel(parsed.cefr),
+    meaningJa: String(parsed.meaningJa || '意味を取得できませんでした').trim(),
+    nuanceJa: String(parsed.nuanceJa || '').trim(),
+    createdAt: new Date().toISOString(),
+  };
+
+  if (entry.cefr) {
+    updateCefrCacheEntry(entry.word, entry.cefr);
+  }
+
+  const { error: upsertErr } = await supabase
+    .from('dictionary_entries')
+    .upsert(
+      {
+        word: entry.word,
+        display_word: entry.displayWord,
+        part_of_speech: entry.partOfSpeech,
+        cefr: entry.cefr ?? null,
+        meaning_ja: entry.meaningJa,
+        nuance_ja: entry.nuanceJa,
+      },
+      { onConflict: 'word' }
+    );
+
+  if (upsertErr) {
+    await supabase
+      .from('dictionary_entries')
+      .upsert(
+        {
+          word: entry.word,
+          display_word: entry.displayWord,
+          part_of_speech: entry.partOfSpeech,
+          meaning_ja: entry.meaningJa,
+          nuance_ja: entry.nuanceJa,
+        },
+        { onConflict: 'word' }
+      )
+      .then(({ error }) => {
+        if (error) console.warn('Supabase辞書保存スキップ:', error.message);
+      });
+  }
+
+  return { entry, fromCache: false };
+}
+</file>
+
+<file path="extension/background.js">
+importScripts('shared.js');
+
+const enableSidePanel = () => {
+  chrome.sidePanel
+    .setPanelBehavior({ openPanelOnActionClick: true })
+    .catch((error) => console.error('SidePanel error:', error));
+};
+
+enableSidePanel();
+chrome.runtime.onInstalled.addListener(enableSidePanel);
+chrome.runtime.onStartup.addListener(enableSidePanel);
+
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.action === 'lookupWord' && message.word) {
+    loadClipperConfig()
+      .then((config) =>
+        lookupWordWithGeminiShared(config, message.word, message.contextSentence || '')
+      )
+      .then((item) => sendResponse({ ok: true, item }))
+      .catch((err) => sendResponse({ ok: false, error: err.message || '検索エラー' }));
+    return true;
+  }
+
+  if (message?.action === 'addWord' && message.item) {
+    loadClipperConfig()
+      .then((config) => {
+        const deckId =
+          config.selectedDeckId &&
+          config.selectedDeckId !== '__auto_create__' &&
+          config.selectedDeckId !== '__new_deck__'
+            ? config.selectedDeckId
+            : config.decks?.[0]?.id;
+        return saveWordsToSupabase(config, [message.item], deckId);
+      })
+      .then(() => sendResponse({ ok: true }))
+      .catch((err) => sendResponse({ ok: false, error: err.message || '保存エラー' }));
+    return true;
+  }
+});
+</file>
+
+<file path="extension/manifest.json">
+{
+  "manifest_version": 3,
+  "name": "Tangoist Clipper",
+  "version": "1.2.0",
+  "description": "Web記事から登録済みの単語を除外して未知語を抽出し、ワンタップで単語帳に追加します。",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "tabs",
+    "sidePanel"
+  ],
+  "host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://*/*", "http://*/*"],
+      "js": ["click_lookup.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "side_panel": {
+    "default_path": "popup.html"
+  },
+  "action": {
+    "default_title": "Tangoist Clipper"
+  }
+}
+</file>
+
+<file path="src/types/index.ts">
+import type { Card as FSRSCard, Grade } from 'ts-fsrs';
+
+export type ReviewRating = Grade;
+
+export type TTSProvider = 'web-speech' | 'gemini-tts' | 'elevenlabs';
+
+export interface Deck {
+  id: string;
+  name: string;
+  description: string;
+  notebookId?: string;
+  color: string;
+  icon: string;
+  createdAt: string;
+}
+
+export interface Flashcard {
+  id: string;
+  deckId: string;
+  term: string;
+  definition: string;
+  ttsProvider: TTSProvider;
+  frontAudioUrl?: string;
+  backAudioUrl?: string;
+  fsrs: FSRSCard;
+  createdAt: string;
+}
+
+export interface ReviewHistory {
+  id: string;
+  cardId: string;
+  deckId: string;
+  rating: ReviewRating;
+  reviewedAt: string;
+}
+
+export interface DailyUsageStat {
+  opens: number;
+  seconds: number;
+}
+
+export interface AppSettings {
+  elevenlabsApiKey: string;
+  elevenlabsVoiceId: string;
+  llmProvider?: 'gemini';
+  geminiApiKey?: string;
+  speechRate: number;
+  autoPlayTTS: boolean;
+  enableFrontTTS: boolean;
+  enableBackTTS: boolean;
+  requestRetention: number;
+  maximumInterval: number;
+  newCardsPerDay: number;
+  notifyEnabled: boolean;
+  notifyAutoAccumulate: boolean;
+  notifyMinDueCards: number;
+  notifyTimes: string[];
+  notifyMaxPerDay: number;
+  usageStats?: Record<string, DailyUsageStat>;
+}
+
+export type TabType = 'study' | 'story' | 'add' | 'settings';
+export type StudyModeType = 'passive' | 'active';
+
+export type StoryLengthType = number;
+export type StoryThemeType =
+  | 'daily'
+  | 'business'
+  | 'dialogue'
+  | 'mystery'
+  | 'technology'
+  | 'medicine'
+  | 'biology'
+  | 'earth_space'
+  | 'social_science'
+  | 'humanities'
+  | 'law_politics'
+  | 'news_opinion'
+  | 'culture_media'
+  | 'urban_design';
+export type StoryCefrLevelType = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
+export type StorySyntaxType = 'simple' | 'standard' | 'complex';
+
+export type StoryModelType =
+  | 'gemini-3.5-flash-lite'
+  | 'gemini-3.8-flash'
+  | 'gemini-4-hydrogen';
+
+export type StoryTTSProviderType = TTSProvider;
+
+export type SyntaxRole = 'S' | 'V' | 'O' | 'C' | 'M';
+
+export interface SyntaxNode {
+  role?: SyntaxRole;
+  text?: string;
+  children?: SyntaxNode[];
+}
+
+export interface StorySentence {
+  en: string;
+  ja: string;
+  syntaxNodes?: SyntaxNode[];
+}
+
+export interface WordTiming {
+  word: string;
+  sentenceIdx: number;
+  start: number;
+  end: number;
+}
+
+export interface StoryComprehensionQuestion {
+  questionJa: string;
+  options: string[];
+  correctIndex: number;
+  explanationJa: string;
+}
+
+export interface GeneratedStory {
+  id: string;
+  titleEn: string;
+  titleJa: string;
+  sentences: StorySentence[];
+  usedTerms: string[];
+  model: StoryModelType;
+  length: StoryLengthType;
+  cefrLevel?: StoryCefrLevelType;
+  ttsProvider: StoryTTSProviderType;
+  audioUrl?: string;
+  wordTimings?: WordTiming[];
+  lookedUpWords?: string[];
+  totalWordCount?: number;
+  uniqueWordCount?: number;
+  comprehensionRate?: number;
+  wpmMode?: boolean;
+  measuredWpm?: number;
+  readingSeconds?: number;
+  comprehensionQuestions?: StoryComprehensionQuestion[];
+  quizCorrectCount?: number;
+  readAt?: string;
+  createdAt: string;
+}
+
+export interface DictionaryEntry {
+  word: string;
+  displayWord: string;
+  partOfSpeech: string;
+  cefr?: StoryCefrLevelType;
+  meaningJa: string;
+  nuanceJa: string;
+  createdAt: string;
+}
+
+export type WritingWordLimitType = 'none' | '30-50' | '80-120' | '150-200';
+
+export interface WritingTargetWord {
+  id: string;
+  deckId: string;
+  term: string;
+  definition: string;
+}
+
+export interface WritingPrompt {
+  id: string;
+  topicType: string;
+  promptEn: string;
+  promptJa: string;
+  targetWords: WritingTargetWord[];
+  wordLimit: WritingWordLimitType;
+  createdAt: string;
+}
+
+export interface WritingCorrectionPoint {
+  original: string;
+  corrected: string;
+  category: 'grammar' | 'vocabulary' | 'naturalness' | 'structure';
+  explanationJa: string;
+}
+
+export interface WritingFeedback {
+  score: number;
+  wordCount: number;
+  isWithinWordLimit: boolean;
+  overallCommentJa: string;
+  correctedFullText: string;
+  corrections: WritingCorrectionPoint[];
+  modelAnswerEn: string;
+  modelAnswerJa: string;
+}
+</file>
+
+<file path="extension/popup.css">
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  width: 100%;
+  height: 100vh;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  background-color: #f8fafc;
+  color: #0f172a;
+  overflow: hidden;
+}
+
+.app {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px 0;
+  overflow: hidden;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.flex-1 {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 1行目：ドロップダウン ＋ 設定ボタン */
+.top-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.icon-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  border-radius: 8px;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.icon-btn:hover {
+  background: #e2e8f0;
+}
+
+/* 設定ビューは全体スクロール */
+#settingsView {
+  overflow-y: auto;
+  margin-bottom: 12px;
+}
+
+/* メインビュー：上部固定＋下部リストのみスクロール */
+.main-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.main-controls {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.results-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-top: 6px;
+  padding-bottom: 14px;
+}
+
+.panel {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 10px;
+}
+
+/* 対象ページ(URL)表示バー */
+.active-tab-bar {
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 5px 9px;
+}
+
+.active-tab-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.active-tab-url {
+  font-size: 10px;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+}
+
+.section-title {
+  font-size: 13px;
+  font-weight: 800;
+  margin-bottom: 6px;
+}
+
+.help-text {
+  font-size: 11px;
+  color: #64748b;
+  line-height: 1.5;
+  margin-bottom: 10px;
+}
+
+.divider {
+  height: 1px;
+  background: #f1f5f9;
+  margin: 12px 0;
+}
+
+.field {
+  margin-bottom: 9px;
+}
+
+.field label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  margin-bottom: 4px;
+}
+
+.field input, .field select, .select-input {
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f172a;
+  outline: none;
+  height: 32px;
+}
+
+.field input:focus, .field select:focus, .select-input:focus {
+  border-color: #2563eb;
+}
+
+.btn {
+  border: none;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.08s ease, background-color 0.15s ease;
+}
+
+.btn:active {
+  transform: scale(0.98);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-full {
+  width: 100%;
+}
+
+.btn-primary {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.btn-dark {
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.btn-dark:hover:not(:disabled) {
+  background: #1e293b;
+}
+
+.btn-outline {
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+}
+
+.scan-btn {
+  padding: 9px 12px;
+  font-size: 12.5px;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.18);
+}
+
+.account-box {
+  font-size: 11px;
+  background: #f1f5f9;
+  color: #334155;
+  padding: 8px 10px;
+  border-radius: 8px;
+  margin: 10px 0;
+  word-break: break-all;
+}
+
+.row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.status-msg {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.status-ok {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.status-err {
+  background: #fff1f2;
+  color: #be123c;
+  border: 1px solid #fecdd3;
+}
+
+.error-box {
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  color: #be123c;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.loading-box {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 20px 12px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #475569;
+}
+
+.spinner {
+  width: 22px;
+  height: 22px;
+  border: 3px solid #dbeafe;
+  border-top-color: #2563eb;
+  border-radius: 50%;
+  margin: 0 auto 8px;
+  animation: spin 0.75s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* 抽出結果ヘッダー（1行：件数 ＋ フィルター ＋ 一括追加） */
+.results-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 2px 5px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.results-count {
+  font-size: 11px;
+  font-weight: 800;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.results-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.filter-select-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.filter-icon {
+  position: absolute;
+  left: 7px;
+  width: 12px;
+  height: 12px;
+  color: #475569;
+  pointer-events: none;
+}
+
+.filter-select {
+  appearance: auto;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  padding: 3px 6px 3px 22px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #334155;
+  outline: none;
+  cursor: pointer;
+}
+
+.filter-select:focus {
+  border-color: #2563eb;
+}
+
+.btn-mini-primary {
+  border: none;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-mini-primary:hover:not(:disabled) {
+  background: #dbeafe;
+}
+
+.btn-mini-primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.results-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.word-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 9px 11px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.word-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.word-title-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.word-term {
+  font-size: 14px;
+  font-weight: 900;
+  color: #0f172a;
+}
+
+.badge-pos {
+  font-size: 10px;
+  font-weight: 700;
+  color: #475569;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.badge-cefr {
+  font-size: 10px;
+  font-weight: 800;
+  color: #1d4ed8;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.add-word-btn {
+  border: none;
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 800;
+  background: #2563eb;
+  color: #ffffff;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.add-word-btn:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.add-word-btn.added {
+  background: #059669;
+  color: #ffffff;
+  cursor: default;
+}
+
+.word-meaning {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #1e293b;
+  margin-top: 4px;
+}
+
+.word-nuance {
+  font-size: 11px;
+  color: #64748b;
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
+.word-snippet {
+  font-size: 10px;
+  color: #64748b;
+  background: #f8fafc;
+  border-left: 2px solid #cbd5e1;
+  padding: 3px 6px;
+  margin-top: 5px;
+  border-radius: 0 6px 6px 0;
+  font-style: italic;
+  line-height: 1.35;
+}
+</file>
+
 <file path="src/App.tsx">
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { User } from '@supabase/supabase-js';
@@ -10637,6 +10516,127 @@ const handleSelectHistoryCard = (card: Flashcard) => {
     </div>
   );
 }
+</file>
+
+<file path="extension/popup.html">
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>Tangoist Clipper</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- 設定ビュー -->
+    <section id="settingsView" class="panel hidden">
+      <div class="section-title">Tangoist 連携設定</div>
+      <p class="help-text">
+        ブラウザの別タブでログイン済みの <strong>Tangoist</strong> を開いた状態で下のボタンを押すと、認証情報とGemini APIキーを自動取得できます。
+      </p>
+      <button id="autoSyncBtn" class="btn btn-dark btn-full">
+        🔄 開いている Tangoist タブから自動取得
+      </button>
+
+      <div id="syncStatusMsg" class="status-msg hidden"></div>
+
+      <div class="divider"></div>
+
+      <div class="field">
+        <label for="supabaseUrlInput">Supabase URL</label>
+        <input id="supabaseUrlInput" type="text" placeholder="https://xxxx.supabase.co" />
+      </div>
+
+      <div class="field">
+        <label for="supabaseAnonKeyInput">Supabase Anon Key (.env の値)</label>
+        <input id="supabaseAnonKeyInput" type="password" placeholder="eyJhbGci... または sb_publishable_..." />
+      </div>
+
+      <div class="field">
+        <label for="geminiKeyInput">Gemini API Key</label>
+        <input id="geminiKeyInput" type="password" placeholder="AIzaSy..." />
+      </div>
+
+      <div class="field">
+        <label for="geminiModelSelect">抽出モデル</label>
+        <select id="geminiModelSelect">
+          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (高速・推奨)</option>
+          <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+          <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+          <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+        </select>
+      </div>
+
+      <div class="account-box" id="accountBox">未ログイン（Tangoistタブから自動取得してください）</div>
+
+      <div class="row-actions">
+        <button id="closeSettingsBtn" class="btn btn-outline">戻る</button>
+        <button id="saveSettingsBtn" class="btn btn-primary">設定を保存して同期</button>
+      </div>
+    </section>
+
+    <!-- メインビュー -->
+    <main id="mainView" class="main-view">
+      <!-- 上部固定コントロールエリア -->
+      <div class="main-controls">
+        <!-- 1. フォルダ選択ドロップダウン ＋ 設定ボタン -->
+        <div class="top-row">
+          <select id="deckSelect" class="select-input flex-1" title="追加先フォルダ">
+            <option value="">デッキを読み込み中...</option>
+          </select>
+          <button id="toggleSettingsBtn" class="icon-btn" type="button" title="連携設定">⚙️</button>
+        </div>
+
+        <!-- 2. 対象ページ(URL) -->
+        <div id="activeTabBar" class="active-tab-bar">
+          <div id="activeTabTitle" class="active-tab-title">タブを取得中...</div>
+          <div id="activeTabUrl" class="active-tab-url">-</div>
+        </div>
+
+        <!-- 3. 抽出ボタン -->
+        <button id="scanPageBtn" class="btn btn-primary btn-full scan-btn">
+          ✨ 未知語を抽出
+        </button>
+
+        <!-- エラー表示 -->
+        <div id="mainErrorBox" class="error-box hidden"></div>
+
+        <!-- 抽出結果ヘッダー：件数・フィルタードロップダウン・一括追加を1行に配置 -->
+        <div id="resultsHeader" class="results-header hidden">
+          <span id="resultsCountText" class="results-count">0語</span>
+          <div class="results-actions">
+            <div class="filter-select-wrap" title="CEFRレベルで絞り込み">
+              <svg class="filter-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+              </svg>
+              <select id="cefrFilterSelect" class="filter-select" aria-label="CEFRフィルター">
+                <option value="ALL">すべて</option>
+                <option value="B1">B1</option>
+                <option value="B2">B2</option>
+                <option value="C1">C1</option>
+                <option value="C2">C2</option>
+              </select>
+            </div>
+            <button id="addAllBtn" class="btn-mini-primary" type="button">すべて追加</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. ここだけがスクロールする単語リスト領域 -->
+      <div class="results-scroll">
+        <div id="loadingBox" class="loading-box hidden">
+          <div class="spinner"></div>
+          <p id="loadingText">既習語を除外して解析中...</p>
+        </div>
+        <div id="resultsList" class="results-list"></div>
+      </div>
+    </main>
+  </div>
+
+    <script src="shared.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
 </file>
 
 <file path="extension/popup.js">
@@ -13171,6 +13171,11 @@ import {
   MoreVertical,
   Pencil,
   MessageSquareWarning,
+  Mic,
+  Headphones,
+  HelpCircle,
+  TextCursorInput,
+  MessageSquare,
 } from 'lucide-react';
 import {
   NotebookIcon,
@@ -13212,12 +13217,6 @@ export interface CardRow {
   isExisting?: boolean;
 }
 
-interface SelectedImageItem {
-  id: string;
-  file: File;
-  previewUrl: string;
-}
-
 type TTSMode = 'front' | 'back' | 'both' | 'none';
 type CreateSubTab = 'source' | 'lab';
 type NotebookListTab = 'my-notebooks' | 'search' | 'collection';
@@ -13237,7 +13236,11 @@ type BottomSheetType =
   | 'flashcard-tts'
   | 'flashcard-tts-model'
   | 'flashcard-source'
-  | 'flashcard-list';
+  | 'flashcard-list'
+  | 'podcast-creator'
+  | 'quiz-creator'
+  | 'fill-blank-creator'
+  | 'speaking-creator';
 
 const NEW_DECK_VALUE = '__new__';
 const SOURCE_PAGE_SIZE = 40;
@@ -13966,6 +13969,49 @@ export const AddModal: React.FC<AddModalProps> = ({
     });
   }, [selectedDeckId, cards, stories]);
 
+  const currentNotebookFlashcards = useMemo(() => {
+    if (selectedDeckId === NEW_DECK_VALUE) return [];
+    const targetDeck = decks.find((d) => d.id === selectedDeckId);
+    if (!targetDeck) return [];
+    const count = cards.filter((c) => c.deckId === selectedDeckId).length;
+    if (count === 0) return [];
+    const rawDate =
+      (targetDeck as { updatedAt?: string; createdAt?: string }).updatedAt ||
+      (targetDeck as { createdAt?: string }).createdAt;
+    const dateLabel = rawDate
+      ? new Date(rawDate).toLocaleDateString('ja-JP')
+      : '';
+    return [{ id: targetDeck.id, name: targetDeck.name, count, dateLabel }];
+  }, [selectedDeckId, decks, cards]);
+
+  type LabMaterialType = 'podcast' | 'quiz' | 'fill-blank' | 'speaking';
+  interface GeneratedLabMaterial {
+    id: string;
+    type: LabMaterialType;
+    title: string;
+    deckId: string;
+    createdAt: string;
+  }
+
+  const [labMaterials, setLabMaterials] = useState<GeneratedLabMaterial[]>([]);
+  const currentNotebookLabMaterials = useMemo(
+    () => labMaterials.filter((m) => m.deckId === selectedDeckId),
+    [labMaterials, selectedDeckId]
+  );
+
+  const handleCreateLabMaterial = (type: LabMaterialType, label: string) => {
+    const newItem: GeneratedLabMaterial = {
+      id: `${type}-${Date.now()}`,
+      type,
+      title: `${title || 'ノートブック'} - ${label}`,
+      deckId: selectedDeckId,
+      createdAt: new Date().toLocaleDateString('ja-JP'),
+    };
+    setLabMaterials((prev) => [newItem, ...prev]);
+    setReturnSheet(null);
+    setActiveSheet(null);
+  };
+
   const handleOpenNewNotebook = () => {
     setSelectedDeckId(NEW_DECK_VALUE);
     setTitle('');
@@ -14053,7 +14099,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     setViewMode('list');
   };
 
-  const [selectedImages, setSelectedImages] = useState<SelectedImageItem[]>([]);
   const [isExtractingImages, setIsExtractingImages] = useState(false);
   const [sourceImportError, setSourceImportError] = useState<string | null>(
     null
@@ -14061,20 +14106,8 @@ export const AddModal: React.FC<AddModalProps> = ({
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
-  const selectedImagesRef = useRef<SelectedImageItem[]>([]);
-
-  useEffect(() => {
-    selectedImagesRef.current = selectedImages;
-  }, [selectedImages]);
-
-  useEffect(() => {
-    return () => {
-      selectedImagesRef.current.forEach((item) =>
-        URL.revokeObjectURL(item.previewUrl)
-      );
-    };
-  }, []);
 
   const isNewDeck = selectedDeckId === NEW_DECK_VALUE;
 
@@ -14294,29 +14327,65 @@ export const AddModal: React.FC<AddModalProps> = ({
     }
   };
 
-  const handleImageFilesSelected = (
+  const extractCardsAndAppend = async (files: File[]) => {
+    if (files.length === 0) return;
+
+    if (!settings.geminiApiKey?.trim()) {
+      setSourceImportError('設定画面で Gemini APIキーを登録してください。');
+      return;
+    }
+
+    setIsExtractingImages(true);
+    try {
+      const extracted = await extractCardsFromImages(
+        files,
+        settings.geminiApiKey
+      );
+
+      if (extracted.length === 0) {
+        setSourceImportError(
+          '画像から単語と意味のペアを見つけられませんでした。文字がはっきり写った画像でお試しください。'
+        );
+        return;
+      }
+
+      const newRows: CardRow[] = extracted.map((item) => ({
+        id: `card-${Date.now()}-${Math.random()}`,
+        term: item.term,
+        definition: item.definition,
+        selected: true,
+        isExisting: false,
+      }));
+
+      setStagedCards((prev) => [...prev, ...newRows]);
+    } catch (err: any) {
+      setSourceImportError(
+        err?.message || '画像からの単語抽出に失敗しました。'
+      );
+    } finally {
+      setIsExtractingImages(false);
+    }
+  };
+
+  const handleImageFilesSelected = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
 
     setSourceImportError(null);
-    const newItems: SelectedImageItem[] = Array.from(fileList)
-      .filter((file) => file.type.startsWith('image/'))
-      .map((file) => ({
-        id: `img-${Date.now()}-${Math.random()}`,
-        file,
-        previewUrl: URL.createObjectURL(file),
-      }));
+    const imageFiles = Array.from(fileList).filter((file) =>
+      file.type.startsWith('image/')
+    );
+    e.target.value = '';
 
-    if (newItems.length > 0) {
-      setSelectedImages((prev) => [...prev, ...newItems]);
+    if (imageFiles.length > 0) {
       if (activeSheet === 'add-source') {
         setActiveSheet(null);
       }
       setActiveSubTab('source');
+      await extractCardsAndAppend(imageFiles);
     }
-    e.target.value = '';
   };
 
   const handleDocumentFilesSelected = async (
@@ -14332,14 +14401,10 @@ export const AddModal: React.FC<AddModalProps> = ({
     const imageFiles = files.filter((f) => f.type.startsWith('image/'));
     const textFiles = files.filter((f) => !f.type.startsWith('image/'));
 
-    if (imageFiles.length > 0) {
-      const newItems: SelectedImageItem[] = imageFiles.map((file) => ({
-        id: `img-${Date.now()}-${Math.random()}`,
-        file,
-        previewUrl: URL.createObjectURL(file),
-      }));
-      setSelectedImages((prev) => [...prev, ...newItems]);
+    if (activeSheet === 'add-source') {
+      setActiveSheet(null);
     }
+    setActiveSubTab('source');
 
     if (textFiles.length > 0) {
       try {
@@ -14369,72 +14434,18 @@ export const AddModal: React.FC<AddModalProps> = ({
       }
     }
 
-    if (activeSheet === 'add-source') {
-      setActiveSheet(null);
+    if (imageFiles.length > 0) {
+      await extractCardsAndAppend(imageFiles);
     }
+  };
+
+  const handleAudioFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    e.target.value = '';
+    setActiveSheet(null);
     setActiveSubTab('source');
-  };
-
-  const handleRemoveSelectedImage = (id: string) => {
-    setSelectedImages((prev) => {
-      const target = prev.find((item) => item.id === id);
-      if (target) {
-        URL.revokeObjectURL(target.previewUrl);
-      }
-      return prev.filter((item) => item.id !== id);
-    });
-  };
-
-  const clearSelectedImages = () => {
-    setSelectedImages((prev) => {
-      prev.forEach((item) => URL.revokeObjectURL(item.previewUrl));
-      return [];
-    });
-  };
-
-  const handleExtractCardsFromImages = async () => {
-    setSourceImportError(null);
-
-    if (!settings.geminiApiKey?.trim()) {
-      setSourceImportError('設定画面で Gemini APIキーを登録してください。');
-      return;
-    }
-
-    if (selectedImages.length === 0) {
-      return;
-    }
-
-    setIsExtractingImages(true);
-    try {
-      const extracted = await extractCardsFromImages(
-        selectedImages.map((item) => item.file),
-        settings.geminiApiKey
-      );
-
-      if (extracted.length === 0) {
-        setSourceImportError(
-          '画像から単語と意味のペアを見つけられませんでした。文字がはっきり写った画像でお試しください。'
-        );
-        return;
-      }
-
-      const newRows: CardRow[] = extracted.map((item) => ({
-        id: `card-${Date.now()}-${Math.random()}`,
-        term: item.term,
-        definition: item.definition,
-        selected: true,
-        isExisting: false,
-      }));
-
-      setStagedCards((prev) => [...prev, ...newRows]);
-      clearSelectedImages();
-    } catch (err: any) {
-      setSourceImportError(
-        err?.message || '画像からの単語抽出に失敗しました。'
-      );
-    } finally {
-      setIsExtractingImages(false);
-    }
+    setSourceImportError('録音からの単語抽出機能は準備中です。');
   };
 
   const handleSaveCards = (autoStudy = false) => {
@@ -14678,7 +14689,7 @@ export const AddModal: React.FC<AddModalProps> = ({
   // ==========================================
   if (viewMode === 'list') {
     return (
-      <div className="min-h-full bg-[#F7F8FA] text-gray-900 pb-28">
+      <div className="min-h-full bg-white text-gray-900 pb-28">
         <div className="px-4 sm:px-6 pt-3 pb-2 max-w-2xl mx-auto flex items-center justify-between">
           <div>
             {onOpenSidebar ? (
@@ -14747,7 +14758,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           </div>
         )}
 
-        <div className="sticky top-0 z-20 bg-[#F7F8FA]/95 backdrop-blur-sm pt-1 pb-3 px-4 sm:px-6">
+        <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm pt-1 pb-3 px-4 sm:px-6">
           <div className="max-w-2xl mx-auto flex items-center gap-2 overflow-x-auto">
             {(
               [
@@ -14764,7 +14775,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   onClick={() => setNotebookTab(tab.id)}
                   className={`px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition-all ${
                     active
-                      ? 'bg-[#E3E7ED] text-gray-900'
+                      ? 'bg-[#E6E8EC] text-gray-900'
                       : 'text-gray-500 hover:bg-gray-200/50 hover:text-gray-800'
                   }`}
                 >
@@ -14812,7 +14823,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     handleOpenExistingNotebook(nb.id);
                   }
                 }}
-                className="w-full p-4 rounded-2xl bg-[#EEF0F4]/90 hover:bg-[#E5E8EE] transition cursor-pointer flex items-center gap-3.5"
+                className="w-full p-4 rounded-2xl bg-[#F0F1F4] hover:bg-[#E6E8EC] transition cursor-pointer flex items-center gap-3.5"
               >
                 <NotebookIcon className="w-5 h-5 text-gray-700 flex-shrink-0" />
 
@@ -14829,7 +14840,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           )}
         </div>
 
-        <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-6 pb-5 px-4">
+        <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none pt-6 pb-5 px-4">
           <div className="max-w-2xl mx-auto flex items-center justify-center gap-3 pointer-events-auto">
             {onClose && (
               <button
@@ -14856,7 +14867,7 @@ export const AddModal: React.FC<AddModalProps> = ({
   }
 
   return (
-    <div className="min-h-full bg-[#F7F8FA] text-gray-900">
+    <div className="min-h-full bg-white text-gray-900">
       <input
         ref={cameraInputRef}
         type="file"
@@ -14879,6 +14890,14 @@ export const AddModal: React.FC<AddModalProps> = ({
         accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain,image/*"
         multiple
         onChange={handleDocumentFilesSelected}
+        className="hidden"
+      />
+      <input
+        ref={audioInputRef}
+        type="file"
+        accept="audio/*"
+        capture="user"
+        onChange={handleAudioFileSelected}
         className="hidden"
       />
 
@@ -14971,9 +14990,9 @@ export const AddModal: React.FC<AddModalProps> = ({
       </div>
 
       {/* 2. ピル型セグメントボタン（ソース / ラボ） */}
-      <div className="sticky top-0 z-30 pointer-events-none bg-gradient-to-b from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-2 pb-3 px-4 sm:px-6">
+      <div className="sticky top-0 z-30 pointer-events-none bg-white pt-2 pb-3 px-4 sm:px-6">
         <div className="max-w-2xl mx-auto pointer-events-auto">
-          <div className="grid grid-cols-2 bg-[#E9ECEF]/95 backdrop-blur-sm p-1 rounded-full">
+          <div className="grid grid-cols-2 bg-[#F0F1F4] backdrop-blur-sm p-1 rounded-full">
             <button
               type="button"
               onClick={() => setActiveSubTab('source')}
@@ -15004,64 +15023,6 @@ export const AddModal: React.FC<AddModalProps> = ({
       <div className="space-y-4 pb-32 pt-1 px-4 sm:px-6 max-w-2xl mx-auto">
         {activeSubTab === 'source' ? (
           <div className="space-y-4">
-            {selectedImages.length > 0 && (
-              <div className="bg-white rounded-2xl border border-gray-200/70 p-4 space-y-3 shadow-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-gray-600">
-                    選択中の画像（{selectedImages.length}枚）
-                  </span>
-                  <button
-                    type="button"
-                    disabled={isExtractingImages}
-                    onClick={clearSelectedImages}
-                    className="text-xs text-gray-400 hover:text-rose-600 transition disabled:opacity-50"
-                  >
-                    すべてクリア
-                  </button>
-                </div>
-
-                <div className="flex gap-2 overflow-x-auto pb-1">
-                  {selectedImages.map((item) => (
-                    <div
-                      key={item.id}
-                      className="relative w-16 h-16 flex-shrink-0 rounded-xl overflow-hidden bg-gray-100 border border-gray-200/70"
-                    >
-                      <img
-                        src={item.previewUrl}
-                        alt="選択された画像"
-                        className="w-full h-full object-cover"
-                      />
-                      <button
-                        type="button"
-                        disabled={isExtractingImages}
-                        onClick={() => handleRemoveSelectedImage(item.id)}
-                        aria-label="画像を削除"
-                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center transition disabled:opacity-50"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleExtractCardsFromImages}
-                  disabled={isExtractingImages}
-                  className="w-full py-2.5 bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 text-xs font-semibold rounded-full flex items-center justify-center space-x-2 transition active:scale-[0.98]"
-                >
-                  {isExtractingImages ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>画像を読み取り中...</span>
-                    </>
-                  ) : (
-                    <span>画像から単語を読み取る</span>
-                  )}
-                </button>
-              </div>
-            )}
-
             {sourceImportError && (
               <div className="flex items-start justify-between gap-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl px-4 py-3 text-xs">
                 <div className="flex items-start space-x-2">
@@ -15081,7 +15042,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             )}
 
-            {stagedCards.length === 0 ? (
+            {stagedCards.length === 0 && !isExtractingImages ? (
               <div className="py-20 text-center space-y-3">
                 <div className="flex justify-center text-gray-400">
                   <SourceIcon className="w-8 h-8" />
@@ -15091,7 +15052,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     ソースがまだありません
                   </p>
                   <p className="text-xs text-gray-400 leading-relaxed">
-                    下のボタンからカメラ・手書き・ファイル・写真で
+                    右下のボタンからカメラ・写真・録音・テキストで
                     <br />
                     単語を追加してください
                   </p>
@@ -15152,6 +15113,17 @@ export const AddModal: React.FC<AddModalProps> = ({
                 </div>
 
                 <div className="space-y-0.5">
+                  {isExtractingImages && sourceSortOrder === 'newest' && (
+                    <div className="flex items-center gap-3.5 px-1 py-2.5 rounded-xl select-none">
+                      <Loader2 className="w-[22px] h-[22px] text-gray-500 animate-spin flex-shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <span className="text-sm font-medium text-gray-500 truncate">
+                          画像を読み取り中...
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
                   {visibleSortedStagedCards.map((row) => (
                     <div
                       key={row.id}
@@ -15178,6 +15150,17 @@ export const AddModal: React.FC<AddModalProps> = ({
                     </div>
                   ))}
 
+                  {isExtractingImages && sourceSortOrder === 'oldest' && (
+                    <div className="flex items-center gap-3.5 px-1 py-2.5 rounded-xl select-none">
+                      <Loader2 className="w-[22px] h-[22px] text-gray-500 animate-spin flex-shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <span className="text-sm font-medium text-gray-500 truncate">
+                          画像を読み取り中...
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
                   {hasMoreSourceCards && (
                     <div
                       ref={sourceLoadMoreRef}
@@ -15203,10 +15186,10 @@ export const AddModal: React.FC<AddModalProps> = ({
                   setReturnSheet(null);
                   setActiveSheet('flashcard-creator');
                 }}
-                className="flex items-center gap-3 px-4 py-3.5 rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
+                className="flex items-center gap-3 px-5 py-4 min-h-[60px] rounded-full bg-white hover:bg-gray-50 border border-gray-200/90 text-left transition active:scale-[0.98]"
               >
-                <NotebookFlashcardIcon className="w-[22px] h-[22px] text-amber-600 flex-shrink-0" />
-                <span className="text-sm font-semibold text-gray-900 truncate">
+                <NotebookFlashcardIcon className="w-5 h-5 text-amber-500 flex-shrink-0" />
+                <span className="text-[14px] font-normal text-gray-900 truncate">
                   フラッシュカード
                 </span>
               </button>
@@ -15219,46 +15202,177 @@ export const AddModal: React.FC<AddModalProps> = ({
                   setReturnSheet(null);
                   setActiveSheet('story-creator');
                 }}
-                className="flex items-center gap-3 px-4 py-3.5 rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
+                className="flex items-center gap-3 px-5 py-4 min-h-[60px] rounded-full bg-white hover:bg-gray-50 border border-gray-200/90 text-left transition active:scale-[0.98]"
               >
-                <ComicStoryIcon className="w-[22px] h-[22px] text-purple-600 flex-shrink-0" />
-                <span className="text-sm font-semibold text-gray-900 truncate">
+                <ComicStoryIcon className="w-5 h-5 text-fuchsia-600 flex-shrink-0" />
+                <span className="text-[14px] font-normal text-gray-900 truncate">
                   ストーリー
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setReturnSheet(null);
+                  setActiveSheet('podcast-creator');
+                }}
+                className="flex items-center gap-3 px-5 py-4 min-h-[60px] rounded-full bg-white hover:bg-gray-50 border border-gray-200/90 text-left transition active:scale-[0.98]"
+              >
+                <Headphones className="w-5 h-5 text-blue-600 flex-shrink-0" />
+                <span className="text-[14px] font-normal text-gray-900 truncate">
+                  ポッドキャスト
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setReturnSheet(null);
+                  setActiveSheet('quiz-creator');
+                }}
+                className="flex items-center gap-3 px-5 py-4 min-h-[60px] rounded-full bg-white hover:bg-gray-50 border border-gray-200/90 text-left transition active:scale-[0.98]"
+              >
+                <HelpCircle className="w-5 h-5 text-teal-600 flex-shrink-0" />
+                <span className="text-[14px] font-normal text-gray-900 truncate">
+                  クイズ
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setReturnSheet(null);
+                  setActiveSheet('fill-blank-creator');
+                }}
+                className="flex items-center gap-3 px-5 py-4 min-h-[60px] rounded-full bg-white hover:bg-gray-50 border border-gray-200/90 text-left transition active:scale-[0.98]"
+              >
+                <TextCursorInput className="w-5 h-5 text-violet-600 flex-shrink-0" />
+                <span className="text-[14px] font-normal text-gray-900 truncate">
+                  穴埋め
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setReturnSheet(null);
+                  setActiveSheet('speaking-creator');
+                }}
+                className="flex items-center gap-3 px-5 py-4 min-h-[60px] rounded-full bg-white hover:bg-gray-50 border border-gray-200/90 text-left transition active:scale-[0.98]"
+              >
+                <MessageSquare className="w-5 h-5 text-rose-500 flex-shrink-0" />
+                <span className="text-[14px] font-normal text-gray-900 truncate">
+                  スピーキング
                 </span>
               </button>
             </div>
 
-            {currentNotebookStories.length === 0 ? (
+            {currentNotebookFlashcards.length === 0 &&
+            currentNotebookStories.length === 0 &&
+            currentNotebookLabMaterials.length === 0 ? (
               <div className="py-12 text-center bg-white rounded-2xl space-y-1.5">
                 <p className="text-sm font-semibold text-gray-600">
-                  関連ストーリーがまだありません
+                  生成された教材がまだありません
                 </p>
                 <p className="text-xs text-gray-400">
-                  上の「ストーリー」から単語を使ったストーリーを生成できます
+                  上のボタンからフラッシュカードやストーリーなどの教材を作成できます
                 </p>
               </div>
             ) : (
               <div className="space-y-1">
-                {currentNotebookStories.map((story) => (
+                {currentNotebookFlashcards.map((fc) => (
                   <div
-                    key={story.id}
-                    onClick={() => onStoryCreated(story, true)}
+                    key={`fc-${fc.id}`}
+                    onClick={() => {
+                      setFlashcardTitle(fc.name);
+                      setReturnSheet(null);
+                      setActiveSheet('flashcard-creator');
+                    }}
                     role="button"
                     tabIndex={0}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
-                        onStoryCreated(story, true);
+                        setFlashcardTitle(fc.name);
+                        setReturnSheet(null);
+                        setActiveSheet('flashcard-creator');
                       }
                     }}
-                    className="w-full px-3 py-3 rounded-xl hover:bg-gray-200/50 transition cursor-pointer flex items-center gap-3.5"
+                    className="w-full px-3 py-3.5 rounded-xl hover:bg-gray-100/80 transition cursor-pointer flex items-center gap-4"
                   >
-                    <ComicStoryIcon className="w-5 h-5 text-purple-600 flex-shrink-0" />
+                    <NotebookFlashcardIcon className="w-5 h-5 text-amber-500 flex-shrink-0" />
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm font-bold text-gray-900 truncate">
-                        {story.titleEn}
+                      <div className="text-[15px] font-medium text-gray-900 truncate">
+                        {fc.name}
+                      </div>
+                      {fc.dateLabel && (
+                        <div className="text-xs text-gray-500 mt-0.5">
+                          {fc.dateLabel}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+
+                {currentNotebookStories.map((story) => {
+                  const rawStoryDate =
+                    (story as { updatedAt?: string; createdAt?: string }).updatedAt ||
+                    (story as { createdAt?: string }).createdAt;
+                  const storyDateLabel = rawStoryDate
+                    ? new Date(rawStoryDate).toLocaleDateString('ja-JP')
+                    : '';
+                  return (
+                    <div
+                      key={story.id}
+                      onClick={() => onStoryCreated(story, true)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          onStoryCreated(story, true);
+                        }
+                      }}
+                      className="w-full px-3 py-3.5 rounded-xl hover:bg-gray-100/80 transition cursor-pointer flex items-center gap-4"
+                    >
+                      <ComicStoryIcon className="w-5 h-5 text-fuchsia-600 flex-shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[15px] font-medium text-gray-900 truncate">
+                          {story.titleEn}
+                        </div>
+                        {storyDateLabel && (
+                          <div className="text-xs text-gray-500 mt-0.5">
+                            {storyDateLabel}
+                          </div>
+                        )}
                       </div>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                  );
+                })}
+
+                {currentNotebookLabMaterials.map((item) => (
+                  <div
+                    key={item.id}
+                    className="w-full px-3 py-3.5 rounded-xl hover:bg-gray-100/80 transition flex items-center gap-4"
+                  >
+                    {item.type === 'podcast' && (
+                      <Headphones className="w-5 h-5 text-blue-600 flex-shrink-0" />
+                    )}
+                    {item.type === 'quiz' && (
+                      <HelpCircle className="w-5 h-5 text-teal-600 flex-shrink-0" />
+                    )}
+                    {item.type === 'fill-blank' && (
+                      <TextCursorInput className="w-5 h-5 text-violet-600 flex-shrink-0" />
+                    )}
+                    {item.type === 'speaking' && (
+                      <MessageSquare className="w-5 h-5 text-rose-500 flex-shrink-0" />
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[15px] font-medium text-gray-900 truncate">
+                        {item.title}
+                      </div>
+                      <div className="text-xs text-gray-500 mt-0.5">
+                        {item.createdAt}
+                      </div>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -15268,40 +15382,19 @@ export const AddModal: React.FC<AddModalProps> = ({
       </div>
 
       {activeSubTab === 'source' && (
-        <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-6 pb-5 px-4">
-          <div className="max-w-2xl mx-auto flex items-center justify-center gap-3 pointer-events-auto">
+        <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none pt-6 pb-5 px-4 sm:px-6">
+          <div className="max-w-2xl mx-auto flex items-center justify-end pointer-events-auto">
             <button
               type="button"
-              disabled={isExtractingImages}
-              onClick={() => cameraInputRef.current?.click()}
-              aria-label="カメラで読み取る"
-              title="カメラ"
-              className="w-14 h-14 rounded-full bg-white hover:bg-gray-50 border border-gray-200/70 text-gray-800 shadow-md flex items-center justify-center transition active:scale-95 disabled:opacity-50"
-            >
-              <Camera className="w-5 h-5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleAddEmptyCard}
-              aria-label="手書きで追加"
-              title="手書きで追加"
-              className="w-14 h-14 rounded-full bg-white hover:bg-gray-50 border border-gray-200/70 text-gray-800 shadow-md flex items-center justify-center transition active:scale-95"
-            >
-              <PenLine className="w-5 h-5" />
-            </button>
-
-            <button
-              type="button"
+              aria-label="ソースを追加"
               onClick={() => {
                 setSourceImportError(null);
                 setReturnSheet(null);
                 setActiveSheet('add-source');
               }}
-              className="h-14 px-6 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 font-semibold text-sm shadow-md flex items-center justify-center space-x-2 transition active:scale-95"
+              className="w-16 h-16 rounded-2xl bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 shadow-md flex items-center justify-center transition active:scale-95"
             >
-              <Plus className="w-5 h-5 stroke-[2.2]" />
-              <span>ソース</span>
+              <Plus className="w-7 h-7 stroke-[2.4]" />
             </button>
           </div>
         </div>
@@ -15384,7 +15477,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 onChange={(e) =>
                   setEditingCard({ ...editingCard, term: e.target.value })
                 }
-                className="w-full bg-[#F7F8FA] border border-gray-200 rounded-xl px-4 py-3 text-sm font-semibold text-gray-900 focus:outline-none focus:border-[#7BBFFF]"
+                className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm font-semibold text-gray-900 focus:outline-none focus:border-[#7BBFFF]"
               />
             </div>
             <div>
@@ -15400,7 +15493,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     definition: e.target.value,
                   })
                 }
-                className="w-full bg-[#F7F8FA] border border-gray-200 rounded-xl px-4 py-3 text-sm text-gray-900 focus:outline-none focus:border-[#7BBFFF]"
+                className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm text-gray-900 focus:outline-none focus:border-[#7BBFFF]"
               />
             </div>
           </div>
@@ -15430,7 +15523,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             value={renameInput}
             onChange={(e) => setRenameInput(e.target.value)}
             placeholder="新しいノートブック名"
-            className="w-full bg-[#F7F8FA] border border-gray-200 rounded-xl px-4 py-3 text-sm font-semibold text-gray-900 focus:outline-none focus:border-[#7BBFFF]"
+            className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm font-semibold text-gray-900 focus:outline-none focus:border-[#7BBFFF]"
           />
         </div>
       </BottomSheet>
@@ -15443,17 +15536,17 @@ export const AddModal: React.FC<AddModalProps> = ({
       >
         <div className="space-y-3 pt-2 pb-4">
           <p className="text-xs text-center text-gray-500 pb-1">
-            ファイルや写真から単語を取り込む
+            カメラ・写真・録音・テキストから単語を取り込む
           </p>
 
           <button
             type="button"
             disabled={isExtractingImages}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => cameraInputRef.current?.click()}
             className="w-full py-4 px-5 rounded-full bg-[#F3F4F6] hover:bg-[#E9ECEF] text-gray-900 text-sm font-semibold flex items-center justify-center space-x-2.5 transition active:scale-[0.99] disabled:opacity-50"
           >
-            <FileText className="w-5 h-5 text-gray-700" />
-            <span>ファイル</span>
+            <Camera className="w-5 h-5 text-gray-700" />
+            <span>カメラ</span>
           </button>
 
           <button
@@ -15466,8 +15559,31 @@ export const AddModal: React.FC<AddModalProps> = ({
             <span>写真</span>
           </button>
 
+          <button
+            type="button"
+            disabled={isExtractingImages}
+            onClick={() => audioInputRef.current?.click()}
+            className="w-full py-4 px-5 rounded-full bg-[#F3F4F6] hover:bg-[#E9ECEF] text-gray-900 text-sm font-semibold flex items-center justify-center space-x-2.5 transition active:scale-[0.99] disabled:opacity-50"
+          >
+            <Mic className="w-5 h-5 text-gray-700" />
+            <span>録音</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveSheet(null);
+              setActiveSubTab('source');
+              handleAddEmptyCard();
+            }}
+            className="w-full py-4 px-5 rounded-full bg-[#F3F4F6] hover:bg-[#E9ECEF] text-gray-900 text-sm font-semibold flex items-center justify-center space-x-2.5 transition active:scale-[0.99]"
+          >
+            <PenLine className="w-5 h-5 text-gray-700" />
+            <span>テキスト</span>
+          </button>
+
           <p className="text-[11px] text-center text-gray-400 pt-2">
-            CSV・TSV・テキストファイル、または単語帳の写真に対応しています
+            単語帳の撮影・写真・録音、または手入力で追加できます
           </p>
         </div>
       </BottomSheet>
@@ -15510,7 +15626,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 value={selectedDeckId}
                 onChange={(e) => setSelectedDeckId(e.target.value)}
                 aria-label="保存先フォルダを選択"
-                className="w-full appearance-none bg-[#F7F8FA] border border-gray-200/70 rounded-2xl pl-11 pr-10 py-3.5 text-sm text-gray-900 font-semibold focus:outline-none focus:border-[#7BBFFF] transition"
+                className="w-full appearance-none bg-white border border-gray-200/70 rounded-2xl pl-11 pr-10 py-3.5 text-sm text-gray-900 font-semibold focus:outline-none focus:border-[#7BBFFF] transition"
               >
                 <option value={NEW_DECK_VALUE}>新規セットを作成</option>
                 {decks.map((d) => (
@@ -15529,14 +15645,14 @@ export const AddModal: React.FC<AddModalProps> = ({
                   placeholder="フラッシュカードセットのタイトル"
                   value={flashcardTitle}
                   onChange={(e) => setFlashcardTitle(e.target.value)}
-                  className="w-full bg-[#F7F8FA] border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-3 text-sm text-gray-900 placeholder-gray-400 font-semibold outline-none transition"
+                  className="w-full bg-white border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-3 text-sm text-gray-900 placeholder-gray-400 font-semibold outline-none transition"
                 />
                 <input
                   type="text"
                   placeholder="説明を追加（任意）"
                   value={flashcardDescription}
                   onChange={(e) => setFlashcardDescription(e.target.value)}
-                  className="w-full bg-[#F7F8FA] border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-2.5 text-xs text-gray-900 placeholder-gray-400 outline-none transition"
+                  className="w-full bg-white border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-2.5 text-xs text-gray-900 placeholder-gray-400 outline-none transition"
                 />
               </div>
             )}
@@ -15545,7 +15661,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           <div className="space-y-2.5">
             <p className="text-xs font-semibold text-gray-500 px-1">設定</p>
 
-            <div className="bg-[#F7F8FA] rounded-2xl border border-gray-200/60 overflow-hidden py-1">
+            <div className="bg-white rounded-2xl border border-gray-200/60 overflow-hidden py-1">
               <button
                 type="button"
                 onClick={() => openSubSheet('flashcard-tts', 'flashcard-creator')}
@@ -15669,7 +15785,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               className={`w-full text-left rounded-2xl p-4 transition-all ${
                 !storyWpmMode
                   ? 'bg-[#D8EEFF] text-gray-900'
-                  : 'bg-[#F7F8FA] text-gray-900 border border-gray-200/60 hover:bg-gray-100/80'
+                  : 'bg-white text-gray-900 border border-gray-200/60 hover:bg-gray-100/80'
               }`}
             >
               <div className="flex items-start justify-between gap-3">
@@ -15702,7 +15818,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               className={`w-full text-left rounded-2xl p-4 transition-all ${
                 storyWpmMode
                   ? 'bg-[#D8EEFF] text-gray-900'
-                  : 'bg-[#F7F8FA] text-gray-900 border border-gray-200/60 hover:bg-gray-100/80'
+                  : 'bg-white text-gray-900 border border-gray-200/60 hover:bg-gray-100/80'
               }`}
             >
               <div className="flex items-start justify-between gap-3">
@@ -15733,7 +15849,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           <div className="space-y-2.5">
             <p className="text-xs font-semibold text-gray-500 px-1">設定</p>
 
-            <div className="bg-[#F7F8FA] rounded-2xl border border-gray-200/60 overflow-hidden py-1">
+            <div className="bg-white rounded-2xl border border-gray-200/60 overflow-hidden py-1">
               <button
                 type="button"
                 onClick={() => openSubSheet('model', 'story-creator')}
@@ -16052,7 +16168,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             {stagedCards.map((row) => (
               <div
                 key={row.id}
-                className="bg-[#F7F8FA] border border-gray-200/70 rounded-2xl p-4"
+                className="bg-white border border-gray-200/70 rounded-2xl p-4"
               >
                 <div className="flex items-center justify-end mb-1.5">
                   <button
@@ -16245,6 +16361,77 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       </BottomSheet>
 
+      {/* ラボ: ポッドキャスト / クイズ / 穴埋め / スピーキング作成シート */}
+      {(
+        [
+          {
+            sheet: 'podcast-creator' as const,
+            type: 'podcast' as const,
+            title: 'ポッドキャストを作成',
+            label: 'ポッドキャスト',
+            description: 'ソースの単語を使った会話形式のポッドキャスト台本・音声教材を生成します。',
+          },
+          {
+            sheet: 'quiz-creator' as const,
+            type: 'quiz' as const,
+            title: 'クイズを作成',
+            label: 'クイズ',
+            description: 'ソースの単語から4択形式の理解度チェッククイズを生成します。',
+          },
+          {
+            sheet: 'fill-blank-creator' as const,
+            type: 'fill-blank' as const,
+            title: '穴埋めを作成',
+            label: '穴埋め',
+            description: 'ソースの単語を文脈の中で問う穴埋め問題を生成します。',
+          },
+          {
+            sheet: 'speaking-creator' as const,
+            type: 'speaking' as const,
+            title: 'スピーキングを作成',
+            label: 'スピーキング',
+            description: 'ソースの単語を使ったスピーキング練習用プロンプト・例文を生成します。',
+          },
+        ] as const
+      ).map((item) => (
+        <BottomSheet
+          key={item.sheet}
+          isOpen={activeSheet === item.sheet}
+          onClose={() => {
+            setReturnSheet(null);
+            setActiveSheet(null);
+          }}
+          title={item.title}
+          footer={
+            <button
+              type="button"
+              onClick={() => handleCreateLabMaterial(item.type, item.label)}
+              disabled={stagedCards.length === 0}
+              className="w-full py-3.5 px-5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 font-semibold text-sm shadow-sm transition active:scale-[0.98]"
+            >
+              {item.label}を生成する
+            </button>
+          }
+        >
+          <div className="space-y-4 pt-1 pb-2">
+            <p className="text-sm text-gray-600 leading-relaxed">
+              {item.description}
+            </p>
+            <div className="bg-white rounded-2xl border border-gray-200/60 px-4 py-3.5 flex items-center justify-between">
+              <span className="text-sm font-medium text-gray-900">対象のソース</span>
+              <span className="text-sm font-mono text-gray-500">
+                {stagedCards.length}語
+              </span>
+            </div>
+            {stagedCards.length === 0 && (
+              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200/80 rounded-2xl px-4 py-3">
+                ソースがまだ追加されていません。先にソースタブから単語を追加してください。
+              </p>
+            )}
+          </div>
+        </BottomSheet>
+      ))}
+
       {/* 5. ソース選択シート */}
       <BottomSheet
         isOpen={activeSheet === 'source'}
@@ -16287,7 +16474,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     className={`px-3 py-2.5 rounded-2xl text-xs font-semibold flex items-center justify-between transition ${
                       active
                         ? 'bg-[#D8EEFF] text-gray-900'
-                        : 'bg-[#F7F8FA] text-gray-700 hover:bg-gray-200/70'
+                        : 'bg-white text-gray-700 hover:bg-gray-200/70'
                     }`}
                   >
                     <span>{item.label}</span>
@@ -16318,7 +16505,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   className={`px-3 py-1.5 rounded-full text-xs font-semibold transition ${
                     targetCefrFilters.length === 0
                       ? 'bg-[#B5DCFF] text-gray-900'
-                      : 'bg-[#F7F8FA] text-gray-600 hover:bg-gray-200/70'
+                      : 'bg-white text-gray-600 hover:bg-gray-200/70'
                   }`}
                 >
                   すべて{' '}
@@ -16337,7 +16524,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                       className={`px-3 py-1.5 rounded-full text-xs font-mono font-semibold transition ${
                         active
                           ? 'bg-[#B5DCFF] text-gray-900'
-                          : 'bg-[#F7F8FA] text-gray-700 hover:bg-gray-200/70'
+                          : 'bg-white text-gray-700 hover:bg-gray-200/70'
                       }`}
                     >
                       {level}{' '}
@@ -16356,7 +16543,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     className={`px-3 py-1.5 rounded-full text-xs font-semibold transition ${
                       targetCefrFilters.includes('UNSET')
                         ? 'bg-[#B5DCFF] text-gray-900'
-                        : 'bg-[#F7F8FA] text-gray-600 hover:bg-gray-200/70'
+                        : 'bg-white text-gray-600 hover:bg-gray-200/70'
                     }`}
                   >
                     未設定{' '}
