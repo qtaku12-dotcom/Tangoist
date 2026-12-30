@@ -795,6 +795,34 @@ export default function App() {
     }
   };
 
+  // ノートブックを削除（紐付く decks / cards も同時に削除）
+  const handleDeleteNotebook = async (notebookId: string) => {
+    const linkedDeckIds = decks
+      .filter((d) => d.notebookId === notebookId)
+      .map((d) => d.id);
+
+    setNotebooks((prev) => prev.filter((nb) => nb.id !== notebookId));
+    setDecks((prev) => prev.filter((d) => d.notebookId !== notebookId));
+    setCards((prev) =>
+      prev.filter(
+        (c) => c.notebookId !== notebookId && !linkedDeckIds.includes(c.deckId ?? '')
+      )
+    );
+
+    if (studyDeckId && linkedDeckIds.includes(studyDeckId)) {
+      setStudyDeckId(null);
+    }
+
+    if (user) {
+      const { error } = await supabase
+        .from('notebooks')
+        .delete()
+        .eq('id', notebookId)
+        .eq('user_id', user.id);
+      if (error) console.error('ノートブック削除エラー:', error);
+    }
+  };
+
   const handleDeleteDeck = async (deckId: string) => {
     const targetDeck = decks.find((d) => d.id === deckId);
 
@@ -1054,6 +1082,7 @@ export default function App() {
             onRenameDeck={(deckId, newName) =>
               handleRenameNotebook(deckId, newName)
             }
+            onDeleteNotebook={handleDeleteNotebook}
             onDeleteDeck={handleDeleteDeck}
             onEditCard={handleEditCard}
             onDeleteCard={handleDeleteCard}

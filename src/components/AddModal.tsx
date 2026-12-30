@@ -619,6 +619,7 @@ interface AddModalProps {
   onClose?: () => void;
   onRenameDeck?: (deckId: string, newName: string) => void;
   onDeleteDeck?: (deckId: string) => void;
+  onDeleteNotebook?: (notebookId: string) => void;
   onEditCard?: (
     cardId: string,
     updates: { term: string; definition: string; ttsProvider: TTSProvider }
@@ -647,6 +648,7 @@ export const AddModal: React.FC<AddModalProps> = ({
   onDeleteDeck,
   onEditCard,
   onDeleteCard,
+  onDeleteNotebook,
   onSendFeedback,
 }) => {
   // 画面モード: 初期表示はマイノートブック一覧（defaultDeckId指定時は直接エディタへ）
@@ -984,19 +986,23 @@ export const AddModal: React.FC<AddModalProps> = ({
   };
 
   const handleConfirmDeleteDeck = () => {
-    if (
-      !confirm(
-        `「${title || 'このノートブック'}」を削除しますか？\nこのノートブックで作成されたフラッシュカードもすべて削除されます。`
-      )
-    ) {
-      return;
-    }
-    if (!isNewDeck && onDeleteDeck) {
-      onDeleteDeck(selectedDeckId);
-    }
-    setIsNotebookMenuOpen(false);
-    setViewMode('list');
-  };
+  if (
+    !confirm(
+      `「${title || 'このノートブック'}」を削除しますか？\nこのノートブックで作成されたソースやフラッシュカードもすべて削除されます。`
+    )
+  ) {
+    return;
+  }
+
+  if (currentNotebookId && onDeleteNotebook) {
+    onDeleteNotebook(currentNotebookId);
+  } else if (!isNewDeck && onDeleteDeck) {
+    onDeleteDeck(selectedDeckId);
+  }
+
+  setIsNotebookMenuOpen(false);
+  setViewMode('list');
+};
 
   const [isExtractingImages, setIsExtractingImages] = useState(false);
   const [sourceImportError, setSourceImportError] = useState<string | null>(
