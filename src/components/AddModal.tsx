@@ -1733,7 +1733,7 @@ export const AddModal: React.FC<AddModalProps> = ({
   }
 
   return (
-    <div className="min-h-full bg-white text-gray-900">
+    <div className="min-h-dvh bg-white text-gray-900">
       <input
         ref={cameraInputRef}
         type="file"
