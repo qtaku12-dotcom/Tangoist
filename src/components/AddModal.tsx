@@ -78,12 +78,6 @@ export interface CardRow {
   isExisting?: boolean;
 }
 
-interface SelectedImageItem {
-  id: string;
-  file: File;
-  previewUrl: string;
-}
-
 type TTSMode = 'front' | 'back' | 'both' | 'none';
 type CreateSubTab = 'source' | 'lab';
 type NotebookListTab = 'my-notebooks' | 'search' | 'collection';
@@ -919,7 +913,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     setViewMode('list');
   };
 
-  const [selectedImages, setSelectedImages] = useState<SelectedImageItem[]>([]);
   const [isExtractingImages, setIsExtractingImages] = useState(false);
   const [sourceImportError, setSourceImportError] = useState<string | null>(
     null
@@ -928,19 +921,6 @@ export const AddModal: React.FC<AddModalProps> = ({
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
-  const selectedImagesRef = useRef<SelectedImageItem[]>([]);
-
-  useEffect(() => {
-    selectedImagesRef.current = selectedImages;
-  }, [selectedImages]);
-
-  useEffect(() => {
-    return () => {
-      selectedImagesRef.current.forEach((item) =>
-        URL.revokeObjectURL(item.previewUrl)
-      );
-    };
-  }, []);
 
   const isNewDeck = selectedDeckId === NEW_DECK_VALUE;
 
@@ -1160,29 +1140,65 @@ export const AddModal: React.FC<AddModalProps> = ({
     }
   };
 
-  const handleImageFilesSelected = (
+  const extractCardsAndAppend = async (files: File[]) => {
+    if (files.length === 0) return;
+
+    if (!settings.geminiApiKey?.trim()) {
+      setSourceImportError('設定画面で Gemini APIキーを登録してください。');
+      return;
+    }
+
+    setIsExtractingImages(true);
+    try {
+      const extracted = await extractCardsFromImages(
+        files,
+        settings.geminiApiKey
+      );
+
+      if (extracted.length === 0) {
+        setSourceImportError(
+          '画像から単語と意味のペアを見つけられませんでした。文字がはっきり写った画像でお試しください。'
+        );
+        return;
+      }
+
+      const newRows: CardRow[] = extracted.map((item) => ({
+        id: `card-${Date.now()}-${Math.random()}`,
+        term: item.term,
+        definition: item.definition,
+        selected: true,
+        isExisting: false,
+      }));
+
+      setStagedCards((prev) => [...prev, ...newRows]);
+    } catch (err: any) {
+      setSourceImportError(
+        err?.message || '画像からの単語抽出に失敗しました。'
+      );
+    } finally {
+      setIsExtractingImages(false);
+    }
+  };
+
+  const handleImageFilesSelected = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
 
     setSourceImportError(null);
-    const newItems: SelectedImageItem[] = Array.from(fileList)
-      .filter((file) => file.type.startsWith('image/'))
-      .map((file) => ({
-        id: `img-${Date.now()}-${Math.random()}`,
-        file,
-        previewUrl: URL.createObjectURL(file),
-      }));
+    const imageFiles = Array.from(fileList).filter((file) =>
+      file.type.startsWith('image/')
+    );
+    e.target.value = '';
 
-    if (newItems.length > 0) {
-      setSelectedImages((prev) => [...prev, ...newItems]);
+    if (imageFiles.length > 0) {
       if (activeSheet === 'add-source') {
         setActiveSheet(null);
       }
       setActiveSubTab('source');
+      await extractCardsAndAppend(imageFiles);
     }
-    e.target.value = '';
   };
 
   const handleDocumentFilesSelected = async (
@@ -1198,14 +1214,10 @@ export const AddModal: React.FC<AddModalProps> = ({
     const imageFiles = files.filter((f) => f.type.startsWith('image/'));
     const textFiles = files.filter((f) => !f.type.startsWith('image/'));
 
-    if (imageFiles.length > 0) {
-      const newItems: SelectedImageItem[] = imageFiles.map((file) => ({
-        id: `img-${Date.now()}-${Math.random()}`,
-        file,
-        previewUrl: URL.createObjectURL(file),
-      }));
-      setSelectedImages((prev) => [...prev, ...newItems]);
+    if (activeSheet === 'add-source') {
+      setActiveSheet(null);
     }
+    setActiveSubTab('source');
 
     if (textFiles.length > 0) {
       try {
@@ -1235,71 +1247,8 @@ export const AddModal: React.FC<AddModalProps> = ({
       }
     }
 
-    if (activeSheet === 'add-source') {
-      setActiveSheet(null);
-    }
-    setActiveSubTab('source');
-  };
-
-  const handleRemoveSelectedImage = (id: string) => {
-    setSelectedImages((prev) => {
-      const target = prev.find((item) => item.id === id);
-      if (target) {
-        URL.revokeObjectURL(target.previewUrl);
-      }
-      return prev.filter((item) => item.id !== id);
-    });
-  };
-
-  const clearSelectedImages = () => {
-    setSelectedImages((prev) => {
-      prev.forEach((item) => URL.revokeObjectURL(item.previewUrl));
-      return [];
-    });
-  };
-
-  const handleExtractCardsFromImages = async () => {
-    setSourceImportError(null);
-
-    if (!settings.geminiApiKey?.trim()) {
-      setSourceImportError('設定画面で Gemini APIキーを登録してください。');
-      return;
-    }
-
-    if (selectedImages.length === 0) {
-      return;
-    }
-
-    setIsExtractingImages(true);
-    try {
-      const extracted = await extractCardsFromImages(
-        selectedImages.map((item) => item.file),
-        settings.geminiApiKey
-      );
-
-      if (extracted.length === 0) {
-        setSourceImportError(
-          '画像から単語と意味のペアを見つけられませんでした。文字がはっきり写った画像でお試しください。'
-        );
-        return;
-      }
-
-      const newRows: CardRow[] = extracted.map((item) => ({
-        id: `card-${Date.now()}-${Math.random()}`,
-        term: item.term,
-        definition: item.definition,
-        selected: true,
-        isExisting: false,
-      }));
-
-      setStagedCards((prev) => [...prev, ...newRows]);
-      clearSelectedImages();
-    } catch (err: any) {
-      setSourceImportError(
-        err?.message || '画像からの単語抽出に失敗しました。'
-      );
-    } finally {
-      setIsExtractingImages(false);
+    if (imageFiles.length > 0) {
+      await extractCardsAndAppend(imageFiles);
     }
   };
 
@@ -1870,64 +1819,6 @@ export const AddModal: React.FC<AddModalProps> = ({
       <div className="space-y-4 pb-32 pt-1 px-4 sm:px-6 max-w-2xl mx-auto">
         {activeSubTab === 'source' ? (
           <div className="space-y-4">
-            {selectedImages.length > 0 && (
-              <div className="bg-white rounded-2xl border border-gray-200/70 p-4 space-y-3 shadow-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-gray-600">
-                    選択中の画像（{selectedImages.length}枚）
-                  </span>
-                  <button
-                    type="button"
-                    disabled={isExtractingImages}
-                    onClick={clearSelectedImages}
-                    className="text-xs text-gray-400 hover:text-rose-600 transition disabled:opacity-50"
-                  >
-                    すべてクリア
-                  </button>
-                </div>
-
-                <div className="flex gap-2 overflow-x-auto pb-1">
-                  {selectedImages.map((item) => (
-                    <div
-                      key={item.id}
-                      className="relative w-16 h-16 flex-shrink-0 rounded-xl overflow-hidden bg-gray-100 border border-gray-200/70"
-                    >
-                      <img
-                        src={item.previewUrl}
-                        alt="選択された画像"
-                        className="w-full h-full object-cover"
-                      />
-                      <button
-                        type="button"
-                        disabled={isExtractingImages}
-                        onClick={() => handleRemoveSelectedImage(item.id)}
-                        aria-label="画像を削除"
-                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center transition disabled:opacity-50"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleExtractCardsFromImages}
-                  disabled={isExtractingImages}
-                  className="w-full py-2.5 bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 text-xs font-semibold rounded-full flex items-center justify-center space-x-2 transition active:scale-[0.98]"
-                >
-                  {isExtractingImages ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>画像を読み取り中...</span>
-                    </>
-                  ) : (
-                    <span>画像から単語を読み取る</span>
-                  )}
-                </button>
-              </div>
-            )}
-
             {sourceImportError && (
               <div className="flex items-start justify-between gap-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl px-4 py-3 text-xs">
                 <div className="flex items-start space-x-2">
@@ -1947,7 +1838,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             )}
 
-            {stagedCards.length === 0 ? (
+            {stagedCards.length === 0 && !isExtractingImages ? (
               <div className="py-20 text-center space-y-3">
                 <div className="flex justify-center text-gray-400">
                   <SourceIcon className="w-8 h-8" />
@@ -2018,6 +1909,17 @@ export const AddModal: React.FC<AddModalProps> = ({
                 </div>
 
                 <div className="space-y-0.5">
+                  {isExtractingImages && sourceSortOrder === 'newest' && (
+                    <div className="flex items-center gap-3.5 px-1 py-2.5 rounded-xl select-none">
+                      <Loader2 className="w-[22px] h-[22px] text-gray-500 animate-spin flex-shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <span className="text-sm font-medium text-gray-500 truncate">
+                          画像を読み取り中...
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
                   {visibleSortedStagedCards.map((row) => (
                     <div
                       key={row.id}
@@ -2043,6 +1945,17 @@ export const AddModal: React.FC<AddModalProps> = ({
                       </div>
                     </div>
                   ))}
+
+                  {isExtractingImages && sourceSortOrder === 'oldest' && (
+                    <div className="flex items-center gap-3.5 px-1 py-2.5 rounded-xl select-none">
+                      <Loader2 className="w-[22px] h-[22px] text-gray-500 animate-spin flex-shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <span className="text-sm font-medium text-gray-500 truncate">
+                          画像を読み取り中...
+                        </span>
+                      </div>
+                    </div>
+                  )}
 
                   {hasMoreSourceCards && (
                     <div
