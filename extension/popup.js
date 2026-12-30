@@ -460,7 +460,6 @@ async function handleScanPage() {
     }
 
     const knownSet = new Set(state.knownWords || []);
-    const perChunkMax = chunks.length > 1 ? 15 : FIXED_MAX_WORDS;
 
     for (let i = startIndex; i < chunks.length; i++) {
       if (isScanCancelled || sessionId !== currentScanSessionId) {
@@ -483,7 +482,7 @@ async function handleScanPage() {
       }
 
       const systemPrompt = `あなたは英語語彙習得の専門家です。
-与えられた英語記事の一部（セクション）から、学習価値のある未知語・重要語彙・熟語（CEFR B1〜C2）を最大 ${perChunkMax} 個まで抽出し、Tangoist単語帳用のJSONデータを生成してください。
+与えられた英語記事の一部（セクション）から、学習価値のある未知語・重要語彙・熟語（CEFR B1〜C2）を上限なしで漏れなくすべて抽出し、Tangoist単語帳用のJSONデータを生成してください。
 
 【厳守ルール】
 1. 簡単すぎる基礎語（A1〜A2レベル）や固有名詞は除外し、B1〜C2の重要語・学術語・熟語を選んでください。

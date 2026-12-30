@@ -1798,362 +1798,6 @@ export default defineConfig({
 });
 </file>
 
-<file path="extension/content.js">
-(() => {
-  const selection = window.getSelection ? window.getSelection().toString().trim() : '';
-  if (selection.length > 0) {
-    // 選択箇所の周辺文脈（1文程度）も取得しておく
-    let contextSentence = '';
-    try {
-      const selObj = window.getSelection();
-      if (selObj && selObj.anchorNode) {
-        const blockText = (selObj.anchorNode.parentElement?.innerText || '').replace(/\s+/g, ' ').trim();
-        contextSentence = blockText.slice(0, 300);
-      }
-    } catch (_) {}
-
-    return {
-      title: document.title || '',
-      url: location.href,
-      text: selection.slice(0, 14000),
-      contextSentence,
-      mode: selection.length <= 45 && selection.split(/\s+/).length <= 5 ? 'word' : 'selection',
-    };
-  }
-
-  // OpenStax / The Conversation / 一般的な学術記事の本文コンテナを優先探索
-  const selectors = [
-    '[data-type="page"]',
-    'article',
-    '[role="main"]',
-    'main',
-    '.article-body',
-    '.content-body',
-    '.post-content'
-  ];
-
-  let root = null;
-  for (const sel of selectors) {
-    const el = document.querySelector(sel);
-    if (el && (el.textContent || '').trim().length > 200) {
-      root = el;
-      break;
-    }
-  }
-  if (!root) {
-    root = document.body;
-  }
-
-  const excludedTags = new Set([
-    'NAV', 'HEADER', 'FOOTER', 'ASIDE', 'SCRIPT', 'STYLE',
-    'NOSCRIPT', 'BUTTON', 'FORM', 'SVG', 'IFRAME', 'SELECT', 'OPTION'
-  ]);
-
-  const chunks = [];
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode(node) {
-      const val = node.nodeValue;
-      if (!val || !val.trim()) return NodeFilter.FILTER_REJECT;
-      let parent = node.parentElement;
-      while (parent && parent !== root) {
-        if (excludedTags.has(parent.tagName)) return NodeFilter.FILTER_REJECT;
-        if (parent.getAttribute('aria-hidden') === 'true') return NodeFilter.FILTER_REJECT;
-        if (
-          parent.classList.contains('references') ||
-          parent.classList.contains('footnotes') ||
-          parent.classList.contains('os-eos')
-        ) {
-          return NodeFilter.FILTER_REJECT;
-        }
-        parent = parent.parentElement;
-      }
-      return NodeFilter.FILTER_ACCEPT;
-    }
-  });
-
-  let current;
-  while ((current = walker.nextNode())) {
-    chunks.push(current.nodeValue.trim());
-  }
-
-  const cleanText = chunks.join(' ').replace(/\s+/g, ' ').trim();
-
-  return {
-    title: document.title || '',
-    url: location.href,
-    text: cleanText.slice(0, 14000),
-    contextSentence: '',
-    mode: 'page',
-  };
-})();
-</file>
-
-<file path="extension/shared.js">
-// Tangoist Clipper - 共通ユーティリティ・認証・Gemini・Supabaseヘルパー
-
-const STORAGE_KEY = 'tangoist_clipper_config_v1';
-
-function normalizeWord(raw) {
-  return String(raw || '')
-    .trim()
-    .replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '')
-    .toLowerCase();
-}
-
-function sanitizeCefr(raw) {
-  if (typeof raw !== 'string') return null;
-  const match = raw.toUpperCase().match(/\b(A1|A2|B1|B2|C1|C2)\b/);
-  return match ? match[1] : null;
-}
-
-function createInitialFSRS(nowIso) {
-  return {
-    due: nowIso,
-    stability: 0,
-    difficulty: 0,
-    elapsed_days: 0,
-    scheduled_days: 0,
-    learning_steps: 0,
-    reps: 0,
-    lapses: 0,
-    state: 0,
-  };
-}
-
-async function loadClipperConfig() {
-  const stored = await chrome.storage.local.get(STORAGE_KEY);
-  return stored?.[STORAGE_KEY] || {};
-}
-
-async function saveClipperConfig(config) {
-  await chrome.storage.local.set({ [STORAGE_KEY]: config });
-}
-
-async function ensureValidToken(config) {
-  const cleanUrl = (config.supabaseUrl || '').replace(/\/+$/, '');
-  if (!cleanUrl || !config.supabaseAnonKey || !config.accessToken) {
-    throw new Error('サイドパネルの設定画面で Tangoist と連携してください。');
-  }
-
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (config.expiresAt && nowSec > config.expiresAt - 60 && config.refreshToken) {
-    const res = await fetch(`${cleanUrl}/auth/v1/token?grant_type=refresh_token`, {
-      method: 'POST',
-      headers: {
-        apikey: config.supabaseAnonKey,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ refresh_token: config.refreshToken }),
-    });
-    if (!res.ok) {
-      throw new Error('セッション期限切れです。サイドパネルから再取得してください。');
-    }
-    const refreshed = await res.json();
-    config.accessToken = refreshed.access_token;
-    config.refreshToken = refreshed.refresh_token || config.refreshToken;
-    config.expiresAt = refreshed.expires_at || nowSec + 3600;
-    config.user = refreshed.user || config.user;
-    await saveClipperConfig(config);
-  }
-  return config.accessToken;
-}
-
-async function supabaseRequest(config, path, options = {}) {
-  const token = await ensureValidToken(config);
-  const cleanUrl = (config.supabaseUrl || '').replace(/\/+$/, '');
-  const headers = {
-    apikey: config.supabaseAnonKey,
-    Authorization: `Bearer ${token}`,
-    'Content-Type': 'application/json',
-    ...(options.headers || {}),
-  };
-  return fetch(`${cleanUrl}${path}`, { ...options, headers });
-}
-
-async function callGeminiJson(config, systemPrompt, userPrompt) {
-  const apiKey = (config.geminiApiKey || '').trim();
-  if (!apiKey) {
-    throw new Error('Gemini API Key が未設定です。サイドパネルで設定してください。');
-  }
-  const model = config.geminiModel || 'gemini-3.5-flash-lite';
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
-  const makeBody = (withThinking) => {
-    const generationConfig = { responseMimeType: 'application/json' };
-    if (withThinking) {
-      generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
-    }
-    return JSON.stringify({
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-      generationConfig,
-    });
-  };
-
-  let res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: makeBody(true),
-  });
-  if (!res.ok && res.status === 400) {
-    res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: makeBody(false),
-    });
-  }
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー (${res.status}): ${errText.slice(0, 180)}`);
-  }
-
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson = parts.find((p) => !p.thought && typeof p.text === 'string')?.text || '{}';
-  return JSON.parse(rawJson);
-}
-
-const SINGLE_WORD_SYSTEM_PROMPT = `あなたは英語学習者向けの優れた英和辞典編集者です。
-指定された英単語・熟語について、文脈に即した辞書データをJSON形式で返してください。
-出力スキーマ:
-{
-  "items": [
-    {
-      "displayWord": "見出し語（原形または標準表記）",
-      "partOfSpeech": "品詞（例: 名詞 / 動詞）",
-      "cefr": "CEFRレベル（A1/A2/B1/B2/C1/C2）",
-      "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
-      "nuanceJa": "コアイメージや使い分けの簡潔な解説（40文字以内目安）",
-      "contextSnippet": "文脈フレーズ"
-    }
-  ]
-}`;
-
-async function lookupWordWithGeminiShared(config, word, contextSentence = '') {
-  const userPrompt = `対象語: ${word}\n文脈: ${contextSentence}`;
-  const parsed = await callGeminiJson(config, SINGLE_WORD_SYSTEM_PROMPT, userPrompt);
-  const item = Array.isArray(parsed.items) ? parsed.items[0] : null;
-  if (!item) {
-    throw new Error('意味が見つかりませんでした。');
-  }
-
-  const knownSet = new Set(config.knownWords || []);
-  const norm = normalizeWord(item.displayWord || word);
-
-  return {
-    displayWord: String(item.displayWord || word).trim(),
-    partOfSpeech: String(item.partOfSpeech || '').trim(),
-    cefr: sanitizeCefr(item.cefr) || 'B2',
-    meaningJa: String(item.meaningJa || '').trim(),
-    nuanceJa: String(item.nuanceJa || '').trim(),
-    contextSnippet: String(item.contextSnippet || '').trim(),
-    alreadyKnown: knownSet.has(norm),
-  };
-}
-
-/**
- * 1単語・複数単語をまとめて Supabase (cards + dictionary_entries) へ保存
- */
-async function saveWordsToSupabase(config, itemsToAdd, targetDeckId) {
-  if (!itemsToAdd || itemsToAdd.length === 0) return { ok: true };
-
-  await ensureValidToken(config);
-
-  if (!config.user || !config.user.id) {
-    const userRes = await supabaseRequest(config, '/auth/v1/user', { method: 'GET' });
-    if (userRes.ok) {
-      config.user = await userRes.json();
-    }
-  }
-
-  const deckId = targetDeckId || config.selectedDeckId;
-  if (!deckId || deckId === '__auto_create__' || deckId === '__new_deck__') {
-    throw new Error('保存先のデッキが見つかりません。サイドパネルを開いて同期してください。');
-  }
-
-  const baseTime = Date.now();
-  const cardsPayload = itemsToAdd.map((item, idx) => {
-    const createdIso = new Date(baseTime + idx).toISOString();
-    return {
-      id: `card-${baseTime}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-      user_id: config.user.id,
-      deck_id: deckId,
-      term: item.displayWord,
-      definition: item.meaningJa,
-      tts_provider: 'web-speech',
-      front_audio_url: null,
-      back_audio_url: null,
-      fsrs: createInitialFSRS(createdIso),
-      created_at: createdIso,
-    };
-  });
-
-  let cardRes = await supabaseRequest(config, '/rest/v1/cards', {
-    method: 'POST',
-    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify(cardsPayload),
-  });
-
-  if (!cardRes.ok) {
-    const minimalPayload = cardsPayload.map(
-      ({ tts_provider, front_audio_url, back_audio_url, ...rest }) => rest
-    );
-    cardRes = await supabaseRequest(config, '/rest/v1/cards', {
-      method: 'POST',
-      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify(minimalPayload),
-    });
-    if (!cardRes.ok) {
-      const errTxt = await cardRes.text();
-      throw new Error(`カード保存失敗: ${errTxt}`);
-    }
-  }
-
-  // dictionary_entries にCEFR付きで保存（cefrカラム未作成時は除外してリトライ）
-  const dictPayloadWithCefr = itemsToAdd.map((item) => ({
-    word: normalizeWord(item.displayWord),
-    display_word: item.displayWord,
-    part_of_speech: item.partOfSpeech || '',
-    cefr: sanitizeCefr(item.cefr),
-    meaning_ja: item.meaningJa || '',
-    nuance_ja: item.nuanceJa || '',
-  }));
-
-  try {
-    const dictRes = await supabaseRequest(
-      config,
-      '/rest/v1/dictionary_entries?on_conflict=word',
-      {
-        method: 'POST',
-        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-        body: JSON.stringify(dictPayloadWithCefr),
-      }
-    );
-
-    if (!dictRes.ok) {
-      const legacyDictPayload = dictPayloadWithCefr.map(({ cefr, ...rest }) => rest);
-      await supabaseRequest(config, '/rest/v1/dictionary_entries?on_conflict=word', {
-        method: 'POST',
-        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-        body: JSON.stringify(legacyDictPayload),
-      }).catch(() => {});
-    }
-  } catch (_) {}
-
-  // ローカルの既習語リストにも反映
-  const knownSet = new Set(config.knownWords || []);
-  itemsToAdd.forEach((item) => {
-    item.alreadyKnown = true;
-    const norm = normalizeWord(item.displayWord);
-    if (norm) knownSet.add(norm);
-  });
-  config.knownWords = Array.from(knownSet);
-  await saveClipperConfig(config);
-
-  return { ok: true };
-}
-</file>
-
 <file path="public/sw.js">
 const NOTIFICATION_TAG = 'tangoist-fsrs-due';
 
@@ -3327,6 +2971,427 @@ Deno.serve(async (req) => {
     "noFallthroughCasesInSwitch": true
   },
   "include": ["src", "extension"]
+}
+</file>
+
+<file path="extension/content.js">
+(() => {
+  const MAX_CHUNK_CHARS = 2800;
+
+  function splitIntoChunks(text, maxChars = MAX_CHUNK_CHARS) {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return [];
+    if (clean.length <= maxChars) return [clean];
+
+    const sentences = clean.match(/[^.!?]+[.!?]+["']?|\S+$/g) || [clean];
+    const chunks = [];
+    let current = '';
+
+    for (const s of sentences) {
+      const part = s.trim();
+      if (!part) continue;
+
+      if (current.length + part.length + 1 > maxChars && current.length > 0) {
+        chunks.push(current.trim());
+        current = part;
+      } else {
+        current = current ? `${current} ${part}` : part;
+      }
+    }
+    if (current.trim()) {
+      chunks.push(current.trim());
+    }
+    return chunks;
+  }
+
+  const selection = window.getSelection ? window.getSelection().toString().trim() : '';
+  if (selection.length > 0) {
+    // 選択箇所の周辺文脈（1文程度）も取得しておく
+    let contextSentence = '';
+    try {
+      const selObj = window.getSelection();
+      if (selObj && selObj.anchorNode) {
+        const blockText = (selObj.anchorNode.parentElement?.innerText || '').replace(/\s+/g, ' ').trim();
+        contextSentence = blockText.slice(0, 300);
+      }
+    } catch (_) {}
+
+    const isWord = selection.length <= 45 && selection.split(/\s+/).length <= 5;
+    return {
+      title: document.title || '',
+      url: location.href,
+      text: selection,
+      chunks: isWord ? [] : splitIntoChunks(selection),
+      contextSentence,
+      mode: isWord ? 'word' : 'selection',
+    };
+  }
+
+  // OpenStax / The Conversation / 一般的な学術記事の本文コンテナを優先探索
+  const selectors = [
+    '[data-type="page"]',
+    'article',
+    '[role="main"]',
+    'main',
+    '.article-body',
+    '.content-body',
+    '.post-content',
+  ];
+
+  let root = null;
+  for (const sel of selectors) {
+    const el = document.querySelector(sel);
+    if (el && (el.textContent || '').trim().length > 200) {
+      root = el;
+      break;
+    }
+  }
+  if (!root) {
+    root = document.body;
+  }
+
+  const excludedTags = new Set([
+    'NAV', 'HEADER', 'FOOTER', 'ASIDE', 'SCRIPT', 'STYLE',
+    'NOSCRIPT', 'BUTTON', 'FORM', 'SVG', 'IFRAME', 'SELECT', 'OPTION',
+  ]);
+
+  const parts = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const val = node.nodeValue;
+      if (!val || !val.trim()) return NodeFilter.FILTER_REJECT;
+      let parent = node.parentElement;
+      while (parent && parent !== root) {
+        if (excludedTags.has(parent.tagName)) return NodeFilter.FILTER_REJECT;
+        if (parent.getAttribute('aria-hidden') === 'true') return NodeFilter.FILTER_REJECT;
+        if (
+          parent.classList.contains('references') ||
+          parent.classList.contains('footnotes') ||
+          parent.classList.contains('os-eos')
+        ) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        parent = parent.parentElement;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+
+  let current;
+  while ((current = walker.nextNode())) {
+    parts.push(current.nodeValue.trim());
+  }
+
+  const cleanText = parts.join(' ').replace(/\s+/g, ' ').trim();
+
+  return {
+    title: document.title || '',
+    url: location.href,
+    text: cleanText,
+    chunks: splitIntoChunks(cleanText),
+    contextSentence: '',
+    mode: 'page',
+  };
+})();
+</file>
+
+<file path="extension/shared.js">
+// Tangoist Clipper - 共通ユーティリティ・認証・Gemini・Supabaseヘルパー
+
+const STORAGE_KEY = 'tangoist_clipper_config_v1';
+const RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
+
+function normalizeWord(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '')
+    .toLowerCase();
+}
+
+function sanitizeCefr(raw) {
+  if (typeof raw !== 'string') return null;
+  const match = raw.toUpperCase().match(/\b(A1|A2|B1|B2|C1|C2)\b/);
+  return match ? match[1] : null;
+}
+
+function createInitialFSRS(nowIso) {
+  return {
+    due: nowIso,
+    stability: 0,
+    difficulty: 0,
+    elapsed_days: 0,
+    scheduled_days: 0,
+    learning_steps: 0,
+    reps: 0,
+    lapses: 0,
+    state: 0,
+  };
+}
+
+async function loadClipperConfig() {
+  const stored = await chrome.storage.local.get(STORAGE_KEY);
+  return stored?.[STORAGE_KEY] || {};
+}
+
+async function saveClipperConfig(config) {
+  await chrome.storage.local.set({ [STORAGE_KEY]: config });
+}
+
+async function ensureValidToken(config) {
+  const cleanUrl = (config.supabaseUrl || '').replace(/\/+$/, '');
+  if (!cleanUrl || !config.supabaseAnonKey || !config.accessToken) {
+    throw new Error('サイドパネルの設定画面で Tangoist と連携してください。');
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (config.expiresAt && nowSec > config.expiresAt - 60 && config.refreshToken) {
+    const res = await fetch(`${cleanUrl}/auth/v1/token?grant_type=refresh_token`, {
+      method: 'POST',
+      headers: {
+        apikey: config.supabaseAnonKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ refresh_token: config.refreshToken }),
+    });
+    if (!res.ok) {
+      throw new Error('セッション期限切れです。サイドパネルから再取得してください。');
+    }
+    const refreshed = await res.json();
+    config.accessToken = refreshed.access_token;
+    config.refreshToken = refreshed.refresh_token || config.refreshToken;
+    config.expiresAt = refreshed.expires_at || nowSec + 3600;
+    config.user = refreshed.user || config.user;
+    await saveClipperConfig(config);
+  }
+  return config.accessToken;
+}
+
+async function supabaseRequest(config, path, options = {}) {
+  const token = await ensureValidToken(config);
+  const cleanUrl = (config.supabaseUrl || '').replace(/\/+$/, '');
+  const headers = {
+    apikey: config.supabaseAnonKey,
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+    ...(options.headers || {}),
+  };
+  return fetch(`${cleanUrl}${path}`, { ...options, headers });
+}
+
+async function callGeminiJson(config, systemPrompt, userPrompt) {
+  const apiKey = (config.geminiApiKey || '').trim();
+  if (!apiKey) {
+    throw new Error('Gemini API Key が未設定です。サイドパネルで設定してください。');
+  }
+
+  const model = 'gemini-3.5-flash-lite';
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  const maxAttempts = 3;
+
+  const makeBody = (withThinking) => {
+    const generationConfig = { responseMimeType: 'application/json' };
+    if (withThinking) {
+      generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
+    }
+    return JSON.stringify({
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+      generationConfig,
+    });
+  };
+
+  let lastStatus = 0;
+  let lastErrText = '';
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      let res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: makeBody(true),
+      });
+
+      if (!res.ok && res.status === 400) {
+        res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: makeBody(false),
+        });
+      }
+
+      if (res.ok) {
+        const data = await res.json();
+        const parts = data.candidates?.[0]?.content?.parts || [];
+        const rawJson =
+          parts.find((p) => !p.thought && typeof p.text === 'string')?.text || '{}';
+        return JSON.parse(rawJson);
+      }
+
+      lastStatus = res.status;
+      lastErrText = await res.text();
+
+      if (!RETRYABLE_STATUS_CODES.has(res.status)) {
+        throw new Error(`Gemini API エラー (${res.status}): ${lastErrText.slice(0, 180)}`);
+      }
+    } catch (err) {
+      if (err?.message?.startsWith('Gemini API エラー')) {
+        throw err;
+      }
+      lastErrText = err?.message || 'ネットワークエラー';
+    }
+
+    if (attempt < maxAttempts) {
+      const waitMs = 1200 * attempt + Math.floor(Math.random() * 400);
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
+  }
+
+  if (lastStatus === 429 || lastStatus === 503) {
+    throw new Error(
+      'gemini-3.5-flash-lite にアクセスが集中しています。数秒待って「続きから抽出」を押してください。'
+    );
+  }
+  throw new Error(`Gemini API エラー (${lastStatus}): ${lastErrText.slice(0, 180)}`);
+}
+
+const SINGLE_WORD_SYSTEM_PROMPT = `あなたは英語学習者向けの優れた英和辞典編集者です。
+指定された英単語・熟語について、文脈に即した辞書データをJSON形式で返してください。
+出力スキーマ:
+{
+  "items": [
+    {
+      "displayWord": "見出し語（原形または標準表記）",
+      "partOfSpeech": "品詞（例: 名詞 / 動詞）",
+      "cefr": "CEFRレベル（A1/A2/B1/B2/C1/C2）",
+      "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
+      "nuanceJa": "コアイメージや使い分けの簡潔な解説（40文字以内目安）",
+      "contextSnippet": "文脈フレーズ"
+    }
+  ]
+}`;
+
+async function lookupWordWithGeminiShared(config, word, contextSentence = '') {
+  const userPrompt = `対象語: ${word}\n文脈: ${contextSentence}`;
+  const parsed = await callGeminiJson(config, SINGLE_WORD_SYSTEM_PROMPT, userPrompt);
+  const item = Array.isArray(parsed.items) ? parsed.items[0] : null;
+  if (!item) {
+    throw new Error('意味が見つかりませんでした。');
+  }
+
+  const knownSet = new Set(config.knownWords || []);
+  const norm = normalizeWord(item.displayWord || word);
+
+  return {
+    displayWord: String(item.displayWord || word).trim(),
+    partOfSpeech: String(item.partOfSpeech || '').trim(),
+    cefr: sanitizeCefr(item.cefr) || 'B2',
+    meaningJa: String(item.meaningJa || '').trim(),
+    nuanceJa: String(item.nuanceJa || '').trim(),
+    contextSnippet: String(item.contextSnippet || '').trim(),
+    alreadyKnown: knownSet.has(norm),
+  };
+}
+
+/**
+ * 1単語・複数単語をまとめて Supabase (cards + dictionary_entries) へ保存
+ */
+async function saveWordsToSupabase(config, itemsToAdd, targetDeckId) {
+  if (!itemsToAdd || itemsToAdd.length === 0) return { ok: true };
+
+  await ensureValidToken(config);
+
+  if (!config.user || !config.user.id) {
+    const userRes = await supabaseRequest(config, '/auth/v1/user', { method: 'GET' });
+    if (userRes.ok) {
+      config.user = await userRes.json();
+    }
+  }
+
+  const deckId = targetDeckId || config.selectedDeckId;
+  if (!deckId || deckId === '__auto_create__' || deckId === '__new_deck__') {
+    throw new Error('保存先のデッキが見つかりません。サイドパネルを開いて同期してください。');
+  }
+
+  const baseTime = Date.now();
+  const cardsPayload = itemsToAdd.map((item, idx) => {
+    const createdIso = new Date(baseTime + idx).toISOString();
+    return {
+      id: `card-${baseTime}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      user_id: config.user.id,
+      deck_id: deckId,
+      term: item.displayWord,
+      definition: item.meaningJa,
+      tts_provider: 'web-speech',
+      front_audio_url: null,
+      back_audio_url: null,
+      fsrs: createInitialFSRS(createdIso),
+      created_at: createdIso,
+    };
+  });
+
+  let cardRes = await supabaseRequest(config, '/rest/v1/cards', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify(cardsPayload),
+  });
+
+  if (!cardRes.ok) {
+    const minimalPayload = cardsPayload.map(
+      ({ tts_provider, front_audio_url, back_audio_url, ...rest }) => rest
+    );
+    cardRes = await supabaseRequest(config, '/rest/v1/cards', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(minimalPayload),
+    });
+    if (!cardRes.ok) {
+      const errTxt = await cardRes.text();
+      throw new Error(`カード保存失敗: ${errTxt}`);
+    }
+  }
+
+  // dictionary_entries にCEFR付きで保存（cefrカラム未作成時は除外してリトライ）
+  const dictPayloadWithCefr = itemsToAdd.map((item) => ({
+    word: normalizeWord(item.displayWord),
+    display_word: item.displayWord,
+    part_of_speech: item.partOfSpeech || '',
+    cefr: sanitizeCefr(item.cefr),
+    meaning_ja: item.meaningJa || '',
+    nuance_ja: item.nuanceJa || '',
+  }));
+
+  try {
+    const dictRes = await supabaseRequest(
+      config,
+      '/rest/v1/dictionary_entries?on_conflict=word',
+      {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify(dictPayloadWithCefr),
+      }
+    );
+
+    if (!dictRes.ok) {
+      const legacyDictPayload = dictPayloadWithCefr.map(({ cefr, ...rest }) => rest);
+      await supabaseRequest(config, '/rest/v1/dictionary_entries?on_conflict=word', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify(legacyDictPayload),
+      }).catch(() => {});
+    }
+  } catch (_) {}
+
+  // ローカルの既習語リストにも反映
+  const knownSet = new Set(config.knownWords || []);
+  itemsToAdd.forEach((item) => {
+    item.alreadyKnown = true;
+    const norm = normalizeWord(item.displayWord);
+    if (norm) knownSet.add(norm);
+  });
+  config.knownWords = Array.from(knownSet);
+  await saveClipperConfig(config);
+
+  return { ok: true };
 }
 </file>
 
@@ -8999,796 +9064,6 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 }
 </file>
 
-<file path="extension/popup.css">
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
-
-body {
-  width: 100%;
-  height: 100vh;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
-  background-color: #f8fafc;
-  color: #0f172a;
-  overflow: hidden;
-}
-
-.app {
-  height: 100vh;
-  display: flex;
-  flex-direction: column;
-  padding: 8px 10px 0;
-  overflow: hidden;
-}
-
-.hidden {
-  display: none !important;
-}
-
-.flex-1 {
-  flex: 1;
-  min-width: 0;
-}
-
-/* 1行目：ドロップダウン ＋ 設定ボタン */
-.top-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.icon-btn {
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  border-radius: 8px;
-  width: 32px;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.icon-btn:hover {
-  background: #e2e8f0;
-}
-
-/* 設定ビューは全体スクロール */
-#settingsView {
-  overflow-y: auto;
-  margin-bottom: 12px;
-}
-
-/* メインビュー：上部固定＋下部リストのみスクロール */
-.main-view {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.main-controls {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.results-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding-top: 6px;
-  padding-bottom: 14px;
-}
-
-.panel {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 10px;
-}
-
-/* 対象ページ(URL)表示バー */
-.active-tab-bar {
-  background: #f1f5f9;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 5px 9px;
-}
-
-.active-tab-title {
-  font-size: 11px;
-  font-weight: 800;
-  color: #0f172a;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.active-tab-url {
-  font-size: 10px;
-  color: #64748b;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  margin-top: 1px;
-}
-
-.section-title {
-  font-size: 13px;
-  font-weight: 800;
-  margin-bottom: 6px;
-}
-
-.help-text {
-  font-size: 11px;
-  color: #64748b;
-  line-height: 1.5;
-  margin-bottom: 10px;
-}
-
-.divider {
-  height: 1px;
-  background: #f1f5f9;
-  margin: 12px 0;
-}
-
-.field {
-  margin-bottom: 9px;
-}
-
-.field label {
-  display: block;
-  font-size: 11px;
-  font-weight: 700;
-  color: #475569;
-  margin-bottom: 4px;
-}
-
-.field input, .field select, .select-input {
-  width: 100%;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  padding: 6px 8px;
-  font-size: 12px;
-  font-weight: 700;
-  color: #0f172a;
-  outline: none;
-  height: 32px;
-}
-
-.field input:focus, .field select:focus, .select-input:focus {
-  border-color: #2563eb;
-}
-
-.btn {
-  border: none;
-  border-radius: 8px;
-  padding: 8px 12px;
-  font-size: 12px;
-  font-weight: 800;
-  cursor: pointer;
-  transition: transform 0.08s ease, background-color 0.15s ease;
-}
-
-.btn:active {
-  transform: scale(0.98);
-}
-
-.btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.btn-full {
-  width: 100%;
-}
-
-.btn-primary {
-  background: #2563eb;
-  color: #ffffff;
-}
-
-.btn-primary:hover:not(:disabled) {
-  background: #1d4ed8;
-}
-
-.btn-dark {
-  background: #0f172a;
-  color: #ffffff;
-}
-
-.btn-dark:hover:not(:disabled) {
-  background: #1e293b;
-}
-
-.btn-outline {
-  background: #f1f5f9;
-  color: #334155;
-  border: 1px solid #cbd5e1;
-}
-
-.scan-btn {
-  padding: 9px 12px;
-  font-size: 12.5px;
-  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.18);
-}
-
-.account-box {
-  font-size: 11px;
-  background: #f1f5f9;
-  color: #334155;
-  padding: 8px 10px;
-  border-radius: 8px;
-  margin: 10px 0;
-  word-break: break-all;
-}
-
-.row-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.status-msg {
-  margin-top: 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.4;
-}
-
-.status-ok {
-  background: #ecfdf5;
-  color: #047857;
-  border: 1px solid #a7f3d0;
-}
-
-.status-err {
-  background: #fff1f2;
-  color: #be123c;
-  border: 1px solid #fecdd3;
-}
-
-.error-box {
-  background: #fff1f2;
-  border: 1px solid #fecdd3;
-  color: #be123c;
-  padding: 7px 10px;
-  border-radius: 8px;
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.loading-box {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 20px 12px;
-  text-align: center;
-  font-size: 12px;
-  font-weight: 700;
-  color: #475569;
-}
-
-.spinner {
-  width: 22px;
-  height: 22px;
-  border: 3px solid #dbeafe;
-  border-top-color: #2563eb;
-  border-radius: 50%;
-  margin: 0 auto 8px;
-  animation: spin 0.75s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-/* 抽出結果ヘッダー（1行：件数 ＋ フィルター ＋ 一括追加） */
-.results-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 2px 2px 5px;
-  border-bottom: 1px solid #e2e8f0;
-}
-
-.results-count {
-  font-size: 11px;
-  font-weight: 800;
-  color: #475569;
-  white-space: nowrap;
-}
-
-.results-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.filter-select-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.filter-icon {
-  position: absolute;
-  left: 7px;
-  width: 12px;
-  height: 12px;
-  color: #475569;
-  pointer-events: none;
-}
-
-.filter-select {
-  appearance: auto;
-  background: #ffffff;
-  border: 1px solid #cbd5e1;
-  border-radius: 999px;
-  padding: 3px 6px 3px 22px;
-  font-size: 11px;
-  font-weight: 800;
-  color: #334155;
-  outline: none;
-  cursor: pointer;
-}
-
-.filter-select:focus {
-  border-color: #2563eb;
-}
-
-.btn-mini-primary {
-  border: none;
-  background: #eff6ff;
-  color: #1d4ed8;
-  border: 1px solid #bfdbfe;
-  font-size: 11px;
-  font-weight: 800;
-  padding: 3px 9px;
-  border-radius: 999px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.btn-mini-primary:hover:not(:disabled) {
-  background: #dbeafe;
-}
-
-.btn-mini-primary:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.results-list {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.word-card {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  padding: 9px 11px;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-}
-
-.word-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.word-title-wrap {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.word-term {
-  font-size: 14px;
-  font-weight: 900;
-  color: #0f172a;
-}
-
-.badge-pos {
-  font-size: 10px;
-  font-weight: 700;
-  color: #475569;
-  background: #f1f5f9;
-  border: 1px solid #e2e8f0;
-  padding: 1px 6px;
-  border-radius: 999px;
-}
-
-.badge-cefr {
-  font-size: 10px;
-  font-weight: 800;
-  color: #1d4ed8;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  padding: 1px 6px;
-  border-radius: 999px;
-}
-
-.add-word-btn {
-  border: none;
-  border-radius: 8px;
-  padding: 4px 9px;
-  font-size: 11px;
-  font-weight: 800;
-  background: #2563eb;
-  color: #ffffff;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.add-word-btn:hover:not(:disabled) {
-  background: #1d4ed8;
-}
-
-.add-word-btn.added {
-  background: #059669;
-  color: #ffffff;
-  cursor: default;
-}
-
-.word-meaning {
-  font-size: 12.5px;
-  font-weight: 800;
-  color: #1e293b;
-  margin-top: 4px;
-}
-
-.word-nuance {
-  font-size: 11px;
-  color: #64748b;
-  margin-top: 2px;
-  line-height: 1.35;
-}
-
-.word-snippet {
-  font-size: 10px;
-  color: #64748b;
-  background: #f8fafc;
-  border-left: 2px solid #cbd5e1;
-  padding: 3px 6px;
-  margin-top: 5px;
-  border-radius: 0 6px 6px 0;
-  font-style: italic;
-  line-height: 1.35;
-}
-</file>
-
-<file path="src/types/index.ts">
-import type { Card as FSRSCard, Grade } from 'ts-fsrs';
-
-export type ReviewRating = Grade;
-
-export type TTSProvider = 'web-speech' | 'gemini-tts' | 'elevenlabs';
-
-export interface Deck {
-  id: string;
-  name: string;
-  description: string;
-  color: string;
-  icon: string;
-  createdAt: string;
-  notebookId?: string;
-}
-
-export interface Flashcard {
-  id: string;
-  deckId?: string; 
-  term: string;
-  definition: string;
-  ttsProvider: TTSProvider;
-  frontAudioUrl?: string;
-  backAudioUrl?: string;
-  fsrs: FSRSCard;
-  createdAt: string;
-  notebookId?: string;
-}
-
-export interface ReviewHistory {
-  id: string;
-  cardId: string;
-  deckId: string;
-  rating: ReviewRating;
-  reviewedAt: string;
-}
-
-export interface DailyUsageStat {
-  opens: number;
-  seconds: number;
-}
-
-export interface AppSettings {
-  elevenlabsApiKey: string;
-  elevenlabsVoiceId: string;
-  llmProvider?: 'gemini';
-  geminiApiKey?: string;
-  speechRate: number;
-  autoPlayTTS: boolean;
-  enableFrontTTS: boolean;
-  enableBackTTS: boolean;
-  requestRetention: number;
-  maximumInterval: number;
-  newCardsPerDay: number;
-  notifyEnabled: boolean;
-  notifyAutoAccumulate: boolean;
-  notifyMinDueCards: number;
-  notifyTimes: string[];
-  notifyMaxPerDay: number;
-  usageStats?: Record<string, DailyUsageStat>;
-}
-
-export type TabType = 'study' | 'story' | 'add' | 'settings';
-export type StudyModeType = 'passive' | 'active';
-
-export type StoryLengthType = number;
-export type StoryThemeType =
-  | 'daily'
-  | 'business'
-  | 'dialogue'
-  | 'mystery'
-  | 'technology'
-  | 'medicine'
-  | 'biology'
-  | 'earth_space'
-  | 'social_science'
-  | 'humanities'
-  | 'law_politics'
-  | 'news_opinion'
-  | 'culture_media'
-  | 'urban_design';
-export type StoryCefrLevelType = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
-export type StorySyntaxType = 'simple' | 'standard' | 'complex';
-
-export type StoryModelType =
-  | 'gemini-3.5-flash-lite'
-  | 'gemini-3.8-flash'
-  | 'gemini-4-hydrogen';
-
-export type StoryTTSProviderType = TTSProvider;
-
-export type SyntaxRole = 'S' | 'V' | 'O' | 'C' | 'M';
-
-export interface SyntaxNode {
-  role?: SyntaxRole;
-  text?: string;
-  children?: SyntaxNode[];
-}
-
-export interface StorySentence {
-  en: string;
-  ja: string;
-  syntaxNodes?: SyntaxNode[];
-}
-
-export interface WordTiming {
-  word: string;
-  sentenceIdx: number;
-  start: number;
-  end: number;
-}
-
-export interface StoryComprehensionQuestion {
-  questionJa: string;
-  options: string[];
-  correctIndex: number;
-  explanationJa: string;
-}
-
-export interface GeneratedStory {
-  id: string;
-  titleEn: string;
-  titleJa: string;
-  sentences: StorySentence[];
-  usedTerms: string[];
-  model: StoryModelType;
-  length: StoryLengthType;
-  cefrLevel?: StoryCefrLevelType;
-  ttsProvider: StoryTTSProviderType;
-  audioUrl?: string;
-  wordTimings?: WordTiming[];
-  lookedUpWords?: string[];
-  totalWordCount?: number;
-  uniqueWordCount?: number;
-  comprehensionRate?: number;
-  wpmMode?: boolean;
-  measuredWpm?: number;
-  readingSeconds?: number;
-  comprehensionQuestions?: StoryComprehensionQuestion[];
-  quizCorrectCount?: number;
-  readAt?: string;
-  createdAt: string;
-  notebookId?: string;
-}
-
-export interface DictionaryEntry {
-  word: string;
-  displayWord: string;
-  partOfSpeech: string;
-  cefr?: StoryCefrLevelType;
-  meaningJa: string;
-  nuanceJa: string;
-  createdAt: string;
-}
-
-export type WritingWordLimitType = 'none' | '30-50' | '80-120' | '150-200';
-
-export interface WritingTargetWord {
-  id: string;
-  deckId: string;
-  term: string;
-  definition: string;
-}
-
-export interface WritingPrompt {
-  id: string;
-  topicType: string;
-  promptEn: string;
-  promptJa: string;
-  targetWords: WritingTargetWord[];
-  wordLimit: WritingWordLimitType;
-  createdAt: string;
-}
-
-export interface WritingCorrectionPoint {
-  original: string;
-  corrected: string;
-  category: 'grammar' | 'vocabulary' | 'naturalness' | 'structure';
-  explanationJa: string;
-}
-
-export interface WritingFeedback {
-  score: number;
-  wordCount: number;
-  isWithinWordLimit: boolean;
-  overallCommentJa: string;
-  correctedFullText: string;
-  corrections: WritingCorrectionPoint[];
-  modelAnswerEn: string;
-  modelAnswerJa: string;
-}
-</file>
-
-<file path="extension/popup.html">
-<!DOCTYPE html>
-<html lang="ja">
-<head>
-  <meta charset="UTF-8" />
-  <title>Tangoist Clipper</title>
-  <link rel="stylesheet" href="popup.css" />
-</head>
-<body>
-  <div class="app">
-    <!-- 設定ビュー -->
-    <section id="settingsView" class="panel hidden">
-      <div class="section-title">Tangoist 連携設定</div>
-      <p class="help-text">
-        ブラウザの別タブでログイン済みの <strong>Tangoist</strong> を開いた状態で下のボタンを押すと、認証情報とGemini APIキーを自動取得できます。
-      </p>
-      <button id="autoSyncBtn" class="btn btn-dark btn-full">
-        🔄 開いている Tangoist タブから自動取得
-      </button>
-
-      <div id="syncStatusMsg" class="status-msg hidden"></div>
-
-      <div class="divider"></div>
-
-      <div class="field">
-        <label for="supabaseUrlInput">Supabase URL</label>
-        <input id="supabaseUrlInput" type="text" placeholder="https://xxxx.supabase.co" />
-      </div>
-
-      <div class="field">
-        <label for="supabaseAnonKeyInput">Supabase Anon Key (.env の値)</label>
-        <input id="supabaseAnonKeyInput" type="password" placeholder="eyJhbGci... または sb_publishable_..." />
-      </div>
-
-      <div class="field">
-        <label for="geminiKeyInput">Gemini API Key</label>
-        <input id="geminiKeyInput" type="password" placeholder="AIzaSy..." />
-      </div>
-
-      <div class="field">
-        <label for="geminiModelSelect">抽出モデル</label>
-        <select id="geminiModelSelect">
-          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (高速・推奨)</option>
-          <option value="gemini-3.8-flash">gemini-3.8-flash</option>
-          <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
-          <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-        </select>
-      </div>
-
-      <div class="account-box" id="accountBox">未ログイン（Tangoistタブから自動取得してください）</div>
-
-      <div class="row-actions">
-        <button id="closeSettingsBtn" class="btn btn-outline">戻る</button>
-        <button id="saveSettingsBtn" class="btn btn-primary">設定を保存して同期</button>
-      </div>
-    </section>
-
-    <!-- メインビュー -->
-    <main id="mainView" class="main-view">
-      <!-- 上部固定コントロールエリア -->
-      <div class="main-controls">
-        <!-- 1. フォルダ選択ドロップダウン ＋ 設定ボタン -->
-        <div class="top-row">
-          <select id="deckSelect" class="select-input flex-1" title="追加先フォルダ">
-            <option value="">デッキを読み込み中...</option>
-          </select>
-          <button id="toggleSettingsBtn" class="icon-btn" type="button" title="連携設定">⚙️</button>
-        </div>
-
-        <!-- 2. 対象ページ(URL) -->
-        <div id="activeTabBar" class="active-tab-bar">
-          <div id="activeTabTitle" class="active-tab-title">タブを取得中...</div>
-          <div id="activeTabUrl" class="active-tab-url">-</div>
-        </div>
-
-        <!-- 3. 抽出ボタン -->
-        <button id="scanPageBtn" class="btn btn-primary btn-full scan-btn">
-          ✨ 未知語を抽出
-        </button>
-
-        <!-- エラー表示 -->
-        <div id="mainErrorBox" class="error-box hidden"></div>
-
-        <!-- 抽出結果ヘッダー：件数・フィルタードロップダウン・一括追加を1行に配置 -->
-        <div id="resultsHeader" class="results-header hidden">
-          <span id="resultsCountText" class="results-count">0語</span>
-          <div class="results-actions">
-            <div class="filter-select-wrap" title="CEFRレベルで絞り込み">
-              <svg class="filter-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
-              </svg>
-              <select id="cefrFilterSelect" class="filter-select" aria-label="CEFRフィルター">
-                <option value="ALL">すべて</option>
-                <option value="B1">B1</option>
-                <option value="B2">B2</option>
-                <option value="C1">C1</option>
-                <option value="C2">C2</option>
-              </select>
-            </div>
-            <button id="addAllBtn" class="btn-mini-primary" type="button">すべて追加</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- 4. ここだけがスクロールする単語リスト領域 -->
-      <div class="results-scroll">
-        <div id="loadingBox" class="loading-box hidden">
-          <div class="spinner"></div>
-          <p id="loadingText">既習語を除外して解析中...</p>
-        </div>
-        <div id="resultsList" class="results-list"></div>
-      </div>
-    </main>
-  </div>
-
-    <script src="shared.js"></script>
-  <script src="popup.js"></script>
-</body>
-</html>
-</file>
-
 <file path="src/services/storyService.ts">
 import type {
   AppSettings,
@@ -10734,6 +10009,832 @@ export function calculateStoryComprehensionRate(story: GeneratedStory): {
 }
 </file>
 
+<file path="src/types/index.ts">
+import type { Card as FSRSCard, Grade } from 'ts-fsrs';
+
+export type ReviewRating = Grade;
+
+export type TTSProvider = 'web-speech' | 'gemini-tts' | 'elevenlabs';
+
+export interface Deck {
+  id: string;
+  name: string;
+  description: string;
+  color: string;
+  icon: string;
+  createdAt: string;
+  notebookId?: string;
+}
+
+export interface Flashcard {
+  id: string;
+  deckId?: string; 
+  term: string;
+  definition: string;
+  ttsProvider: TTSProvider;
+  frontAudioUrl?: string;
+  backAudioUrl?: string;
+  fsrs: FSRSCard;
+  createdAt: string;
+  notebookId?: string;
+}
+
+export interface ReviewHistory {
+  id: string;
+  cardId: string;
+  deckId: string;
+  rating: ReviewRating;
+  reviewedAt: string;
+}
+
+export interface DailyUsageStat {
+  opens: number;
+  seconds: number;
+}
+
+export interface AppSettings {
+  elevenlabsApiKey: string;
+  elevenlabsVoiceId: string;
+  llmProvider?: 'gemini';
+  geminiApiKey?: string;
+  speechRate: number;
+  autoPlayTTS: boolean;
+  enableFrontTTS: boolean;
+  enableBackTTS: boolean;
+  requestRetention: number;
+  maximumInterval: number;
+  newCardsPerDay: number;
+  notifyEnabled: boolean;
+  notifyAutoAccumulate: boolean;
+  notifyMinDueCards: number;
+  notifyTimes: string[];
+  notifyMaxPerDay: number;
+  usageStats?: Record<string, DailyUsageStat>;
+}
+
+export type TabType = 'study' | 'story' | 'add' | 'settings';
+export type StudyModeType = 'passive' | 'active';
+
+export type StoryLengthType = number;
+export type StoryThemeType =
+  | 'daily'
+  | 'business'
+  | 'dialogue'
+  | 'mystery'
+  | 'technology'
+  | 'medicine'
+  | 'biology'
+  | 'earth_space'
+  | 'social_science'
+  | 'humanities'
+  | 'law_politics'
+  | 'news_opinion'
+  | 'culture_media'
+  | 'urban_design';
+export type StoryCefrLevelType = 'A1' | 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
+export type StorySyntaxType = 'simple' | 'standard' | 'complex';
+
+export type StoryModelType =
+  | 'gemini-3.5-flash-lite'
+  | 'gemini-3.8-flash'
+  | 'gemini-4-hydrogen';
+
+export type StoryTTSProviderType = TTSProvider;
+
+export type SyntaxRole = 'S' | 'V' | 'O' | 'C' | 'M';
+
+export interface SyntaxNode {
+  role?: SyntaxRole;
+  text?: string;
+  children?: SyntaxNode[];
+}
+
+export interface StorySentence {
+  en: string;
+  ja: string;
+  syntaxNodes?: SyntaxNode[];
+}
+
+export interface WordTiming {
+  word: string;
+  sentenceIdx: number;
+  start: number;
+  end: number;
+}
+
+export interface StoryComprehensionQuestion {
+  questionJa: string;
+  options: string[];
+  correctIndex: number;
+  explanationJa: string;
+}
+
+export interface GeneratedStory {
+  id: string;
+  titleEn: string;
+  titleJa: string;
+  sentences: StorySentence[];
+  usedTerms: string[];
+  model: StoryModelType;
+  length: StoryLengthType;
+  cefrLevel?: StoryCefrLevelType;
+  ttsProvider: StoryTTSProviderType;
+  audioUrl?: string;
+  wordTimings?: WordTiming[];
+  lookedUpWords?: string[];
+  totalWordCount?: number;
+  uniqueWordCount?: number;
+  comprehensionRate?: number;
+  wpmMode?: boolean;
+  measuredWpm?: number;
+  readingSeconds?: number;
+  comprehensionQuestions?: StoryComprehensionQuestion[];
+  quizCorrectCount?: number;
+  readAt?: string;
+  createdAt: string;
+  notebookId?: string;
+}
+
+export interface DictionaryEntry {
+  word: string;
+  displayWord: string;
+  partOfSpeech: string;
+  cefr?: StoryCefrLevelType;
+  meaningJa: string;
+  nuanceJa: string;
+  createdAt: string;
+}
+
+export type WritingWordLimitType = 'none' | '30-50' | '80-120' | '150-200';
+
+export interface WritingTargetWord {
+  id: string;
+  deckId: string;
+  term: string;
+  definition: string;
+}
+
+export interface WritingPrompt {
+  id: string;
+  topicType: string;
+  promptEn: string;
+  promptJa: string;
+  targetWords: WritingTargetWord[];
+  wordLimit: WritingWordLimitType;
+  createdAt: string;
+}
+
+export interface WritingCorrectionPoint {
+  original: string;
+  corrected: string;
+  category: 'grammar' | 'vocabulary' | 'naturalness' | 'structure';
+  explanationJa: string;
+}
+
+export interface WritingFeedback {
+  score: number;
+  wordCount: number;
+  isWithinWordLimit: boolean;
+  overallCommentJa: string;
+  correctedFullText: string;
+  corrections: WritingCorrectionPoint[];
+  modelAnswerEn: string;
+  modelAnswerJa: string;
+}
+</file>
+
+<file path="extension/popup.css">
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  width: 100%;
+  height: 100vh;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  background-color: #f8fafc;
+  color: #0f172a;
+  overflow: hidden;
+}
+
+.app {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px 0;
+  overflow: hidden;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.flex-1 {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 1行目：ドロップダウン ＋ 設定ボタン */
+.top-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.icon-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  border-radius: 8px;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.icon-btn:hover {
+  background: #e2e8f0;
+}
+
+/* 設定ビューは全体スクロール */
+#settingsView {
+  overflow-y: auto;
+  margin-bottom: 12px;
+}
+
+/* メインビュー：上部固定＋下部リストのみスクロール */
+.main-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.main-controls {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.results-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-top: 6px;
+  padding-bottom: 14px;
+}
+
+.panel {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 10px;
+}
+
+/* 対象ページ(URL)表示バー */
+.active-tab-bar {
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 5px 9px;
+}
+
+.active-tab-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.active-tab-url {
+  font-size: 10px;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+}
+
+.section-title {
+  font-size: 13px;
+  font-weight: 800;
+  margin-bottom: 6px;
+}
+
+.help-text {
+  font-size: 11px;
+  color: #64748b;
+  line-height: 1.5;
+  margin-bottom: 10px;
+}
+
+.divider {
+  height: 1px;
+  background: #f1f5f9;
+  margin: 12px 0;
+}
+
+.field {
+  margin-bottom: 9px;
+}
+
+.field label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  margin-bottom: 4px;
+}
+
+.field input, .field select, .select-input {
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f172a;
+  outline: none;
+  height: 32px;
+}
+
+.field input:focus, .field select:focus, .select-input:focus {
+  border-color: #2563eb;
+}
+
+.btn {
+  border: none;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.08s ease, background-color 0.15s ease;
+}
+
+.btn:active {
+  transform: scale(0.98);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-full {
+  width: 100%;
+}
+
+.btn-primary {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.btn-dark {
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.btn-dark:hover:not(:disabled) {
+  background: #1e293b;
+}
+
+.btn-outline {
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+}
+
+.scan-btn {
+  padding: 9px 12px;
+  font-size: 12.5px;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.18);
+}
+
+.account-box {
+  font-size: 11px;
+  background: #f1f5f9;
+  color: #334155;
+  padding: 8px 10px;
+  border-radius: 8px;
+  margin: 10px 0;
+  word-break: break-all;
+}
+
+.row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.status-msg {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.status-ok {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.status-err {
+  background: #fff1f2;
+  color: #be123c;
+  border: 1px solid #fecdd3;
+}
+
+.error-box {
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  color: #be123c;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.loading-box {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 20px 12px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #475569;
+}
+
+.spinner {
+  width: 22px;
+  height: 22px;
+  border: 3px solid #dbeafe;
+  border-top-color: #2563eb;
+  border-radius: 50%;
+  margin: 0 auto 8px;
+  animation: spin 0.75s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* 抽出結果ヘッダー（1行：件数 ＋ フィルター ＋ 一括追加） */
+.results-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 2px 5px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.results-count {
+  font-size: 11px;
+  font-weight: 800;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.results-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.filter-select-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.filter-icon {
+  position: absolute;
+  left: 7px;
+  width: 12px;
+  height: 12px;
+  color: #475569;
+  pointer-events: none;
+}
+
+.filter-select {
+  appearance: auto;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  padding: 3px 6px 3px 22px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #334155;
+  outline: none;
+  cursor: pointer;
+}
+
+.filter-select:focus {
+  border-color: #2563eb;
+}
+
+.btn-mini-primary {
+  border: none;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-mini-primary:hover:not(:disabled) {
+  background: #dbeafe;
+}
+
+.btn-mini-primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.results-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.word-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 9px 11px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.word-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.word-title-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.word-term {
+  font-size: 14px;
+  font-weight: 900;
+  color: #0f172a;
+}
+
+.badge-pos {
+  font-size: 10px;
+  font-weight: 700;
+  color: #475569;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.badge-cefr {
+  font-size: 10px;
+  font-weight: 800;
+  color: #1d4ed8;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.add-word-btn {
+  border: none;
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 800;
+  background: #2563eb;
+  color: #ffffff;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.add-word-btn:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.add-word-btn.added {
+  background: #059669;
+  color: #ffffff;
+  cursor: default;
+}
+
+.word-meaning {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #1e293b;
+  margin-top: 4px;
+}
+
+.word-nuance {
+  font-size: 11px;
+  color: #64748b;
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
+.word-snippet {
+  font-size: 10px;
+  color: #64748b;
+  background: #f8fafc;
+  border-left: 2px solid #cbd5e1;
+  padding: 3px 6px;
+  margin-top: 5px;
+  border-radius: 0 6px 6px 0;
+  font-style: italic;
+  line-height: 1.35;
+}
+
+.chunk-progress-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.btn-mini-danger {
+  border: 1px solid #fecdd3;
+  background: #fff1f2;
+  color: #be123c;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-mini-danger:hover {
+  background: #ffe4e6;
+}
+</file>
+
+<file path="extension/popup.html">
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>Tangoist Clipper</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- 設定ビュー -->
+    <section id="settingsView" class="panel hidden">
+      <div class="section-title">Tangoist 連携設定</div>
+      <p class="help-text">
+        ブラウザの別タブでログイン済みの <strong>Tangoist</strong> を開いた状態で下のボタンを押すと、認証情報とGemini APIキーを自動取得できます。
+      </p>
+      <button id="autoSyncBtn" class="btn btn-dark btn-full">
+        🔄 開いている Tangoist タブから自動取得
+      </button>
+
+      <div id="syncStatusMsg" class="status-msg hidden"></div>
+
+      <div class="divider"></div>
+
+      <div class="field">
+        <label for="supabaseUrlInput">Supabase URL</label>
+        <input id="supabaseUrlInput" type="text" placeholder="https://xxxx.supabase.co" />
+      </div>
+
+      <div class="field">
+        <label for="supabaseAnonKeyInput">Supabase Anon Key (.env の値)</label>
+        <input id="supabaseAnonKeyInput" type="password" placeholder="eyJhbGci... または sb_publishable_..." />
+      </div>
+
+      <div class="field">
+        <label for="geminiKeyInput">Gemini API Key</label>
+        <input id="geminiKeyInput" type="password" placeholder="AIzaSy..." />
+      </div>
+
+      <div class="field">
+        <label for="geminiModelSelect">抽出モデル</label>
+        <select id="geminiModelSelect">
+          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (高速・推奨)</option>
+          <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+          <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+          <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+        </select>
+      </div>
+
+      <div class="account-box" id="accountBox">未ログイン（Tangoistタブから自動取得してください）</div>
+
+      <div class="row-actions">
+        <button id="closeSettingsBtn" class="btn btn-outline">戻る</button>
+        <button id="saveSettingsBtn" class="btn btn-primary">設定を保存して同期</button>
+      </div>
+    </section>
+
+    <!-- メインビュー -->
+    <main id="mainView" class="main-view">
+      <!-- 上部固定コントロールエリア -->
+      <div class="main-controls">
+        <!-- 1. フォルダ選択ドロップダウン ＋ 設定ボタン -->
+        <div class="top-row">
+          <select id="deckSelect" class="select-input flex-1" title="追加先フォルダ">
+            <option value="">デッキを読み込み中...</option>
+          </select>
+          <button id="toggleSettingsBtn" class="icon-btn" type="button" title="連携設定">⚙️</button>
+        </div>
+
+        <!-- 2. 対象ページ(URL) -->
+        <div id="activeTabBar" class="active-tab-bar">
+          <div id="activeTabTitle" class="active-tab-title">タブを取得中...</div>
+          <div id="activeTabUrl" class="active-tab-url">-</div>
+        </div>
+
+        <!-- 3. 抽出ボタン -->
+        <button id="scanPageBtn" class="btn btn-primary btn-full scan-btn">
+          ✨ 未知語を抽出
+        </button>
+
+        <!-- エラー表示 -->
+        <div id="mainErrorBox" class="error-box hidden"></div>
+
+        <!-- チャンク抽出の進捗バー -->
+        <div id="chunkProgressBar" class="chunk-progress-bar hidden">
+          <span id="chunkProgressText">解析中: 0 / 0</span>
+          <button id="stopScanBtn" class="btn-mini-danger" type="button">停止</button>
+        </div>
+
+        <!-- 抽出結果ヘッダー：件数・フィルタードロップダウン・一括追加を1行に配置 -->
+        <div id="resultsHeader" class="results-header hidden">
+          <span id="resultsCountText" class="results-count">0語</span>
+          <div class="results-actions">
+            <div class="filter-select-wrap" title="CEFRレベルで絞り込み">
+              <svg class="filter-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+              </svg>
+              <select id="cefrFilterSelect" class="filter-select" aria-label="CEFRフィルター">
+                <option value="ALL">すべて</option>
+                <option value="B1">B1</option>
+                <option value="B2">B2</option>
+                <option value="C1">C1</option>
+                <option value="C2">C2</option>
+              </select>
+            </div>
+            <button id="addAllBtn" class="btn-mini-primary" type="button">すべて追加</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. ここだけがスクロールする単語リスト領域 -->
+      <div class="results-scroll">
+        <div id="loadingBox" class="loading-box hidden">
+          <div class="spinner"></div>
+          <p id="loadingText">既習語を除外して解析中...</p>
+        </div>
+        <div id="resultsList" class="results-list"></div>
+      </div>
+    </main>
+  </div>
+
+    <script src="shared.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
+</file>
+
 <file path="extension/popup.js">
 // Tangoist Clipper - Side Panel Script (Manifest V3 / Vanilla JS)
 // 共通処理は shared.js を読み込み済み
@@ -10757,6 +10858,17 @@ let state = {
 };
 
 let activeCefrFilter = 'ALL';
+let isScanCancelled = false;
+let currentScanSessionId = 0;
+
+// 途中再開用の状態
+let scanProgress = {
+  url: '',
+  title: '',
+  chunks: [],
+  nextIndex: 0,
+  seenNorms: [],
+};
 
 const els = {
   toggleSettingsBtn: document.getElementById('toggleSettingsBtn'),
@@ -10783,6 +10895,9 @@ const els = {
   resultsCountText: document.getElementById('resultsCountText'),
   addAllBtn: document.getElementById('addAllBtn'),
   resultsList: document.getElementById('resultsList'),
+  chunkProgressBar: document.getElementById('chunkProgressBar'),
+  chunkProgressText: document.getElementById('chunkProgressText'),
+  stopScanBtn: document.getElementById('stopScanBtn'),
 };
 
 async function loadState() {
@@ -10867,6 +10982,17 @@ function setMainError(msg) {
   }
   els.mainErrorBox.textContent = msg;
   els.mainErrorBox.classList.remove('hidden');
+}
+
+function setChunkProgress(visible, text = '') {
+  if (!els.chunkProgressBar || !els.chunkProgressText) return;
+  if (!visible) {
+    els.chunkProgressBar.classList.add('hidden');
+    els.chunkProgressText.textContent = '';
+    return;
+  }
+  els.chunkProgressText.textContent = text;
+  els.chunkProgressBar.classList.remove('hidden');
 }
 
 async function autoSyncFromTangoistTab() {
@@ -11057,10 +11183,20 @@ function collectRelevantKnownWords(pageText, knownWords) {
   return relevant.slice(0, 400);
 }
 
+function updateScanButtonLabel() {
+  if (
+    scanProgress.chunks.length > 0 &&
+    scanProgress.nextIndex > 0 &&
+    scanProgress.nextIndex < scanProgress.chunks.length
+  ) {
+    els.scanPageBtn.textContent = `▶ 続きから抽出 (${scanProgress.nextIndex + 1}/${scanProgress.chunks.length})`;
+  } else {
+    els.scanPageBtn.textContent = '✨ 未知語を抽出';
+  }
+}
+
 async function handleScanPage() {
   setMainError('');
-  els.resultsHeader.classList.add('hidden');
-  els.resultsList.innerHTML = '';
 
   if (!state.geminiApiKey || !state.supabaseUrl || !state.accessToken) {
     showView('settings');
@@ -11068,12 +11204,14 @@ async function handleScanPage() {
     return;
   }
 
+  const sessionId = ++currentScanSessionId;
+  isScanCancelled = false;
   els.scanPageBtn.disabled = true;
-  els.loadingBox.classList.remove('hidden');
-  els.loadingText.textContent = 'ページ本文とTangoistの既習語を照合中...';
 
   try {
     if (state.knownWords.length === 0 || state.decks.length === 0) {
+      els.loadingBox.classList.remove('hidden');
+      els.loadingText.textContent = 'Tangoistの既習語を同期中...';
       await syncSupabaseData();
     }
 
@@ -11086,42 +11224,109 @@ async function handleScanPage() {
       throw new Error('このページではテキストを抽出できません。英語のWeb記事を開いて実行してください。');
     }
 
-    const injected = await chrome.scripting.executeScript({
-      target: { tabId: activeTab.id },
-      files: ['content.js'],
-    });
+    const currentUrl = activeTab.url || '';
+    const isResume =
+      scanProgress.url === currentUrl &&
+      scanProgress.chunks.length > 0 &&
+      scanProgress.nextIndex > 0 &&
+      scanProgress.nextIndex < scanProgress.chunks.length;
 
-    const pageData = injected && injected[0] && injected[0].result;
-    if (!pageData || !pageData.text || pageData.text.trim().length < 2) {
-      throw new Error('ページから英文テキストを取得できませんでした。');
-    }
+    let chunks;
+    let pageTitle;
+    let startIndex;
+    let seenNormSet;
 
-    const knownSet = new Set(state.knownWords);
+    if (isResume) {
+      chunks = scanProgress.chunks;
+      pageTitle = scanProgress.title;
+      startIndex = scanProgress.nextIndex;
+      seenNormSet = new Set(scanProgress.seenNorms);
+      els.loadingBox.classList.add('hidden');
+      setChunkProgress(true, `再開中: ${startIndex + 1} / ${chunks.length} セクション`);
+    } else {
+      els.resultsHeader.classList.add('hidden');
+      els.resultsList.innerHTML = '';
+      setChunkProgress(false);
+      els.loadingBox.classList.remove('hidden');
+      els.loadingText.textContent = 'ページ本文とTangoistの既習語を照合中...';
 
-    if (pageData.mode === 'word') {
-      els.loadingText.textContent = `選択中の「${pageData.text}」をAI辞書で解析中...`;
-      const item = await lookupWordWithGeminiShared(
-        state,
-        pageData.text,
-        pageData.contextSentence || ''
-      );
-      state.extractedItems = [item];
+      const injected = await chrome.scripting.executeScript({
+        target: { tabId: activeTab.id },
+        files: ['content.js'],
+      });
+
+      const pageData = injected && injected[0] && injected[0].result;
+      if (!pageData || !pageData.text || pageData.text.trim().length < 2) {
+        throw new Error('ページから英文テキストを取得できませんでした。');
+      }
+
+      if (pageData.mode === 'word') {
+        els.loadingText.textContent = `選択中の「${pageData.text}」をAI辞書で解析中...`;
+        const item = await lookupWordWithGeminiShared(
+          state,
+          pageData.text,
+          pageData.contextSentence || ''
+        );
+        if (sessionId !== currentScanSessionId) return;
+        state.extractedItems = [item];
+        activeCefrFilter = 'ALL';
+        els.cefrFilterSelect.value = 'ALL';
+        scanProgress = { url: '', title: '', chunks: [], nextIndex: 0, seenNorms: [] };
+        renderExtractedItems();
+        return;
+      }
+
+      chunks =
+        Array.isArray(pageData.chunks) && pageData.chunks.length > 0
+          ? pageData.chunks
+          : [pageData.text];
+      pageTitle = pageData.title || '';
+      startIndex = 0;
+      seenNormSet = new Set();
+
+      state.extractedItems = [];
       activeCefrFilter = 'ALL';
       els.cefrFilterSelect.value = 'ALL';
-      renderExtractedItems();
-      return;
+
+      scanProgress = {
+        url: currentUrl,
+        title: pageTitle,
+        chunks,
+        nextIndex: 0,
+        seenNorms: [],
+      };
     }
 
-    const relevantKnown = collectRelevantKnownWords(pageData.text, state.knownWords);
-    els.loadingText.textContent = '既習語を除外して重要語を抽出中...';
+    const knownSet = new Set(state.knownWords || []);
+    const perChunkMax = chunks.length > 1 ? 15 : FIXED_MAX_WORDS;
 
-    const systemPrompt = `あなたは英語語彙習得の専門家です。
-与えられた英語記事のテキストから、学習価値のある未知語・重要語彙・熟語（CEFR B1〜C2）を最大 ${FIXED_MAX_WORDS} 個まで幅広くピックアップし、Tangoist単語帳用のJSONデータを生成してください。
+    for (let i = startIndex; i < chunks.length; i++) {
+      if (isScanCancelled || sessionId !== currentScanSessionId) {
+        setChunkProgress(true, `停止済み: ${i} / ${chunks.length} セクション完了`);
+        break;
+      }
+
+      // 連続アクセスによる429/503を避けるため少し間隔を空ける
+      if (i > startIndex) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      }
+
+      const chunkText = chunks[i];
+      const relevantKnown = collectRelevantKnownWords(chunkText, state.knownWords);
+
+      if (i === 0) {
+        els.loadingText.textContent = `セクション 1 / ${chunks.length} を解析中...`;
+      } else {
+        setChunkProgress(true, `裏で解析中: ${i + 1} / ${chunks.length} セクション`);
+      }
+
+      const systemPrompt = `あなたは英語語彙習得の専門家です。
+与えられた英語記事の一部（セクション）から、学習価値のある未知語・重要語彙・熟語（CEFR B1〜C2）を最大 ${perChunkMax} 個まで抽出し、Tangoist単語帳用のJSONデータを生成してください。
 
 【厳守ルール】
-1. 簡単すぎる基礎語（A1〜A2レベル）や固有名詞は除外し、B1〜C2の重要語・学術語・熟語を漏れなく選んでください。
+1. 簡単すぎる基礎語（A1〜A2レベル）や固有名詞は除外し、B1〜C2の重要語・学術語・熟語を選んでください。
 2. "displayWord" は必ず辞書の見出し語（動詞・名詞・形容詞などの原形）にしてください。
-3. 以下の【除外リスト（すでに単語帳に登録済みの単語）】に含まれる単語（およびその活用形）は絶対に選ばないでください。
+3. 以下の既習語リストおよび既に抽出済みの語（およびその活用形）は絶対に除外してください。
 4. "cefr" は "B1", "B2", "C1", "C2" のいずれかを正確に判定して入れてください。
 5. "meaningJa" は日本の学習者が暗記しやすい簡潔な日本語訳（2〜3個まで・カンマ区切り、最重要義を先頭）にしてください。
 6. "nuanceJa" はコアイメージや語法・ニュアンスの超簡潔な解説（40文字以内目安）にしてください。
@@ -11140,42 +11345,81 @@ async function handleScanPage() {
   ]
 }`;
 
-    const exclusionText =
-      relevantKnown.length > 0
-        ? `\n\n【除外リスト（すでに単語帳に登録済みの単語）】\n${relevantKnown.join(', ')}`
+      const alreadyExtractedList = Array.from(seenNormSet).slice(-120).join(', ');
+      const exclusionText =
+        relevantKnown.length > 0 ? `\n既習語（除外）: ${relevantKnown.join(', ')}` : '';
+      const alreadyText = alreadyExtractedList
+        ? `\n抽出済み（除外）: ${alreadyExtractedList}`
         : '';
 
-    const userPrompt = `記事タイトル: ${pageData.title}\n\n記事テキスト:\n${pageData.text}${exclusionText}`;
+      const userPrompt = `記事タイトル: ${pageTitle}
+セクション: ${i + 1} / ${chunks.length}${exclusionText}${alreadyText}
 
-    const parsed = await callGeminiJson(state, systemPrompt, userPrompt);
-    const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+本文:
+${chunkText}`;
 
-    const seen = new Set();
-    const filtered = [];
-    for (const item of rawItems) {
-      const norm = normalizeWord(item.displayWord);
-      if (!norm || seen.has(norm) || knownSet.has(norm)) continue;
-      seen.add(norm);
-      filtered.push({
-        displayWord: String(item.displayWord || norm).trim(),
-        partOfSpeech: String(item.partOfSpeech || '').trim(),
-        cefr: sanitizeCefr(item.cefr) || 'B2',
-        meaningJa: String(item.meaningJa || '').trim(),
-        nuanceJa: String(item.nuanceJa || '').trim(),
-        contextSnippet: String(item.contextSnippet || '').trim(),
-        alreadyKnown: false,
-      });
+      const parsed = await callGeminiJson(state, systemPrompt, userPrompt);
+      if (isScanCancelled || sessionId !== currentScanSessionId) {
+        setChunkProgress(true, `停止済み: ${i} / ${chunks.length} セクション完了`);
+        break;
+      }
+
+      const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+      let addedInChunk = 0;
+
+      for (const raw of rawItems) {
+        const displayWord = String(raw?.displayWord || '').trim();
+        const norm = normalizeWord(displayWord);
+        if (!norm || knownSet.has(norm) || seenNormSet.has(norm)) continue;
+
+        seenNormSet.add(norm);
+        state.extractedItems.push({
+          displayWord,
+          partOfSpeech: String(raw?.partOfSpeech || '').trim(),
+          cefr: sanitizeCefr(raw?.cefr) || 'B2',
+          meaningJa: String(raw?.meaningJa || '').trim(),
+          nuanceJa: String(raw?.nuanceJa || '').trim(),
+          contextSnippet: String(raw?.contextSnippet || '').trim(),
+          alreadyKnown: false,
+        });
+        addedInChunk++;
+      }
+
+      // 次回再開位置を保存
+      scanProgress.nextIndex = i + 1;
+      scanProgress.seenNorms = Array.from(seenNormSet);
+
+      if (i === 0) {
+        els.loadingBox.classList.add('hidden');
+        els.resultsHeader.classList.remove('hidden');
+      }
+
+      if (addedInChunk > 0 || i === 0) {
+        renderExtractedItems();
+      }
+
+      if (i === chunks.length - 1) {
+        setChunkProgress(true, `完了: ${chunks.length} / ${chunks.length} セクション`);
+      }
     }
-
-    state.extractedItems = filtered;
-    activeCefrFilter = 'ALL';
-    els.cefrFilterSelect.value = 'ALL';
-    renderExtractedItems();
   } catch (err) {
-    setMainError(err.message || '抽出中にエラーが発生しました。');
+    if (sessionId === currentScanSessionId) {
+      setMainError(err.message || '抽出中にエラーが発生しました。');
+      if (scanProgress.nextIndex > 0 && scanProgress.nextIndex < scanProgress.chunks.length) {
+        setChunkProgress(
+          true,
+          `一時停止: ${scanProgress.nextIndex} / ${scanProgress.chunks.length} 完了（抽出済み ${state.extractedItems.length}語）`
+        );
+      } else {
+        setChunkProgress(false);
+      }
+    }
   } finally {
-    els.loadingBox.classList.add('hidden');
-    els.scanPageBtn.disabled = false;
+    if (sessionId === currentScanSessionId) {
+      els.loadingBox.classList.add('hidden');
+      els.scanPageBtn.disabled = false;
+      updateScanButtonLabel();
+    }
   }
 }
 
@@ -11430,6 +11674,17 @@ els.deckSelect.addEventListener('change', async () => {
 });
 
 els.scanPageBtn.addEventListener('click', handleScanPage);
+
+if (els.stopScanBtn) {
+  els.stopScanBtn.addEventListener('click', () => {
+    isScanCancelled = true;
+    els.stopScanBtn.disabled = true;
+    els.chunkProgressText.textContent = '停止しています...';
+    setTimeout(() => {
+      els.stopScanBtn.disabled = false;
+    }, 800);
+  });
+}
 
 els.addAllBtn.addEventListener('click', async () => {
   const targets = getFilteredItems().filter((i) => !i.alreadyKnown);
