@@ -1,6 +1,7 @@
 // Tangoist Clipper - 共通ユーティリティ・認証・Gemini・Supabaseヘルパー
 
 const STORAGE_KEY = 'tangoist_clipper_config_v1';
+const RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
 
 function normalizeWord(raw) {
   return String(raw || '')
@@ -84,8 +85,10 @@ async function callGeminiJson(config, systemPrompt, userPrompt) {
   if (!apiKey) {
     throw new Error('Gemini API Key が未設定です。サイドパネルで設定してください。');
   }
-  const model = config.geminiModel || 'gemini-3.5-flash-lite';
+
+  const model = 'gemini-3.5-flash-lite';
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  const maxAttempts = 3;
 
   const makeBody = (withThinking) => {
     const generationConfig = { responseMimeType: 'application/json' };
@@ -99,27 +102,58 @@ async function callGeminiJson(config, systemPrompt, userPrompt) {
     });
   };
 
-  let res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: makeBody(true),
-  });
-  if (!res.ok && res.status === 400) {
-    res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: makeBody(false),
-    });
-  }
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API エラー (${res.status}): ${errText.slice(0, 180)}`);
+  let lastStatus = 0;
+  let lastErrText = '';
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      let res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: makeBody(true),
+      });
+
+      if (!res.ok && res.status === 400) {
+        res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: makeBody(false),
+        });
+      }
+
+      if (res.ok) {
+        const data = await res.json();
+        const parts = data.candidates?.[0]?.content?.parts || [];
+        const rawJson =
+          parts.find((p) => !p.thought && typeof p.text === 'string')?.text || '{}';
+        return JSON.parse(rawJson);
+      }
+
+      lastStatus = res.status;
+      lastErrText = await res.text();
+
+      if (!RETRYABLE_STATUS_CODES.has(res.status)) {
+        throw new Error(`Gemini API エラー (${res.status}): ${lastErrText.slice(0, 180)}`);
+      }
+    } catch (err) {
+      if (err?.message?.startsWith('Gemini API エラー')) {
+        throw err;
+      }
+      lastErrText = err?.message || 'ネットワークエラー';
+    }
+
+    if (attempt < maxAttempts) {
+      const waitMs = 1200 * attempt + Math.floor(Math.random() * 400);
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
   }
 
-  const data = await res.json();
-  const parts = data.candidates?.[0]?.content?.parts || [];
-  const rawJson = parts.find((p) => !p.thought && typeof p.text === 'string')?.text || '{}';
-  return JSON.parse(rawJson);
+  if (lastStatus === 429 || lastStatus === 503) {
+    throw new Error(
+      'gemini-3.5-flash-lite にアクセスが集中しています。数秒待って「続きから抽出」を押してください。'
+    );
+  }
+  throw new Error(`Gemini API エラー (${lastStatus}): ${lastErrText.slice(0, 180)}`);
 }
 
 const SINGLE_WORD_SYSTEM_PROMPT = `あなたは英語学習者向けの優れた英和辞典編集者です。

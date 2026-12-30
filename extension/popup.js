@@ -23,6 +23,15 @@ let activeCefrFilter = 'ALL';
 let isScanCancelled = false;
 let currentScanSessionId = 0;
 
+// 途中再開用の状態
+let scanProgress = {
+  url: '',
+  title: '',
+  chunks: [],
+  nextIndex: 0,
+  seenNorms: [],
+};
+
 const els = {
   toggleSettingsBtn: document.getElementById('toggleSettingsBtn'),
   settingsView: document.getElementById('settingsView'),
@@ -336,11 +345,20 @@ function collectRelevantKnownWords(pageText, knownWords) {
   return relevant.slice(0, 400);
 }
 
+function updateScanButtonLabel() {
+  if (
+    scanProgress.chunks.length > 0 &&
+    scanProgress.nextIndex > 0 &&
+    scanProgress.nextIndex < scanProgress.chunks.length
+  ) {
+    els.scanPageBtn.textContent = `▶ 続きから抽出 (${scanProgress.nextIndex + 1}/${scanProgress.chunks.length})`;
+  } else {
+    els.scanPageBtn.textContent = '✨ 未知語を抽出';
+  }
+}
+
 async function handleScanPage() {
   setMainError('');
-  els.resultsHeader.classList.add('hidden');
-  els.resultsList.innerHTML = '';
-  setChunkProgress(false);
 
   if (!state.geminiApiKey || !state.supabaseUrl || !state.accessToken) {
     showView('settings');
@@ -350,13 +368,12 @@ async function handleScanPage() {
 
   const sessionId = ++currentScanSessionId;
   isScanCancelled = false;
-
   els.scanPageBtn.disabled = true;
-  els.loadingBox.classList.remove('hidden');
-  els.loadingText.textContent = 'ページ本文とTangoistの既習語を照合中...';
 
   try {
     if (state.knownWords.length === 0 || state.decks.length === 0) {
+      els.loadingBox.classList.remove('hidden');
+      els.loadingText.textContent = 'Tangoistの既習語を同期中...';
       await syncSupabaseData();
     }
 
@@ -369,50 +386,91 @@ async function handleScanPage() {
       throw new Error('このページではテキストを抽出できません。英語のWeb記事を開いて実行してください。');
     }
 
-    const injected = await chrome.scripting.executeScript({
-      target: { tabId: activeTab.id },
-      files: ['content.js'],
-    });
+    const currentUrl = activeTab.url || '';
+    const isResume =
+      scanProgress.url === currentUrl &&
+      scanProgress.chunks.length > 0 &&
+      scanProgress.nextIndex > 0 &&
+      scanProgress.nextIndex < scanProgress.chunks.length;
 
-    const pageData = injected && injected[0] && injected[0].result;
-    if (!pageData || !pageData.text || pageData.text.trim().length < 2) {
-      throw new Error('ページから英文テキストを取得できませんでした。');
-    }
+    let chunks;
+    let pageTitle;
+    let startIndex;
+    let seenNormSet;
 
-    // 1単語選択時は従来の即時辞書モード
-    if (pageData.mode === 'word') {
-      els.loadingText.textContent = `選択中の「${pageData.text}」をAI辞書で解析中...`;
-      const item = await lookupWordWithGeminiShared(
-        state,
-        pageData.text,
-        pageData.contextSentence || ''
-      );
-      if (sessionId !== currentScanSessionId) return;
-      state.extractedItems = [item];
+    if (isResume) {
+      chunks = scanProgress.chunks;
+      pageTitle = scanProgress.title;
+      startIndex = scanProgress.nextIndex;
+      seenNormSet = new Set(scanProgress.seenNorms);
+      els.loadingBox.classList.add('hidden');
+      setChunkProgress(true, `再開中: ${startIndex + 1} / ${chunks.length} セクション`);
+    } else {
+      els.resultsHeader.classList.add('hidden');
+      els.resultsList.innerHTML = '';
+      setChunkProgress(false);
+      els.loadingBox.classList.remove('hidden');
+      els.loadingText.textContent = 'ページ本文とTangoistの既習語を照合中...';
+
+      const injected = await chrome.scripting.executeScript({
+        target: { tabId: activeTab.id },
+        files: ['content.js'],
+      });
+
+      const pageData = injected && injected[0] && injected[0].result;
+      if (!pageData || !pageData.text || pageData.text.trim().length < 2) {
+        throw new Error('ページから英文テキストを取得できませんでした。');
+      }
+
+      if (pageData.mode === 'word') {
+        els.loadingText.textContent = `選択中の「${pageData.text}」をAI辞書で解析中...`;
+        const item = await lookupWordWithGeminiShared(
+          state,
+          pageData.text,
+          pageData.contextSentence || ''
+        );
+        if (sessionId !== currentScanSessionId) return;
+        state.extractedItems = [item];
+        activeCefrFilter = 'ALL';
+        els.cefrFilterSelect.value = 'ALL';
+        scanProgress = { url: '', title: '', chunks: [], nextIndex: 0, seenNorms: [] };
+        renderExtractedItems();
+        return;
+      }
+
+      chunks =
+        Array.isArray(pageData.chunks) && pageData.chunks.length > 0
+          ? pageData.chunks
+          : [pageData.text];
+      pageTitle = pageData.title || '';
+      startIndex = 0;
+      seenNormSet = new Set();
+
+      state.extractedItems = [];
       activeCefrFilter = 'ALL';
       els.cefrFilterSelect.value = 'ALL';
-      renderExtractedItems();
-      return;
+
+      scanProgress = {
+        url: currentUrl,
+        title: pageTitle,
+        chunks,
+        nextIndex: 0,
+        seenNorms: [],
+      };
     }
 
-    const chunks =
-      Array.isArray(pageData.chunks) && pageData.chunks.length > 0
-        ? pageData.chunks
-        : [pageData.text];
-
     const knownSet = new Set(state.knownWords || []);
-    const seenNormSet = new Set();
-
-    state.extractedItems = [];
-    activeCefrFilter = 'ALL';
-    els.cefrFilterSelect.value = 'ALL';
-
     const perChunkMax = chunks.length > 1 ? 15 : FIXED_MAX_WORDS;
 
-    for (let i = 0; i < chunks.length; i++) {
+    for (let i = startIndex; i < chunks.length; i++) {
       if (isScanCancelled || sessionId !== currentScanSessionId) {
         setChunkProgress(true, `停止済み: ${i} / ${chunks.length} セクション完了`);
         break;
+      }
+
+      // 連続アクセスによる429/503を避けるため少し間隔を空ける
+      if (i > startIndex) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
       }
 
       const chunkText = chunks[i];
@@ -451,14 +509,12 @@ async function handleScanPage() {
 
       const alreadyExtractedList = Array.from(seenNormSet).slice(-120).join(', ');
       const exclusionText =
-        relevantKnown.length > 0
-          ? `\n既習語（除外）: ${relevantKnown.join(', ')}`
-          : '';
+        relevantKnown.length > 0 ? `\n既習語（除外）: ${relevantKnown.join(', ')}` : '';
       const alreadyText = alreadyExtractedList
         ? `\n抽出済み（除外）: ${alreadyExtractedList}`
         : '';
 
-      const userPrompt = `記事タイトル: ${pageData.title || ''}
+      const userPrompt = `記事タイトル: ${pageTitle}
 セクション: ${i + 1} / ${chunks.length}${exclusionText}${alreadyText}
 
 本文:
@@ -491,7 +547,10 @@ ${chunkText}`;
         addedInChunk++;
       }
 
-      // 1チャンク目が終わった時点でローディングを閉じ、リストを即表示
+      // 次回再開位置を保存
+      scanProgress.nextIndex = i + 1;
+      scanProgress.seenNorms = Array.from(seenNormSet);
+
       if (i === 0) {
         els.loadingBox.classList.add('hidden');
         els.resultsHeader.classList.remove('hidden');
@@ -508,12 +567,20 @@ ${chunkText}`;
   } catch (err) {
     if (sessionId === currentScanSessionId) {
       setMainError(err.message || '抽出中にエラーが発生しました。');
-      setChunkProgress(false);
+      if (scanProgress.nextIndex > 0 && scanProgress.nextIndex < scanProgress.chunks.length) {
+        setChunkProgress(
+          true,
+          `一時停止: ${scanProgress.nextIndex} / ${scanProgress.chunks.length} 完了（抽出済み ${state.extractedItems.length}語）`
+        );
+      } else {
+        setChunkProgress(false);
+      }
     }
   } finally {
     if (sessionId === currentScanSessionId) {
       els.loadingBox.classList.add('hidden');
       els.scanPageBtn.disabled = false;
+      updateScanButtonLabel();
     }
   }
 }
