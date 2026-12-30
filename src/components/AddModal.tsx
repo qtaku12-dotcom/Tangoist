@@ -11,8 +11,6 @@ import {
   VolumeX,
   Trash2,
   X,
-  Folder,
-  ChevronDown,
   ChevronRight,
   Check,
   Loader2,
@@ -25,13 +23,11 @@ import {
   Search,
   Menu,
   ArrowLeft,
-  List,
   ListFilter,
   Camera,
   ImagePlus,
   Plus,
   PenLine,
-  FileText,
   Bookmark,
   Share,
   MoreVertical,
@@ -43,6 +39,7 @@ import {
   TextCursorInput,
   MessageSquare,
 } from 'lucide-react';
+
 import {
   NotebookIcon,
   PronunciationModelIcon,
@@ -102,7 +99,6 @@ type BottomSheetType =
   | 'flashcard-tts'
   | 'flashcard-tts-model'
   | 'flashcard-source'
-  | 'flashcard-list'
   | 'podcast-creator'
   | 'quiz-creator'
   | 'fill-blank-creator'
@@ -2590,69 +2586,40 @@ export const AddModal: React.FC<AddModalProps> = ({
         }}
         title="フラッシュカードを作成"
         footer={
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => openSubSheet('flashcard-list', 'flashcard-creator')}
-              aria-label="追加済みリストを開く"
-              className="py-3.5 px-4 rounded-full bg-white hover:bg-gray-50 border border-gray-200/80 text-gray-800 font-semibold text-sm shadow-sm flex items-center justify-center space-x-1.5 flex-shrink-0 transition active:scale-[0.98]"
-            >
-              <List className="w-4 h-4 text-gray-700" />
-              <span>リスト</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSaveCards(false)}
-              disabled={totalCardCount === 0}
-              className="flex-1 py-3.5 px-5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 font-semibold text-sm shadow-sm transition active:scale-[0.98]"
-            >
-              {totalCardCount}枚のカードを生成する
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => handleSaveCards(false)}
+            disabled={totalCardCount === 0}
+            className="w-full py-3.5 px-5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 font-semibold text-sm shadow-sm transition active:scale-[0.98]"
+          >
+            {totalCardCount}枚のカードを生成する
+          </button>
         }
       >
         <div className="space-y-5 pt-1">
-          <div className="space-y-2.5">
-            <div className="relative">
-              <Folder className="w-4 h-4 text-gray-500 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <select
-                value={selectedDeckId}
-                onChange={(e) => setSelectedDeckId(e.target.value)}
-                aria-label="保存先フォルダを選択"
-                className="w-full appearance-none bg-white border border-gray-200/70 rounded-2xl pl-11 pr-10 py-3.5 text-sm text-gray-900 font-semibold focus:outline-none focus:border-[#7BBFFF] transition"
-              >
-                <option value={NEW_DECK_VALUE}>新規セットを作成</option>
-                {decks.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="w-4 h-4 text-gray-400 absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+          {isNewDeck && (
+            <div className="space-y-2">
+              <input
+                type="text"
+                placeholder="フラッシュカードセットのタイトル"
+                value={flashcardTitle}
+                onChange={(e) => setFlashcardTitle(e.target.value)}
+                className="w-full bg-white border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-3 text-sm text-gray-900 placeholder-gray-400 font-semibold outline-none transition"
+              />
+              <input
+                type="text"
+                placeholder="説明を追加（任意）"
+                value={flashcardDescription}
+                onChange={(e) => setFlashcardDescription(e.target.value)}
+                className="w-full bg-white border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-2.5 text-xs text-gray-900 placeholder-gray-400 outline-none transition"
+              />
             </div>
-
-            {isNewDeck && (
-              <div className="space-y-2">
-                <input
-                  type="text"
-                  placeholder="フラッシュカードセットのタイトル"
-                  value={flashcardTitle}
-                  onChange={(e) => setFlashcardTitle(e.target.value)}
-                  className="w-full bg-white border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-3 text-sm text-gray-900 placeholder-gray-400 font-semibold outline-none transition"
-                />
-                <input
-                  type="text"
-                  placeholder="説明を追加（任意）"
-                  value={flashcardDescription}
-                  onChange={(e) => setFlashcardDescription(e.target.value)}
-                  className="w-full bg-white border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-2.5 text-xs text-gray-900 placeholder-gray-400 outline-none transition"
-                />
-              </div>
-            )}
-          </div>
+          )}
 
           <div className="space-y-2.5">
             <p className="text-xs font-semibold text-gray-500 px-1">設定</p>
+            {/* ...（設定項目は変更なし）... */}
+
 
             <div className="bg-white rounded-2xl border border-gray-200/60 overflow-hidden py-1">
               <button
@@ -3141,80 +3108,6 @@ export const AddModal: React.FC<AddModalProps> = ({
                 </button>
               );
             })}
-          </div>
-        )}
-      </BottomSheet>
-
-      {/* フラッシュカード: 追加済みリストシート */}
-      <BottomSheet
-        isOpen={activeSheet === 'flashcard-list'}
-        onClose={closeSubSheet}
-        title={`単語リスト（${totalCardCount}枚）`}
-        fullHeight
-      >
-        {stagedCards.length === 0 ? (
-          <div className="py-16 text-center text-sm text-gray-400">
-            追加された単語はまだありません
-          </div>
-        ) : (
-          <div className="space-y-3.5 pb-4">
-            {stagedCards.map((row) => (
-              <div
-                key={row.id}
-                className="bg-white border border-gray-200/70 rounded-2xl p-4"
-              >
-                <div className="flex items-center justify-end mb-1.5">
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteStagedCard(row.id)}
-                    className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition"
-                    title="このカードを削除"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <div className="mb-1 pl-1">
-                      <span className="text-[11px] font-semibold text-gray-500">
-                        表面
-                      </span>
-                    </div>
-                    <input
-                      type="text"
-                      placeholder="表を入力"
-                      value={row.term}
-                      onChange={(e) =>
-                        handleStagedCardChange(row.id, 'term', e.target.value)
-                      }
-                      className="w-full bg-white border border-gray-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] transition"
-                    />
-                  </div>
-
-                  <div>
-                    <div className="mb-1 pl-1">
-                      <span className="text-[11px] font-semibold text-gray-500">
-                        裏面
-                      </span>
-                    </div>
-                    <input
-                      type="text"
-                      placeholder="裏を入力"
-                      value={row.definition}
-                      onChange={(e) =>
-                        handleStagedCardChange(
-                          row.id,
-                          'definition',
-                          e.target.value
-                        )
-                      }
-                      className="w-full bg-white border border-gray-200 rounded-xl px-3.5 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] transition"
-                    />
-                  </div>
-                </div>
-              </div>
-            ))}
           </div>
         )}
       </BottomSheet>
