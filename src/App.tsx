@@ -356,7 +356,6 @@ export default function App() {
 
   const handleUpdateSettings = async (newSettings: AppSettings) => {
     setSettings(newSettings);
-    // BYOKキーのみ localStorage に保存
     saveApiKeys(newSettings.geminiApiKey, newSettings.elevenlabsApiKey);
 
     if (user) {
@@ -369,7 +368,7 @@ export default function App() {
     }
   };
 
-  // 単語セット新規作成（親として notebooks を作成し、decks と紐付ける）
+  // 単語セット新規作成（ノートブック名とデッキ名を分離して保存）
   const handleCreateSet = async (
     deckInfo: {
       name: string;
@@ -382,10 +381,12 @@ export default function App() {
     autoStudy = false
   ) => {
     let targetDeckId = deckInfo.existingDeckId;
+    let targetNotebookId: string | undefined;
 
     if (!targetDeckId) {
       const now = new Date().toISOString();
       const notebookId = crypto.randomUUID();
+      targetNotebookId = notebookId;
       const nbName = deckInfo.notebookName?.trim() || '無題';
       const deckName = deckInfo.name.trim() || '無題';
 
@@ -437,13 +438,15 @@ export default function App() {
         });
         if (error) console.error('デッキ保存エラー:', error);
       }
+    } else {
+      targetNotebookId = decks.find((d) => d.id === targetDeckId)?.notebookId;
     }
 
-    // 3. カード作成・保存（既存処理のまま）
     const baseTime = Date.now();
     const createdCards: Flashcard[] = newCardItems.map((item, idx) => ({
       id: `card-${baseTime}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
       deckId: targetDeckId!,
+      notebookId: targetNotebookId,
       term: item.term,
       definition: item.definition,
       ttsProvider,
@@ -623,6 +626,7 @@ export default function App() {
     }
   };
 
+  // デッキ名のみを変更（ノートブック名とは連動しない）
   const handleEditDeck = async (
     deckId: string,
     updates: {
@@ -630,10 +634,6 @@ export default function App() {
       description: string;
     }
   ) => {
-    const targetDeck = decks.find((d) => d.id === deckId) as
-      | (Deck & { notebookId?: string })
-      | undefined;
-
     setDecks((prev) =>
       prev.map((d) =>
         d.id === deckId
@@ -642,21 +642,6 @@ export default function App() {
       )
     );
 
-    if (targetDeck?.notebookId) {
-      setNotebooks((prev) =>
-        prev.map((nb) =>
-          nb.id === targetDeck.notebookId
-            ? {
-                ...nb,
-                name: updates.name,
-                description: updates.description,
-                updatedAt: new Date().toISOString(),
-              }
-            : nb
-        )
-      );
-    }
-
     if (user) {
       const { error } = await supabase
         .from('decks')
@@ -664,25 +649,34 @@ export default function App() {
         .eq('id', deckId)
         .eq('user_id', user.id);
       if (error) console.error('デッキ更新エラー:', error);
+    }
+  };
 
-      if (targetDeck?.notebookId) {
-        await supabase
-          .from('notebooks')
-          .update({
-            name: updates.name,
-            description: updates.description,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', targetDeck.notebookId)
-          .eq('user_id', user.id);
-      }
+  // ノートブック名のみを変更（デッキ名とは連動しない）
+  const handleRenameNotebook = async (deckId: string, newName: string) => {
+    const targetDeck = decks.find((d) => d.id === deckId);
+    const notebookId = targetDeck?.notebookId;
+    if (!notebookId) return;
+
+    const now = new Date().toISOString();
+    setNotebooks((prev) =>
+      prev.map((nb) =>
+        nb.id === notebookId ? { ...nb, name: newName, updatedAt: now } : nb
+      )
+    );
+
+    if (user) {
+      const { error } = await supabase
+        .from('notebooks')
+        .update({ name: newName, updated_at: now })
+        .eq('id', notebookId)
+        .eq('user_id', user.id);
+      if (error) console.error('ノートブック名変更エラー:', error);
     }
   };
 
   const handleDeleteDeck = async (deckId: string) => {
-    const targetDeck = decks.find((d) => d.id === deckId) as
-      | (Deck & { notebookId?: string })
-      | undefined;
+    const targetDeck = decks.find((d) => d.id === deckId);
 
     setDecks((prev) => prev.filter((d) => d.id !== deckId));
     setCards((prev) => prev.filter((c) => c.deckId !== deckId));
@@ -934,13 +928,9 @@ export default function App() {
             onCreateSet={handleCreateSet}
             onStoryCreated={handleStoryCreated}
             onUpdateSettings={handleUpdateSettings}
-            onRenameDeck={(deckId, newName) => {
-              const target = decks.find((d) => d.id === deckId);
-              handleEditDeck(deckId, {
-                name: newName,
-                description: target?.description || '',
-              });
-            }}
+            onRenameDeck={(deckId, newName) =>
+              handleRenameNotebook(deckId, newName)
+            }
             onDeleteDeck={handleDeleteDeck}
             onEditCard={handleEditCard}
             onDeleteCard={handleDeleteCard}
