@@ -1,4 +1,10 @@
-import React, { useState, useMemo, useEffect, useRef, startTransition } from 'react';
+import React, {
+  useState,
+  useMemo,
+  useEffect,
+  useRef,
+  startTransition,
+} from 'react';
 import { State } from 'ts-fsrs';
 import {
   Volume2,
@@ -21,16 +27,19 @@ import {
   Menu,
   ArrowLeft,
   List,
+  ListFilter,
   Camera,
   ImagePlus,
   Plus,
   PenLine,
   FileText,
-  Layers,
   Sparkles,
   Play,
   Bookmark,
-  ListFilter,
+  Share,
+  MoreVertical,
+  Pencil,
+  MessageSquareWarning,
 } from 'lucide-react';
 import type {
   Deck,
@@ -106,6 +115,7 @@ const SourceIcon: React.FC<{ className?: string }> = ({
   </svg>
 );
 
+/** フラッシュカード用アイコン（サイドバーと統一） */
 const NotebookFlashcardIcon: React.FC<{ className?: string }> = ({
   className = 'w-[22px] h-[22px]',
 }) => (
@@ -136,7 +146,7 @@ const NotebookFlashcardIcon: React.FC<{ className?: string }> = ({
   </svg>
 );
 
-/** ストーリー用アイコン（ページめくれ見開き本） */
+/** ストーリー用アイコン（ページめくれ見開き本・サイドバーと統一） */
 const ComicStoryIcon: React.FC<{ className?: string }> = ({
   className = 'w-[22px] h-[22px]',
 }) => (
@@ -193,6 +203,7 @@ type BottomSheetType =
 const NEW_DECK_VALUE = '__new__';
 const SOURCE_PAGE_SIZE = 40;
 const SOURCE_LOAD_MORE_DELAY_MS = 120;
+
 const STORY_TARGET_CEFR_PREFS_KEY = 'tangoist_story_target_cefr_filters_v1';
 const CEFR_LEVEL_ORDER: StoryCefrLevelType[] = [
   'A1',
@@ -229,7 +240,7 @@ const STORY_MODEL_OPTIONS: {
   },
 ];
 
-// 画像OCR用に使用するGemini APIモデルID（必要に応じてstoryService側のマッピングに合わせて調整してください）
+// 画像OCR用に使用するGemini APIモデルID
 const IMAGE_OCR_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 const LENGTH_OPTIONS: { value: number; label: string }[] = [
@@ -294,7 +305,6 @@ function loadTargetCefrFilters(): TargetCefrFilterValue[] {
   }
 }
 
-// ユーザーには見せず内部でTOEFL自動選定を使用する
 const INTERNAL_TOEFL_AUTO_THEME = 'auto' as StoryThemeType;
 const INTERNAL_DEFAULT_SYNTAX: StorySyntaxType = 'standard';
 
@@ -312,16 +322,10 @@ function matchesStatusFilter(
   return true;
 }
 
-/**
- * 総語数の2%（50語に1語、最小1語）で挿入単語数を自動決定
- */
 function calculateAutoTargetWordCount(totalLength: number): number {
   return Math.max(1, Math.round(totalLength * 0.02));
 }
 
-/**
- * CSV / TSV / テキストファイルから単語ペアを抽出
- */
 function parseCardsFromTextFile(
   content: string
 ): { term: string; definition: string }[] {
@@ -355,13 +359,11 @@ function parseCardsFromTextFile(
       definition = line.slice(colonIdx + 1).trim();
     }
 
-    // ダブルクォート除去
     term = term.replace(/^"(.*)"$/, '$1').trim();
     definition = definition.replace(/^"(.*)"$/, '$1').trim();
 
     if (!term || !definition) return;
 
-    // 1行目がヘッダーらしい場合はスキップ
     if (
       index === 0 &&
       /^(term|word|front|表|表面|単語)$/i.test(term) &&
@@ -376,9 +378,6 @@ function parseCardsFromTextFile(
   return results;
 }
 
-/**
- * 画像を長辺 maxDimension px 以下にリサイズし、JPEG Base64文字列へ変換
- */
 async function resizeImageToBase64(
   file: File,
   maxDimension = 1600,
@@ -432,9 +431,6 @@ async function resizeImageToBase64(
   });
 }
 
-/**
- * Gemini API を使って画像からフラッシュカード（表・裏）を抽出
- */
 async function extractCardsFromImages(
   files: File[],
   apiKey: string
@@ -616,13 +612,12 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
       onClick={onClose}
     >
       <div
-        className={`w-full max-w-2xl bg-white rounded-t-[28px] shadow-2xl flex flex-col overflow-hidden ${
+        className={`w-full max-w-2xl bg-white rounded-t-[24px] shadow-2xl flex flex-col overflow-hidden ${
           fullHeight ? 'h-[96vh] max-h-[96vh]' : 'max-h-[92vh]'
         } ${isDragging ? '' : 'transition-transform duration-200 ease-out'}`}
         style={{ transform: `translateY(${dragY}px)` }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* ドラッグ可能エリア（ハンドル＋ヘッダー） */}
         <div
           className="flex-shrink-0 touch-none select-none cursor-grab active:cursor-grabbing"
           onPointerDown={handlePointerDown}
@@ -630,12 +625,10 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
           onPointerUp={handlePointerEnd}
           onPointerCancel={handlePointerEnd}
         >
-          {/* ドラッグハンドル */}
           <div className="flex justify-center pt-3 pb-1">
             <div className="w-10 h-1 rounded-full bg-gray-300" />
           </div>
 
-          {/* シートヘッダー（区切り線なし） */}
           <div className="relative flex items-center justify-center px-5 pt-2 pb-3 min-h-[48px]">
             <button
               type="button"
@@ -643,7 +636,7 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
               aria-label="閉じる"
               className="absolute left-5 w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-700 transition"
             >
-              <X className="w-4 h-4"/>
+              <X className="w-4 h-4" />
             </button>
             {title && (
               <h3 className="text-base font-bold text-gray-900">{title}</h3>
@@ -654,12 +647,10 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
           </div>
         </div>
 
-        {/* 上部固定エリア */}
         {fixedHeader && (
           <div className="flex-shrink-0 px-5 pb-3">{fixedHeader}</div>
         )}
 
-        {/* シート本文（リストのみスクロール） */}
         <div
           className={`flex-1 min-h-0 overflow-y-auto px-5 py-2 ${
             footer ? 'pb-4' : 'pb-8'
@@ -668,7 +659,6 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
           {children}
         </div>
 
-        {/* 下部固定フッター */}
         {footer && (
           <div className="flex-shrink-0 px-5 pt-2 pb-6 bg-white border-t border-gray-100">
             {footer}
@@ -697,6 +687,9 @@ interface AddModalProps {
   onNavigateToSettings: () => void;
   onOpenSidebar?: () => void;
   onClose?: () => void;
+  onRenameDeck?: (deckId: string, newName: string) => void;
+  onDeleteDeck?: (deckId: string) => void;
+  onSendFeedback?: () => void;
 }
 
 export const AddModal: React.FC<AddModalProps> = ({
@@ -712,13 +705,12 @@ export const AddModal: React.FC<AddModalProps> = ({
   onNavigateToSettings,
   onOpenSidebar,
   onClose,
+  onRenameDeck,
+  onDeleteDeck,
+  onSendFeedback,
 }) => {
-    // 画面モード: 新規追加ボタン押下時は常にマイノートブック一覧を開く
+  // 画面モード: 新規追加ボタン押下時は常にマイノートブック一覧を開く
   const [viewMode, setViewMode] = useState<ViewMode>('list');
-    initialSubTab === 'flashcard' || initialSubTab === 'story'
-      ? 'editor'
-      : 'list'
-
   const [notebookTab, setNotebookTab] =
     useState<NotebookListTab>('my-notebooks');
   const [notebookSearchQuery, setNotebookSearchQuery] = useState('');
@@ -729,14 +721,19 @@ export const AddModal: React.FC<AddModalProps> = ({
   );
 
   // ボトムシート管理（共通）
-  const [activeSheet, setActiveSheet] = useState<BottomSheetType>(() => {
-    if (initialSubTab === 'flashcard') return 'flashcard-creator';
-    if (initialSubTab === 'story') return 'story-creator';
-    return null;
-  });
-  // サブシートを閉じたときに戻る親シート
+  const [activeSheet, setActiveSheet] = useState<BottomSheetType>(null);
   const [returnSheet, setReturnSheet] = useState<BottomSheetType>(null);
   const [deckSearchQuery, setDeckSearchQuery] = useState('');
+
+  // ヘッダー3点メニュー＆名前変更モーダル用
+  const [isNotebookMenuOpen, setIsNotebookMenuOpen] = useState(false);
+  const [isRenameModalOpen, setIsRenameModalOpen] = useState(false);
+  const [renameInput, setRenameInput] = useState('');
+
+  // ソース長押しアクションシート＆編集シート用
+  const [longPressedCard, setLongPressedCard] = useState<CardRow | null>(null);
+  const [editingCard, setEditingCard] = useState<CardRow | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const openSubSheet = (sheet: BottomSheetType, parent: BottomSheetType) => {
     setReturnSheet(parent);
@@ -763,104 +760,21 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [flashcardTtsProvider, setFlashcardTtsProvider] =
     useState<TTSProvider>('web-speech');
 
-    // マイノートブック一覧データの生成（ソース数は登録されている単語数のみ）
-  const notebooks = useMemo(() => {
-    return decks.map((deck) => {
-      const deckCards = cards.filter((c) => c.deckId === deck.id);
-      const rawDate =
-        (deck as { updatedAt?: string; createdAt?: string }).updatedAt ||
-        (deck as { createdAt?: string }).createdAt;
-      const dateLabel = rawDate
-        ? new Date(rawDate).toLocaleDateString('ja-JP')
-        : '—';
-
-      return {
-        id: deck.id,
-        name: deck.name,
-        description: deck.description,
-        sourceCount: deckCards.length,
-        dateLabel,
-      };
-    });
-  }, [decks, cards]);
-
-  // 選択中ノートブックに登録されている単語が使われたストーリー一覧（ラボタブ表示用）
-  const currentNotebookStories = useMemo(() => {
-    if (selectedDeckId === NEW_DECK_VALUE) return [];
-    const deckCards = cards.filter((c) => c.deckId === selectedDeckId);
-    const cardTerms = new Set(
-      deckCards.map((c) => c.term.toLowerCase().trim()).filter(Boolean)
-    );
-    if (cardTerms.size === 0) return [];
-
-    return stories.filter((story) => {
-      const text = (story.titleEn || '').toLowerCase();
-      return Array.from(cardTerms).some((term) => text.includes(term));
-    });
-  }, [selectedDeckId, cards, stories]);
-
-
-  const filteredNotebooks = useMemo(() => {
-    const q = notebookSearchQuery.trim().toLowerCase();
-    if (!q) return notebooks;
-    return notebooks.filter(
-      (nb) =>
-        nb.name.toLowerCase().includes(q) ||
-        nb.description?.toLowerCase().includes(q)
-    );
-  }, [notebooks, notebookSearchQuery]);
-
-    // 新規ノートブック作成モードでエディタを開く
-  const handleOpenNewNotebook = () => {
-    setSelectedDeckId(NEW_DECK_VALUE);
-    setTitle('');
-    setDescription('');
-    setStagedCards([]);
-    setActiveSubTab('source');
-    setViewMode('editor');
-  };
-
-  // 既存ノートブックを開いてエディタへ移動（登録済み単語をソースに配置）
-  const handleOpenExistingNotebook = (deckId: string) => {
-    setSelectedDeckId(deckId);
-    const targetDeck = decks.find((d) => d.id === deckId);
-    setTitle(targetDeck?.name || '');
-    setDescription(targetDeck?.description || '');
-
-    const existingRows: CardRow[] = cards
-      .filter((c) => c.deckId === deckId)
-      .map((c) => ({
-        id: c.id,
-        term: c.term,
-        definition: c.definition,
-        selected: true,
-      }));
-    setStagedCards(existingRows);
-
-    setActiveSubTab('source');
-    setViewMode('editor');
-  };
-
-
   // 追加済みカード（ソース）リスト
   const [stagedCards, setStagedCards] = useState<CardRow[]>([]);
-
   const [sourceSortOrder, setSourceSortOrder] = useState<'newest' | 'oldest'>(
     'newest'
   );
   const [isSourceSortMenuOpen, setIsSourceSortMenuOpen] = useState(false);
-
-  const sortedStagedCards = useMemo(() => {
-    const list = [...stagedCards];
-    // 新しい順（配列の末尾に追加されたものを上に表示） / 古い順（追加順）
-    return sourceSortOrder === 'newest' ? list.reverse() : list;
-  }, [stagedCards, sourceSortOrder]);
-
-    const [sourceVisibleCount, setSourceVisibleCount] =
+  const [sourceVisibleCount, setSourceVisibleCount] =
     useState<number>(SOURCE_PAGE_SIZE);
   const sourceLoadMoreRef = useRef<HTMLDivElement | null>(null);
 
-  // 並び順やノートブック切り替え時に表示件数をリセット
+  const sortedStagedCards = useMemo(() => {
+    const list = [...stagedCards];
+    return sourceSortOrder === 'newest' ? list.reverse() : list;
+  }, [stagedCards, sourceSortOrder]);
+
   useEffect(() => {
     setSourceVisibleCount(SOURCE_PAGE_SIZE);
   }, [sourceSortOrder, selectedDeckId, viewMode]);
@@ -915,6 +829,133 @@ export const AddModal: React.FC<AddModalProps> = ({
     sourceVisibleCount,
   ]);
 
+  // マイノートブック一覧データの生成（ソース数は登録されている単語数のみ）
+  const notebooks = useMemo(() => {
+    return decks.map((deck) => {
+      const deckCards = cards.filter((c) => c.deckId === deck.id);
+      const rawDate =
+        (deck as { updatedAt?: string; createdAt?: string }).updatedAt ||
+        (deck as { createdAt?: string }).createdAt;
+      const dateLabel = rawDate
+        ? new Date(rawDate).toLocaleDateString('ja-JP')
+        : '—';
+
+      return {
+        id: deck.id,
+        name: deck.name,
+        description: deck.description,
+        sourceCount: deckCards.length,
+        dateLabel,
+      };
+    });
+  }, [decks, cards]);
+
+  // 検索対象: マイノートブック（コレクション追加時はここにも含める）
+  const filteredNotebooks = useMemo(() => {
+    const q = notebookSearchQuery.trim().toLowerCase();
+    if (!q) return notebooks;
+    return notebooks.filter(
+      (nb) =>
+        nb.name.toLowerCase().includes(q) ||
+        nb.description?.toLowerCase().includes(q)
+    );
+  }, [notebooks, notebookSearchQuery]);
+
+  // 選択中ノートブックに登録されている単語が使われたストーリー一覧（ラボタブ表示用）
+  const currentNotebookStories = useMemo(() => {
+    if (selectedDeckId === NEW_DECK_VALUE) return [];
+    const deckCards = cards.filter((c) => c.deckId === selectedDeckId);
+    const cardTerms = new Set(
+      deckCards.map((c) => c.term.toLowerCase().trim()).filter(Boolean)
+    );
+    if (cardTerms.size === 0) return [];
+
+    return stories.filter((story) => {
+      const text = (story.titleEn || '').toLowerCase();
+      return Array.from(cardTerms).some((term) => text.includes(term));
+    });
+  }, [selectedDeckId, cards, stories]);
+
+  const handleOpenNewNotebook = () => {
+    setSelectedDeckId(NEW_DECK_VALUE);
+    setTitle('');
+    setDescription('');
+    setStagedCards([]);
+    setActiveSubTab('source');
+    setViewMode('editor');
+  };
+
+  const handleOpenExistingNotebook = (deckId: string) => {
+    setSelectedDeckId(deckId);
+    const targetDeck = decks.find((d) => d.id === deckId);
+    setTitle(targetDeck?.name || '');
+    setDescription(targetDeck?.description || '');
+
+    const existingRows: CardRow[] = cards
+      .filter((c) => c.deckId === deckId)
+      .map((c) => ({
+        id: c.id,
+        term: c.term,
+        definition: c.definition,
+        selected: true,
+      }));
+    setStagedCards(existingRows);
+
+    setActiveSubTab('source');
+    setViewMode('editor');
+  };
+
+  const startCardLongPress = (row: CardRow) => {
+    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = setTimeout(() => {
+      setLongPressedCard(row);
+    }, 450);
+  };
+
+  const cancelCardLongPress = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const handleShareNotebook = async () => {
+    const shareTitle = title || 'マイノートブック';
+    const shareText = stagedCards
+      .map((c) => `${c.term}: ${c.definition}`)
+      .join('\n');
+
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: shareTitle, text: shareText });
+      } catch {
+        // キャンセル時は何もしない
+      }
+    } else if (navigator.clipboard) {
+      await navigator.clipboard.writeText(`${shareTitle}\n\n${shareText}`);
+      alert('ノートブックの内容をクリップボードにコピーしました。');
+    }
+  };
+
+  const handleConfirmRename = () => {
+    const trimmed = renameInput.trim();
+    if (!trimmed) return;
+    setTitle(trimmed);
+    if (!isNewDeck && onRenameDeck) {
+      onRenameDeck(selectedDeckId, trimmed);
+    }
+    setIsRenameModalOpen(false);
+  };
+
+  const handleConfirmDeleteDeck = () => {
+    if (!confirm(`「${title || 'このノートブック'}」を削除しますか？`)) return;
+    if (!isNewDeck && onDeleteDeck) {
+      onDeleteDeck(selectedDeckId);
+    }
+    setIsNotebookMenuOpen(false);
+    setViewMode('list');
+  };
+
   // カメラ・写真・ファイルから追加用ステート
   const [selectedImages, setSelectedImages] = useState<SelectedImageItem[]>([]);
   const [isExtractingImages, setIsExtractingImages] = useState(false);
@@ -931,7 +972,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     selectedImagesRef.current = selectedImages;
   }, [selectedImages]);
 
-  // アンマウント時にプレビューURLを解放
   useEffect(() => {
     return () => {
       selectedImagesRef.current.forEach((item) =>
@@ -989,7 +1029,6 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [storyErrorMsg, setStoryErrorMsg] = useState<string | null>(null);
   const [storySuccessMsg, setStorySuccessMsg] = useState<string | null>(null);
 
-  // ソース単語用CEFRキャッシュ＆複数選択フィルタ
   const [cefrMap, setCefrMap] = useState<Record<string, StoryCefrLevelType>>(
     () => getCachedDictionaryCefrMap()
   );
@@ -1013,11 +1052,10 @@ export const AddModal: React.FC<AddModalProps> = ({
         JSON.stringify(targetCefrFilters)
       );
     } catch {
-      // ストレージ容量超過時は無視
+      // ignore
     }
   }, [targetCefrFilters]);
 
-  // 保存されていたデッキが削除済みの場合は 'all' に戻す
   useEffect(() => {
     if (
       storyDeckId !== 'all' &&
@@ -1028,7 +1066,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     }
   }, [decks, storyDeckId]);
 
-  // ストーリー生成の各選択項目が変更されたらLocalStorageへ自動保存
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
@@ -1043,7 +1080,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       };
       localStorage.setItem(STORY_GEN_PREFS_KEY, JSON.stringify(prefs));
     } catch {
-      // ストレージ容量超過時は無視
+      // ignore
     }
   }, [
     storyDeckId,
@@ -1055,7 +1092,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     storyWpmMode,
   ]);
 
-  // --- ソース（単語リスト）操作 ---
   const handleAddEmptyCard = () => {
     setSourceImportError(null);
     setStagedCards((prev) => [
@@ -1133,7 +1169,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     }
   };
 
-  // --- カメラ・写真から追加 ---
   const handleImageFilesSelected = (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
@@ -1159,7 +1194,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     e.target.value = '';
   };
 
-  // --- ファイル（CSV / TSV / TXT / 画像）から追加 ---
   const handleDocumentFilesSelected = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
@@ -1306,7 +1340,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     setActiveSheet(null);
   };
 
-  // --- ストーリー生成用の単語フィルタリング ---
   const toggleTargetCefrFilter = (value: TargetCefrFilterValue) => {
     setStoryErrorMsg(null);
     setTargetCefrFilters((prev) =>
@@ -1453,7 +1486,6 @@ export const AddModal: React.FC<AddModalProps> = ({
       [settings.geminiApiKey, settings.elevenlabsApiKey]
     );
 
-  // 総語数の2%から自動決定されるターゲット単語数（対象単語の登録数が上限）
   const idealAutoWordCount = calculateAutoTargetWordCount(storyLength);
   const resolvedWordCount =
     targetStoryCards.length === 0
@@ -1465,7 +1497,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     [stories]
   );
 
-  // 初回は本文のみ生成（翻訳・SVOC・音声はストーリー画面で都度生成）
   const handleGenerateStory = async (autoOpen: boolean) => {
     setStoryErrorMsg(null);
     setStorySuccessMsg(null);
@@ -1516,7 +1547,7 @@ export const AddModal: React.FC<AddModalProps> = ({
   // ==========================================
   // 新規追加を押した直後の画面：マイノートブック一覧
   // ==========================================
-    if (viewMode === 'list') {
+  if (viewMode === 'list') {
     return (
       <div className="min-h-full bg-[#F7F8FA] text-gray-900 pb-28">
         {/* 1. 最上部ヘッダー（左: サイドバー / 右: 検索） */}
@@ -1627,8 +1658,8 @@ export const AddModal: React.FC<AddModalProps> = ({
             </div>
           ) : notebookTab === 'collection' ? (
             /* コレクションタブ */
-            <div className="py-16 text-center space-y-3 bg-white rounded-[24px] border border-gray-200/60">
-              <div className="w-12 h-12 rounded-2xl bg-[#F2F4F7] mx-auto flex items-center justify-center text-gray-400">
+            <div className="py-16 text-center space-y-3 bg-white rounded-2xl border border-gray-200/60">
+              <div className="w-12 h-12 rounded-xl bg-[#F2F4F7] mx-auto flex items-center justify-center text-gray-400">
                 <Bookmark className="w-6 h-6" />
               </div>
               <div className="space-y-1 px-4">
@@ -1658,14 +1689,12 @@ export const AddModal: React.FC<AddModalProps> = ({
                     handleOpenExistingNotebook(nb.id);
                   }
                 }}
-                className="w-full p-4 rounded-[24px] bg-[#EEF0F4]/90 hover:bg-[#E5E8EE] transition cursor-pointer flex items-center gap-3.5"
+                className="w-full p-4 rounded-2xl bg-[#EEF0F4]/90 hover:bg-[#E5E8EE] transition cursor-pointer flex items-center gap-3.5"
               >
-                {/* 左アイコン */}
                 <div className="w-10 h-10 rounded-xl bg-white/90 flex items-center justify-center text-gray-700 flex-shrink-0 shadow-xs">
                   <BookOpen className="w-5 h-5" />
                 </div>
 
-                {/* 中央テキスト情報（タイトル + ソース数・日付のみ） */}
                 <div className="flex-1 min-w-0 space-y-0.5">
                   <div className="text-sm sm:text-base font-bold text-gray-900 truncate">
                     {nb.name}
@@ -1675,7 +1704,6 @@ export const AddModal: React.FC<AddModalProps> = ({
                   </div>
                 </div>
 
-                {/* 右アクションアイコン */}
                 <div className="flex-shrink-0 w-9 h-9 rounded-full bg-white/80 flex items-center justify-center text-gray-700">
                   {idx === 0 ? (
                     <Play className="w-4 h-4 ml-0.5" />
@@ -1744,21 +1772,94 @@ export const AddModal: React.FC<AddModalProps> = ({
       />
 
       {/* ==========================================
-          1. 最上部ヘッダー（エディタ画面）
+          1. 最上部ヘッダー（戻る・タイトル・共有・3点メニュー）
          ========================================== */}
-      <div className="px-4 sm:px-6 pt-3 pb-1 max-w-2xl mx-auto flex items-center space-x-2">
-        <button
-          type="button"
-          onClick={() => setViewMode('list')}
-          aria-label="マイノートブック一覧へ戻る"
-          className="p-2 -ml-2 rounded-full text-gray-700 hover:text-gray-900 hover:bg-gray-200/70 transition active:scale-95 flex-shrink-0"
-        >
-          <ArrowLeft className="w-5 h-5"/>
-        </button>
+      <div className="px-4 sm:px-6 pt-3 pb-1 max-w-2xl mx-auto flex items-center justify-between gap-2 relative">
+        <div className="flex items-center space-x-2 min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => setViewMode('list')}
+            aria-label="マイノートブック一覧へ戻る"
+            className="p-2 -ml-2 rounded-full text-gray-700 hover:text-gray-900 hover:bg-gray-200/70 transition active:scale-95 flex-shrink-0"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
 
-        <h1 className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight truncate">
-          {isNewDeck ? '新規作成' : title || 'ノートブック編集'}
-        </h1>
+          <h1 className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight truncate">
+            {isNewDeck ? '新規作成' : title || 'ノートブック編集'}
+          </h1>
+        </div>
+
+        {/* 右側アクション（共有 / 3点メニュー） */}
+        <div className="flex items-center space-x-1 flex-shrink-0 relative">
+          <button
+            type="button"
+            onClick={handleShareNotebook}
+            aria-label="共有"
+            className="p-2 rounded-full text-gray-700 hover:text-gray-900 hover:bg-gray-200/70 transition active:scale-95"
+          >
+            <Share className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsNotebookMenuOpen((prev) => !prev)}
+            aria-label="メニュー"
+            className="p-2 -mr-2 rounded-full text-gray-700 hover:text-gray-900 hover:bg-gray-200/70 transition active:scale-95"
+          >
+            <MoreVertical className="w-5 h-5" />
+          </button>
+
+          {isNotebookMenuOpen && (
+            <>
+              <div
+                className="fixed inset-0 z-40"
+                onClick={() => setIsNotebookMenuOpen(false)}
+              />
+              <div className="absolute right-0 top-11 z-50 w-60 bg-white rounded-2xl shadow-xl border border-gray-100 py-2 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsNotebookMenuOpen(false);
+                    setRenameInput(title);
+                    setIsRenameModalOpen(true);
+                  }}
+                  className="w-full px-4 py-3 text-left text-sm font-medium text-gray-900 hover:bg-gray-50 flex items-center space-x-3 transition"
+                >
+                  <Pencil className="w-4 h-4 text-gray-700 flex-shrink-0" />
+                  <span>ノートブック名を変更</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsNotebookMenuOpen(false);
+                    if (onSendFeedback) {
+                      onSendFeedback();
+                    } else {
+                      alert('フィードバック機能は準備中です。');
+                    }
+                  }}
+                  className="w-full px-4 py-3 text-left text-sm font-medium text-gray-900 hover:bg-gray-50 flex items-center space-x-3 transition"
+                >
+                  <MessageSquareWarning className="w-4 h-4 text-gray-700 flex-shrink-0" />
+                  <span>フィードバックを送信</span>
+                </button>
+
+                <div className="my-1 border-t border-gray-100" />
+
+                <button
+                  type="button"
+                  onClick={handleConfirmDeleteDeck}
+                  className="w-full px-4 py-3 text-left text-sm font-medium text-rose-600 hover:bg-rose-50 flex items-center space-x-3 transition"
+                >
+                  <Trash2 className="w-4 h-4 text-rose-600 flex-shrink-0" />
+                  <span>ノートブックを削除</span>
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       </div>
 
       {/* ==========================================
@@ -1804,7 +1905,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           <div className="space-y-4">
             {/* 選択済み画像プレビュー＆読み取りバー */}
             {selectedImages.length > 0 && (
-              <div className="bg-white rounded-[24px] border border-gray-200/70 p-4 space-y-3 shadow-xs">
+              <div className="bg-white rounded-2xl border border-gray-200/70 p-4 space-y-3 shadow-xs">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-gray-600">
                     選択中の画像（{selectedImages.length}枚）
@@ -1837,7 +1938,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                         aria-label="画像を削除"
                         className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center transition disabled:opacity-50"
                       >
-                        <X className="w-3 h-3"/>
+                        <X className="w-3 h-3" />
                       </button>
                     </div>
                   ))}
@@ -1851,7 +1952,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 >
                   {isExtractingImages ? (
                     <>
-                      <Loader2 className="w-4 h-4 animate-spin"/>
+                      <Loader2 className="w-4 h-4 animate-spin" />
                       <span>画像を読み取り中...</span>
                     </>
                   ) : (
@@ -1865,7 +1966,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             {sourceImportError && (
               <div className="flex items-start justify-between gap-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl px-4 py-3 text-xs">
                 <div className="flex items-start space-x-2">
-                  <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5"/>
+                  <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
                   <span>{sourceImportError}</span>
                 </div>
                 {!settings.geminiApiKey?.trim() && (
@@ -1874,7 +1975,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     onClick={onNavigateToSettings}
                     className="flex items-center space-x-1 font-bold text-rose-800 hover:underline flex-shrink-0"
                   >
-                    <Settings className="w-3.5 h-3.5"/>
+                    <Settings className="w-3.5 h-3.5" />
                     <span>設定へ</span>
                   </button>
                 )}
@@ -1884,7 +1985,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             {/* 単語リスト本体 */}
             {stagedCards.length === 0 ? (
               <div className="py-20 text-center space-y-3">
-                <div className="w-12 h-12 rounded-2xl bg-white border border-gray-200/70 mx-auto flex items-center justify-center text-gray-400">
+                <div className="w-12 h-12 rounded-xl bg-white border border-gray-200/70 mx-auto flex items-center justify-center text-gray-400">
                   <SourceIcon className="w-6 h-6" />
                 </div>
                 <div className="space-y-1">
@@ -1917,19 +2018,18 @@ export const AddModal: React.FC<AddModalProps> = ({
 
                   {isSourceSortMenuOpen && (
                     <>
-                      {/* メニュー外タップで閉じる透明オーバーレイ */}
                       <div
                         className="fixed inset-0 z-40"
                         onClick={() => setIsSourceSortMenuOpen(false)}
                       />
-                      <div className="absolute right-0 top-10 z-50 w-52 bg-white rounded-3xl shadow-xl border border-gray-100 py-2 overflow-hidden">
+                      <div className="absolute right-0 top-10 z-50 w-52 bg-white rounded-2xl shadow-xl border border-gray-100 py-2 overflow-hidden">
                         <button
                           type="button"
                           onClick={() => {
                             setSourceSortOrder('newest');
                             setIsSourceSortMenuOpen(false);
                           }}
-                          className="w-full px-5 py-3.5 text-left text-sm font-medium text-gray-900 hover:bg-gray-50 flex items-center justify-between transition"
+                          className="w-full px-5 py-3 text-left text-sm font-medium text-gray-900 hover:bg-gray-50 flex items-center justify-between transition"
                         >
                           <span>新しい順</span>
                           {sourceSortOrder === 'newest' && (
@@ -1942,7 +2042,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                             setSourceSortOrder('oldest');
                             setIsSourceSortMenuOpen(false);
                           }}
-                          className="w-full px-5 py-3.5 text-left text-sm font-medium text-gray-900 hover:bg-gray-50 flex items-center justify-between transition"
+                          className="w-full px-5 py-3 text-left text-sm font-medium text-gray-900 hover:bg-gray-50 flex items-center justify-between transition"
                         >
                           <span>古い順</span>
                           {sourceSortOrder === 'oldest' && (
@@ -1954,12 +2054,20 @@ export const AddModal: React.FC<AddModalProps> = ({
                   )}
                 </div>
 
-                {/* 枠線なし単語リスト（40件ずつ遅延読み込み） */}
+                {/* 枠線なし単語リスト（40件ずつ遅延読み込み・長押しでボトムシート） */}
                 <div className="space-y-0.5">
                   {visibleSortedStagedCards.map((row) => (
                     <div
                       key={row.id}
-                      className="group flex items-center gap-3.5 px-1 py-2.5 rounded-xl hover:bg-gray-200/40 transition"
+                      onPointerDown={() => startCardLongPress(row)}
+                      onPointerUp={cancelCardLongPress}
+                      onPointerLeave={cancelCardLongPress}
+                      onPointerCancel={cancelCardLongPress}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setLongPressedCard(row);
+                      }}
+                      className="group flex items-center gap-3.5 px-1 py-2.5 rounded-xl hover:bg-gray-200/40 transition select-none"
                     >
                       <div className="w-8 h-8 flex items-center justify-center text-gray-700 flex-shrink-0">
                         <NotebookFlashcardIcon className="w-[22px] h-[22px]" />
@@ -2020,7 +2128,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             )}
           </div>
         ) : (
-        /* ==========================================
+          /* ==========================================
              ラボ（2列ボタン + 枠線なしストーリー一覧）
              ========================================== */
           <div className="pt-2 space-y-5">
@@ -2104,9 +2212,9 @@ export const AddModal: React.FC<AddModalProps> = ({
         )}
       </div>
 
-      /* ==========================================
+      {/* ==========================================
           下部オーバーレイ アクションバー（ソースタブのみ）
-         ========================================== */
+         ========================================== */}
       {activeSubTab === 'source' && (
         <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-6 pb-5 px-4">
           <div className="max-w-2xl mx-auto flex items-center justify-center gap-3 pointer-events-auto">
@@ -2118,7 +2226,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               title="カメラ"
               className="w-14 h-14 rounded-full bg-white hover:bg-gray-50 border border-gray-200/70 text-gray-800 shadow-md flex items-center justify-center transition active:scale-95 disabled:opacity-50"
             >
-              <Camera className="w-5 h-5"/>
+              <Camera className="w-5 h-5" />
             </button>
 
             <button
@@ -2128,7 +2236,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               title="手書きで追加"
               className="w-14 h-14 rounded-full bg-white hover:bg-gray-50 border border-gray-200/70 text-gray-800 shadow-md flex items-center justify-center transition active:scale-95"
             >
-              <PenLine className="w-5 h-5"/>
+              <PenLine className="w-5 h-5" />
             </button>
 
             <button
@@ -2140,7 +2248,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               }}
               className="h-14 px-6 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 font-semibold text-sm shadow-md flex items-center justify-center space-x-2 transition active:scale-95"
             >
-              <Plus className="w-5 h-5 stroke-[2.2]"/>
+              <Plus className="w-5 h-5 stroke-[2.2]" />
               <span>ソース</span>
             </button>
           </div>
@@ -2151,12 +2259,149 @@ export const AddModal: React.FC<AddModalProps> = ({
           各作成・設定・ソース追加用ボトムアップシート
          ========================================== */}
 
+      {/* ソース長押しボトムシート（対象の単語 / 編集 / 削除） */}
+      <BottomSheet
+        isOpen={Boolean(longPressedCard)}
+        onClose={() => setLongPressedCard(null)}
+      >
+        {longPressedCard && (
+          <div className="space-y-1 pb-2">
+            <div className="flex items-center space-x-3.5 px-2 py-3 border-b border-gray-100 mb-1">
+              <div className="w-8 h-8 flex items-center justify-center text-gray-700 flex-shrink-0">
+                <NotebookFlashcardIcon className="w-[22px] h-[22px]" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-bold text-gray-900 truncate">
+                  {longPressedCard.term.trim() || '（未入力の単語）'}
+                </div>
+                {longPressedCard.definition.trim() && (
+                  <div className="text-xs text-gray-500 truncate mt-0.5">
+                    {longPressedCard.definition}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setEditingCard(longPressedCard);
+                setLongPressedCard(null);
+              }}
+              className="w-full flex items-center space-x-3.5 px-3 py-3.5 rounded-xl text-left text-sm font-medium text-gray-900 hover:bg-gray-100 transition"
+            >
+              <Pencil className="w-5 h-5 text-gray-700 flex-shrink-0" />
+              <span>編集</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                handleDeleteStagedCard(longPressedCard.id);
+                setLongPressedCard(null);
+              }}
+              className="w-full flex items-center space-x-3.5 px-3 py-3.5 rounded-xl text-left text-sm font-medium text-rose-600 hover:bg-rose-50 transition"
+            >
+              <Trash2 className="w-5 h-5 text-rose-600 flex-shrink-0" />
+              <span>削除</span>
+            </button>
+          </div>
+        )}
+      </BottomSheet>
+
+      {/* 単語の編集ボトムシート */}
+      <BottomSheet
+        isOpen={Boolean(editingCard)}
+        onClose={() => setEditingCard(null)}
+        title="単語を編集"
+        footer={
+          <button
+            type="button"
+            onClick={() => {
+              if (!editingCard) return;
+              handleStagedCardChange(editingCard.id, 'term', editingCard.term);
+              handleStagedCardChange(
+                editingCard.id,
+                'definition',
+                editingCard.definition
+              );
+              setEditingCard(null);
+            }}
+            className="w-full py-3.5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 font-semibold text-sm transition"
+          >
+            保存する
+          </button>
+        }
+      >
+        {editingCard && (
+          <div className="space-y-4 pt-1">
+            <div>
+              <label className="block text-xs font-semibold text-gray-500 mb-1.5 pl-1">
+                表面（単語）
+              </label>
+              <input
+                type="text"
+                value={editingCard.term}
+                onChange={(e) =>
+                  setEditingCard({ ...editingCard, term: e.target.value })
+                }
+                className="w-full bg-[#F7F8FA] border border-gray-200 rounded-xl px-4 py-3 text-sm font-semibold text-gray-900 focus:outline-none focus:border-[#7BBFFF]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-500 mb-1.5 pl-1">
+                裏面（意味）
+              </label>
+              <input
+                type="text"
+                value={editingCard.definition}
+                onChange={(e) =>
+                  setEditingCard({
+                    ...editingCard,
+                    definition: e.target.value,
+                  })
+                }
+                className="w-full bg-[#F7F8FA] border border-gray-200 rounded-xl px-4 py-3 text-sm text-gray-900 focus:outline-none focus:border-[#7BBFFF]"
+              />
+            </div>
+          </div>
+        )}
+      </BottomSheet>
+
+      {/* ノートブック名変更ボトムシート */}
+      <BottomSheet
+        isOpen={isRenameModalOpen}
+        onClose={() => setIsRenameModalOpen(false)}
+        title="ノートブック名を変更"
+        footer={
+          <button
+            type="button"
+            onClick={handleConfirmRename}
+            disabled={!renameInput.trim()}
+            className="w-full py-3.5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 font-semibold text-sm transition"
+          >
+            変更する
+          </button>
+        }
+      >
+        <div className="pt-1">
+          <input
+            type="text"
+            autoFocus
+            value={renameInput}
+            onChange={(e) => setRenameInput(e.target.value)}
+            placeholder="新しいノートブック名"
+            className="w-full bg-[#F7F8FA] border border-gray-200 rounded-xl px-4 py-3 text-sm font-semibold text-gray-900 focus:outline-none focus:border-[#7BBFFF]"
+          />
+        </div>
+      </BottomSheet>
+
+      {/* ソースを追加シート */}
       <BottomSheet
         isOpen={activeSheet === 'add-source'}
         onClose={() => setActiveSheet(null)}
         title="ソースを追加"
       >
-
         <div className="space-y-3 pt-2 pb-4">
           <p className="text-xs text-center text-gray-500 pb-1">
             ファイルや写真から単語を取り込む
@@ -2168,7 +2413,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             onClick={() => fileInputRef.current?.click()}
             className="w-full py-4 px-5 rounded-full bg-[#F3F4F6] hover:bg-[#E9ECEF] text-gray-900 text-sm font-semibold flex items-center justify-center space-x-2.5 transition active:scale-[0.99] disabled:opacity-50"
           >
-            <FileText className="w-5 h-5 text-gray-700"/>
+            <FileText className="w-5 h-5 text-gray-700" />
             <span>ファイル</span>
           </button>
 
@@ -2178,7 +2423,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             onClick={() => galleryInputRef.current?.click()}
             className="w-full py-4 px-5 rounded-full bg-[#F3F4F6] hover:bg-[#E9ECEF] text-gray-900 text-sm font-semibold flex items-center justify-center space-x-2.5 transition active:scale-[0.99] disabled:opacity-50"
           >
-            <ImagePlus className="w-5 h-5 text-gray-700"/>
+            <ImagePlus className="w-5 h-5 text-gray-700" />
             <span>写真</span>
           </button>
 
@@ -2197,7 +2442,6 @@ export const AddModal: React.FC<AddModalProps> = ({
         }}
         title="フラッシュカードを作成"
         footer={
-
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -2205,7 +2449,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               aria-label="追加済みリストを開く"
               className="py-3.5 px-4 rounded-full bg-white hover:bg-gray-50 border border-gray-200/80 text-gray-800 font-semibold text-sm shadow-sm flex items-center justify-center space-x-1.5 flex-shrink-0 transition active:scale-[0.98]"
             >
-              <List className="w-4 h-4 text-gray-700"/>
+              <List className="w-4 h-4 text-gray-700" />
               <span>リスト</span>
             </button>
             <button
@@ -2220,10 +2464,9 @@ export const AddModal: React.FC<AddModalProps> = ({
         }
       >
         <div className="space-y-5 pt-1">
-          {/* フォルダ選択ドロップダウン */}
           <div className="space-y-2.5">
             <div className="relative">
-              <Folder className="w-4 h-4 text-gray-500 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"/>
+              <Folder className="w-4 h-4 text-gray-500 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
               <select
                 value={selectedDeckId}
                 onChange={(e) => setSelectedDeckId(e.target.value)}
@@ -2237,7 +2480,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   </option>
                 ))}
               </select>
-              <ChevronDown className="w-4 h-4 text-gray-400 absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none"/>
+              <ChevronDown className="w-4 h-4 text-gray-400 absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
 
             {isNewDeck && (
@@ -2260,12 +2503,10 @@ export const AddModal: React.FC<AddModalProps> = ({
             )}
           </div>
 
-          {/* 設定リスト */}
           <div className="space-y-2.5">
             <p className="text-xs font-semibold text-gray-500 px-1">設定</p>
 
-            <div className="bg-[#F7F8FA] rounded-[24px] border border-gray-200/60 overflow-hidden py-1">
-              {/* 1. 発音 */}
+            <div className="bg-[#F7F8FA] rounded-2xl border border-gray-200/60 overflow-hidden py-1">
               <button
                 type="button"
                 onClick={() => openSubSheet('flashcard-tts', 'flashcard-creator')}
@@ -2273,9 +2514,9 @@ export const AddModal: React.FC<AddModalProps> = ({
               >
                 <div className="flex items-center space-x-3.5 min-w-0">
                   {currentMode !== 'none' ? (
-                    <Volume2 className="w-5 h-5 text-gray-700 flex-shrink-0"/>
+                    <Volume2 className="w-5 h-5 text-gray-700 flex-shrink-0" />
                   ) : (
-                    <VolumeX className="w-5 h-5 text-gray-400 flex-shrink-0"/>
+                    <VolumeX className="w-5 h-5 text-gray-400 flex-shrink-0" />
                   )}
                   <span className="text-sm font-medium text-gray-900">
                     発音
@@ -2285,11 +2526,10 @@ export const AddModal: React.FC<AddModalProps> = ({
                   <span className="text-sm truncate">
                     {getModeLabel(currentMode)}
                   </span>
-                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
+                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                 </div>
               </button>
 
-              {/* 2. 発音モデル */}
               <button
                 type="button"
                 onClick={() =>
@@ -2298,7 +2538,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-100/80 transition text-left"
               >
                 <div className="flex items-center space-x-3.5 min-w-0">
-                  <PronunciationModelIcon className="w-6 h-6 text-gray-700 flex-shrink-0"/>
+                  <PronunciationModelIcon className="w-6 h-6 text-gray-700 flex-shrink-0" />
                   <span className="text-sm font-medium text-gray-900">
                     発音モデル
                   </span>
@@ -2307,11 +2547,10 @@ export const AddModal: React.FC<AddModalProps> = ({
                   <span className="text-sm truncate">
                     {selectedFlashcardTtsLabel}
                   </span>
-                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
+                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                 </div>
               </button>
 
-              {/* 3. ソース */}
               <button
                 type="button"
                 onClick={() => {
@@ -2321,7 +2560,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-100/80 transition text-left"
               >
                 <div className="flex items-center space-x-3.5 min-w-0">
-                  <SourceIcon className="w-6 h-6 text-gray-700 flex-shrink-0"/>
+                  <SourceIcon className="w-6 h-6 text-gray-700 flex-shrink-0" />
                   <span className="text-sm font-medium text-gray-900">
                     ソース
                   </span>
@@ -2330,7 +2569,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   <span className="text-sm truncate font-mono">
                     {totalCardCount}枚
                   </span>
-                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
+                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                 </div>
               </button>
             </div>
@@ -2347,7 +2586,6 @@ export const AddModal: React.FC<AddModalProps> = ({
         }}
         title="ストーリーを生成"
         footer={
-
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -2357,7 +2595,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             >
               {isGeneratingStory && generatingAction === 'save' ? (
                 <>
-                  <Loader2 className="w-4 h-4 animate-spin"/>
+                  <Loader2 className="w-4 h-4 animate-spin" />
                   <span>生成中...</span>
                 </>
               ) : (
@@ -2372,7 +2610,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             >
               {isGeneratingStory && generatingAction === 'open' ? (
                 <>
-                  <Loader2 className="w-4 h-4 animate-spin"/>
+                  <Loader2 className="w-4 h-4 animate-spin" />
                   <span>生成中...</span>
                 </>
               ) : (
@@ -2383,15 +2621,13 @@ export const AddModal: React.FC<AddModalProps> = ({
         }
       >
         <div className="space-y-5 pt-1">
-          {/* 形式（通常リーディング / WPM測定） */}
           <div className="space-y-2.5">
             <p className="text-xs font-semibold text-gray-500 px-1">形式</p>
 
-            {/* 通常リーディング */}
             <button
               type="button"
               onClick={() => setStoryWpmMode(false)}
-              className={`w-full text-left rounded-[24px] p-4 transition-all ${
+              className={`w-full text-left rounded-2xl p-4 transition-all ${
                 !storyWpmMode
                   ? 'bg-[#D8EEFF] text-gray-900'
                   : 'bg-[#F7F8FA] text-gray-900 border border-gray-200/60 hover:bg-gray-100/80'
@@ -2400,7 +2636,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1">
                   <div className="flex items-center space-x-2">
-                    <BookOpen className="w-5 h-5 text-gray-800 flex-shrink-0"/>
+                    <ComicStoryIcon className="w-5 h-5 text-gray-800 flex-shrink-0" />
                     <span className="text-sm sm:text-base font-bold text-gray-900">
                       通常のストーリー
                     </span>
@@ -2415,17 +2651,16 @@ export const AddModal: React.FC<AddModalProps> = ({
                   }`}
                 >
                   {!storyWpmMode && (
-                    <Check className="w-3.5 h-3.5 stroke-[2.5]"/>
+                    <Check className="w-3.5 h-3.5 stroke-[2.5]" />
                   )}
                 </div>
               </div>
             </button>
 
-            {/* WPM測定モード */}
             <button
               type="button"
               onClick={() => setStoryWpmMode(true)}
-              className={`w-full text-left rounded-[24px] p-4 transition-all ${
+              className={`w-full text-left rounded-2xl p-4 transition-all ${
                 storyWpmMode
                   ? 'bg-[#D8EEFF] text-gray-900'
                   : 'bg-[#F7F8FA] text-gray-900 border border-gray-200/60 hover:bg-gray-100/80'
@@ -2434,7 +2669,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1">
                   <div className="flex items-center space-x-2">
-                    <Timer className="w-5 h-5 text-gray-800 flex-shrink-0"/>
+                    <Timer className="w-5 h-5 text-gray-800 flex-shrink-0" />
                     <span className="text-sm sm:text-base font-bold text-gray-900">
                       WPM測定ストーリー
                     </span>
@@ -2449,80 +2684,75 @@ export const AddModal: React.FC<AddModalProps> = ({
                   }`}
                 >
                   {storyWpmMode && (
-                    <Check className="w-3.5 h-3.5 stroke-[2.5]"/>
+                    <Check className="w-3.5 h-3.5 stroke-[2.5]" />
                   )}
                 </div>
               </div>
             </button>
           </div>
 
-          {/* 設定リスト */}
           <div className="space-y-2.5">
             <p className="text-xs font-semibold text-gray-500 px-1">設定</p>
 
-            <div className="bg-[#F7F8FA] rounded-[24px] border border-gray-200/60 overflow-hidden py-1">
-              {/* 1. 生成モデル */}
+            <div className="bg-[#F7F8FA] rounded-2xl border border-gray-200/60 overflow-hidden py-1">
               <button
                 type="button"
                 onClick={() => openSubSheet('model', 'story-creator')}
                 className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-100/80 transition text-left"
               >
                 <div className="flex items-center space-x-3.5 min-w-0">
-                  <Cpu className="w-5 h-5 text-gray-700 flex-shrink-0"/>
+                  <Cpu className="w-5 h-5 text-gray-700 flex-shrink-0" />
                   <span className="text-sm font-medium text-gray-900">
                     生成モデル
                   </span>
                 </div>
                 <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
                   <span className="text-sm truncate">{selectedModelLabel}</span>
-                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
+                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                 </div>
               </button>
 
-              {/* 2. 発音モデル */}
               <button
                 type="button"
                 onClick={() => openSubSheet('tts', 'story-creator')}
                 className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-100/80 transition text-left"
               >
                 <div className="flex items-center space-x-3.5 min-w-0">
-                  <PronunciationModelIcon className="w-6 h-6 text-gray-700 flex-shrink-0"/>
+                  <PronunciationModelIcon className="w-6 h-6 text-gray-700 flex-shrink-0" />
                   <span className="text-sm font-medium text-gray-900">
                     発音モデル
                   </span>
                 </div>
                 <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
                   <span className="text-sm truncate">{selectedTtsLabel}</span>
-                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
+                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                 </div>
               </button>
 
-              {/* 3. CEFR */}
               <button
                 type="button"
                 onClick={() => openSubSheet('cefr', 'story-creator')}
                 className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-100/80 transition text-left"
               >
                 <div className="flex items-center space-x-3.5 min-w-0">
-                  <Languages className="w-5 h-5 text-gray-700 flex-shrink-0"/>
+                  <Languages className="w-5 h-5 text-gray-700 flex-shrink-0" />
                   <span className="text-sm font-medium text-gray-900">
                     CEFR
                   </span>
                 </div>
                 <div className="flex items-center space-x-2 text-gray-500 min-w-0 pl-3">
                   <span className="text-sm truncate">{storyCefrLevel}</span>
-                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
+                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                 </div>
               </button>
 
-              {/* 4. 長さ */}
               <button
                 type="button"
                 onClick={() => openSubSheet('length', 'story-creator')}
                 className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-100/80 transition text-left"
               >
                 <div className="flex items-center space-x-3.5 min-w-0">
-                  <Clock className="w-5 h-5 text-gray-700 flex-shrink-0"/>
+                  <Clock className="w-5 h-5 text-gray-700 flex-shrink-0" />
                   <span className="text-sm font-medium text-gray-900">
                     長さ
                   </span>
@@ -2531,18 +2761,17 @@ export const AddModal: React.FC<AddModalProps> = ({
                   <span className="text-sm truncate">
                     {selectedLengthLabel}
                   </span>
-                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
+                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                 </div>
               </button>
 
-              {/* 5. ソース */}
               <button
                 type="button"
                 onClick={() => openSubSheet('source', 'story-creator')}
                 className="w-full flex items-center justify-between px-5 py-3.5 hover:bg-gray-100/80 transition text-left"
               >
                 <div className="flex items-center space-x-3.5 min-w-0">
-                  <SourceIcon className="w-6 h-6 text-gray-700 flex-shrink-0"/>
+                  <SourceIcon className="w-6 h-6 text-gray-700 flex-shrink-0" />
                   <span className="text-sm font-medium text-gray-900">
                     ソース
                   </span>
@@ -2552,13 +2781,12 @@ export const AddModal: React.FC<AddModalProps> = ({
                     {selectedDeckName}・{selectedStatusLabel}（
                     {targetStoryCards.length}語）
                   </span>
-                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0"/>
+                  <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                 </div>
               </button>
             </div>
           </div>
 
-          {/* 選択中のCEFR絞り込みバッジ表示（設定時のみ） */}
           {targetCefrFilters.length > 0 && (
             <div className="flex items-center flex-wrap gap-1.5 px-1">
               <span className="text-[11px] text-gray-500 mr-1">
@@ -2575,10 +2803,9 @@ export const AddModal: React.FC<AddModalProps> = ({
             </div>
           )}
 
-          {/* 完了・エラー・警告メッセージ */}
           {storySuccessMsg && (
             <div className="flex items-center space-x-2 bg-[#D8EEFF] text-gray-900 rounded-2xl px-4 py-3 text-xs font-semibold">
-              <Check className="w-4 h-4 flex-shrink-0"/>
+              <Check className="w-4 h-4 flex-shrink-0" />
               <span>{storySuccessMsg}</span>
             </div>
           )}
@@ -2586,7 +2813,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           {storyErrorMsg && (
             <div className="flex items-start justify-between gap-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl px-4 py-3 text-xs">
               <div className="flex items-start space-x-2">
-                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5"/>
+                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
                 <span>{storyErrorMsg}</span>
               </div>
               <button
@@ -2594,7 +2821,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 onClick={onNavigateToSettings}
                 className="flex items-center space-x-1 font-bold text-rose-800 hover:underline flex-shrink-0"
               >
-                <Settings className="w-3.5 h-3.5"/>
+                <Settings className="w-3.5 h-3.5" />
                 <span>設定へ</span>
               </button>
             </div>
@@ -2620,7 +2847,6 @@ export const AddModal: React.FC<AddModalProps> = ({
         onClose={closeSubSheet}
         title="発音を選択"
       >
-
         <div className="space-y-1">
           {TTS_MODE_OPTIONS.map((opt) => {
             const active = currentMode === opt.mode;
@@ -2640,7 +2866,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   </div>
                 </div>
                 {active && (
-                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0"/>
+                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
                 )}
               </button>
             );
@@ -2674,7 +2900,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   <div className="text-xs text-gray-500 mt-0.5">{opt.sub}</div>
                 </div>
                 {active && (
-                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0"/>
+                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
                 )}
               </button>
             );
@@ -2682,7 +2908,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       </BottomSheet>
 
-      {/* フラッシュカード: ソースを選択シート（チェックボックス選択UI） */}
+      {/* フラッシュカード: ソースを選択シート */}
       <BottomSheet
         isOpen={activeSheet === 'flashcard-source'}
         onClose={closeSubSheet}
@@ -2694,7 +2920,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             aria-label="選択を確定"
             className="w-9 h-9 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] flex items-center justify-center text-gray-900 transition"
           >
-            <Check className="w-4 h-4 stroke-[2.4]"/>
+            <Check className="w-4 h-4 stroke-[2.4]" />
           </button>
         }
       >
@@ -2717,7 +2943,6 @@ export const AddModal: React.FC<AddModalProps> = ({
           </div>
         ) : (
           <div className="space-y-1 pb-2">
-            {/* すべて選択 */}
             <button
               type="button"
               onClick={handleToggleAllStagedSelected}
@@ -2734,12 +2959,11 @@ export const AddModal: React.FC<AddModalProps> = ({
                 }`}
               >
                 {isAllStagedSelected && (
-                  <Check className="w-3.5 h-3.5 stroke-[2.8]"/>
+                  <Check className="w-3.5 h-3.5 stroke-[2.8]" />
                 )}
               </span>
             </button>
 
-            {/* 各単語行 */}
             {stagedCards.map((row) => {
               const checked = row.selected !== false;
               return (
@@ -2764,7 +2988,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                         : 'border-2 border-gray-300 bg-white'
                     }`}
                   >
-                    {checked && <Check className="w-3.5 h-3.5 stroke-[2.8]"/>}
+                    {checked && <Check className="w-3.5 h-3.5 stroke-[2.8]" />}
                   </span>
                 </button>
               );
@@ -2773,11 +2997,12 @@ export const AddModal: React.FC<AddModalProps> = ({
         )}
       </BottomSheet>
 
-      {/* フラッシュカード: 追加済みリストシート（最上部まで展開） */}
+      {/* フラッシュカード: 追加済みリストシート */}
       <BottomSheet
         isOpen={activeSheet === 'flashcard-list'}
         onClose={closeSubSheet}
         title={`単語リスト（${totalCardCount}枚）`}
+        fullHeight
       >
         {stagedCards.length === 0 ? (
           <div className="py-16 text-center text-sm text-gray-400">
@@ -2788,7 +3013,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             {stagedCards.map((row) => (
               <div
                 key={row.id}
-                className="bg-[#F7F8FA] border border-gray-200/70 rounded-3xl p-4"
+                className="bg-[#F7F8FA] border border-gray-200/70 rounded-2xl p-4"
               >
                 <div className="flex items-center justify-end mb-1.5">
                   <button
@@ -2797,7 +3022,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition"
                     title="このカードを削除"
                   >
-                    <Trash2 className="w-4 h-4"/>
+                    <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
 
@@ -2815,7 +3040,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                       onChange={(e) =>
                         handleStagedCardChange(row.id, 'term', e.target.value)
                       }
-                      className="w-full bg-white border border-gray-200 rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] transition"
+                      className="w-full bg-white border border-gray-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] transition"
                     />
                   </div>
 
@@ -2836,7 +3061,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                           e.target.value
                         )
                       }
-                      className="w-full bg-white border border-gray-200 rounded-2xl px-3.5 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] transition"
+                      className="w-full bg-white border border-gray-200 rounded-xl px-3.5 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] transition"
                     />
                   </div>
                 </div>
@@ -2852,7 +3077,6 @@ export const AddModal: React.FC<AddModalProps> = ({
         onClose={closeSubSheet}
         title="生成モデルを選択"
       >
-
         <div className="space-y-1">
           {STORY_MODEL_OPTIONS.map((opt) => {
             const active = storyModel === opt.value;
@@ -2875,7 +3099,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   </div>
                 </div>
                 {active && (
-                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0"/>
+                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
                 )}
               </button>
             );
@@ -2910,7 +3134,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   <div className="text-xs text-gray-500 mt-0.5">{opt.sub}</div>
                 </div>
                 {active && (
-                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0"/>
+                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
                 )}
               </button>
             );
@@ -2942,7 +3166,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   {level}
                 </span>
                 {active && (
-                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0"/>
+                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
                 )}
               </button>
             );
@@ -2974,7 +3198,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   {opt.label}
                 </span>
                 {active && (
-                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0"/>
+                  <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
                 )}
               </button>
             );
@@ -2982,14 +3206,13 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       </BottomSheet>
 
-      {/* 5. ソース選択シート（デッキ・ステータス・単語CEFR） */}
+      {/* 5. ソース選択シート */}
       <BottomSheet
         isOpen={activeSheet === 'source'}
         onClose={closeSubSheet}
         title="ソースを選択"
       >
         <div className="space-y-5">
-          {/* 学習ステータス */}
           <div className="space-y-2">
             <p className="text-xs font-semibold text-gray-500">学習ステータス</p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -3038,7 +3261,6 @@ export const AddModal: React.FC<AddModalProps> = ({
             </div>
           </div>
 
-          {/* 単語CEFR絞り込み */}
           {deckFilteredCards.length > 0 && (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
@@ -3108,12 +3330,11 @@ export const AddModal: React.FC<AddModalProps> = ({
             </div>
           )}
 
-          {/* 単語帳検索＆選択リスト */}
           <div className="space-y-2.5">
             <p className="text-xs font-semibold text-gray-500">対象の単語帳</p>
 
             <div className="relative">
-              <Search className="w-4 h-4 text-gray-400 absolute left-4 top-1/2 -translate-y-1/2"/>
+              <Search className="w-4 h-4 text-gray-400 absolute left-4 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={deckSearchQuery}
@@ -3142,7 +3363,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     </span>
                   </div>
                   {storyDeckId === 'all' && (
-                    <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0"/>
+                    <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
                   )}
                 </button>
               )}
@@ -3169,7 +3390,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                       </span>
                     </div>
                     {active && (
-                      <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0"/>
+                      <Check className="w-5 h-5 text-black stroke-[2.2] flex-shrink-0" />
                     )}
                   </button>
                 );
