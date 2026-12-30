@@ -1641,7 +1641,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   onClick={() => setNotebookTab(tab.id)}
                   className={`px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition-all ${
                     active
-                      ? 'bg-[#E3E7ED] text-gray-900'
+                      ? 'bg-[#E6E8EC] text-gray-900'
                       : 'text-gray-500 hover:bg-gray-200/50 hover:text-gray-800'
                   }`}
                 >
@@ -1689,7 +1689,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     handleOpenExistingNotebook(nb.id);
                   }
                 }}
-                className="w-full p-4 rounded-2xl bg-[#EEF0F4]/90 hover:bg-[#E5E8EE] transition cursor-pointer flex items-center gap-3.5"
+                className="w-full p-4 rounded-2xl bg-[#F0F1F4] hover:bg-[#E6E8EC] transition cursor-pointer flex items-center gap-3.5"
               >
                 <NotebookIcon className="w-5 h-5 text-gray-700 flex-shrink-0" />
 
@@ -1706,7 +1706,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           )}
         </div>
 
-        <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-white via-white/95 to-transparent pt-6 pb-5 px-4">
+        <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none pt-6 pb-5 px-4">
           <div className="max-w-2xl mx-auto flex items-center justify-center gap-3 pointer-events-auto">
             {onClose && (
               <button
@@ -1856,9 +1856,9 @@ export const AddModal: React.FC<AddModalProps> = ({
       </div>
 
       {/* 2. ピル型セグメントボタン（ソース / ラボ） */}
-      <div className="sticky top-0 z-30 pointer-events-none bg-gradient-to-b from-white via-white/95 to-transparent pt-2 pb-3 px-4 sm:px-6">
+      <div className="sticky top-0 z-30 pointer-events-none bg-white pt-2 pb-3 px-4 sm:px-6">
         <div className="max-w-2xl mx-auto pointer-events-auto">
-          <div className="grid grid-cols-2 bg-[#E9ECEF]/95 backdrop-blur-sm p-1 rounded-full">
+          <div className="grid grid-cols-2 bg-[#F0F1F4] backdrop-blur-sm p-1 rounded-full">
             <button
               type="button"
               onClick={() => setActiveSubTab('source')}
@@ -2100,7 +2100,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               >
                 <HelpCircle className="w-5 h-5 text-teal-600 flex-shrink-0" />
                 <span className="text-[14px] font-normal text-gray-900 truncate">
-                  クイズ(4択)
+                  クイズ
                 </span>
               </button>
 
@@ -2248,7 +2248,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       </div>
 
       {activeSubTab === 'source' && (
-        <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-white via-white/95 to-transparent pt-6 pb-5 px-4 sm:px-6">
+        <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none pt-6 pb-5 px-4 sm:px-6">
           <div className="max-w-2xl mx-auto flex items-center justify-end pointer-events-auto">
             <button
               type="button"
@@ -2258,9 +2258,9 @@ export const AddModal: React.FC<AddModalProps> = ({
                 setReturnSheet(null);
                 setActiveSheet('add-source');
               }}
-              className="w-14 h-14 rounded-2xl bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 shadow-md flex items-center justify-center transition active:scale-95"
+              className="w-16 h-16 rounded-2xl bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 shadow-md flex items-center justify-center transition active:scale-95"
             >
-              <Plus className="w-6 h-6 stroke-[2.4]" />
+              <Plus className="w-7 h-7 stroke-[2.4]" />
             </button>
           </div>
         </div>
@@ -3227,7 +3227,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       </BottomSheet>
 
-      {/* ラボ: ポッドキャスト / クイズ(4択) / 穴埋め / スピーキング作成シート */}
+      {/* ラボ: ポッドキャスト / クイズ / 穴埋め / スピーキング作成シート */}
       {(
         [
           {
@@ -3240,8 +3240,8 @@ export const AddModal: React.FC<AddModalProps> = ({
           {
             sheet: 'quiz-creator' as const,
             type: 'quiz' as const,
-            title: 'クイズ(4択)を作成',
-            label: 'クイズ(4択)',
+            title: 'クイズを作成',
+            label: 'クイズ',
             description: 'ソースの単語から4択形式の理解度チェッククイズを生成します。',
           },
           {
