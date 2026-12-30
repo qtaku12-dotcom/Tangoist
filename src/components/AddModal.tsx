@@ -27,6 +27,9 @@ import {
   PenLine,
   FileText,
   Layers,
+  Sparkles,
+  Play,
+  Bookmark,
 } from 'lucide-react';
 import type {
   Deck,
@@ -117,6 +120,8 @@ interface SelectedImageItem {
 
 type TTSMode = 'front' | 'back' | 'both' | 'none';
 type CreateSubTab = 'source' | 'lab';
+type NotebookListTab = 'my-notebooks' | 'search' | 'collection';
+type ViewMode = 'list' | 'editor';
 type InitialSubTabProp = 'source' | 'lab' | 'flashcard' | 'story';
 type TargetCefrFilterValue = StoryCefrLevelType | 'UNSET';
 type BottomSheetType =
@@ -656,6 +661,17 @@ export const AddModal: React.FC<AddModalProps> = ({
   onOpenSidebar,
   onClose,
 }) => {
+  // 画面モード: 初期はマイノートブック一覧（flashcard/story直接指定時はeditor）
+  const [viewMode, setViewMode] = useState<ViewMode>(() =>
+    initialSubTab === 'flashcard' || initialSubTab === 'story'
+      ? 'editor'
+      : 'list'
+  );
+  const [notebookTab, setNotebookTab] =
+    useState<NotebookListTab>('my-notebooks');
+  const [notebookSearchQuery, setNotebookSearchQuery] = useState('');
+  const [isSearchBarOpen, setIsSearchBarOpen] = useState(false);
+
   const [activeSubTab, setActiveSubTab] = useState<CreateSubTab>(() =>
     initialSubTab === 'source' ? 'source' : 'lab'
   );
@@ -694,6 +710,62 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [description, setDescription] = useState('');
   const [flashcardTtsProvider, setFlashcardTtsProvider] =
     useState<TTSProvider>('web-speech');
+
+  // マイノートブック一覧データの生成（単語・ストーリー・フラッシュカードのセット）
+  const notebooks = useMemo(() => {
+    return decks.map((deck) => {
+      const deckCards = cards.filter((c) => c.deckId === deck.id);
+      const cardTerms = new Set(
+        deckCards.map((c) => c.term.toLowerCase().trim())
+      );
+
+      // ストーリー内にそのデッキの単語が含まれているものを紐付け
+      const relatedStories = stories.filter((story) => {
+        const text = (story.titleEn || '').toLowerCase();
+        return Array.from(cardTerms).some((term) => term && text.includes(term));
+      });
+
+
+      return {
+        id: deck.id,
+        name: deck.name,
+        description: deck.description,
+        wordCount: deckCards.length,
+        flashcardCount: deckCards.length,
+        storyCount: relatedStories.length,
+        sourceCount: deckCards.length + relatedStories.length,
+      };
+    });
+  }, [decks, cards, stories]);
+
+  const filteredNotebooks = useMemo(() => {
+    const q = notebookSearchQuery.trim().toLowerCase();
+    if (!q) return notebooks;
+    return notebooks.filter(
+      (nb) =>
+        nb.name.toLowerCase().includes(q) ||
+        nb.description?.toLowerCase().includes(q)
+    );
+  }, [notebooks, notebookSearchQuery]);
+
+  // 新規ノートブック作成モードでエディタを開く
+  const handleOpenNewNotebook = () => {
+    setSelectedDeckId(NEW_DECK_VALUE);
+    setTitle('');
+    setDescription('');
+    setActiveSubTab('source');
+    setViewMode('editor');
+  };
+
+  // 既存ノートブックを開いてエディタへ移動
+  const handleOpenExistingNotebook = (deckId: string) => {
+    setSelectedDeckId(deckId);
+    const targetDeck = decks.find((d) => d.id === deckId);
+    setTitle(targetDeck?.name || '');
+    setDescription(targetDeck?.description || '');
+    setActiveSubTab('source');
+    setViewMode('editor');
+  };
 
   // 追加済みカード（ソース）リスト
   const [stagedCards, setStagedCards] = useState<CardRow[]>([]);
@@ -1296,6 +1368,249 @@ export const AddModal: React.FC<AddModalProps> = ({
     }
   };
 
+  // ==========================================
+  // 新規追加を押した直後の画面：マイノートブック一覧
+  // ==========================================
+  if (viewMode === 'list') {
+    return (
+      <div className="min-h-full bg-[#F7F8FA] text-gray-900 pb-28">
+        {/* 1. 最上部ヘッダー（左からサイドバー、検索ボタン） */}
+        <div className="px-4 sm:px-6 pt-3 pb-2 max-w-2xl mx-auto flex items-center justify-between">
+          <div className="flex items-center space-x-1">
+            {onOpenSidebar ? (
+              <button
+                type="button"
+                onClick={onOpenSidebar}
+                aria-label="サイドバーを開く"
+                className="p-2 -ml-2 rounded-full text-gray-700 hover:text-gray-900 hover:bg-gray-200/70 transition active:scale-95"
+              >
+                <Menu className="w-6 h-6"/>
+              </button>
+            ) : onClose ? (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="閉じる"
+                className="p-2 -ml-2 rounded-full text-gray-700 hover:text-gray-900 hover:bg-gray-200/70 transition active:scale-95"
+              >
+                <ArrowLeft className="w-6 h-6"/>
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsSearchBarOpen((prev) => !prev);
+                setNotebookTab('search');
+              }}
+              aria-label="検索"
+              className="p-2 rounded-full text-gray-700 hover:text-gray-900 hover:bg-gray-200/70 transition active:scale-95"
+            >
+              <Search className="w-5 h-5"/>
+            </button>
+
+            <h1 className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight pl-1">
+              新規追加
+            </h1>
+          </div>
+
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="閉じる"
+              className="w-9 h-9 rounded-full bg-gray-200/70 hover:bg-gray-300/70 flex items-center justify-center text-gray-700 transition"
+            >
+              <X className="w-4 h-4"/>
+            </button>
+          )}
+        </div>
+
+        {/* 2. タブ（マイノートブック / 検索 / コレクション） */}
+        <div className="sticky top-0 z-20 bg-[#F7F8FA]/95 backdrop-blur-sm pt-1 pb-3 px-4 sm:px-6">
+          <div className="max-w-2xl mx-auto flex items-center gap-2 overflow-x-auto">
+            {(
+              [
+                { id: 'my-notebooks', label: 'マイノートブック' },
+                { id: 'search', label: '検索' },
+                { id: 'collection', label: 'コレクション' },
+              ] as { id: NotebookListTab; label: string }[]
+            ).map((tab) => {
+              const active = notebookTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setNotebookTab(tab.id);
+                    if (tab.id === 'search') {
+                      setIsSearchBarOpen(true);
+                    }
+                  }}
+                  className={`px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition-all ${
+                    active
+                      ? 'bg-[#E3E7ED] text-gray-900'
+                      : 'text-gray-500 hover:bg-gray-200/50 hover:text-gray-800'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 検索バー（検索ボタンまたは検索タブ押下時に表示） */}
+          {(isSearchBarOpen || notebookTab === 'search') && (
+            <div className="max-w-2xl mx-auto mt-3 relative">
+              <Search className="w-4 h-4 text-gray-400 absolute left-4 top-1/2 -translate-y-1/2"/>
+              <input
+                type="text"
+                autoFocus
+                value={notebookSearchQuery}
+                onChange={(e) => setNotebookSearchQuery(e.target.value)}
+                placeholder="ノートブック・単語を検索..."
+                className="w-full bg-white border border-gray-200 rounded-full pl-11 pr-10 py-2.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7BBFFF] shadow-xs"
+              />
+              {notebookSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setNotebookSearchQuery('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-700"
+                >
+                  <X className="w-4 h-4"/>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 3. メインコンテンツ */}
+        <div className="px-4 sm:px-6 max-w-2xl mx-auto space-y-3 pt-1">
+          {notebookTab === 'collection' ? (
+            <div className="py-16 text-center space-y-3 bg-white rounded-[24px] border border-gray-200/60">
+              <div className="w-12 h-12 rounded-2xl bg-[#F2F4F7] mx-auto flex items-center justify-center text-gray-400">
+                <Bookmark className="w-6 h-6"/>
+              </div>
+              <div className="space-y-1 px-4">
+                <p className="text-sm font-semibold text-gray-700">
+                  コレクションはまだありません
+                </p>
+                <p className="text-xs text-gray-400">
+                  お気に入りのノートブックやセットをここにまとめることができます
+                </p>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* 新規ノートブック作成カード */}
+              <button
+                type="button"
+                onClick={handleOpenNewNotebook}
+                className="w-full text-left p-4 rounded-[24px] bg-[#EBF5FF] hover:bg-[#DFEEFF] border border-dashed border-[#7BBFFF] transition active:scale-[0.99] flex items-center gap-3.5"
+              >
+                <div className="w-10 h-10 rounded-full bg-white text-gray-800 flex items-center justify-center flex-shrink-0 shadow-xs">
+                  <Plus className="w-5 h-5"/>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm sm:text-base font-bold text-gray-900">
+                    新規ノートブックを作成
+                  </div>
+                  <div className="text-xs text-gray-600 mt-0.5">
+                    単語・ストーリー・フラッシュカードをセットで作成
+                  </div>
+                </div>
+              </button>
+
+              {/* ノートブック一覧 */}
+              {filteredNotebooks.length === 0 ? (
+                <div className="py-16 text-center text-sm text-gray-400">
+                  {notebookSearchQuery
+                    ? '一致するノートブックが見つかりません'
+                    : 'まだマイノートブックがありません'}
+                </div>
+              ) : (
+                filteredNotebooks.map((nb, idx) => (
+                  <div
+                    key={nb.id}
+                    onClick={() => handleOpenExistingNotebook(nb.id)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        handleOpenExistingNotebook(nb.id);
+                      }
+                    }}
+                    className="w-full p-4 rounded-[24px] bg-[#EEF0F4]/90 hover:bg-[#E5E8EE] transition cursor-pointer flex items-center gap-3.5"
+                  >
+                    {/* 左アイコン */}
+                    <div className="w-10 h-10 rounded-xl bg-white/90 flex items-center justify-center text-gray-700 flex-shrink-0 shadow-xs">
+                      <BookOpen className="w-5 h-5"/>
+                    </div>
+
+                    {/* 中央テキスト情報 */}
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="text-sm sm:text-base font-bold text-gray-900 truncate">
+                        {nb.name}
+                      </div>
+                      <div className="text-xs text-gray-600 leading-snug">
+                        {nb.wordCount} 単語・ストーリー {nb.storyCount}件・
+                        フラッシュカード {nb.flashcardCount}枚
+                      </div>
+                      <div className="flex items-center flex-wrap gap-1.5 pt-0.5">
+                        <span className="px-2 py-0.5 rounded-full bg-white text-[10px] font-semibold text-gray-600">
+                          単語
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-white text-[10px] font-semibold text-gray-600">
+                          ストーリー
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-white text-[10px] font-semibold text-gray-600">
+                          カード
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* 右アクションアイコン */}
+                    <div className="flex-shrink-0 w-9 h-9 rounded-full bg-white/80 flex items-center justify-center text-gray-700">
+                      {idx === 0 ? (
+                        <Play className="w-4 h-4 ml-0.5"/>
+                      ) : (
+                        <Sparkles className="w-4 h-4"/>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </>
+          )}
+        </div>
+
+        {/* 4. 下部フローティングボタン（閉じる / 作成する） */}
+        <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-6 pb-5 px-4">
+          <div className="max-w-2xl mx-auto flex items-center justify-center gap-3 pointer-events-auto">
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="h-14 px-6 rounded-full bg-white hover:bg-gray-50 border border-gray-200/80 text-gray-800 font-semibold text-sm shadow-md flex items-center justify-center space-x-2 transition active:scale-95"
+              >
+                <X className="w-4 h-4"/>
+                <span>閉じる</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleOpenNewNotebook}
+              className="h-14 px-7 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 font-semibold text-sm shadow-md flex items-center justify-center space-x-2 transition active:scale-95"
+            >
+              <Plus className="w-5 h-5 stroke-[2.2]"/>
+              <span>作成する</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-full bg-[#F7F8FA] text-gray-900">
       {/* 非表示ファイルインプット（カメラ・写真・ファイル共通） */}
@@ -1325,31 +1640,20 @@ export const AddModal: React.FC<AddModalProps> = ({
       />
 
       {/* ==========================================
-          1. 最上部ヘッダー
+          1. 最上部ヘッダー（エディタ画面）
          ========================================== */}
       <div className="px-4 sm:px-6 pt-3 pb-1 max-w-2xl mx-auto flex items-center space-x-2">
-        {onClose ? (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="戻る"
-            className="p-2 -ml-2 rounded-full text-gray-700 hover:text-gray-900 hover:bg-gray-200/70 transition active:scale-95 flex-shrink-0"
-          >
-            <ArrowLeft className="w-5 h-5"/>
-          </button>
-        ) : onOpenSidebar ? (
-          <button
-            type="button"
-            onClick={onOpenSidebar}
-            aria-label="サイドバーを開く"
-            className="md:hidden p-2 -ml-2 rounded-full text-gray-700 hover:text-gray-900 hover:bg-gray-200/70 transition active:scale-95 flex-shrink-0"
-          >
-            <Menu className="w-5 h-5"/>
-          </button>
-        ) : null}
+        <button
+          type="button"
+          onClick={() => setViewMode('list')}
+          aria-label="マイノートブック一覧へ戻る"
+          className="p-2 -ml-2 rounded-full text-gray-700 hover:text-gray-900 hover:bg-gray-200/70 transition active:scale-95 flex-shrink-0"
+        >
+          <ArrowLeft className="w-5 h-5"/>
+        </button>
 
         <h1 className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight truncate">
-          新規作成
+          {isNewDeck ? '新規作成' : title || 'ノートブック編集'}
         </h1>
       </div>
 
@@ -1679,6 +1983,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         }}
         title="フラッシュカードを作成"
         footer={
+
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -2259,9 +2564,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         isOpen={activeSheet === 'flashcard-list'}
         onClose={closeSubSheet}
         title={`単語リスト（${totalCardCount}枚）`}
-        fullHeight
       >
-
         {stagedCards.length === 0 ? (
           <div className="py-16 text-center text-sm text-gray-400">
             追加された単語はまだありません
@@ -2335,6 +2638,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         onClose={closeSubSheet}
         title="生成モデルを選択"
       >
+
         <div className="space-y-1">
           {STORY_MODEL_OPTIONS.map((opt) => {
             const active = storyModel === opt.value;
