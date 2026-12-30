@@ -59,7 +59,7 @@ export interface AppSettings {
   usageStats?: Record<string, DailyUsageStat>;
 }
 
-export type TabType = 'study' | 'story' | 'library' | 'add' | 'settings';
+export type TabType = 'study' | 'story' | 'add' | 'settings';
 export type StudyModeType = 'passive' | 'active';
 
 export type StoryLengthType = number;

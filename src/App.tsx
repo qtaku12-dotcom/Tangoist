@@ -44,7 +44,6 @@ import {
 import { Sidebar } from './components/Sidebar';
 import { FlashcardStudy } from './components/FlashcardStudy';
 import { StoryTab } from './components/StoryTab';
-import { LibraryTab } from './components/LibraryTab';
 import { AddModal } from './components/AddModal';
 import { SettingsTab } from './components/SettingsTab';
 import { clearActiveDueNotifications, syncAppBadge } from './services/pushService';
@@ -53,7 +52,6 @@ const TAB_TITLES: Record<
   Exclude<TabType, 'study' | 'story' | 'add'>,
   string
 > = {
-  library: 'ライブラリー',
   settings: '設定',
 };
 
@@ -100,11 +98,7 @@ export default function App() {
   const [studyMode, setStudyMode] = useState<StudyModeType>('passive');
   const [studyDeckId, setStudyDeckId] = useState<string | null>(null);
 
-  const [libraryFilter, setLibraryFilter] = useState<{
-    deckId: string | null;
-    query: string;
-  }>({ deckId: null, query: '' });
-
+  const [manageDeckId, setManageDeckId] = useState<string | null>(null);
   const [selectedStoryId, setSelectedStoryId] = useState<string | null>(null);
   const [addInitialSubTab, setAddInitialSubTab] = useState<'flashcard' | 'story'>('flashcard');
   const [isGeneratingTodaysStory, setIsGeneratingTodaysStory] = useState(false);
@@ -411,8 +405,8 @@ export default function App() {
     if (autoStudy && targetDeckId) {
       handleSelectStudyTarget('passive', targetDeckId);
     } else {
-      setLibraryFilter({ deckId: targetDeckId ?? null, query: '' });
-      setCurrentTab('library');
+      setManageDeckId(targetDeckId ?? null);
+      setCurrentTab('add');
     }
   };
 
@@ -736,20 +730,19 @@ export default function App() {
     }
   };
 
-  const handleSelectHistoryCard = (card: Flashcard) => {
-    setLibraryFilter({ deckId: card.deckId, query: card.term });
-    setCurrentTab('library');
-  };
+const handleSelectHistoryCard = (card: Flashcard) => {
+  setManageDeckId(card.deckId);
+  setAddInitialSubTab('flashcard');
+  setCurrentTab('add');
+};
 
   const handleTabChange = (tab: TabType) => {
-    if (tab === 'library') {
-      setLibraryFilter({ deckId: null, query: '' });
-    }
-    if (tab === 'add') {
-      setAddInitialSubTab('flashcard');
-    }
-    setCurrentTab(tab);
-  };
+  if (tab === 'add') {
+    setManageDeckId(null);
+    setAddInitialSubTab('flashcard');
+  }
+  setCurrentTab(tab);
+};
 
   if (isInitializing) {
     return (
@@ -835,10 +828,21 @@ export default function App() {
             cards={cards}
             stories={stories}
             settings={settings}
+            defaultDeckId={manageDeckId ?? undefined}
             initialSubTab={addInitialSubTab}
             onCreateSet={handleCreateSet}
             onStoryCreated={handleStoryCreated}
             onUpdateSettings={handleUpdateSettings}
+            onRenameDeck={(deckId, newName) => {
+              const target = decks.find((d) => d.id === deckId);
+              handleEditDeck(deckId, {
+                name: newName,
+                description: target?.description || '',
+              });
+            }}
+            onDeleteDeck={handleDeleteDeck}
+            onEditCard={handleEditCard}
+            onDeleteCard={handleDeleteCard}
             onOpenSidebar={() => setIsSidebarOpen(true)}
             onNavigateToSettings={() => setCurrentTab('settings')}
           />
@@ -859,31 +863,6 @@ export default function App() {
             </header>
 
             <main className="flex-1 max-w-3xl w-full mx-auto px-4 pt-3 md:pt-7">
-              {currentTab === 'library' && (
-                <LibraryTab
-                  decks={decks}
-                  cards={cards}
-                  stories={stories}
-                  settings={settings}
-                  initialDeckId={libraryFilter.deckId}
-                  initialSearchQuery={libraryFilter.query}
-                  onStartStudy={(deckId) => {
-                    handleSelectStudyTarget('active', deckId);
-                  }}
-                  onAddWordToDeck={handleAddWordFromDictionary}
-                  onEditDeck={handleEditDeck}
-                  onDeleteDeck={handleDeleteDeck}
-                  onDeleteCard={handleDeleteCard}
-                  onEditCard={handleEditCard}
-                  onResetDeck={handleResetDeck}
-                  onOpenStory={(storyId) => {
-                    setSelectedStoryId(storyId);
-                    setCurrentTab('story');
-                  }}
-                  onDeleteStory={handleStoryDeleted}
-                />
-              )}
-
               {currentTab === 'settings' && (
                 <SettingsTab
                   settings={settings}

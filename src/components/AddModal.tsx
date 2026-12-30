@@ -75,6 +75,7 @@ export interface CardRow {
   term: string;
   definition: string;
   selected?: boolean;
+  isExisting?: boolean;
 }
 
 interface SelectedImageItem {
@@ -593,6 +594,11 @@ interface AddModalProps {
   onClose?: () => void;
   onRenameDeck?: (deckId: string, newName: string) => void;
   onDeleteDeck?: (deckId: string) => void;
+  onEditCard?: (
+    cardId: string,
+    updates: { term: string; definition: string; ttsProvider: TTSProvider }
+  ) => Promise<void> | void;
+  onDeleteCard?: (cardId: string) => void;
   onSendFeedback?: () => void;
 }
 
@@ -611,10 +617,14 @@ export const AddModal: React.FC<AddModalProps> = ({
   onClose,
   onRenameDeck,
   onDeleteDeck,
+  onEditCard,
+  onDeleteCard,
   onSendFeedback,
 }) => {
-  // 画面モード: 新規追加ボタン押下時は常にマイノートブック一覧を開く
-  const [viewMode, setViewMode] = useState<ViewMode>('list');
+  // 画面モード: 初期表示はマイノートブック一覧（defaultDeckId指定時は直接エディタへ）
+  const [viewMode, setViewMode] = useState<ViewMode>(() =>
+    defaultDeckId ? 'editor' : 'list'
+  );
   const [notebookTab, setNotebookTab] =
     useState<NotebookListTab>('my-notebooks');
   const [notebookSearchQuery, setNotebookSearchQuery] = useState('');
@@ -659,8 +669,14 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [selectedDeckId, setSelectedDeckId] = useState<string>(
     defaultDeckId || NEW_DECK_VALUE
   );
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
+  const [title, setTitle] = useState(() => {
+    if (!defaultDeckId) return '';
+    return decks.find((d) => d.id === defaultDeckId)?.name || '';
+  });
+  const [description, setDescription] = useState(() => {
+    if (!defaultDeckId) return '';
+    return decks.find((d) => d.id === defaultDeckId)?.description || '';
+  });
 
   // ==========================================
   // フラッシュカード作成シート専用ステート（ノートブック名と分離）
@@ -671,7 +687,18 @@ export const AddModal: React.FC<AddModalProps> = ({
     useState<TTSProvider>('web-speech');
 
   // 追加済みカード（ソース）リスト
-  const [stagedCards, setStagedCards] = useState<CardRow[]>([]);
+  const [stagedCards, setStagedCards] = useState<CardRow[]>(() => {
+    if (!defaultDeckId) return [];
+    return cards
+      .filter((c) => c.deckId === defaultDeckId)
+      .map((c) => ({
+        id: c.id,
+        term: c.term,
+        definition: c.definition,
+        selected: true,
+        isExisting: true,
+      }));
+  });
   const [sourceSortOrder, setSourceSortOrder] = useState<'newest' | 'oldest'>(
     'newest'
   );
@@ -679,6 +706,29 @@ export const AddModal: React.FC<AddModalProps> = ({
   const [sourceVisibleCount, setSourceVisibleCount] =
     useState<number>(SOURCE_PAGE_SIZE);
   const sourceLoadMoreRef = useRef<HTMLDivElement | null>(null);
+
+  // 外部から defaultDeckId が変わったときに該当ノートブックを開く
+  useEffect(() => {
+    if (defaultDeckId) {
+      const targetDeck = decks.find((d) => d.id === defaultDeckId);
+      setSelectedDeckId(defaultDeckId);
+      setTitle(targetDeck?.name || '');
+      setDescription(targetDeck?.description || '');
+      setStagedCards(
+        cards
+          .filter((c) => c.deckId === defaultDeckId)
+          .map((c) => ({
+            id: c.id,
+            term: c.term,
+            definition: c.definition,
+            selected: true,
+            isExisting: true,
+          }))
+      );
+      setActiveSubTab('source');
+      setViewMode('editor');
+    }
+  }, [defaultDeckId]);
 
   const sortedStagedCards = useMemo(() => {
     const list = [...stagedCards];
@@ -695,7 +745,6 @@ export const AddModal: React.FC<AddModalProps> = ({
   );
   const hasMoreSourceCards = sourceVisibleCount < sortedStagedCards.length;
 
-  // サイドバーと同じ方式で40件ずつ追加読み込み
   useEffect(() => {
     if (
       viewMode !== 'editor' ||
@@ -739,7 +788,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     sourceVisibleCount,
   ]);
 
-  // マイノートブック一覧データの生成（ソース数は登録されている単語数のみ）
   const notebooks = useMemo(() => {
     return decks.map((deck) => {
       const deckCards = cards.filter((c) => c.deckId === deck.id);
@@ -760,7 +808,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     });
   }, [decks, cards]);
 
-  // 検索対象: マイノートブック
   const filteredNotebooks = useMemo(() => {
     const q = notebookSearchQuery.trim().toLowerCase();
     if (!q) return notebooks;
@@ -771,7 +818,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     );
   }, [notebooks, notebookSearchQuery]);
 
-  // 選択中ノートブックに登録されている単語が使われたストーリー一覧（ラボタブ表示用）
   const currentNotebookStories = useMemo(() => {
     if (selectedDeckId === NEW_DECK_VALUE) return [];
     const deckCards = cards.filter((c) => c.deckId === selectedDeckId);
@@ -808,6 +854,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         term: c.term,
         definition: c.definition,
         selected: true,
+        isExisting: true,
       }));
     setStagedCards(existingRows);
 
@@ -872,7 +919,6 @@ export const AddModal: React.FC<AddModalProps> = ({
     setViewMode('list');
   };
 
-  // カメラ・写真・ファイルから追加用ステート
   const [selectedImages, setSelectedImages] = useState<SelectedImageItem[]>([]);
   const [isExtractingImages, setIsExtractingImages] = useState(false);
   const [sourceImportError, setSourceImportError] = useState<string | null>(
@@ -1017,6 +1063,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         term: '',
         definition: '',
         selected: true,
+        isExisting: false,
       },
     ]);
     setTimeout(() => {
@@ -1050,7 +1097,35 @@ export const AddModal: React.FC<AddModalProps> = ({
   };
 
   const handleDeleteStagedCard = (id: string) => {
+    const target = stagedCards.find((row) => row.id === id);
+    if (target?.isExisting && onDeleteCard) {
+      onDeleteCard(id);
+    }
     setStagedCards((prev) => prev.filter((row) => row.id !== id));
+  };
+
+  const handleSaveEditedCard = async () => {
+    if (!editingCard) return;
+    const trimmedTerm = editingCard.term.trim();
+    const trimmedDef = editingCard.definition.trim();
+
+    if (!trimmedTerm || !trimmedDef) {
+      alert('表面と裏面の両方を入力してください。');
+      return;
+    }
+
+    handleStagedCardChange(editingCard.id, 'term', trimmedTerm);
+    handleStagedCardChange(editingCard.id, 'definition', trimmedDef);
+
+    if (editingCard.isExisting && onEditCard) {
+      await onEditCard(editingCard.id, {
+        term: trimmedTerm,
+        definition: trimmedDef,
+        ttsProvider: 'web-speech',
+      });
+    }
+
+    setEditingCard(null);
   };
 
   const currentMode: TTSMode =
@@ -1151,6 +1226,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             term: item.term,
             definition: item.definition,
             selected: true,
+            isExisting: false,
           }));
           setStagedCards((prev) => [...prev, ...newRows]);
         }
@@ -1213,6 +1289,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         term: item.term,
         definition: item.definition,
         selected: true,
+        isExisting: false,
       }));
 
       setStagedCards((prev) => [...prev, ...newRows]);
@@ -1227,12 +1304,14 @@ export const AddModal: React.FC<AddModalProps> = ({
   };
 
   const handleSaveCards = (autoStudy = false) => {
-    const validCards = selectedValidCards.map((r) => ({
-      term: r.term.trim(),
-      definition: r.definition.trim(),
-    }));
+    const validCards = selectedValidCards
+      .filter((r) => !r.isExisting)
+      .map((r) => ({
+        term: r.term.trim(),
+        definition: r.definition.trim(),
+      }));
 
-    if (validCards.length === 0) {
+    if (isNewDeck && validCards.length === 0) {
       alert('少なくとも1枚、表と裏の両方を入力して選択してください。');
       return;
     }
@@ -1466,7 +1545,6 @@ export const AddModal: React.FC<AddModalProps> = ({
   if (viewMode === 'list') {
     return (
       <div className="min-h-full bg-[#F7F8FA] text-gray-900 pb-28">
-        {/* 1. 最上部ヘッダー（左: サイドバー / 右: 検索） */}
         <div className="px-4 sm:px-6 pt-3 pb-2 max-w-2xl mx-auto flex items-center justify-between">
           <div>
             {onOpenSidebar ? (
@@ -1509,7 +1587,6 @@ export const AddModal: React.FC<AddModalProps> = ({
           </button>
         </div>
 
-        {/* 上部検索ボタン押下時のみ開く検索バー（対象: マイノートブック / コレクション） */}
         {isSearchBarOpen && (
           <div className="px-4 sm:px-6 pb-3 max-w-2xl mx-auto">
             <div className="relative">
@@ -1536,7 +1613,6 @@ export const AddModal: React.FC<AddModalProps> = ({
           </div>
         )}
 
-        {/* 2. タブ（マイノートブック / 検索 / コレクション） */}
         <div className="sticky top-0 z-20 bg-[#F7F8FA]/95 backdrop-blur-sm pt-1 pb-3 px-4 sm:px-6">
           <div className="max-w-2xl mx-auto flex items-center gap-2 overflow-x-auto">
             {(
@@ -1565,15 +1641,12 @@ export const AddModal: React.FC<AddModalProps> = ({
           </div>
         </div>
 
-        {/* 3. メインコンテンツ */}
         <div className="px-4 sm:px-6 max-w-2xl mx-auto space-y-3 pt-1">
           {notebookTab === 'search' ? (
-            /* 共有機能用（現時点は空） */
             <div className="py-16 text-center text-sm text-gray-400">
               共有コンテンツはまだありません
             </div>
           ) : notebookTab === 'collection' ? (
-            /* コレクションタブ */
             <div className="py-16 text-center space-y-3 bg-white rounded-2xl border border-gray-200/60">
               <div className="w-12 h-12 rounded-xl bg-[#F2F4F7] mx-auto flex items-center justify-center text-gray-400">
                 <Bookmark className="w-6 h-6" />
@@ -1622,7 +1695,6 @@ export const AddModal: React.FC<AddModalProps> = ({
           )}
         </div>
 
-        {/* 4. 下部フローティングボタン（閉じる / 作成する） */}
         <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-6 pb-5 px-4">
           <div className="max-w-2xl mx-auto flex items-center justify-center gap-3 pointer-events-auto">
             {onClose && (
@@ -1651,7 +1723,6 @@ export const AddModal: React.FC<AddModalProps> = ({
 
   return (
     <div className="min-h-full bg-[#F7F8FA] text-gray-900">
-      {/* 非表示ファイルインプット（カメラ・写真・ファイル共通） */}
       <input
         ref={cameraInputRef}
         type="file"
@@ -1677,9 +1748,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         className="hidden"
       />
 
-      {/* ==========================================
-          1. 最上部ヘッダー（戻る・タイトル・共有・3点メニュー）
-         ========================================== */}
+      {/* 1. 最上部ヘッダー */}
       <div className="px-4 sm:px-6 pt-3 pb-1 max-w-2xl mx-auto flex items-center justify-between gap-2 relative">
         <div className="flex items-center space-x-2 min-w-0 flex-1">
           <button
@@ -1696,7 +1765,6 @@ export const AddModal: React.FC<AddModalProps> = ({
           </h1>
         </div>
 
-        {/* 右側アクション（共有 / 3点メニュー） */}
         <div className="flex items-center space-x-1 flex-shrink-0 relative">
           <button
             type="button"
@@ -1768,9 +1836,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       </div>
 
-      {/* ==========================================
-          2. ピル型セグメントボタン（ソース / ラボ）
-         ========================================== */}
+      {/* 2. ピル型セグメントボタン（ソース / ラボ） */}
       <div className="sticky top-0 z-30 pointer-events-none bg-gradient-to-b from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-2 pb-3 px-4 sm:px-6">
         <div className="max-w-2xl mx-auto pointer-events-auto">
           <div className="grid grid-cols-2 bg-[#E9ECEF]/95 backdrop-blur-sm p-1 rounded-full">
@@ -1800,16 +1866,10 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       </div>
 
-      {/* ==========================================
-          3. メインコンテンツ
-         ========================================== */}
+      {/* 3. メインコンテンツ */}
       <div className="space-y-4 pb-32 pt-1 px-4 sm:px-6 max-w-2xl mx-auto">
         {activeSubTab === 'source' ? (
-          /* ==========================================
-             ソース（単語リスト）
-             ========================================== */
           <div className="space-y-4">
-            {/* 選択済み画像プレビュー＆読み取りバー */}
             {selectedImages.length > 0 && (
               <div className="bg-white rounded-2xl border border-gray-200/70 p-4 space-y-3 shadow-xs">
                 <div className="flex items-center justify-between">
@@ -1868,7 +1928,6 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             )}
 
-            {/* ソース読み込みエラー */}
             {sourceImportError && (
               <div className="flex items-start justify-between gap-2 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl px-4 py-3 text-xs">
                 <div className="flex items-start space-x-2">
@@ -1888,7 +1947,6 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             )}
 
-            {/* 単語リスト本体 */}
             {stagedCards.length === 0 ? (
               <div className="py-20 text-center space-y-3">
                 <div className="flex justify-center text-gray-400">
@@ -1907,7 +1965,6 @@ export const AddModal: React.FC<AddModalProps> = ({
               </div>
             ) : (
               <div className="space-y-1">
-                {/* ソース数＆並び替えフィルター */}
                 <div className="relative flex items-center justify-between px-1 pb-2">
                   <span className="text-sm font-semibold text-gray-700">
                     ソース（{stagedCards.length}）
@@ -1960,7 +2017,6 @@ export const AddModal: React.FC<AddModalProps> = ({
                   )}
                 </div>
 
-                {/* 枠線なし単語リスト（40件ずつ遅延読み込み・長押しでボトムシート） */}
                 <div className="space-y-0.5">
                   {visibleSortedStagedCards.map((row) => (
                     <div
@@ -2003,12 +2059,8 @@ export const AddModal: React.FC<AddModalProps> = ({
             )}
           </div>
         ) : (
-          /* ==========================================
-             ラボ（2列ボタン + 枠線なしストーリー一覧）
-             ========================================== */
           <div className="pt-2 space-y-5">
             <div className="grid grid-cols-2 gap-3">
-              {/* フラッシュカード */}
               <button
                 type="button"
                 onClick={() => {
@@ -2025,7 +2077,6 @@ export const AddModal: React.FC<AddModalProps> = ({
                 </span>
               </button>
 
-              {/* ストーリー */}
               <button
                 type="button"
                 onClick={() => {
@@ -2043,7 +2094,6 @@ export const AddModal: React.FC<AddModalProps> = ({
               </button>
             </div>
 
-            {/* 関連ストーリー一覧（見出し・件数・枠線なし） */}
             {currentNotebookStories.length === 0 ? (
               <div className="py-12 text-center bg-white rounded-2xl space-y-1.5">
                 <p className="text-sm font-semibold text-gray-600">
@@ -2083,9 +2133,6 @@ export const AddModal: React.FC<AddModalProps> = ({
         )}
       </div>
 
-      {/* ==========================================
-          下部オーバーレイ アクションバー（ソースタブのみ）
-         ========================================== */}
       {activeSubTab === 'source' && (
         <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-6 pb-5 px-4">
           <div className="max-w-2xl mx-auto flex items-center justify-center gap-3 pointer-events-auto">
@@ -2126,11 +2173,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         </div>
       )}
 
-      {/* ==========================================
-          各作成・設定・ソース追加用ボトムアップシート
-         ========================================== */}
-
-      {/* ソース長押しボトムシート（対象の単語 / 編集 / 削除） */}
+      {/* ソース長押しボトムシート */}
       <BottomSheet
         isOpen={Boolean(longPressedCard)}
         onClose={() => setLongPressedCard(null)}
@@ -2188,16 +2231,7 @@ export const AddModal: React.FC<AddModalProps> = ({
         footer={
           <button
             type="button"
-            onClick={() => {
-              if (!editingCard) return;
-              handleStagedCardChange(editingCard.id, 'term', editingCard.term);
-              handleStagedCardChange(
-                editingCard.id,
-                'definition',
-                editingCard.definition
-              );
-              setEditingCard(null);
-            }}
+            onClick={handleSaveEditedCard}
             className="w-full py-3.5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 font-semibold text-sm transition"
           >
             保存する

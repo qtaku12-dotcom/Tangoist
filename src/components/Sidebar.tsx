@@ -27,7 +27,6 @@ import { normalizeDictionaryWord } from '../services/dictionaryService';
 import {
   NotebookFlashcardIcon,
   ComicStoryIcon,
-  CustomLibraryIcon,
   GeminiFilterIcon,
 } from './Icons';
 
@@ -386,11 +385,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'ストーリー',
       icon: <ComicStoryIcon className="w-[22px] h-[22px]" />,
     },
-    {
-      id: 'library',
-      label: 'ライブラリ',
-      icon: <CustomLibraryIcon className="w-[22px] h-[22px]" />,
-    },
   ];
 
   const renderActiveContent = () => {
@@ -509,7 +503,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
 
-        {/* 縦幅を広げたナビゲーションタブ（ハイライトはグレー・バッジは淡い青） */}
         <div className="px-3 py-1 space-y-1 flex-shrink-0">
           {navItems.map((item) => {
             const isActive = currentTab === item.id;
@@ -549,7 +542,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           })}
         </div>
 
-        {/* 境界線なしの単語リストセクション（フィルターヘッダー） */}
         <div className="flex-1 flex flex-col min-h-0 mt-5 relative">
           <div className="flex items-center justify-between pl-5 pr-3.5 pb-2 flex-shrink-0 relative">
             <span className="text-[13px] font-medium text-gray-500 truncate pr-2">
@@ -706,7 +698,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        {/* 最下部オーバーレイフッター（設定はグレー・新規作成ボタンは淡い青） */}
         <div className="absolute bottom-0 left-0 right-0 z-20 px-4 pt-10 pb-4 bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pointer-events-none flex items-center justify-between gap-3">
           <button
             type="button"
