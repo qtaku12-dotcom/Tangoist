@@ -628,6 +628,9 @@ interface AddModalProps {
 }
 
 export const AddModal: React.FC<AddModalProps> = ({
+  notebooks: notebooksProp = [],
+  onSaveSources,
+  onCreateDeckFromNotebook, 
   decks,
   cards,
   stories = [],
@@ -702,6 +705,8 @@ export const AddModal: React.FC<AddModalProps> = ({
     if (!defaultDeckId) return '';
     return decks.find((d) => d.id === defaultDeckId)?.description || '';
   });
+
+  const [currentNotebookId, setCurrentNotebookId] = useState<string | null>(null);
 
   // ==========================================
   // フラッシュカード作成シート専用ステート（ノートブック名と分離）
@@ -814,24 +819,22 @@ export const AddModal: React.FC<AddModalProps> = ({
   ]);
 
   const notebooks = useMemo(() => {
-    return decks.map((deck) => {
-      const deckCards = cards.filter((c) => c.deckId === deck.id);
-      const rawDate =
-        (deck as { updatedAt?: string; createdAt?: string }).updatedAt ||
-        (deck as { createdAt?: string }).createdAt;
+    return notebooksProp.map((nb) => {
+      const nbCards = cards.filter((c) => c.notebookId === nb.id);
+      const rawDate = nb.updatedAt || nb.createdAt;
       const dateLabel = rawDate
         ? new Date(rawDate).toLocaleDateString('ja-JP')
         : '—';
 
       return {
-        id: deck.id,
-        name: deck.name,
-        description: deck.description,
-        sourceCount: deckCards.length,
+        id: nb.id,
+        name: nb.name,
+        description: nb.description,
+        sourceCount: nbCards.length,
         dateLabel,
       };
     });
-  }, [decks, cards]);
+  }, [notebooksProp, cards]);
 
   const filteredNotebooks = useMemo(() => {
     const q = notebookSearchQuery.trim().toLowerCase();
@@ -900,7 +903,8 @@ export const AddModal: React.FC<AddModalProps> = ({
     setActiveSheet(null);
   };
 
-  const handleOpenNewNotebook = () => {
+    const handleOpenNewNotebook = () => {
+    setCurrentNotebookId(null);
     setSelectedDeckId(NEW_DECK_VALUE);
     setTitle('無題');
     setDescription('');
@@ -912,14 +916,14 @@ export const AddModal: React.FC<AddModalProps> = ({
     setActiveSheet('add-source');
   };
 
-  const handleOpenExistingNotebook = (deckId: string) => {
-    setSelectedDeckId(deckId);
-    const targetDeck = decks.find((d) => d.id === deckId);
-    setTitle(targetDeck?.name || '');
-    setDescription(targetDeck?.description || '');
+  const handleOpenExistingNotebook = (notebookId: string) => {
+    setCurrentNotebookId(notebookId);
+    const targetNb = notebooksProp.find((nb) => nb.id === notebookId);
+    setTitle(targetNb?.name || '');
+    setDescription(targetNb?.description || '');
 
     const existingRows: CardRow[] = cards
-      .filter((c) => c.deckId === deckId)
+      .filter((c) => c.notebookId === notebookId)
       .map((c) => ({
         id: c.id,
         term: c.term,
@@ -928,6 +932,10 @@ export const AddModal: React.FC<AddModalProps> = ({
         isExisting: true,
       }));
     setStagedCards(existingRows);
+
+    // このノートブックに紐付くデッキがあれば初期選択、なければ新規作成
+    const linkedDeck = decks.find((d) => d.notebookId === notebookId);
+    setSelectedDeckId(linkedDeck?.id || NEW_DECK_VALUE);
 
     setActiveSubTab('source');
     setViewMode('editor');
@@ -1013,7 +1021,7 @@ export const AddModal: React.FC<AddModalProps> = ({
   }, [selectedDeckId, viewMode]);
 
   // ソースが1つでも有効な状態（表と裏が入力済み）で追加されたら自動で保存
-  useEffect(() => {
+    useEffect(() => {
     if (viewMode !== 'editor') return;
 
     const unsavedValidCards = stagedCards.filter(
@@ -1026,41 +1034,60 @@ export const AddModal: React.FC<AddModalProps> = ({
 
     if (unsavedValidCards.length === 0) return;
 
-    // 二重送信防止のため先にIDを記録
     unsavedValidCards.forEach((c) => autoSavedCardIdsRef.current.add(c.id));
 
-    const deckName = title.trim() || '無題';
+    const save = async () => {
+      const nbName = title.trim() || '無題';
+      if (onSaveSources) {
+        const savedNotebookId = await onSaveSources(
+          { id: currentNotebookId ?? undefined, name: nbName },
+          unsavedValidCards.map((c) => ({
+            id: c.id,
+            term: c.term.trim(),
+            definition: c.definition.trim(),
+          })),
+          flashcardTtsProvider
+        );
+        if (!currentNotebookId && savedNotebookId) {
+          setCurrentNotebookId(savedNotebookId);
+        }
+      } else {
+        onCreateSet(
+          {
+            notebookName: nbName,
+            name: nbName,
+            description: description.trim(),
+            existingDeckId: isNewDeck ? undefined : selectedDeckId,
+          },
+          unsavedValidCards.map((c) => ({
+            term: c.term.trim(),
+            definition: c.definition.trim(),
+          })),
+          flashcardTtsProvider,
+          false
+        );
+      }
 
-    onCreateSet(
-      {
-        name: deckName,
-        description: description.trim(),
-        existingDeckId: isNewDeck ? undefined : selectedDeckId,
-      },
-      unsavedValidCards.map((c) => ({
-        term: c.term.trim(),
-        definition: c.definition.trim(),
-      })),
-      flashcardTtsProvider,
-      false // autoStudyはfalseにしてエディタ画面に留まる
-    );
+      setStagedCards((prev) =>
+        prev.map((row) =>
+          autoSavedCardIdsRef.current.has(row.id)
+            ? { ...row, isExisting: true }
+            : row
+        )
+      );
+    };
 
-    // 画面上のカードも「既存（保存済み）」扱いに更新
-    setStagedCards((prev) =>
-      prev.map((row) =>
-        autoSavedCardIdsRef.current.has(row.id)
-          ? { ...row, isExisting: true }
-          : row
-      )
-    );
+    save();
   }, [
     stagedCards,
     viewMode,
+    currentNotebookId,
     isNewDeck,
     selectedDeckId,
     title,
     description,
     flashcardTtsProvider,
+    onSaveSources,
     onCreateSet,
   ]);
 
@@ -1401,15 +1428,10 @@ export const AddModal: React.FC<AddModalProps> = ({
     setSourceImportError('録音からの単語抽出機能は準備中です。');
   };
 
-  const handleSaveCards = (autoStudy = false) => {
-    const validCards = selectedValidCards
-      .filter((r) => !r.isExisting)
-      .map((r) => ({
-        term: r.term.trim(),
-        definition: r.definition.trim(),
-      }));
+    const handleSaveCards = (autoStudy = false) => {
+    const targetCardIds = selectedValidCards.map((r) => r.id);
 
-    if (isNewDeck && validCards.length === 0) {
+    if (targetCardIds.length === 0) {
       alert('少なくとも1枚、表と裏の両方を入力して選択してください。');
       return;
     }
@@ -1419,17 +1441,38 @@ export const AddModal: React.FC<AddModalProps> = ({
       return;
     }
 
-    onCreateSet(
-      {
-        notebookName: title.trim() || '無題', // ノートブック名
-        name: flashcardTitle.trim(),          // フラッシュカードのセット名
-        description: flashcardDescription.trim(),
-        existingDeckId: isNewDeck ? undefined : selectedDeckId,
-      },
-      validCards,
-      flashcardTtsProvider,
-      autoStudy
-    );
+    if (onCreateDeckFromNotebook && currentNotebookId) {
+      onCreateDeckFromNotebook(
+        {
+          name: flashcardTitle.trim(),
+          description: flashcardDescription.trim(),
+          existingDeckId: isNewDeck ? undefined : selectedDeckId,
+          notebookId: currentNotebookId,
+        },
+        targetCardIds,
+        flashcardTtsProvider,
+        autoStudy
+      );
+    } else {
+      const validCards = selectedValidCards
+        .filter((r) => !r.isExisting)
+        .map((r) => ({
+          term: r.term.trim(),
+          definition: r.definition.trim(),
+        }));
+      onCreateSet(
+        {
+          notebookName: title.trim() || '無題',
+          name: flashcardTitle.trim(),
+          description: flashcardDescription.trim(),
+          existingDeckId: isNewDeck ? undefined : selectedDeckId,
+        },
+        validCards,
+        flashcardTtsProvider,
+        autoStudy
+      );
+    }
+
     setReturnSheet(null);
     setActiveSheet(null);
   };
