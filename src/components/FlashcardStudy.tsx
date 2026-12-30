@@ -645,7 +645,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
     : '';
 
   return (
-    <div className="h-[100dvh] flex flex-col justify-between bg-slate-50 select-none overflow-hidden relative">
+    <div className="h-[100dvh] flex flex-col justify-between bg-white select-none overflow-hidden relative">
       {isModeMenuOpen && (
         <div
           className="fixed inset-0 z-30 bg-slate-900/5"

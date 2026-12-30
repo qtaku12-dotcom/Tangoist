@@ -390,8 +390,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const renderActiveContent = () => {
     if (isSearching) {
       return (
-        <div className="relative flex flex-col h-full bg-[#F7F8FA] border-r border-gray-200/80 w-screen md:w-80 select-none overflow-hidden">
-          <div className="px-5 pt-4 pb-2 bg-[#F7F8FA] flex-shrink-0 z-10">
+        <div className="relative flex flex-col h-full  bg-white border-r border-gray-200/80 w-screen md:w-80 select-none overflow-hidden">
+          <div className="px-5 pt-4 pb-2 bg-white flex-shrink-0 z-10">
             <span className="text-xs font-bold text-gray-500">
               {searchQuery.trim() ? '検索結果' : '最近'}
             </span>
@@ -454,7 +454,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </div>
 
-          <div className="absolute bottom-0 left-0 right-0 z-20 px-3 pt-6 pb-3 bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pointer-events-none flex items-center space-x-2.5">
+          <div className="absolute bottom-0 left-0 right-0 z-20 px-3 pt-6 pb-3 bg-gradient-to-t from-white via-white/95 to-transparent pointer-events-none flex items-center space-x-2.5">
             <div className="pointer-events-auto flex-1 flex items-center bg-white border border-gray-200/90 shadow-lg shadow-gray-900/5 rounded-full px-4 py-2.5">
               <Search className="w-6 h-6 text-gray-500 mr-3 flex-shrink-0" />
               <input
@@ -480,7 +480,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
 
     return (
-      <div className="relative flex flex-col h-full bg-[#F7F8FA] border-r border-gray-200/80 w-80 select-none overflow-hidden rounded-br-[28px] md:rounded-none shadow-2xl md:shadow-none">
+      <div className="relative flex flex-col h-full bg-white border-r border-gray-200/80 w-80 select-none overflow-hidden rounded-br-[28px] md:rounded-none shadow-2xl md:shadow-none">
         <div className="flex items-center justify-between px-4 pt-4 pb-3 min-h-[56px]">
           <button
             type="button"
@@ -698,7 +698,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        <div className="absolute bottom-0 left-0 right-0 z-20 px-4 pt-10 pb-4 bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pointer-events-none flex items-center justify-between gap-3">
+        <div className="absolute bottom-0 left-0 right-0 z-20 px-4 pt-10 pb-4 bg-gradient-to-t from-white via-white/95 to-transparent pointer-events-none flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => handleSelectTab('settings')}
