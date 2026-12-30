@@ -24,6 +24,13 @@ import type {
 } from '../types';
 import { normalizeDictionaryWord } from '../services/dictionaryService';
 
+import {
+  NotebookFlashcardIcon,
+  ComicStoryIcon,
+  CustomLibraryIcon,
+  GeminiFilterIcon,
+} from './Icons';
+
 interface SidebarProps {
   isOpen: boolean;
   onClose: () => void;
@@ -66,109 +73,6 @@ const CEFR_FILTER_OPTIONS: StoryCefrLevelType[] = [
   'C1',
   'C2',
 ];
-
-/** フラッシュカード用アイコン */
-const NotebookFlashcardIcon: React.FC<{ className?: string }> = ({
-  className = 'w-[22px] h-[22px]',
-}) => (
-  <svg
-    viewBox="2 2.5 20 19"
-    fill="none"
-    className={className}
-    aria-hidden="true"
-  >
-    <rect
-      x="4.5"
-      y="5.5"
-      width="9"
-      height="13.5"
-      rx="1.8"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      transform="rotate(-20 9 12.25)"
-    />
-    <path
-      d="M12.9 4.8C14.1 4.8 15.1 5.6 15.3 6.8L16.3 12.4L12.9 4.8Z"
-      fill="currentColor"
-    />
-    <path
-      d="M16.9 6.6C18.1 7.1 18.7 8.4 18.3 9.6L16.8 14.2L16.9 6.6Z"
-      fill="currentColor"
-    />
-  </svg>
-);
-
-/** ストーリー用アイコン（ページめくれ見開き本） */
-const ComicStoryIcon: React.FC<{ className?: string }> = ({
-  className = 'w-[22px] h-[22px]',
-}) => (
-  <svg
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.8"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    className={className}
-    aria-hidden="true"
-  >
-    <path d="M12 7.2C10.2 5.7 8 5.2 5.2 5.2C3.9 5.2 3 6.2 3 7.6V16.4C3 17.8 3.9 18.6 5.2 18.6C7.8 18.6 10.2 19 12 20.4V7.2Z" />
-    <path d="M12 7.2C13.3 5.7 14.9 4.4 16.3 3.7C17.1 3.3 17.8 3.9 17.8 4.8V13.2C17.8 14.7 17.1 15.7 15.9 16.6C14.4 17.7 13.1 18.9 12 20.4" />
-    <path d="M17.8 5.2H18.8C20.1 5.2 21 6.2 21 7.6V16.4C21 17.8 20.1 18.6 18.8 18.6C16.3 18.6 14 19.1 12 20.4" />
-  </svg>
-);
-
-/** ライブラリ用アイコン（4図形） */
-const CustomLibraryIcon: React.FC<{ className?: string }> = ({
-  className = 'w-[22px] h-[22px]',
-}) => (
-  <svg
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    className={className}
-    aria-hidden="true"
-  >
-    {/* 左上：ひし形 */}
-    <rect
-      x="4"
-      y="4"
-      width="5.2"
-      height="5.2"
-      rx="0.8"
-      transform="rotate(45 6.6 6.6)"
-    />
-    {/* 右上：三角形 */}
-    <path d="M17.5 3.6 L20.7 9.4 H14.3 Z" />
-    {/* 左下：円 */}
-    <circle cx="6.6" cy="17.4" r="3.1" />
-    {/* 右下：四角形 */}
-    <rect x="14.4" y="14.3" width="6.2" height="6.2" rx="1" />
-  </svg>
-);
-
-/** フィルター用アイコン */
-const GeminiFilterIcon: React.FC<{ className?: string }> = ({
-  className = 'w-[22px] h-[22px]',
-}) => (
-  <svg
-    viewBox="0 0 24 24"
-    fill="none"
-    className={className}
-    aria-hidden="true"
-  >
-    <path
-      d="M5.5 4.5H18.5C19.4 4.5 19.9 5.5 19.3 6.2L14 12.5V18.5C14 19.6 13.1 20.5 12 20.5C10.9 20.5 10 19.6 10 18.5V12.5L4.7 6.2C4.1 5.5 4.6 4.5 5.5 4.5Z"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
-);
 
 function formatRelativeDate(isoString: string): string {
   const date = new Date(isoString);
