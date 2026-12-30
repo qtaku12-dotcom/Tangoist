@@ -841,7 +841,13 @@ export const AddModal: React.FC<AddModalProps> = ({
     if (!targetDeck) return [];
     const count = cards.filter((c) => c.deckId === selectedDeckId).length;
     if (count === 0) return [];
-    return [{ id: targetDeck.id, name: targetDeck.name, count }];
+    const rawDate =
+      (targetDeck as { updatedAt?: string; createdAt?: string }).updatedAt ||
+      (targetDeck as { createdAt?: string }).createdAt;
+    const dateLabel = rawDate
+      ? new Date(rawDate).toLocaleDateString('ja-JP')
+      : '';
+    return [{ id: targetDeck.id, name: targetDeck.name, count, dateLabel }];
   }, [selectedDeckId, decks, cards]);
 
   type LabMaterialType = 'podcast' | 'quiz' | 'fill-blank' | 'speaking';
@@ -1549,7 +1555,7 @@ export const AddModal: React.FC<AddModalProps> = ({
   // ==========================================
   if (viewMode === 'list') {
     return (
-      <div className="min-h-full bg-[#F7F8FA] text-gray-900 pb-28">
+      <div className="min-h-full bg-white text-gray-900 pb-28">
         <div className="px-4 sm:px-6 pt-3 pb-2 max-w-2xl mx-auto flex items-center justify-between">
           <div>
             {onOpenSidebar ? (
@@ -1618,7 +1624,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           </div>
         )}
 
-        <div className="sticky top-0 z-20 bg-[#F7F8FA]/95 backdrop-blur-sm pt-1 pb-3 px-4 sm:px-6">
+        <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm pt-1 pb-3 px-4 sm:px-6">
           <div className="max-w-2xl mx-auto flex items-center gap-2 overflow-x-auto">
             {(
               [
@@ -1700,7 +1706,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           )}
         </div>
 
-        <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-6 pb-5 px-4">
+        <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-white via-white/95 to-transparent pt-6 pb-5 px-4">
           <div className="max-w-2xl mx-auto flex items-center justify-center gap-3 pointer-events-auto">
             {onClose && (
               <button
@@ -1727,7 +1733,7 @@ export const AddModal: React.FC<AddModalProps> = ({
   }
 
   return (
-    <div className="min-h-full bg-[#F7F8FA] text-gray-900">
+    <div className="min-h-full bg-white text-gray-900">
       <input
         ref={cameraInputRef}
         type="file"
@@ -1850,7 +1856,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       </div>
 
       {/* 2. ピル型セグメントボタン（ソース / ラボ） */}
-      <div className="sticky top-0 z-30 pointer-events-none bg-gradient-to-b from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-2 pb-3 px-4 sm:px-6">
+      <div className="sticky top-0 z-30 pointer-events-none bg-gradient-to-b from-white via-white/95 to-transparent pt-2 pb-3 px-4 sm:px-6">
         <div className="max-w-2xl mx-auto pointer-events-auto">
           <div className="grid grid-cols-2 bg-[#E9ECEF]/95 backdrop-blur-sm p-1 rounded-full">
             <button
@@ -2037,7 +2043,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           </div>
         ) : (
           <div className="pt-2 space-y-5">
-            <div className="grid grid-cols-2 gap-3.5">
+            <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
                 onClick={() => {
@@ -2046,10 +2052,10 @@ export const AddModal: React.FC<AddModalProps> = ({
                   setReturnSheet(null);
                   setActiveSheet('flashcard-creator');
                 }}
-                className="flex flex-col items-start justify-center gap-2.5 px-5 py-5 min-h-[88px] rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
+                className="flex items-center gap-3 px-5 py-4 min-h-[60px] rounded-full bg-white hover:bg-gray-50 border border-gray-200/90 text-left transition active:scale-[0.98]"
               >
-                <NotebookFlashcardIcon className="w-6 h-6 text-amber-600 flex-shrink-0" />
-                <span className="text-sm font-semibold text-gray-900 truncate w-full">
+                <NotebookFlashcardIcon className="w-5 h-5 text-amber-500 flex-shrink-0" />
+                <span className="text-[14px] font-normal text-gray-900 truncate">
                   フラッシュカード
                 </span>
               </button>
@@ -2062,10 +2068,10 @@ export const AddModal: React.FC<AddModalProps> = ({
                   setReturnSheet(null);
                   setActiveSheet('story-creator');
                 }}
-                className="flex flex-col items-start justify-center gap-2.5 px-5 py-5 min-h-[88px] rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
+                className="flex items-center gap-3 px-5 py-4 min-h-[60px] rounded-full bg-white hover:bg-gray-50 border border-gray-200/90 text-left transition active:scale-[0.98]"
               >
-                <ComicStoryIcon className="w-6 h-6 text-purple-600 flex-shrink-0" />
-                <span className="text-sm font-semibold text-gray-900 truncate w-full">
+                <ComicStoryIcon className="w-5 h-5 text-fuchsia-600 flex-shrink-0" />
+                <span className="text-[14px] font-normal text-gray-900 truncate">
                   ストーリー
                 </span>
               </button>
@@ -2076,10 +2082,10 @@ export const AddModal: React.FC<AddModalProps> = ({
                   setReturnSheet(null);
                   setActiveSheet('podcast-creator');
                 }}
-                className="flex flex-col items-start justify-center gap-2.5 px-5 py-5 min-h-[88px] rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
+                className="flex items-center gap-3 px-5 py-4 min-h-[60px] rounded-full bg-white hover:bg-gray-50 border border-gray-200/90 text-left transition active:scale-[0.98]"
               >
-                <Headphones className="w-6 h-6 text-sky-600 flex-shrink-0" />
-                <span className="text-sm font-semibold text-gray-900 truncate w-full">
+                <Headphones className="w-5 h-5 text-blue-600 flex-shrink-0" />
+                <span className="text-[14px] font-normal text-gray-900 truncate">
                   ポッドキャスト
                 </span>
               </button>
@@ -2090,10 +2096,10 @@ export const AddModal: React.FC<AddModalProps> = ({
                   setReturnSheet(null);
                   setActiveSheet('quiz-creator');
                 }}
-                className="flex flex-col items-start justify-center gap-2.5 px-5 py-5 min-h-[88px] rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
+                className="flex items-center gap-3 px-5 py-4 min-h-[60px] rounded-full bg-white hover:bg-gray-50 border border-gray-200/90 text-left transition active:scale-[0.98]"
               >
-                <HelpCircle className="w-6 h-6 text-emerald-600 flex-shrink-0" />
-                <span className="text-sm font-semibold text-gray-900 truncate w-full">
+                <HelpCircle className="w-5 h-5 text-teal-600 flex-shrink-0" />
+                <span className="text-[14px] font-normal text-gray-900 truncate">
                   クイズ(4択)
                 </span>
               </button>
@@ -2104,10 +2110,10 @@ export const AddModal: React.FC<AddModalProps> = ({
                   setReturnSheet(null);
                   setActiveSheet('fill-blank-creator');
                 }}
-                className="flex flex-col items-start justify-center gap-2.5 px-5 py-5 min-h-[88px] rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
+                className="flex items-center gap-3 px-5 py-4 min-h-[60px] rounded-full bg-white hover:bg-gray-50 border border-gray-200/90 text-left transition active:scale-[0.98]"
               >
-                <TextCursorInput className="w-6 h-6 text-indigo-600 flex-shrink-0" />
-                <span className="text-sm font-semibold text-gray-900 truncate w-full">
+                <TextCursorInput className="w-5 h-5 text-violet-600 flex-shrink-0" />
+                <span className="text-[14px] font-normal text-gray-900 truncate">
                   穴埋め
                 </span>
               </button>
@@ -2118,10 +2124,10 @@ export const AddModal: React.FC<AddModalProps> = ({
                   setReturnSheet(null);
                   setActiveSheet('speaking-creator');
                 }}
-                className="flex flex-col items-start justify-center gap-2.5 px-5 py-5 min-h-[88px] rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
+                className="flex items-center gap-3 px-5 py-4 min-h-[60px] rounded-full bg-white hover:bg-gray-50 border border-gray-200/90 text-left transition active:scale-[0.98]"
               >
-                <MessageSquare className="w-6 h-6 text-rose-600 flex-shrink-0" />
-                <span className="text-sm font-semibold text-gray-900 truncate w-full">
+                <MessageSquare className="w-5 h-5 text-rose-500 flex-shrink-0" />
+                <span className="text-[14px] font-normal text-gray-900 truncate">
                   スピーキング
                 </span>
               </button>
@@ -2157,78 +2163,82 @@ export const AddModal: React.FC<AddModalProps> = ({
                         setActiveSheet('flashcard-creator');
                       }
                     }}
-                    className="w-full px-3 py-3 rounded-xl hover:bg-gray-200/50 transition cursor-pointer flex items-center gap-3.5"
+                    className="w-full px-3 py-3.5 rounded-xl hover:bg-gray-100/80 transition cursor-pointer flex items-center gap-4"
                   >
-                    <NotebookFlashcardIcon className="w-5 h-5 text-amber-600 flex-shrink-0" />
+                    <NotebookFlashcardIcon className="w-5 h-5 text-amber-500 flex-shrink-0" />
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm font-bold text-gray-900 truncate">
+                      <div className="text-[15px] font-medium text-gray-900 truncate">
                         {fc.name}
                       </div>
-                      <div className="text-xs text-gray-500">
-                        フラッシュカード・{fc.count}枚
-                      </div>
+                      {fc.dateLabel && (
+                        <div className="text-xs text-gray-500 mt-0.5">
+                          {fc.dateLabel}
+                        </div>
+                      )}
                     </div>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                   </div>
                 ))}
 
-                {currentNotebookStories.map((story) => (
-                  <div
-                    key={story.id}
-                    onClick={() => onStoryCreated(story, true)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        onStoryCreated(story, true);
-                      }
-                    }}
-                    className="w-full px-3 py-3 rounded-xl hover:bg-gray-200/50 transition cursor-pointer flex items-center gap-3.5"
-                  >
-                    <ComicStoryIcon className="w-5 h-5 text-purple-600 flex-shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm font-bold text-gray-900 truncate">
-                        {story.titleEn}
+                {currentNotebookStories.map((story) => {
+                  const rawStoryDate =
+                    (story as { updatedAt?: string; createdAt?: string }).updatedAt ||
+                    (story as { createdAt?: string }).createdAt;
+                  const storyDateLabel = rawStoryDate
+                    ? new Date(rawStoryDate).toLocaleDateString('ja-JP')
+                    : '';
+                  return (
+                    <div
+                      key={story.id}
+                      onClick={() => onStoryCreated(story, true)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          onStoryCreated(story, true);
+                        }
+                      }}
+                      className="w-full px-3 py-3.5 rounded-xl hover:bg-gray-100/80 transition cursor-pointer flex items-center gap-4"
+                    >
+                      <ComicStoryIcon className="w-5 h-5 text-fuchsia-600 flex-shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[15px] font-medium text-gray-900 truncate">
+                          {story.titleEn}
+                        </div>
+                        {storyDateLabel && (
+                          <div className="text-xs text-gray-500 mt-0.5">
+                            {storyDateLabel}
+                          </div>
+                        )}
                       </div>
-                      <div className="text-xs text-gray-500">ストーリー</div>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                  </div>
-                ))}
+                  );
+                })}
 
                 {currentNotebookLabMaterials.map((item) => (
                   <div
                     key={item.id}
-                    className="w-full px-3 py-3 rounded-xl hover:bg-gray-200/50 transition flex items-center gap-3.5"
+                    className="w-full px-3 py-3.5 rounded-xl hover:bg-gray-100/80 transition flex items-center gap-4"
                   >
                     {item.type === 'podcast' && (
-                      <Headphones className="w-5 h-5 text-sky-600 flex-shrink-0" />
+                      <Headphones className="w-5 h-5 text-blue-600 flex-shrink-0" />
                     )}
                     {item.type === 'quiz' && (
-                      <HelpCircle className="w-5 h-5 text-emerald-600 flex-shrink-0" />
+                      <HelpCircle className="w-5 h-5 text-teal-600 flex-shrink-0" />
                     )}
                     {item.type === 'fill-blank' && (
-                      <TextCursorInput className="w-5 h-5 text-indigo-600 flex-shrink-0" />
+                      <TextCursorInput className="w-5 h-5 text-violet-600 flex-shrink-0" />
                     )}
                     {item.type === 'speaking' && (
-                      <MessageSquare className="w-5 h-5 text-rose-600 flex-shrink-0" />
+                      <MessageSquare className="w-5 h-5 text-rose-500 flex-shrink-0" />
                     )}
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm font-bold text-gray-900 truncate">
+                      <div className="text-[15px] font-medium text-gray-900 truncate">
                         {item.title}
                       </div>
-                      <div className="text-xs text-gray-500">
-                        {item.type === 'podcast'
-                          ? 'ポッドキャスト'
-                          : item.type === 'quiz'
-                          ? 'クイズ(4択)'
-                          : item.type === 'fill-blank'
-                          ? '穴埋め'
-                          : 'スピーキング'}
-                        ・{item.createdAt}
+                      <div className="text-xs text-gray-500 mt-0.5">
+                        {item.createdAt}
                       </div>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                   </div>
                 ))}
               </div>
@@ -2238,7 +2248,7 @@ export const AddModal: React.FC<AddModalProps> = ({
       </div>
 
       {activeSubTab === 'source' && (
-        <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-[#F7F8FA] via-[#F7F8FA]/95 to-transparent pt-6 pb-5 px-4 sm:px-6">
+        <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none bg-gradient-to-t from-white via-white/95 to-transparent pt-6 pb-5 px-4 sm:px-6">
           <div className="max-w-2xl mx-auto flex items-center justify-end pointer-events-auto">
             <button
               type="button"
@@ -2333,7 +2343,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 onChange={(e) =>
                   setEditingCard({ ...editingCard, term: e.target.value })
                 }
-                className="w-full bg-[#F7F8FA] border border-gray-200 rounded-xl px-4 py-3 text-sm font-semibold text-gray-900 focus:outline-none focus:border-[#7BBFFF]"
+                className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm font-semibold text-gray-900 focus:outline-none focus:border-[#7BBFFF]"
               />
             </div>
             <div>
@@ -2349,7 +2359,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     definition: e.target.value,
                   })
                 }
-                className="w-full bg-[#F7F8FA] border border-gray-200 rounded-xl px-4 py-3 text-sm text-gray-900 focus:outline-none focus:border-[#7BBFFF]"
+                className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm text-gray-900 focus:outline-none focus:border-[#7BBFFF]"
               />
             </div>
           </div>
@@ -2379,7 +2389,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             value={renameInput}
             onChange={(e) => setRenameInput(e.target.value)}
             placeholder="新しいノートブック名"
-            className="w-full bg-[#F7F8FA] border border-gray-200 rounded-xl px-4 py-3 text-sm font-semibold text-gray-900 focus:outline-none focus:border-[#7BBFFF]"
+            className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm font-semibold text-gray-900 focus:outline-none focus:border-[#7BBFFF]"
           />
         </div>
       </BottomSheet>
@@ -2482,7 +2492,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 value={selectedDeckId}
                 onChange={(e) => setSelectedDeckId(e.target.value)}
                 aria-label="保存先フォルダを選択"
-                className="w-full appearance-none bg-[#F7F8FA] border border-gray-200/70 rounded-2xl pl-11 pr-10 py-3.5 text-sm text-gray-900 font-semibold focus:outline-none focus:border-[#7BBFFF] transition"
+                className="w-full appearance-none bg-white border border-gray-200/70 rounded-2xl pl-11 pr-10 py-3.5 text-sm text-gray-900 font-semibold focus:outline-none focus:border-[#7BBFFF] transition"
               >
                 <option value={NEW_DECK_VALUE}>新規セットを作成</option>
                 {decks.map((d) => (
@@ -2501,14 +2511,14 @@ export const AddModal: React.FC<AddModalProps> = ({
                   placeholder="フラッシュカードセットのタイトル"
                   value={flashcardTitle}
                   onChange={(e) => setFlashcardTitle(e.target.value)}
-                  className="w-full bg-[#F7F8FA] border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-3 text-sm text-gray-900 placeholder-gray-400 font-semibold outline-none transition"
+                  className="w-full bg-white border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-3 text-sm text-gray-900 placeholder-gray-400 font-semibold outline-none transition"
                 />
                 <input
                   type="text"
                   placeholder="説明を追加（任意）"
                   value={flashcardDescription}
                   onChange={(e) => setFlashcardDescription(e.target.value)}
-                  className="w-full bg-[#F7F8FA] border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-2.5 text-xs text-gray-900 placeholder-gray-400 outline-none transition"
+                  className="w-full bg-white border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-2.5 text-xs text-gray-900 placeholder-gray-400 outline-none transition"
                 />
               </div>
             )}
@@ -2517,7 +2527,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           <div className="space-y-2.5">
             <p className="text-xs font-semibold text-gray-500 px-1">設定</p>
 
-            <div className="bg-[#F7F8FA] rounded-2xl border border-gray-200/60 overflow-hidden py-1">
+            <div className="bg-white rounded-2xl border border-gray-200/60 overflow-hidden py-1">
               <button
                 type="button"
                 onClick={() => openSubSheet('flashcard-tts', 'flashcard-creator')}
@@ -2641,7 +2651,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               className={`w-full text-left rounded-2xl p-4 transition-all ${
                 !storyWpmMode
                   ? 'bg-[#D8EEFF] text-gray-900'
-                  : 'bg-[#F7F8FA] text-gray-900 border border-gray-200/60 hover:bg-gray-100/80'
+                  : 'bg-white text-gray-900 border border-gray-200/60 hover:bg-gray-100/80'
               }`}
             >
               <div className="flex items-start justify-between gap-3">
@@ -2674,7 +2684,7 @@ export const AddModal: React.FC<AddModalProps> = ({
               className={`w-full text-left rounded-2xl p-4 transition-all ${
                 storyWpmMode
                   ? 'bg-[#D8EEFF] text-gray-900'
-                  : 'bg-[#F7F8FA] text-gray-900 border border-gray-200/60 hover:bg-gray-100/80'
+                  : 'bg-white text-gray-900 border border-gray-200/60 hover:bg-gray-100/80'
               }`}
             >
               <div className="flex items-start justify-between gap-3">
@@ -2705,7 +2715,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           <div className="space-y-2.5">
             <p className="text-xs font-semibold text-gray-500 px-1">設定</p>
 
-            <div className="bg-[#F7F8FA] rounded-2xl border border-gray-200/60 overflow-hidden py-1">
+            <div className="bg-white rounded-2xl border border-gray-200/60 overflow-hidden py-1">
               <button
                 type="button"
                 onClick={() => openSubSheet('model', 'story-creator')}
@@ -3024,7 +3034,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             {stagedCards.map((row) => (
               <div
                 key={row.id}
-                className="bg-[#F7F8FA] border border-gray-200/70 rounded-2xl p-4"
+                className="bg-white border border-gray-200/70 rounded-2xl p-4"
               >
                 <div className="flex items-center justify-end mb-1.5">
                   <button
@@ -3273,7 +3283,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             <p className="text-sm text-gray-600 leading-relaxed">
               {item.description}
             </p>
-            <div className="bg-[#F7F8FA] rounded-2xl border border-gray-200/60 px-4 py-3.5 flex items-center justify-between">
+            <div className="bg-white rounded-2xl border border-gray-200/60 px-4 py-3.5 flex items-center justify-between">
               <span className="text-sm font-medium text-gray-900">対象のソース</span>
               <span className="text-sm font-mono text-gray-500">
                 {stagedCards.length}語
@@ -3330,7 +3340,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     className={`px-3 py-2.5 rounded-2xl text-xs font-semibold flex items-center justify-between transition ${
                       active
                         ? 'bg-[#D8EEFF] text-gray-900'
-                        : 'bg-[#F7F8FA] text-gray-700 hover:bg-gray-200/70'
+                        : 'bg-white text-gray-700 hover:bg-gray-200/70'
                     }`}
                   >
                     <span>{item.label}</span>
@@ -3361,7 +3371,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                   className={`px-3 py-1.5 rounded-full text-xs font-semibold transition ${
                     targetCefrFilters.length === 0
                       ? 'bg-[#B5DCFF] text-gray-900'
-                      : 'bg-[#F7F8FA] text-gray-600 hover:bg-gray-200/70'
+                      : 'bg-white text-gray-600 hover:bg-gray-200/70'
                   }`}
                 >
                   すべて{' '}
@@ -3380,7 +3390,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                       className={`px-3 py-1.5 rounded-full text-xs font-mono font-semibold transition ${
                         active
                           ? 'bg-[#B5DCFF] text-gray-900'
-                          : 'bg-[#F7F8FA] text-gray-700 hover:bg-gray-200/70'
+                          : 'bg-white text-gray-700 hover:bg-gray-200/70'
                       }`}
                     >
                       {level}{' '}
@@ -3399,7 +3409,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     className={`px-3 py-1.5 rounded-full text-xs font-semibold transition ${
                       targetCefrFilters.includes('UNSET')
                         ? 'bg-[#B5DCFF] text-gray-900'
-                        : 'bg-[#F7F8FA] text-gray-600 hover:bg-gray-200/70'
+                        : 'bg-white text-gray-600 hover:bg-gray-200/70'
                     }`}
                   >
                     未設定{' '}
