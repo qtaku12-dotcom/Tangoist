@@ -38,6 +38,13 @@ import {
   Pencil,
   MessageSquareWarning,
 } from 'lucide-react';
+import {
+  NotebookIcon,
+  PronunciationModelIcon,
+  SourceIcon,
+  NotebookFlashcardIcon,
+  ComicStoryIcon,
+} from './Icons';
 import type {
   Deck,
   Flashcard,
@@ -62,13 +69,6 @@ import {
   loadDictionaryCefrMap,
   subscribeDictionaryCefrMap,
 } from '../services/dictionaryService';
-import {
-  PronunciationModelIcon,
-  SourceIcon,
-  NotebookFlashcardIcon,
-  ComicStoryIcon,
-  NotebookIcon,
-} from './Icons';
 
 export interface CardRow {
   id: string;
@@ -654,13 +654,19 @@ export const AddModal: React.FC<AddModalProps> = ({
   };
 
   // ==========================================
-  // ソース・フラッシュカード作成用ステート
+  // ノートブック用ステート
   // ==========================================
   const [selectedDeckId, setSelectedDeckId] = useState<string>(
     defaultDeckId || NEW_DECK_VALUE
   );
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+
+  // ==========================================
+  // フラッシュカード作成シート専用ステート（ノートブック名と分離）
+  // ==========================================
+  const [flashcardTitle, setFlashcardTitle] = useState('');
+  const [flashcardDescription, setFlashcardDescription] = useState('');
   const [flashcardTtsProvider, setFlashcardTtsProvider] =
     useState<TTSProvider>('web-speech');
 
@@ -754,7 +760,7 @@ export const AddModal: React.FC<AddModalProps> = ({
     });
   }, [decks, cards]);
 
-  // 検索対象: マイノートブック（コレクション追加時はここにも含める）
+  // 検索対象: マイノートブック
   const filteredNotebooks = useMemo(() => {
     const q = notebookSearchQuery.trim().toLowerCase();
     if (!q) return notebooks;
@@ -852,7 +858,13 @@ export const AddModal: React.FC<AddModalProps> = ({
   };
 
   const handleConfirmDeleteDeck = () => {
-    if (!confirm(`「${title || 'このノートブック'}」を削除しますか？`)) return;
+    if (
+      !confirm(
+        `「${title || 'このノートブック'}」を削除しますか？\nこのノートブックで作成されたフラッシュカードもすべて削除されます。`
+      )
+    ) {
+      return;
+    }
     if (!isNewDeck && onDeleteDeck) {
       onDeleteDeck(selectedDeckId);
     }
@@ -1225,15 +1237,15 @@ export const AddModal: React.FC<AddModalProps> = ({
       return;
     }
 
-    if (isNewDeck && !title.trim()) {
-      alert('学習セットのタイトルを入力してください。');
+    if (isNewDeck && !flashcardTitle.trim()) {
+      alert('フラッシュカードセットのタイトルを入力してください。');
       return;
     }
 
     onCreateSet(
       {
-        name: title.trim(),
-        description: description.trim(),
+        name: flashcardTitle.trim(),
+        description: flashcardDescription.trim(),
         existingDeckId: isNewDeck ? undefined : selectedDeckId,
       },
       validCards,
@@ -2000,6 +2012,8 @@ export const AddModal: React.FC<AddModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  setFlashcardTitle('');
+                  setFlashcardDescription('');
                   setReturnSheet(null);
                   setActiveSheet('flashcard-creator');
                 }}
@@ -2344,16 +2358,16 @@ export const AddModal: React.FC<AddModalProps> = ({
               <div className="space-y-2">
                 <input
                   type="text"
-                  placeholder="タイトル"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="フラッシュカードセットのタイトル"
+                  value={flashcardTitle}
+                  onChange={(e) => setFlashcardTitle(e.target.value)}
                   className="w-full bg-[#F7F8FA] border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-3 text-sm text-gray-900 placeholder-gray-400 font-semibold outline-none transition"
                 />
                 <input
                   type="text"
                   placeholder="説明を追加（任意）"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
+                  value={flashcardDescription}
+                  onChange={(e) => setFlashcardDescription(e.target.value)}
                   className="w-full bg-[#F7F8FA] border border-gray-200/70 focus:border-[#7BBFFF] rounded-2xl px-4 py-2.5 text-xs text-gray-900 placeholder-gray-400 outline-none transition"
                 />
               </div>

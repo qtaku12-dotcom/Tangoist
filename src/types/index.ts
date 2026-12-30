@@ -8,6 +8,7 @@ export interface Deck {
   id: string;
   name: string;
   description: string;
+  notebookId?: string;
   color: string;
   icon: string;
   createdAt: string;
