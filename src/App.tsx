@@ -87,6 +87,7 @@ function resolveUniqueStoryTitle(
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
+  const [isInitializing, setIsInitializing] = useState(true);
   const [decks, setDecks] = useState<Deck[]>([]);
   const [cards, setCards] = useState<Flashcard[]>([]);
   const [reviewLogs, setReviewLogs] = useState<ReviewHistory[]>([]);
@@ -240,17 +241,36 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      const currentUser = session?.user ?? null;
-      setUser(currentUser);
-      if (currentUser) {
-        loadFromSupabase(currentUser);
+    let isMounted = true;
+
+    const initAuthAndData = async () => {
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        const currentUser = session?.user ?? null;
+        if (!isMounted) return;
+
+        setUser(currentUser);
+        if (currentUser) {
+          await loadFromSupabase(currentUser);
+        }
+      } catch (err) {
+        console.error('初期化エラー:', err);
+      } finally {
+        if (isMounted) {
+          setIsInitializing(false);
+        }
       }
-    });
+    };
+
+    initAuthAndData();
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'INITIAL_SESSION') return;
+
       const currentUser = session?.user ?? null;
       setUser(currentUser);
       if (currentUser) {
@@ -264,7 +284,10 @@ export default function App() {
       }
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      isMounted = false;
+      subscription.unsubscribe();
+    };
   }, [loadFromSupabase]);
 
   // 復習待ちカウント計算
@@ -727,6 +750,30 @@ export default function App() {
     }
     setCurrentTab(tab);
   };
+
+  if (isInitializing) {
+    return (
+      <div className="h-[100dvh] flex flex-col justify-between bg-slate-50 select-none overflow-hidden">
+        {/* ヘッダー部分の枠 */}
+        <div className="px-4 pt-3 pb-1 max-w-2xl mx-auto w-full flex-shrink-0">
+          <div className="flex items-center space-x-2">
+            <div className="h-8 w-36 bg-slate-200/80 rounded-xl animate-pulse" />
+          </div>
+          <div className="mt-4 max-w-xl mx-auto w-full">
+            <div className="w-full bg-slate-200/80 h-3.5 sm:h-3 rounded-full animate-pulse" />
+          </div>
+        </div>
+
+        {/* カード部分の枠 */}
+        <div className="flex-1 flex items-center justify-center px-4 pb-4 pt-2 max-w-xl mx-auto w-full">
+          <div className="w-full h-full max-h-[720px] bg-white border-2 border-slate-200/80 rounded-3xl p-8 flex flex-col items-center justify-center shadow-sm">
+            <div className="h-10 w-48 bg-slate-200/80 rounded-2xl animate-pulse mb-8" />
+            <div className="h-12 w-12 bg-slate-100 rounded-full animate-pulse" />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col md:flex-row">
