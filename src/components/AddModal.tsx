@@ -880,7 +880,7 @@ export const AddModal: React.FC<AddModalProps> = ({
 
   const handleOpenNewNotebook = () => {
     setSelectedDeckId(NEW_DECK_VALUE);
-    setTitle('');
+    setTitle('無題');
     setDescription('');
     setStagedCards([]);
     setSourceImportError(null);
@@ -979,6 +979,68 @@ export const AddModal: React.FC<AddModalProps> = ({
   const listEndRef = useRef<HTMLDivElement | null>(null);
 
   const isNewDeck = selectedDeckId === NEW_DECK_VALUE;
+
+    // 自動保存済みのカードIDを記録するRef（二重保存を防ぐ）
+  const autoSavedCardIdsRef = useRef<Set<string>>(new Set());
+
+  // ノートブックを開き直したときに既存のカードIDを登録
+  useEffect(() => {
+    autoSavedCardIdsRef.current = new Set(
+      stagedCards.filter((r) => r.isExisting).map((r) => r.id)
+    );
+  }, [selectedDeckId, viewMode]);
+
+  // ソースが1つでも有効な状態（表と裏が入力済み）で追加されたら自動で保存
+  useEffect(() => {
+    if (viewMode !== 'editor') return;
+
+    const unsavedValidCards = stagedCards.filter(
+      (r) =>
+        !r.isExisting &&
+        !autoSavedCardIdsRef.current.has(r.id) &&
+        r.term.trim().length > 0 &&
+        r.definition.trim().length > 0
+    );
+
+    if (unsavedValidCards.length === 0) return;
+
+    // 二重送信防止のため先にIDを記録
+    unsavedValidCards.forEach((c) => autoSavedCardIdsRef.current.add(c.id));
+
+    const deckName = title.trim() || '無題';
+
+    onCreateSet(
+      {
+        name: deckName,
+        description: description.trim(),
+        existingDeckId: isNewDeck ? undefined : selectedDeckId,
+      },
+      unsavedValidCards.map((c) => ({
+        term: c.term.trim(),
+        definition: c.definition.trim(),
+      })),
+      flashcardTtsProvider,
+      false // autoStudyはfalseにしてエディタ画面に留まる
+    );
+
+    // 画面上のカードも「既存（保存済み）」扱いに更新
+    setStagedCards((prev) =>
+      prev.map((row) =>
+        autoSavedCardIdsRef.current.has(row.id)
+          ? { ...row, isExisting: true }
+          : row
+      )
+    );
+  }, [
+    stagedCards,
+    viewMode,
+    isNewDeck,
+    selectedDeckId,
+    title,
+    description,
+    flashcardTtsProvider,
+    onCreateSet,
+  ]);
 
   const selectedValidCards = useMemo(
     () =>
@@ -1773,7 +1835,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           </button>
 
           <h1 className="text-lg sm:text-xl font-normal text-gray-900 tracking-tight truncate">
-            {isNewDeck ? '新規作成' : title || 'ノートブック編集'}
+            {title || '無題'}
           </h1>
         </div>
 
