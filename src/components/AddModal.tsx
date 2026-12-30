@@ -33,8 +33,6 @@ import {
   Plus,
   PenLine,
   FileText,
-  Sparkles,
-  Play,
   Bookmark,
   Share,
   MoreVertical,
@@ -1678,7 +1676,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 : 'まだマイノートブックがありません'}
             </div>
           ) : (
-            filteredNotebooks.map((nb, idx) => (
+            filteredNotebooks.map((nb) => (
               <div
                 key={nb.id}
                 onClick={() => handleOpenExistingNotebook(nb.id)}
@@ -1691,25 +1689,15 @@ export const AddModal: React.FC<AddModalProps> = ({
                 }}
                 className="w-full p-4 rounded-2xl bg-[#EEF0F4]/90 hover:bg-[#E5E8EE] transition cursor-pointer flex items-center gap-3.5"
               >
-                <div className="w-10 h-10 rounded-xl bg-white/90 flex items-center justify-center text-gray-700 flex-shrink-0 shadow-xs">
-                  <BookOpen className="w-5 h-5" />
-                </div>
+                <BookOpen className="w-5 h-5 text-gray-700 flex-shrink-0" />
 
                 <div className="flex-1 min-w-0 space-y-0.5">
-                  <div className="text-sm sm:text-base font-bold text-gray-900 truncate">
+                  <div className="text-sm sm:text-base font-normal text-gray-900 truncate">
                     {nb.name}
                   </div>
                   <div className="text-xs text-gray-500">
                     {nb.sourceCount}件のソース・{nb.dateLabel}
                   </div>
-                </div>
-
-                <div className="flex-shrink-0 w-9 h-9 rounded-full bg-white/80 flex items-center justify-center text-gray-700">
-                  {idx === 0 ? (
-                    <Play className="w-4 h-4 ml-0.5" />
-                  ) : (
-                    <Sparkles className="w-4 h-4" />
-                  )}
                 </div>
               </div>
             ))
@@ -1785,7 +1773,7 @@ export const AddModal: React.FC<AddModalProps> = ({
             <ArrowLeft className="w-5 h-5" />
           </button>
 
-          <h1 className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight truncate">
+          <h1 className="text-lg sm:text-xl font-normal text-gray-900 tracking-tight truncate">
             {isNewDeck ? '新規作成' : title || 'ノートブック編集'}
           </h1>
         </div>
@@ -1985,8 +1973,8 @@ export const AddModal: React.FC<AddModalProps> = ({
             {/* 単語リスト本体 */}
             {stagedCards.length === 0 ? (
               <div className="py-20 text-center space-y-3">
-                <div className="w-12 h-12 rounded-xl bg-white border border-gray-200/70 mx-auto flex items-center justify-center text-gray-400">
-                  <SourceIcon className="w-6 h-6" />
+                <div className="flex justify-center text-gray-400">
+                  <SourceIcon className="w-8 h-8" />
                 </div>
                 <div className="space-y-1">
                   <p className="text-sm font-semibold text-gray-700">
@@ -2069,47 +2057,16 @@ export const AddModal: React.FC<AddModalProps> = ({
                       }}
                       className="group flex items-center gap-3.5 px-1 py-2.5 rounded-xl hover:bg-gray-200/40 transition select-none"
                     >
-                      <div className="w-8 h-8 flex items-center justify-center text-gray-700 flex-shrink-0">
-                        <NotebookFlashcardIcon className="w-[22px] h-[22px]" />
-                      </div>
+                      <NotebookFlashcardIcon className="w-[22px] h-[22px] text-gray-700 flex-shrink-0" />
 
                       <div className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-0.5 sm:gap-3">
-                        <input
-                          type="text"
-                          placeholder="単語（表）"
-                          value={row.term}
-                          onChange={(e) =>
-                            handleStagedCardChange(
-                              row.id,
-                              'term',
-                              e.target.value
-                            )
-                          }
-                          className="w-full bg-transparent text-sm font-semibold text-gray-900 placeholder-gray-400 focus:outline-none truncate"
-                        />
-                        <input
-                          type="text"
-                          placeholder="意味（裏）"
-                          value={row.definition}
-                          onChange={(e) =>
-                            handleStagedCardChange(
-                              row.id,
-                              'definition',
-                              e.target.value
-                            )
-                          }
-                          className="w-full bg-transparent text-xs sm:text-sm text-gray-500 placeholder-gray-400 focus:outline-none truncate"
-                        />
+                        <span className="text-sm font-semibold text-gray-900 truncate">
+                          {row.term.trim() || '（未入力の単語）'}
+                        </span>
+                        <span className="text-xs sm:text-sm text-gray-500 truncate">
+                          {row.definition.trim() || '（意味未入力）'}
+                        </span>
                       </div>
-
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteStagedCard(row.id)}
-                        aria-label="この単語を削除"
-                        className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition flex-shrink-0"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
                     </div>
                   ))}
 
@@ -2142,9 +2099,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 }}
                 className="flex items-center gap-3 px-4 py-3.5 rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
               >
-                <span className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center flex-shrink-0">
-                  <NotebookFlashcardIcon className="w-[22px] h-[22px]" />
-                </span>
+                <NotebookFlashcardIcon className="w-[22px] h-[22px] text-amber-600 flex-shrink-0" />
                 <span className="text-sm font-semibold text-gray-900 truncate">
                   フラッシュカード
                 </span>
@@ -2161,9 +2116,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                 }}
                 className="flex items-center gap-3 px-4 py-3.5 rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
               >
-                <span className="w-9 h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center flex-shrink-0">
-                  <ComicStoryIcon className="w-[22px] h-[22px]" />
-                </span>
+                <ComicStoryIcon className="w-[22px] h-[22px] text-purple-600 flex-shrink-0" />
                 <span className="text-sm font-semibold text-gray-900 truncate">
                   ストーリー
                 </span>
@@ -2195,9 +2148,7 @@ export const AddModal: React.FC<AddModalProps> = ({
                     }}
                     className="w-full px-3 py-3 rounded-xl hover:bg-gray-200/50 transition cursor-pointer flex items-center gap-3.5"
                   >
-                    <div className="w-9 h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center flex-shrink-0">
-                      <ComicStoryIcon className="w-5 h-5" />
-                    </div>
+                    <ComicStoryIcon className="w-5 h-5 text-purple-600 flex-shrink-0" />
                     <div className="flex-1 min-w-0">
                       <div className="text-sm font-bold text-gray-900 truncate">
                         {story.titleEn}
