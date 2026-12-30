@@ -38,6 +38,10 @@ import {
   Pencil,
   MessageSquareWarning,
   Mic,
+  Headphones,
+  HelpCircle,
+  TextCursorInput,
+  MessageSquare,
 } from 'lucide-react';
 import {
   NotebookIcon,
@@ -98,7 +102,11 @@ type BottomSheetType =
   | 'flashcard-tts'
   | 'flashcard-tts-model'
   | 'flashcard-source'
-  | 'flashcard-list';
+  | 'flashcard-list'
+  | 'podcast-creator'
+  | 'quiz-creator'
+  | 'fill-blank-creator'
+  | 'speaking-creator';
 
 const NEW_DECK_VALUE = '__new__';
 const SOURCE_PAGE_SIZE = 40;
@@ -826,6 +834,43 @@ export const AddModal: React.FC<AddModalProps> = ({
       return Array.from(cardTerms).some((term) => text.includes(term));
     });
   }, [selectedDeckId, cards, stories]);
+
+  const currentNotebookFlashcards = useMemo(() => {
+    if (selectedDeckId === NEW_DECK_VALUE) return [];
+    const targetDeck = decks.find((d) => d.id === selectedDeckId);
+    if (!targetDeck) return [];
+    const count = cards.filter((c) => c.deckId === selectedDeckId).length;
+    if (count === 0) return [];
+    return [{ id: targetDeck.id, name: targetDeck.name, count }];
+  }, [selectedDeckId, decks, cards]);
+
+  type LabMaterialType = 'podcast' | 'quiz' | 'fill-blank' | 'speaking';
+  interface GeneratedLabMaterial {
+    id: string;
+    type: LabMaterialType;
+    title: string;
+    deckId: string;
+    createdAt: string;
+  }
+
+  const [labMaterials, setLabMaterials] = useState<GeneratedLabMaterial[]>([]);
+  const currentNotebookLabMaterials = useMemo(
+    () => labMaterials.filter((m) => m.deckId === selectedDeckId),
+    [labMaterials, selectedDeckId]
+  );
+
+  const handleCreateLabMaterial = (type: LabMaterialType, label: string) => {
+    const newItem: GeneratedLabMaterial = {
+      id: `${type}-${Date.now()}`,
+      type,
+      title: `${title || 'ノートブック'} - ${label}`,
+      deckId: selectedDeckId,
+      createdAt: new Date().toLocaleDateString('ja-JP'),
+    };
+    setLabMaterials((prev) => [newItem, ...prev]);
+    setReturnSheet(null);
+    setActiveSheet(null);
+  };
 
   const handleOpenNewNotebook = () => {
     setSelectedDeckId(NEW_DECK_VALUE);
@@ -1992,7 +2037,7 @@ export const AddModal: React.FC<AddModalProps> = ({
           </div>
         ) : (
           <div className="pt-2 space-y-5">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3.5">
               <button
                 type="button"
                 onClick={() => {
@@ -2001,10 +2046,10 @@ export const AddModal: React.FC<AddModalProps> = ({
                   setReturnSheet(null);
                   setActiveSheet('flashcard-creator');
                 }}
-                className="flex items-center gap-3 px-4 py-3.5 rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
+                className="flex flex-col items-start justify-center gap-2.5 px-5 py-5 min-h-[88px] rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
               >
-                <NotebookFlashcardIcon className="w-[22px] h-[22px] text-amber-600 flex-shrink-0" />
-                <span className="text-sm font-semibold text-gray-900 truncate">
+                <NotebookFlashcardIcon className="w-6 h-6 text-amber-600 flex-shrink-0" />
+                <span className="text-sm font-semibold text-gray-900 truncate w-full">
                   フラッシュカード
                 </span>
               </button>
@@ -2017,26 +2062,116 @@ export const AddModal: React.FC<AddModalProps> = ({
                   setReturnSheet(null);
                   setActiveSheet('story-creator');
                 }}
-                className="flex items-center gap-3 px-4 py-3.5 rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
+                className="flex flex-col items-start justify-center gap-2.5 px-5 py-5 min-h-[88px] rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
               >
-                <ComicStoryIcon className="w-[22px] h-[22px] text-purple-600 flex-shrink-0" />
-                <span className="text-sm font-semibold text-gray-900 truncate">
+                <ComicStoryIcon className="w-6 h-6 text-purple-600 flex-shrink-0" />
+                <span className="text-sm font-semibold text-gray-900 truncate w-full">
                   ストーリー
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setReturnSheet(null);
+                  setActiveSheet('podcast-creator');
+                }}
+                className="flex flex-col items-start justify-center gap-2.5 px-5 py-5 min-h-[88px] rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
+              >
+                <Headphones className="w-6 h-6 text-sky-600 flex-shrink-0" />
+                <span className="text-sm font-semibold text-gray-900 truncate w-full">
+                  ポッドキャスト
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setReturnSheet(null);
+                  setActiveSheet('quiz-creator');
+                }}
+                className="flex flex-col items-start justify-center gap-2.5 px-5 py-5 min-h-[88px] rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
+              >
+                <HelpCircle className="w-6 h-6 text-emerald-600 flex-shrink-0" />
+                <span className="text-sm font-semibold text-gray-900 truncate w-full">
+                  クイズ(4択)
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setReturnSheet(null);
+                  setActiveSheet('fill-blank-creator');
+                }}
+                className="flex flex-col items-start justify-center gap-2.5 px-5 py-5 min-h-[88px] rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
+              >
+                <TextCursorInput className="w-6 h-6 text-indigo-600 flex-shrink-0" />
+                <span className="text-sm font-semibold text-gray-900 truncate w-full">
+                  穴埋め
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setReturnSheet(null);
+                  setActiveSheet('speaking-creator');
+                }}
+                className="flex flex-col items-start justify-center gap-2.5 px-5 py-5 min-h-[88px] rounded-2xl bg-white hover:bg-gray-50 border border-gray-200/70 shadow-xs text-left transition active:scale-[0.98]"
+              >
+                <MessageSquare className="w-6 h-6 text-rose-600 flex-shrink-0" />
+                <span className="text-sm font-semibold text-gray-900 truncate w-full">
+                  スピーキング
                 </span>
               </button>
             </div>
 
-            {currentNotebookStories.length === 0 ? (
+            {currentNotebookFlashcards.length === 0 &&
+            currentNotebookStories.length === 0 &&
+            currentNotebookLabMaterials.length === 0 ? (
               <div className="py-12 text-center bg-white rounded-2xl space-y-1.5">
                 <p className="text-sm font-semibold text-gray-600">
-                  関連ストーリーがまだありません
+                  生成された教材がまだありません
                 </p>
                 <p className="text-xs text-gray-400">
-                  上の「ストーリー」から単語を使ったストーリーを生成できます
+                  上のボタンからフラッシュカードやストーリーなどの教材を作成できます
                 </p>
               </div>
             ) : (
               <div className="space-y-1">
+                {currentNotebookFlashcards.map((fc) => (
+                  <div
+                    key={`fc-${fc.id}`}
+                    onClick={() => {
+                      setFlashcardTitle(fc.name);
+                      setReturnSheet(null);
+                      setActiveSheet('flashcard-creator');
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        setFlashcardTitle(fc.name);
+                        setReturnSheet(null);
+                        setActiveSheet('flashcard-creator');
+                      }
+                    }}
+                    className="w-full px-3 py-3 rounded-xl hover:bg-gray-200/50 transition cursor-pointer flex items-center gap-3.5"
+                  >
+                    <NotebookFlashcardIcon className="w-5 h-5 text-amber-600 flex-shrink-0" />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-bold text-gray-900 truncate">
+                        {fc.name}
+                      </div>
+                      <div className="text-xs text-gray-500">
+                        フラッシュカード・{fc.count}枚
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                  </div>
+                ))}
+
                 {currentNotebookStories.map((story) => (
                   <div
                     key={story.id}
@@ -2055,6 +2190,43 @@ export const AddModal: React.FC<AddModalProps> = ({
                       <div className="text-sm font-bold text-gray-900 truncate">
                         {story.titleEn}
                       </div>
+                      <div className="text-xs text-gray-500">ストーリー</div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                  </div>
+                ))}
+
+                {currentNotebookLabMaterials.map((item) => (
+                  <div
+                    key={item.id}
+                    className="w-full px-3 py-3 rounded-xl hover:bg-gray-200/50 transition flex items-center gap-3.5"
+                  >
+                    {item.type === 'podcast' && (
+                      <Headphones className="w-5 h-5 text-sky-600 flex-shrink-0" />
+                    )}
+                    {item.type === 'quiz' && (
+                      <HelpCircle className="w-5 h-5 text-emerald-600 flex-shrink-0" />
+                    )}
+                    {item.type === 'fill-blank' && (
+                      <TextCursorInput className="w-5 h-5 text-indigo-600 flex-shrink-0" />
+                    )}
+                    {item.type === 'speaking' && (
+                      <MessageSquare className="w-5 h-5 text-rose-600 flex-shrink-0" />
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-bold text-gray-900 truncate">
+                        {item.title}
+                      </div>
+                      <div className="text-xs text-gray-500">
+                        {item.type === 'podcast'
+                          ? 'ポッドキャスト'
+                          : item.type === 'quiz'
+                          ? 'クイズ(4択)'
+                          : item.type === 'fill-blank'
+                          ? '穴埋め'
+                          : 'スピーキング'}
+                        ・{item.createdAt}
+                      </div>
                     </div>
                     <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
                   </div>
@@ -2070,15 +2242,15 @@ export const AddModal: React.FC<AddModalProps> = ({
           <div className="max-w-2xl mx-auto flex items-center justify-end pointer-events-auto">
             <button
               type="button"
+              aria-label="ソースを追加"
               onClick={() => {
                 setSourceImportError(null);
                 setReturnSheet(null);
                 setActiveSheet('add-source');
               }}
-              className="h-14 px-6 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 font-semibold text-sm shadow-md flex items-center justify-center space-x-2 transition active:scale-95"
+              className="w-14 h-14 rounded-2xl bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 shadow-md flex items-center justify-center transition active:scale-95"
             >
-              <Plus className="w-5 h-5 stroke-[2.2]" />
-              <span>ソース</span>
+              <Plus className="w-6 h-6 stroke-[2.4]" />
             </button>
           </div>
         </div>
@@ -3044,6 +3216,77 @@ export const AddModal: React.FC<AddModalProps> = ({
           })}
         </div>
       </BottomSheet>
+
+      {/* ラボ: ポッドキャスト / クイズ(4択) / 穴埋め / スピーキング作成シート */}
+      {(
+        [
+          {
+            sheet: 'podcast-creator' as const,
+            type: 'podcast' as const,
+            title: 'ポッドキャストを作成',
+            label: 'ポッドキャスト',
+            description: 'ソースの単語を使った会話形式のポッドキャスト台本・音声教材を生成します。',
+          },
+          {
+            sheet: 'quiz-creator' as const,
+            type: 'quiz' as const,
+            title: 'クイズ(4択)を作成',
+            label: 'クイズ(4択)',
+            description: 'ソースの単語から4択形式の理解度チェッククイズを生成します。',
+          },
+          {
+            sheet: 'fill-blank-creator' as const,
+            type: 'fill-blank' as const,
+            title: '穴埋めを作成',
+            label: '穴埋め',
+            description: 'ソースの単語を文脈の中で問う穴埋め問題を生成します。',
+          },
+          {
+            sheet: 'speaking-creator' as const,
+            type: 'speaking' as const,
+            title: 'スピーキングを作成',
+            label: 'スピーキング',
+            description: 'ソースの単語を使ったスピーキング練習用プロンプト・例文を生成します。',
+          },
+        ] as const
+      ).map((item) => (
+        <BottomSheet
+          key={item.sheet}
+          isOpen={activeSheet === item.sheet}
+          onClose={() => {
+            setReturnSheet(null);
+            setActiveSheet(null);
+          }}
+          title={item.title}
+          footer={
+            <button
+              type="button"
+              onClick={() => handleCreateLabMaterial(item.type, item.label)}
+              disabled={stagedCards.length === 0}
+              className="w-full py-3.5 px-5 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] disabled:bg-gray-200 disabled:text-gray-400 text-gray-900 font-semibold text-sm shadow-sm transition active:scale-[0.98]"
+            >
+              {item.label}を生成する
+            </button>
+          }
+        >
+          <div className="space-y-4 pt-1 pb-2">
+            <p className="text-sm text-gray-600 leading-relaxed">
+              {item.description}
+            </p>
+            <div className="bg-[#F7F8FA] rounded-2xl border border-gray-200/60 px-4 py-3.5 flex items-center justify-between">
+              <span className="text-sm font-medium text-gray-900">対象のソース</span>
+              <span className="text-sm font-mono text-gray-500">
+                {stagedCards.length}語
+              </span>
+            </div>
+            {stagedCards.length === 0 && (
+              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200/80 rounded-2xl px-4 py-3">
+                ソースがまだ追加されていません。先にソースタブから単語を追加してください。
+              </p>
+            )}
+          </div>
+        </BottomSheet>
+      ))}
 
       {/* 5. ソース選択シート */}
       <BottomSheet
