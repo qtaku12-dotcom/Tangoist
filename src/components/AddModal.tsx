@@ -585,7 +585,12 @@ interface AddModalProps {
   defaultDeckId?: string;
   initialSubTab?: InitialSubTabProp;
   onCreateSet: (
-    deckInfo: { name: string; description: string; existingDeckId?: string },
+    deckInfo: {
+      name: string;
+      description: string;
+      existingDeckId?: string;
+      notebookName?: string; // ノートブックのタイトルを分離して渡す
+    },
     cards: { term: string; definition: string }[],
     ttsProvider: TTSProvider,
     autoStudy?: boolean
@@ -1399,7 +1404,8 @@ export const AddModal: React.FC<AddModalProps> = ({
 
     onCreateSet(
       {
-        name: flashcardTitle.trim(),
+        notebookName: title.trim() || '無題', // ノートブック名
+        name: flashcardTitle.trim(),          // フラッシュカードのセット名
         description: flashcardDescription.trim(),
         existingDeckId: isNewDeck ? undefined : selectedDeckId,
       },

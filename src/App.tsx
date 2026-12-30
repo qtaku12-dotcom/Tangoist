@@ -371,7 +371,12 @@ export default function App() {
 
   // 単語セット新規作成（親として notebooks を作成し、decks と紐付ける）
   const handleCreateSet = async (
-    deckInfo: { name: string; description: string; existingDeckId?: string },
+    deckInfo: {
+      name: string;
+      description: string;
+      existingDeckId?: string;
+      notebookName?: string;
+    },
     newCardItems: { term: string; definition: string }[],
     ttsProvider: TTSProvider = 'web-speech',
     autoStudy = false
@@ -381,13 +386,14 @@ export default function App() {
     if (!targetDeckId) {
       const now = new Date().toISOString();
       const notebookId = crypto.randomUUID();
+      const nbName = deckInfo.notebookName?.trim() || '無題';
       const deckName = deckInfo.name.trim() || '無題';
 
-      // 1. 親の notebook を作成・保存
+      // 1. 親の notebook には notebookName を保存
       const newNotebook: Notebook = {
         id: notebookId,
-        name: deckName,
-        description: deckInfo.description,
+        name: nbName,
+        description: '',
         createdAt: now,
         updatedAt: now,
       };
@@ -405,7 +411,7 @@ export default function App() {
         if (nbError) console.error('ノートブック保存エラー:', nbError);
       }
 
-      // 2. 子となる deck を作成・保存
+      // 2. 子の deck（フラッシュカードセット）には deckName を保存
       const newDeck: Deck = {
         id: `deck-${Date.now()}`,
         name: deckName,
@@ -413,7 +419,6 @@ export default function App() {
         color: '#2563eb',
         icon: 'BookOpen',
         createdAt: now,
-        // @ts-ignore types.ts の Deck に notebookId?: string を追加すると型エラーが解消されます
         notebookId,
       };
       setDecks((prev) => [newDeck, ...prev]);
@@ -434,6 +439,7 @@ export default function App() {
       }
     }
 
+    // 3. カード作成・保存（既存処理のまま）
     const baseTime = Date.now();
     const createdCards: Flashcard[] = newCardItems.map((item, idx) => ({
       id: `card-${baseTime}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
