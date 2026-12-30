@@ -223,7 +223,8 @@ export function mapDBToCard(row: any): Flashcard {
   const hasAudio = Boolean(row.front_audio_url || row.back_audio_url);
   return {
     id: row.id,
-    deckId: row.deck_id,
+    deckId: row.deck_id ?? undefined,
+    notebookId: row.notebook_id ?? undefined,
     term: row.term,
     definition: row.definition,
     ttsProvider: sanitizeTTSProvider(row.tts_provider, hasAudio),
