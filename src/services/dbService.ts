@@ -35,8 +35,8 @@ export async function upsertCardsToSupabase(
   const fullPayload = cardList.map((c) => ({
     id: c.id,
     user_id: userId,
-    deck_id: c.deckId,
-    notebook_id: c.notebookId ?? null, // ★追加
+    deck_id: c.deckId ?? null,
+    notebook_id: c.notebookId ?? null,
     term: c.term,
     definition: c.definition,
     tts_provider: c.ttsProvider,

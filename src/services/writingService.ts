@@ -50,7 +50,7 @@ export async function generateWritingPrompt(
 
   const targetWords: WritingTargetWord[] = selectedCards.map((c) => ({
     id: c.id,
-    deckId: c.deckId,
+    deckId: c.deckId ?? '',
     term: c.term,
     definition: c.definition,
   }));

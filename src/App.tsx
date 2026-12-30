@@ -368,7 +368,129 @@ export default function App() {
     }
   };
 
-  // 単語セット新規作成（ノートブック名とデッキ名を分離して保存）
+  // ① ソース追加時：notebooks と cards(deck_id: null) だけ保存（decksは作らない）
+  const handleSaveSources = async (
+    notebookInfo: { id?: string; name: string },
+    newCardItems: { id: string; term: string; definition: string }[],
+    ttsProvider: TTSProvider = 'web-speech'
+  ): Promise<string> => {
+    let targetNotebookId = notebookInfo.id;
+
+    if (!targetNotebookId) {
+      const now = new Date().toISOString();
+      targetNotebookId = crypto.randomUUID();
+      const nbName = notebookInfo.name.trim() || '無題';
+
+      const newNotebook: Notebook = {
+        id: targetNotebookId,
+        name: nbName,
+        description: '',
+        createdAt: now,
+        updatedAt: now,
+      };
+      setNotebooks((prev) => [newNotebook, ...prev]);
+
+      if (user) {
+        const { error } = await supabase.from('notebooks').insert({
+          id: targetNotebookId,
+          user_id: user.id,
+          name: nbName,
+          description: '',
+          created_at: now,
+          updated_at: now,
+        });
+        if (error) console.error('ノートブック保存エラー:', error);
+      }
+    }
+
+    const baseTime = Date.now();
+    const createdCards: Flashcard[] = newCardItems.map((item, idx) => ({
+      id: item.id,
+      deckId: undefined,
+      notebookId: targetNotebookId,
+      term: item.term,
+      definition: item.definition,
+      ttsProvider,
+      fsrs: createNewFSRSCard(),
+      createdAt: new Date(baseTime + idx).toISOString(),
+    }));
+
+    setCards((prev) => [...prev, ...createdCards]);
+
+    if (user) {
+      await upsertCardsToSupabase(user.id, createdCards);
+    }
+
+    return targetNotebookId;
+  };
+
+  // ② ラボで「カードを生成する」を押したとき：ここで初めて decks を作成してカードを紐付け
+  const handleCreateDeckFromNotebook = async (
+    deckInfo: {
+      name: string;
+      description: string;
+      existingDeckId?: string;
+      notebookId: string;
+    },
+    cardIds: string[],
+    ttsProvider: TTSProvider = 'web-speech',
+    autoStudy = false
+  ) => {
+    let targetDeckId = deckInfo.existingDeckId;
+
+    if (!targetDeckId) {
+      const now = new Date().toISOString();
+      targetDeckId = `deck-${Date.now()}`;
+      const newDeck: Deck = {
+        id: targetDeckId,
+        name: deckInfo.name.trim() || '無題',
+        description: deckInfo.description,
+        color: '#2563eb',
+        icon: 'BookOpen',
+        createdAt: now,
+        notebookId: deckInfo.notebookId,
+      };
+      setDecks((prev) => [newDeck, ...prev]);
+
+      if (user) {
+        const { error } = await supabase.from('decks').insert({
+          id: targetDeckId,
+          user_id: user.id,
+          notebook_id: deckInfo.notebookId,
+          name: newDeck.name,
+          description: newDeck.description,
+          color: newDeck.color,
+          icon: newDeck.icon,
+          created_at: now,
+        });
+        if (error) console.error('デッキ保存エラー:', error);
+      }
+    }
+
+    // 選択されたカードの deckId を更新
+    setCards((prev) =>
+      prev.map((c) =>
+        cardIds.includes(c.id)
+          ? { ...c, deckId: targetDeckId, ttsProvider }
+          : c
+      )
+    );
+
+    if (user && cardIds.length > 0) {
+      const { error } = await supabase
+        .from('cards')
+        .update({ deck_id: targetDeckId, tts_provider: ttsProvider })
+        .in('id', cardIds)
+        .eq('user_id', user.id);
+      if (error) console.error('カードのデッキ紐付けエラー:', error);
+    }
+
+    if (autoStudy && targetDeckId) {
+      handleSelectStudyTarget('passive', targetDeckId);
+    }
+  };
+
+  // （互換用）既存の onCreateSet
   const handleCreateSet = async (
     deckInfo: {
       name: string;
@@ -390,7 +512,6 @@ export default function App() {
       const nbName = deckInfo.notebookName?.trim() || '無題';
       const deckName = deckInfo.name.trim() || '無題';
 
-      // 1. 親の notebook には notebookName を保存
       const newNotebook: Notebook = {
         id: notebookId,
         name: nbName,
@@ -412,7 +533,6 @@ export default function App() {
         if (nbError) console.error('ノートブック保存エラー:', nbError);
       }
 
-      // 2. 子の deck（フラッシュカードセット）には deckName を保存
       const newDeck: Deck = {
         id: `deck-${Date.now()}`,
         name: deckName,
@@ -784,7 +904,7 @@ export default function App() {
 
     const newLog = createReviewLogEntry({
       cardId: updatedCard.id,
-      deckId: updatedCard.deckId,
+      deckId: updatedCard.deckId ?? '',
       rating,
     });
     setReviewLogs((prev) => [...prev, newLog]);
@@ -826,7 +946,7 @@ export default function App() {
   };
 
   const handleSelectHistoryCard = (card: Flashcard) => {
-    setManageDeckId(card.deckId);
+    setManageDeckId(card.deckId ?? null);
     setAddInitialSubTab('flashcard');
     setCurrentTab('add');
   };
@@ -919,12 +1039,15 @@ export default function App() {
           />
         ) : currentTab === 'add' ? (
           <AddModal
+            notebooks={notebooks}
             decks={decks}
             cards={cards}
             stories={stories}
             settings={settings}
             defaultDeckId={manageDeckId ?? undefined}
             initialSubTab={addInitialSubTab}
+            onSaveSources={handleSaveSources}
+            onCreateDeckFromNotebook={handleCreateDeckFromNotebook}
             onCreateSet={handleCreateSet}
             onStoryCreated={handleStoryCreated}
             onUpdateSettings={handleUpdateSettings}

@@ -16,7 +16,7 @@ export interface Deck {
 
 export interface Flashcard {
   id: string;
-  deckId: string;
+  deckId?: string; 
   term: string;
   definition: string;
   ttsProvider: TTSProvider;

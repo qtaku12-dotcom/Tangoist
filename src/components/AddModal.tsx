@@ -578,6 +578,23 @@ const BottomSheet: React.FC<BottomSheetProps> = ({
 };
 
 interface AddModalProps {
+  notebooks?: { id: string; name: string; description: string; createdAt: string; updatedAt?: string }[];
+  onSaveSources?: (
+    notebookInfo: { id?: string; name: string },
+    newCardItems: { id: string; term: string; definition: string }[],
+    ttsProvider?: TTSProvider
+  ) => Promise<string>;
+  onCreateDeckFromNotebook?: (
+    deckInfo: {
+      name: string;
+      description: string;
+      existingDeckId?: string;
+      notebookId: string;
+    },
+    cardIds: string[],
+    ttsProvider?: TTSProvider,
+    autoStudy?: boolean
+  ) => void;
   decks: Deck[];
   cards: Flashcard[];
   stories?: GeneratedStory[];
@@ -589,7 +606,7 @@ interface AddModalProps {
       name: string;
       description: string;
       existingDeckId?: string;
-      notebookName?: string; // ノートブックのタイトルを分離して渡す
+      notebookName?: string;
     },
     cards: { term: string; definition: string }[],
     ttsProvider: TTSProvider,
