@@ -883,8 +883,11 @@ export const AddModal: React.FC<AddModalProps> = ({
     setTitle('');
     setDescription('');
     setStagedCards([]);
+    setSourceImportError(null);
+    setReturnSheet(null);
     setActiveSubTab('source');
     setViewMode('editor');
+    setActiveSheet('add-source');
   };
 
   const handleOpenExistingNotebook = (deckId: string) => {
@@ -1706,25 +1709,15 @@ export const AddModal: React.FC<AddModalProps> = ({
           )}
         </div>
 
-        <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none pt-6 pb-5 px-4">
-          <div className="max-w-2xl mx-auto flex items-center justify-center gap-3 pointer-events-auto">
-            {onClose && (
-              <button
-                type="button"
-                onClick={onClose}
-                className="h-14 px-6 rounded-full bg-white hover:bg-gray-50 border border-gray-200/80 text-gray-800 font-semibold text-sm shadow-md flex items-center justify-center space-x-2 transition active:scale-95"
-              >
-                <X className="w-4 h-4" />
-                <span>閉じる</span>
-              </button>
-            )}
+        <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none pt-6 pb-5 px-4 sm:px-6">
+          <div className="max-w-2xl mx-auto flex items-center justify-end pointer-events-auto">
             <button
               type="button"
+              aria-label="新しいノートブックを作成"
               onClick={handleOpenNewNotebook}
-              className="h-14 px-7 rounded-full bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 font-semibold text-sm shadow-md flex items-center justify-center space-x-2 transition active:scale-95"
+              className="w-20 h-20 rounded-2xl bg-[#B5DCFF] hover:bg-[#9FD0FF] text-gray-900 shadow-md flex items-center justify-center transition active:scale-95"
             >
-              <NotebookIcon className="w-5 h-5" />
-              <span>作成する</span>
+              <Plus className="w-8 h-8 stroke-[2.4]" />
             </button>
           </div>
         </div>
