@@ -30,6 +30,8 @@ import {
   mapDBToReviewLog,
   getTodayNewCardsCount,
   mapDBToStory,
+  mapDBToNotebook,
+  type Notebook,
 } from './services/storageService';
 import {
   createNewFSRSCard,
@@ -86,6 +88,7 @@ function resolveUniqueStoryTitle(
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
+  const [notebooks, setNotebooks] = useState<Notebook[]>([]);
   const [decks, setDecks] = useState<Deck[]>([]);
   const [cards, setCards] = useState<Flashcard[]>([]);
   const [reviewLogs, setReviewLogs] = useState<ReviewHistory[]>([]);
@@ -201,23 +204,38 @@ export default function App() {
   // Supabase から全データを取得（Single Source of Truth）
   const loadFromSupabase = useCallback(async (currentUser: User) => {
     try {
-      const [decksRes, allCardsRows, allLogsRows, settingsRes, storiesRes] =
-        await Promise.all([
-          supabase.from('decks').select('*').order('created_at', { ascending: false }),
-          fetchAllCards(),
-          fetchAllReviewLogs(),
-          supabase
-            .from('user_settings')
-            .select('settings')
-            .eq('user_id', currentUser.id)
-            .maybeSingle(),
-          supabase
-            .from('stories')
-            .select('*')
-            .order('created_at', { ascending: false }),
-        ]);
+      const [
+        decksRes,
+        allCardsRows,
+        allLogsRows,
+        settingsRes,
+        storiesRes,
+        notebooksRes,
+      ] = await Promise.all([
+        supabase.from('decks').select('*').order('created_at', { ascending: false }),
+        fetchAllCards(),
+        fetchAllReviewLogs(),
+        supabase
+          .from('user_settings')
+          .select('settings')
+          .eq('user_id', currentUser.id)
+          .maybeSingle(),
+        supabase
+          .from('stories')
+          .select('*')
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('notebooks')
+          .select('*')
+          .order('created_at', { ascending: false }),
+      ]);
 
       if (decksRes.error) throw decksRes.error;
+      if (notebooksRes.error) {
+        console.warn('notebooksテーブル取得スキップ:', notebooksRes.error.message);
+      } else {
+        setNotebooks((notebooksRes.data || []).map(mapDBToNotebook));
+      }
 
       setDecks((decksRes.data || []).map(mapDBToDeck));
       setCards(allCardsRows.map(mapDBToCard));
@@ -270,6 +288,7 @@ export default function App() {
       if (currentUser) {
         loadFromSupabase(currentUser);
       } else {
+        setNotebooks([]);
         setDecks([]);
         setCards([]);
         setReviewLogs([]);
@@ -350,7 +369,7 @@ export default function App() {
     }
   };
 
-  // 単語セット新規作成
+  // 単語セット新規作成（親として notebooks を作成し、decks と紐付ける）
   const handleCreateSet = async (
     deckInfo: { name: string; description: string; existingDeckId?: string },
     newCardItems: { term: string; definition: string }[],
@@ -360,13 +379,42 @@ export default function App() {
     let targetDeckId = deckInfo.existingDeckId;
 
     if (!targetDeckId) {
+      const now = new Date().toISOString();
+      const notebookId = crypto.randomUUID();
+      const deckName = deckInfo.name.trim() || '無題';
+
+      // 1. 親の notebook を作成・保存
+      const newNotebook: Notebook = {
+        id: notebookId,
+        name: deckName,
+        description: deckInfo.description,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setNotebooks((prev) => [newNotebook, ...prev]);
+
+      if (user) {
+        const { error: nbError } = await supabase.from('notebooks').insert({
+          id: notebookId,
+          user_id: user.id,
+          name: newNotebook.name,
+          description: newNotebook.description,
+          created_at: now,
+          updated_at: now,
+        });
+        if (nbError) console.error('ノートブック保存エラー:', nbError);
+      }
+
+      // 2. 子となる deck を作成・保存
       const newDeck: Deck = {
         id: `deck-${Date.now()}`,
-        name: deckInfo.name,
+        name: deckName,
         description: deckInfo.description,
         color: '#2563eb',
         icon: 'BookOpen',
-        createdAt: new Date().toISOString(),
+        createdAt: now,
+        // @ts-ignore types.ts の Deck に notebookId?: string を追加すると型エラーが解消されます
+        notebookId,
       };
       setDecks((prev) => [newDeck, ...prev]);
       targetDeckId = newDeck.id;
@@ -375,6 +423,7 @@ export default function App() {
         const { error } = await supabase.from('decks').insert({
           id: newDeck.id,
           user_id: user.id,
+          notebook_id: notebookId,
           name: newDeck.name,
           description: newDeck.description,
           color: newDeck.color,
@@ -575,6 +624,10 @@ export default function App() {
       description: string;
     }
   ) => {
+    const targetDeck = decks.find((d) => d.id === deckId) as
+      | (Deck & { notebookId?: string })
+      | undefined;
+
     setDecks((prev) =>
       prev.map((d) =>
         d.id === deckId
@@ -583,6 +636,21 @@ export default function App() {
       )
     );
 
+    if (targetDeck?.notebookId) {
+      setNotebooks((prev) =>
+        prev.map((nb) =>
+          nb.id === targetDeck.notebookId
+            ? {
+                ...nb,
+                name: updates.name,
+                description: updates.description,
+                updatedAt: new Date().toISOString(),
+              }
+            : nb
+        )
+      );
+    }
+
     if (user) {
       const { error } = await supabase
         .from('decks')
@@ -590,12 +658,32 @@ export default function App() {
         .eq('id', deckId)
         .eq('user_id', user.id);
       if (error) console.error('デッキ更新エラー:', error);
+
+      if (targetDeck?.notebookId) {
+        await supabase
+          .from('notebooks')
+          .update({
+            name: updates.name,
+            description: updates.description,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', targetDeck.notebookId)
+          .eq('user_id', user.id);
+      }
     }
   };
 
   const handleDeleteDeck = async (deckId: string) => {
+    const targetDeck = decks.find((d) => d.id === deckId) as
+      | (Deck & { notebookId?: string })
+      | undefined;
+
     setDecks((prev) => prev.filter((d) => d.id !== deckId));
     setCards((prev) => prev.filter((c) => c.deckId !== deckId));
+
+    if (targetDeck?.notebookId) {
+      setNotebooks((prev) => prev.filter((nb) => nb.id !== targetDeck.notebookId));
+    }
 
     if (studyDeckId === deckId) {
       setStudyDeckId(null);
@@ -603,6 +691,13 @@ export default function App() {
 
     if (user) {
       await supabase.from('decks').delete().eq('id', deckId).eq('user_id', user.id);
+      if (targetDeck?.notebookId) {
+        await supabase
+          .from('notebooks')
+          .delete()
+          .eq('id', targetDeck.notebookId)
+          .eq('user_id', user.id);
+      }
     }
   };
 
@@ -730,19 +825,19 @@ export default function App() {
     }
   };
 
-const handleSelectHistoryCard = (card: Flashcard) => {
-  setManageDeckId(card.deckId);
-  setAddInitialSubTab('flashcard');
-  setCurrentTab('add');
-};
+  const handleSelectHistoryCard = (card: Flashcard) => {
+    setManageDeckId(card.deckId);
+    setAddInitialSubTab('flashcard');
+    setCurrentTab('add');
+  };
 
   const handleTabChange = (tab: TabType) => {
-  if (tab === 'add') {
-    setManageDeckId(null);
-    setAddInitialSubTab('flashcard');
-  }
-  setCurrentTab(tab);
-};
+    if (tab === 'add') {
+      setManageDeckId(null);
+      setAddInitialSubTab('flashcard');
+    }
+    setCurrentTab(tab);
+  };
 
   if (isInitializing) {
     return (

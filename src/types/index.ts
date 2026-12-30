@@ -8,10 +8,10 @@ export interface Deck {
   id: string;
   name: string;
   description: string;
-  notebookId?: string;
   color: string;
   icon: string;
   createdAt: string;
+  notebookId?: string;
 }
 
 export interface Flashcard {
@@ -24,6 +24,7 @@ export interface Flashcard {
   backAudioUrl?: string;
   fsrs: FSRSCard;
   createdAt: string;
+  notebookId?: string;
 }
 
 export interface ReviewHistory {
@@ -139,6 +140,7 @@ export interface GeneratedStory {
   quizCorrectCount?: number;
   readAt?: string;
   createdAt: string;
+  notebookId?: string;
 }
 
 export interface DictionaryEntry {

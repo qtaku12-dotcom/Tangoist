@@ -15,6 +15,24 @@ const LEGACY_ELEVENLABS_VOICE_ID = '21m00Tcm4TlvDq8ikWAM';
 
 const VALID_CEFR_LEVELS = new Set(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']);
 
+export interface Notebook {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export function mapDBToNotebook(row: any): Notebook {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description || '',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
 function sanitizeCefrLevel(raw: any): GeneratedStory['cefrLevel'] {
   if (typeof raw === 'string' && VALID_CEFR_LEVELS.has(raw.toUpperCase())) {
     return raw.toUpperCase() as GeneratedStory['cefrLevel'];
@@ -197,6 +215,7 @@ export function mapDBToDeck(row: any): Deck {
     color: row.color,
     icon: row.icon,
     createdAt: row.created_at,
+    notebookId: row.notebook_id ?? undefined,
   };
 }
 
@@ -304,6 +323,8 @@ export function mapDBToStory(row: any): GeneratedStory {
       ? row.comprehension_questions
       : undefined,
     readAt: row.read_at ?? undefined,
+    notebookId: row.notebook_id ?? undefined,
     createdAt: row.created_at,
   };
 }
+

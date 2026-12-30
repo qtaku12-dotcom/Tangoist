@@ -36,6 +36,7 @@ export async function upsertCardsToSupabase(
     id: c.id,
     user_id: userId,
     deck_id: c.deckId,
+    notebook_id: c.notebookId ?? null, // ★追加
     term: c.term,
     definition: c.definition,
     tts_provider: c.ttsProvider,
@@ -55,8 +56,14 @@ export async function upsertCardsToSupabase(
   );
 
   const { error: retryErr } = await supabase.from('cards').upsert(minimalPayload);
-  if (retryErr) {
-    console.error('カード保存エラー:', retryErr);
+  if (!retryErr) return;
+
+  console.warn('cards第2リトライ（notebook_id除外）:', retryErr.message);
+
+  const legacyPayload = minimalPayload.map(({ notebook_id, ...rest }) => rest);
+  const { error: retryErr2 } = await supabase.from('cards').upsert(legacyPayload);
+  if (retryErr2) {
+    console.error('カード保存エラー:', retryErr2);
   }
 }
 
@@ -79,6 +86,7 @@ export async function upsertStoriesToSupabase(
     return {
       id: s.id,
       user_id: userId,
+      notebook_id: s.notebookId ?? null, // ★追加
       title_en: s.titleEn,
       title_ja: s.titleJa,
       sentences: s.sentences,
@@ -109,6 +117,7 @@ export async function upsertStoriesToSupabase(
 
   const withoutOptional = fullPayload.map(
     ({
+      notebook_id,
       cefr_level,
       word_timings,
       looked_up_words,
