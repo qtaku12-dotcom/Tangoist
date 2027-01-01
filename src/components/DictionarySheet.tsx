@@ -409,7 +409,7 @@ export const DictionarySheet: React.FC<DictionarySheetProps> = ({
                           className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition flex-shrink-0 ${
                             justAdded
                               ? 'bg-emerald-600 text-white'
-                              : 'bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white shadow-xs active:scale-95'
+                              : 'bg-[#B5DCFF] hover:bg-[#9BC6F0] disabled:bg-slate-200 disabled:text-slate-400 text-white shadow-xs active:scale-95'
                           }`}
                         >
                           {justAdded ? (

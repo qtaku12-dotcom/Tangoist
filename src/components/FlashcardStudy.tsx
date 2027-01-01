@@ -842,7 +842,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
           <div className="mt-4 max-w-xl mx-auto w-full">
             <div className="w-full bg-slate-200/80 h-3.5 sm:h-3 rounded-full overflow-hidden">
               <div
-                className="bg-blue-600 h-full rounded-full transition-all duration-300"
+                className="bg-[#B5DCFF] h-full rounded-full transition-all duration-300"
                 style={{ width: `${progressPercent}%` }}
               />
             </div>
@@ -874,16 +874,16 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
               <div
                 className={`w-full h-full border-2 rounded-3xl p-8 flex flex-col justify-center items-center text-center transition-colors duration-150 ${
                   isCompleteSwipeReady
-                    ? 'bg-blue-50 border-blue-400 shadow-md'
+                    ? 'bg-[#B5DCFF] border-[#9BC6F0] shadow-md'
                     : 'bg-white border-slate-200 shadow-sm'
                 }`}
               >
                 {isCompleteSwipeReady ? (
                   <div className="flex flex-col items-center justify-center select-none">
-                    <div className="text-3xl sm:text-4xl font-black tracking-tight text-blue-700 mb-2">
+                    <div className="text-3xl sm:text-4xl font-black tracking-tight text-[#B5DCFF] mb-2">
                       Active modeへ
                     </div>
-                    <div className="text-xs font-bold text-blue-500">
+                    <div className="text-xs font-bold text-[#9BC6F0]">
                       離すと切り替わります
                     </div>
                   </div>
@@ -930,7 +930,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 <button
                   type="button"
                   onClick={onNavigateToAdd}
-                  className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
+                  className="w-full py-3.5 px-6 bg-[#B5DCFF] hover:bg-[#9BC6F0] text-white font-bold text-sm rounded-2xl shadow-md shadow-[#B5DCFF]/20 flex items-center justify-center space-x-2 transition active:scale-95"
                 >
                   <Plus className="w-4 h-4 stroke-[2.5]" />
                   <span>単語セットを作成する</span>
@@ -939,7 +939,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectTarget('passive', selectedDeckId)}
-                  className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
+                  className="w-full py-3.5 px-6 bg-[#B5DCFF] hover:bg-[#9BC6F0] text-white font-bold text-sm rounded-2xl shadow-md shadow-[#B5DCFF]/20 flex items-center justify-center space-x-2 transition active:scale-95"
                 >
                   <span>Passive modeを始める</span>
                 </button>
@@ -948,7 +948,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   <button
                     type="button"
                     onClick={handleRestart}
-                    className="w-full py-3.5 px-6 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-2xl shadow-md shadow-blue-600/20 flex items-center justify-center space-x-2 transition active:scale-95"
+                    className="w-full py-3.5 px-6 bg-[#B5DCFF] hover:bg-[#9BC6F0] text-white font-bold text-sm rounded-2xl shadow-md shadow-[#B5DCFF]/20 flex items-center justify-center space-x-2 transition active:scale-95"
                   >
                     <RotateCcw className="w-4 h-4 stroke-[2.5]" />
                     <span>もう一度最初から学習する</span>
@@ -956,7 +956,7 @@ export const FlashcardStudy: React.FC<FlashcardStudyProps> = ({
                   <button
                     type="button"
                     onClick={() => onSelectTarget('passive', selectedDeckId)}
-                    className="w-full py-3 px-6 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-2xl border border-slate-200 transition active:scale-95"
+                    className="w-full py-3 px-6 bg-[#B5DCFF] hover:bg-[#9BC6F0] text-white font-bold text-xs rounded-2xl border border-[#B5DCFF] transition active:scale-95"
                   >
                     Passive modeに戻る
                   </button>
