@@ -167,6 +167,11 @@ const SINGLE_WORD_SYSTEM_PROMPT = `あなたは英語学習者向けの優れた
       "cefr": "CEFRレベル（A1/A2/B1/B2/C1/C2）",
       "meaningJa": "最も重要な日本語の意味（2〜3個まで簡潔に・カンマ区切り）",
       "nuanceJa": "コアイメージや使い分けの簡潔な解説（40文字以内目安）",
+      "coreImage": "単語の根本にあるイメージや成り立ちの分かりやすい説明（1〜2文）",
+      "examples": [
+        { "en": "自然な英語の例文1", "ja": "例文1の自然な日本語訳" },
+        { "en": "自然な英語の例文2", "ja": "例文2の自然な日本語訳" }
+      ],
       "contextSnippet": "文脈フレーズ"
     }
   ]
@@ -189,6 +194,16 @@ async function lookupWordWithGeminiShared(config, word, contextSentence = '') {
     cefr: sanitizeCefr(item.cefr) || 'B2',
     meaningJa: String(item.meaningJa || '').trim(),
     nuanceJa: String(item.nuanceJa || '').trim(),
+    coreImage: String(item.coreImage || '').trim(),
+    examples: Array.isArray(item.examples)
+      ? item.examples
+          .slice(0, 2)
+          .map((ex) => ({
+            en: String(ex?.en || '').trim(),
+            ja: String(ex?.ja || '').trim(),
+          }))
+          .filter((ex) => ex.en)
+      : [],
     contextSnippet: String(item.contextSnippet || '').trim(),
     alreadyKnown: knownSet.has(norm),
   };
