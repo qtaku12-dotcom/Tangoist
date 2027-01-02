@@ -31,31 +31,68 @@ body {
   min-width: 0;
 }
 
-/* 1行目：ドロップダウン ＋ 設定ボタン */
+/* 抽出ボタン ＋ 枠なし設定アイコン */
 .top-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
-.icon-btn {
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.08);
-  color: #e4e4e7;
-  border-radius: 8px;
+.settings-icon-btn {
+  border: none;
+  background: transparent;
+  color: rgba(228, 228, 231, 0.72);
   width: 32px;
   height: 32px;
+  border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.15s ease;
+  transition: color 0.15s ease, background 0.15s ease;
 }
 
-.icon-btn:hover {
-  background: rgba(255, 255, 255, 0.16);
+.settings-icon-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* 未知語抽出ボタン */
+.btn-scan {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #f4f4f5;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, opacity 0.15s ease;
+}
+
+.btn-scan:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.btn-scan:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.btn-spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-top-color: #f4f4f5;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+  flex-shrink: 0;
 }
 
 /* 設定ビューは全体スクロール */
@@ -84,11 +121,10 @@ body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding-top: 8px;
+  padding-top: 6px;
   padding-bottom: 16px;
 }
 
-/* スクロールバー控えめ化 */
 .results-scroll::-webkit-scrollbar,
 #settingsView::-webkit-scrollbar {
   width: 5px;
@@ -110,7 +146,7 @@ body {
   padding: 12px;
 }
 
-/* 対象ページ(URL)表示バー */
+/* 対象ページ(URL)表示バー（最上部） */
 .active-tab-bar {
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -185,8 +221,7 @@ body {
 }
 
 .field select option,
-.select-input option,
-.filter-select option {
+.select-input option {
   background: #27272a;
   color: #f4f4f5;
 }
@@ -250,11 +285,6 @@ body {
   background: rgba(255, 255, 255, 0.08);
 }
 
-.scan-btn {
-  padding: 9px 12px;
-  font-size: 12.5px;
-}
-
 .account-box {
   font-size: 11px;
   background: rgba(255, 255, 255, 0.05);
@@ -314,21 +344,11 @@ body {
   color: rgba(212, 212, 216, 0.78);
 }
 
-.spinner {
-  width: 20px;
-  height: 20px;
-  border: 2.5px solid rgba(255, 255, 255, 0.16);
-  border-top-color: #f4f4f5;
-  border-radius: 50%;
-  margin: 0 auto 8px;
-  animation: spin 0.75s linear infinite;
-}
-
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
 
-/* 抽出結果ヘッダー（1行：件数 ＋ フィルター ＋ 一括追加） */
+/* 抽出結果ヘッダー（件数 ＋ 一括追加） */
 .results-header {
   display: flex;
   align-items: center;
@@ -345,52 +365,13 @@ body {
   white-space: nowrap;
 }
 
-.results-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.filter-select-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.filter-icon {
-  position: absolute;
-  left: 7px;
-  width: 12px;
-  height: 12px;
-  color: rgba(212, 212, 216, 0.7);
-  pointer-events: none;
-}
-
-.filter-select {
-  appearance: auto;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 999px;
-  padding: 3px 7px 3px 22px;
-  font-size: 11px;
-  font-weight: 600;
-  color: #f4f4f5;
-  outline: none;
-  cursor: pointer;
-}
-
-.filter-select:focus {
-  border-color: rgba(255, 255, 255, 0.4);
-}
-
 .btn-mini-primary {
   border: 1px solid rgba(255, 255, 255, 0.18);
   background: rgba(255, 255, 255, 0.1);
   color: #f4f4f5;
   font-size: 11px;
   font-weight: 600;
-  padding: 3px 9px;
+  padding: 3px 10px;
   border-radius: 999px;
   cursor: pointer;
   white-space: nowrap;
@@ -406,7 +387,7 @@ body {
   cursor: default;
 }
 
-/* 辞書風のフラットなリスト（カード枠なし・細い横線で区切り） */
+/* 辞書風のフラットなリスト */
 .results-list {
   display: flex;
   flex-direction: column;
@@ -417,7 +398,7 @@ body {
   border: none;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 0;
-  padding: 11px 4px;
+  padding: 12px 4px;
 }
 
 .word-card:last-child {
@@ -426,7 +407,7 @@ body {
 
 .word-top {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
@@ -445,7 +426,7 @@ body {
   letter-spacing: -0.01em;
 }
 
-/* 品詞・CEFRバッジを辞書ポップアップと完全に統一 */
+/* 品詞・CEFRバッジを統一 */
 .badge-pos,
 .badge-cefr {
   font-size: 10px;
@@ -457,26 +438,39 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
+/* ＋ → ✓ 丸型アイコンボタン */
 .add-word-btn {
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 999px;
-  padding: 4px 10px;
-  font-size: 11px;
-  font-weight: 600;
-  background: rgba(255, 255, 255, 0.1);
-  color: #f4f4f5;
-  cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.15s ease;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(244, 244, 245, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
 }
 
 .add-word-btn:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.2);
 }
 
+.add-word-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.add-word-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .add-word-btn.added {
-  background: rgba(16, 185, 129, 0.2);
-  border-color: rgba(52, 211, 153, 0.4);
+  opacity: 1;
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(52, 211, 153, 0.45);
   color: #6ee7b7;
   cursor: default;
 }
@@ -495,86 +489,37 @@ body {
   line-height: 1.45;
 }
 
-.word-snippet {
-  font-size: 11px;
-  color: rgba(212, 212, 216, 0.6);
-  background: transparent;
-  border-left: none;
-  padding: 0;
-  margin-top: 4px;
-  font-style: italic;
+.word-core-image {
+  font-size: 11.5px;
+  color: #e4e4e7;
+  margin-top: 5px;
+  line-height: 1.45;
+}
+
+.word-examples {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.word-example-en {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #f4f4f5;
   line-height: 1.4;
 }
 
-.chunk-progress-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #e4e4e7;
-  padding: 5px 10px;
-  border-radius: 8px;
+.word-example-ja {
   font-size: 11px;
-  font-weight: 600;
+  color: rgba(212, 212, 216, 0.72);
+  line-height: 1.4;
 }
 
-.btn-mini-danger {
-  border: 1px solid rgba(251, 113, 133, 0.35);
-  background: rgba(244, 63, 94, 0.15);
-  color: #fda4af;
-  font-size: 10.5px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 999px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.btn-mini-danger:hover {
-  background: rgba(244, 63, 94, 0.25);
-}
-/* 未知語抽出ボタン（＋追加ボタンとUIを統一） */
-.btn-scan {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  color: #f4f4f5;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s ease, opacity 0.15s ease;
-}
-
-.btn-scan:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.18);
-}
-
-.btn-scan:disabled {
-  opacity: 0.7;
-  cursor: default;
-}
-
-/* ボタン内の小さなローディングスピナー */
-.btn-spinner {
-  width: 12px;
-  height: 12px;
-  border: 2px solid rgba(255, 255, 255, 0.25);
-  border-top-color: #f4f4f5;
-  border-radius: 50%;
-  animation: spin 0.7s linear infinite;
-  flex-shrink: 0;
-}
-
-/* 旧プログレスバー・停止ボタンは廃止 */
-.chunk-progress-bar,
-.btn-mini-danger {
-  display: none !important;
+.word-snippet {
+  font-size: 11px;
+  color: rgba(212, 212, 216, 0.6);
+  margin-top: 5px;
+  font-style: italic;
+  line-height: 1.4;
 }

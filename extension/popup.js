@@ -3,6 +3,17 @@
 
 const NEW_DECK_OPTION_VALUE = '__new_deck__';
 
+const PLUS_ICON = `
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="12" y1="5" x2="12" y2="19"></line>
+    <line x1="5" y1="12" x2="19" y2="12"></line>
+  </svg>`;
+
+const CHECK_ICON = `
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="20 6 9 17 4 12"></polyline>
+  </svg>`;
+
 let state = {
   supabaseUrl: '',
   supabaseAnonKey: '',
@@ -18,7 +29,6 @@ let state = {
   extractedItems: [],
 };
 
-let activeCefrFilter = 'ALL';
 let currentScanSessionId = 0;
 
 // 途中再開用の状態
@@ -47,15 +57,9 @@ const els = {
   activeTabUrl: document.getElementById('activeTabUrl'),
   deckSelect: document.getElementById('deckSelect'),
   scanPageBtn: document.getElementById('scanPageBtn'),
-  mainErrorBox:
-    document.getElementById('mainErrorBox') || document.getElementById('errorBox'),
-  cefrFilterSelect: document.getElementById('cefrFilterSelect'),
-  loadingBox: document.getElementById('loadingBox'),
-  loadingText: document.getElementById('loadingText'),
+  mainErrorBox: document.getElementById('mainErrorBox'),
   resultsHeader: document.getElementById('resultsHeader'),
-  resultsCountText:
-    document.getElementById('resultsCountText') ||
-    document.getElementById('resultsCount'),
+  resultsCountText: document.getElementById('resultsCountText'),
   addAllBtn: document.getElementById('addAllBtn'),
   resultsList: document.getElementById('resultsList'),
 };
@@ -428,8 +432,6 @@ async function handleScanPage() {
         );
         if (sessionId !== currentScanSessionId) return;
         state.extractedItems = [item];
-        activeCefrFilter = 'ALL';
-        els.cefrFilterSelect.value = 'ALL';
         scanProgress = { url: '', title: '', chunks: [], nextIndex: 0, seenNorms: [] };
         renderExtractedItems();
         return;
@@ -444,8 +446,6 @@ async function handleScanPage() {
       seenNormSet = new Set();
 
       state.extractedItems = [];
-      activeCefrFilter = 'ALL';
-      els.cefrFilterSelect.value = 'ALL';
 
       scanProgress = {
         url: currentUrl,
@@ -568,7 +568,6 @@ ${chunkText}`;
       }
     }
 
-    // 全セクション完了時は進捗をリセット
     if (scanProgress.nextIndex >= chunks.length) {
       scanProgress = { url: '', title: '', chunks: [], nextIndex: 0, seenNorms: [] };
     }
@@ -637,12 +636,6 @@ async function addWordsToTangoist(itemsToAdd) {
   await saveWordsToSupabase(state, itemsToAdd, deckId);
 }
 
-function getFilteredItems() {
-  const all = state.extractedItems || [];
-  if (activeCefrFilter === 'ALL') return all;
-  return all.filter((item) => (item.cefr || '').toUpperCase().startsWith(activeCefrFilter));
-}
-
 function renderExtractedItems() {
   els.resultsList.innerHTML = '';
   const allItems = state.extractedItems || [];
@@ -656,26 +649,17 @@ function renderExtractedItems() {
     return;
   }
 
-  const visibleItems = getFilteredItems();
   els.resultsHeader.classList.remove('hidden');
 
-  const remainingCount = visibleItems.filter((i) => !i.alreadyKnown).length;
+  const remainingCount = allItems.filter((i) => !i.alreadyKnown).length;
   if (els.resultsCountText) {
-    els.resultsCountText.textContent = `${visibleItems.length}語`;
+    els.resultsCountText.textContent = `${allItems.length}語`;
   }
   els.addAllBtn.disabled = remainingCount === 0;
   els.addAllBtn.textContent =
     remainingCount === 0 ? '追加済み ✓' : `${remainingCount}語を一括追加`;
 
-  if (visibleItems.length === 0) {
-    const emptyDiv = document.createElement('div');
-    emptyDiv.className = 'loading-box';
-    emptyDiv.textContent = `${activeCefrFilter} に該当する単語はありません`;
-    els.resultsList.appendChild(emptyDiv);
-    return;
-  }
-
-  visibleItems.forEach((item) => {
+  allItems.forEach((item) => {
     const card = document.createElement('div');
     card.className = 'word-card';
 
@@ -708,18 +692,24 @@ function renderExtractedItems() {
     addBtn.type = 'button';
     addBtn.className = `add-word-btn ${item.alreadyKnown ? 'added' : ''}`;
     addBtn.disabled = Boolean(item.alreadyKnown);
-    addBtn.textContent = item.alreadyKnown ? '✓ 登録済み' : '＋ 追加';
+    addBtn.title = item.alreadyKnown ? '登録済み' : '単語帳に追加';
+    addBtn.setAttribute('aria-label', item.alreadyKnown ? '登録済み' : '単語帳に追加');
+    addBtn.innerHTML = item.alreadyKnown ? CHECK_ICON : PLUS_ICON;
 
     addBtn.addEventListener('click', async () => {
       if (item.alreadyKnown) return;
       addBtn.disabled = true;
-      addBtn.textContent = '保存中...';
       try {
         await addWordsToTangoist([item]);
-        renderExtractedItems();
+        addBtn.innerHTML = CHECK_ICON;
+        addBtn.title = '登録済み';
+        addBtn.classList.add('added');
+        const rem = (state.extractedItems || []).filter((i) => !i.alreadyKnown).length;
+        els.addAllBtn.disabled = rem === 0;
+        els.addAllBtn.textContent = rem === 0 ? '追加済み ✓' : `${rem}語を一括追加`;
       } catch (err) {
         addBtn.disabled = false;
-        addBtn.textContent = '＋ 追加';
+        addBtn.innerHTML = PLUS_ICON;
         setMainError(err.message || '保存に失敗しました。');
       }
     });
@@ -753,7 +743,6 @@ function renderExtractedItems() {
       item.examples.slice(0, 2).forEach((ex) => {
         if (!ex?.en) return;
         const exItem = document.createElement('div');
-        exItem.className = 'word-example-item';
 
         const enDiv = document.createElement('div');
         enDiv.className = 'word-example-en';
@@ -811,12 +800,6 @@ chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
   }
 });
 
-// フィルタードロップダウン変更
-els.cefrFilterSelect.addEventListener('change', () => {
-  activeCefrFilter = els.cefrFilterSelect.value || 'ALL';
-  renderExtractedItems();
-});
-
 els.toggleSettingsBtn.addEventListener('click', () => {
   const isHidden = els.settingsView.classList.contains('hidden');
   showView(isHidden ? 'settings' : 'main');
@@ -872,7 +855,7 @@ if (els.deckSelect) {
 els.scanPageBtn.addEventListener('click', handleScanPage);
 
 els.addAllBtn.addEventListener('click', async () => {
-  const targets = getFilteredItems().filter((i) => !i.alreadyKnown);
+  const targets = (state.extractedItems || []).filter((i) => !i.alreadyKnown);
   if (targets.length === 0) return;
   els.addAllBtn.disabled = true;
   els.addAllBtn.textContent = '一括保存中...';
@@ -914,7 +897,7 @@ async function lookupSingleWord(rawWord, contextSentence = '') {
   }
 
   isLookingUpSingleWord = true;
-  setScanButtonLoading(true, `検索中...`);
+  setScanButtonLoading(true, '検索中...');
 
   try {
     if (state.knownWords.length === 0 || state.decks.length === 0) {
@@ -929,8 +912,6 @@ async function lookupSingleWord(rawWord, contextSentence = '') {
     );
     state.extractedItems = [newEntry, ...filteredExisting];
 
-    activeCefrFilter = 'ALL';
-    els.cefrFilterSelect.value = 'ALL';
     renderExtractedItems();
   } catch (err) {
     setMainError(err.message || '単語の解析に失敗しました。');
