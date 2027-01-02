@@ -1,8 +1,120 @@
 (() => {
   let hostEl = null;
   let lastTriggerTime = 0;
+  let activeRange = null;
+  let activePopupEl = null;
+  let activeArrowEl = null;
+  let activeHighlightEl = null;
+  let trackingRafId = null;
+
+  const POPUP_WIDTH = 380;
+  const MARGIN = 12;
+
+  function updatePopupPosition() {
+    if (!hostEl || !activeRange || !activePopupEl || !activeArrowEl) return;
+
+    const rects = activeRange.getClientRects();
+    const rect = activeRange.getBoundingClientRect();
+
+    // 範囲が失われた場合は閉じる
+    if (!rect || (rect.width === 0 && rect.height === 0)) {
+      removePopup();
+      return;
+    }
+
+    // 黄色マーカー（オーバーレイ）の位置を更新
+    if (activeHighlightEl) {
+      activeHighlightEl.innerHTML = '';
+      for (const r of rects) {
+        if (r.width === 0 || r.height === 0) continue;
+        const mark = document.createElement('div');
+        mark.style.cssText = `
+          position: fixed;
+          left: ${r.left - 2}px;
+          top: ${r.top - 1}px;
+          width: ${r.width + 4}px;
+          height: ${r.height + 2}px;
+          background: rgba(250, 204, 21, 0.55);
+          border-radius: 3px;
+          pointer-events: none;
+        `;
+        activeHighlightEl.appendChild(mark);
+      }
+    }
+
+    const popupHeight = activePopupEl.offsetHeight || 260;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    const anchorX = rect.left + rect.width / 2;
+    const anchorTop = rect.top;
+    const anchorBottom = rect.bottom;
+
+    // 単語の上に余裕があれば上、なければ下に配置
+    const placeAbove = anchorTop > popupHeight + MARGIN + 14;
+    const left = Math.max(MARGIN, Math.min(anchorX - POPUP_WIDTH / 2, vw - POPUP_WIDTH - MARGIN));
+    const arrowLeft = Math.max(20, Math.min(anchorX - left, POPUP_WIDTH - 20));
+
+    activePopupEl.style.left = `${left}px`;
+    if (placeAbove) {
+      activePopupEl.style.top = 'auto';
+      activePopupEl.style.bottom = `${vh - anchorTop + 10}px`;
+      activeArrowEl.style.top = 'auto';
+      activeArrowEl.style.bottom = '-6px';
+      activeArrowEl.style.borderLeft = 'none';
+      activeArrowEl.style.borderTop = 'none';
+      activeArrowEl.style.borderRight = '1px solid rgba(255,255,255,0.14)';
+      activeArrowEl.style.borderBottom = '1px solid rgba(255,255,255,0.14)';
+    } else {
+      activePopupEl.style.bottom = 'auto';
+      activePopupEl.style.top = `${anchorBottom + 10}px`;
+      activeArrowEl.style.bottom = 'auto';
+      activeArrowEl.style.top = '-6px';
+      activeArrowEl.style.borderRight = 'none';
+      activeArrowEl.style.borderBottom = 'none';
+      activeArrowEl.style.borderLeft = '1px solid rgba(255,255,255,0.14)';
+      activeArrowEl.style.borderTop = '1px solid rgba(255,255,255,0.14)';
+    }
+    activeArrowEl.style.left = `${arrowLeft}px`;
+  }
+
+  function schedulePositionUpdate() {
+    if (trackingRafId !== null) return;
+    trackingRafId = window.requestAnimationFrame(() => {
+      trackingRafId = null;
+      updatePopupPosition();
+    });
+  }
+
+  function stopTracking() {
+    window.removeEventListener('scroll', schedulePositionUpdate, true);
+    window.removeEventListener('resize', schedulePositionUpdate);
+    if (window.visualViewport) {
+      window.visualViewport.removeEventListener('resize', schedulePositionUpdate);
+      window.visualViewport.removeEventListener('scroll', schedulePositionUpdate);
+    }
+    if (trackingRafId !== null) {
+      cancelAnimationFrame(trackingRafId);
+      trackingRafId = null;
+    }
+  }
+
+  function startTracking() {
+    stopTracking();
+    window.addEventListener('scroll', schedulePositionUpdate, true);
+    window.addEventListener('resize', schedulePositionUpdate);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', schedulePositionUpdate);
+      window.visualViewport.addEventListener('scroll', schedulePositionUpdate);
+    }
+  }
 
   function removePopup() {
+    stopTracking();
+    activeRange = null;
+    activePopupEl = null;
+    activeArrowEl = null;
+    activeHighlightEl = null;
     if (hostEl) {
       hostEl.remove();
       hostEl = null;
@@ -26,7 +138,7 @@
   }
 
   /**
-   * 選択テキスト（熟語・フレーズ）を優先し、未選択ならクリック位置の1単語を取得
+   * 選択テキスト（熟語・フレーズ）を優先し、未選択ならクリック位置の1単語とRangeを取得
    */
   function getWordAndContextAtPoint(x, y) {
     const selection = window.getSelection();
@@ -39,14 +151,14 @@
           : selection.anchorNode;
       const contextSentence = (anchorEl?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 240);
 
-      let rect = null;
+      let range = null;
       try {
         if (selection.rangeCount > 0) {
-          rect = selection.getRangeAt(0).getBoundingClientRect();
+          range = selection.getRangeAt(0).cloneRange();
         }
       } catch (_) {}
 
-      return { word: selectedText, contextSentence, rect };
+      return { word: selectedText, contextSentence, range };
     }
 
     let range = null;
@@ -77,8 +189,7 @@
     const word = range.toString().trim().replace(/^[^A-Za-z'-]+|[^A-Za-z'-]+$/g, '');
     if (!word || !/[A-Za-z]/.test(word)) return null;
 
-    const rect = range.getBoundingClientRect();
-    return { word, contextSentence, rect };
+    return { word, contextSentence, range: range.cloneRange() };
   }
 
   function showLookupPopup(event) {
@@ -86,12 +197,14 @@
     if (now - lastTriggerTime < 250) return;
 
     const data = getWordAndContextAtPoint(event.clientX, event.clientY);
-    if (!data) return;
+    if (!data || !data.range) return;
 
     lastTriggerTime = now;
     event.preventDefault();
     event.stopPropagation();
     removePopup();
+
+    activeRange = data.range;
 
     // Shadow DOM ホストを作成（サイト側のCSS干渉を完全に遮断）
     hostEl = document.createElement('div');
@@ -99,29 +212,16 @@
     hostEl.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
     const shadow = hostEl.attachShadow({ mode: 'open' });
 
-    const POPUP_WIDTH = 380;
-    const ESTIMATED_HEIGHT = 360;
-    const MARGIN = 12;
-
-    const anchorX = data.rect && data.rect.width > 0 ? data.rect.left + data.rect.width / 2 : event.clientX;
-    const anchorTop = data.rect && data.rect.height > 0 ? data.rect.top : event.clientY;
-    const anchorBottom = data.rect && data.rect.height > 0 ? data.rect.bottom : event.clientY + 14;
-
-    // 単語の上に表示する余裕があれば上、なければ下に配置
-    const placeAbove = anchorTop > ESTIMATED_HEIGHT + MARGIN + 16;
-    const left = Math.max(MARGIN, Math.min(anchorX - POPUP_WIDTH / 2, window.innerWidth - POPUP_WIDTH - MARGIN));
-    const arrowLeft = Math.max(20, Math.min(anchorX - left, POPUP_WIDTH - 20));
-
-    const posStyle = placeAbove
-      ? `left:${left}px; bottom:${window.innerHeight - anchorTop + 10}px;`
-      : `left:${left}px; top:${anchorBottom + 10}px;`;
-
     shadow.innerHTML = `
       <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
+        .highlight-layer {
+          position: fixed;
+          inset: 0;
+          pointer-events: none;
+        }
         .popup {
           position: fixed;
-          ${posStyle}
           width: ${POPUP_WIDTH}px;
           pointer-events: auto;
           background: rgba(24, 24, 27, 0.86);
@@ -137,15 +237,11 @@
           user-select: text;
         }
         @keyframes popIn {
-          from { opacity: 0; transform: translateY(${placeAbove ? '6px' : '-6px'}) scale(0.97); }
-          to   { opacity: 1; transform: translateY(0) scale(1); }
+          from { opacity: 0; transform: scale(0.97); }
+          to   { opacity: 1; transform: scale(1); }
         }
         .arrow {
           position: absolute;
-          left: ${arrowLeft}px;
-          ${placeAbove
-            ? 'bottom: -6px; border-right: 1px solid rgba(255,255,255,0.14); border-bottom: 1px solid rgba(255,255,255,0.14);'
-            : 'top: -6px; border-left: 1px solid rgba(255,255,255,0.14); border-top: 1px solid rgba(255,255,255,0.14);'}
           width: 11px;
           height: 11px;
           background: rgba(24, 24, 27, 0.9);
@@ -226,14 +322,6 @@
           font-size: 15px;
           font-weight: 600;
           color: #fafafa;
-          margin-bottom: 6px;
-        }
-        .nuance {
-          font-size: 12.5px;
-          color: rgba(228, 228, 231, 0.78);
-          line-height: 1.5;
-          margin-bottom: 4px;
-          display: none;
         }
         .sub-section {
           margin-top: 14px;
@@ -264,10 +352,6 @@
           display: flex;
           flex-direction: column;
           gap: 9px;
-        }
-        .example-item {
-          padding-left: 10px;
-          border-left: 2px solid rgba(255, 255, 255, 0.18);
         }
         .example-en {
           font-size: 12.5px;
@@ -303,9 +387,12 @@
         .error-text {
           color: #fb7185;
           font-size: 12.5px;
+          margin-top: 6px;
+          display: none;
         }
       </style>
 
+      <div id="highlightLayer" class="highlight-layer"></div>
       <div class="popup" role="dialog" aria-label="AI辞書">
         <div class="arrow"></div>
         <div class="body">
@@ -331,10 +418,11 @@
               </button>
             </div>
           </div>
+
           <div id="meaning" class="meaning">
             <div class="loading"><span class="spinner"></span><span>文脈から意味を検索中...</span></div>
           </div>
-          <div id="nuance" class="nuance"></div>
+          <div id="errorMsg" class="error-text"></div>
 
           <div id="coreImageSection" class="sub-section">
             <div class="sub-label">コアイメージ</div>
@@ -351,12 +439,15 @@
 
     document.documentElement.appendChild(hostEl);
 
-    const popupEl = shadow.querySelector('.popup');
+    activeHighlightEl = shadow.querySelector('#highlightLayer');
+    activePopupEl = shadow.querySelector('.popup');
+    activeArrowEl = shadow.querySelector('.arrow');
+
     const wordEl = shadow.querySelector('#word');
     const posEl = shadow.querySelector('#pos');
     const cefrEl = shadow.querySelector('#cefr');
     const meaningEl = shadow.querySelector('#meaning');
-    const nuanceEl = shadow.querySelector('#nuance');
+    const errorMsgEl = shadow.querySelector('#errorMsg');
     const coreImageSection = shadow.querySelector('#coreImageSection');
     const coreImageEl = shadow.querySelector('#coreImage');
     const examplesSection = shadow.querySelector('#examplesSection');
@@ -377,10 +468,14 @@
 
     wordEl.textContent = data.word;
 
+    // 初期配置とスクロール・ズーム追従を開始
+    updatePopupPosition();
+    startTracking();
+
     let currentItem = null;
 
-    popupEl.addEventListener('mousedown', (e) => e.stopPropagation());
-    popupEl.addEventListener('click', (e) => e.stopPropagation());
+    activePopupEl.addEventListener('mousedown', (e) => e.stopPropagation());
+    activePopupEl.addEventListener('click', (e) => e.stopPropagation());
 
     speakBtn.addEventListener('click', () => {
       speakWord(currentItem?.displayWord || data.word);
@@ -391,7 +486,10 @@
       (response) => {
         if (!hostEl) return;
         if (chrome.runtime.lastError || !response?.ok || !response?.item) {
-          meaningEl.innerHTML = `<span class="error-text">${response?.error || '意味を取得できませんでした。'}</span>`;
+          meaningEl.textContent = '';
+          errorMsgEl.textContent = response?.error || '意味を取得できませんでした。';
+          errorMsgEl.style.display = 'block';
+          updatePopupPosition();
           return;
         }
 
@@ -407,14 +505,11 @@
           cefrEl.textContent = currentItem.cefr;
           cefrEl.style.display = 'inline-block';
         }
-        if (currentItem.nuanceJa) {
-          nuanceEl.textContent = currentItem.nuanceJa;
-          nuanceEl.style.display = 'block';
-        }
 
-        // コアイメージ表示
-        if (currentItem.coreImage) {
-          coreImageEl.textContent = currentItem.coreImage;
+        // コアイメージ表示（なければ nuanceJa をフォールバックとして表示）
+        const coreText = currentItem.coreImage || currentItem.nuanceJa || '';
+        if (coreText) {
+          coreImageEl.textContent = coreText;
           coreImageSection.style.display = 'block';
         }
 
@@ -434,7 +529,6 @@
             if (!enText) return;
 
             const itemDiv = document.createElement('div');
-            itemDiv.className = 'example-item';
 
             const enDiv = document.createElement('div');
             enDiv.className = 'example-en';
@@ -464,6 +558,9 @@
         } else {
           addBtn.disabled = false;
         }
+
+        // コンテンツ高さが確定したので位置を再計算
+        updatePopupPosition();
       }
     );
 
@@ -476,11 +573,12 @@
         if (chrome.runtime.lastError || !res?.ok) {
           addBtn.disabled = false;
           addBtn.innerHTML = PLUS_ICON;
-          nuanceEl.textContent = res?.error || '保存に失敗しました。';
-          nuanceEl.style.color = '#fb7185';
-          nuanceEl.style.display = 'block';
+          errorMsgEl.textContent = res?.error || '保存に失敗しました。';
+          errorMsgEl.style.display = 'block';
+          updatePopupPosition();
           return;
         }
+        errorMsgEl.style.display = 'none';
         addBtn.innerHTML = CHECK_ICON;
         addBtn.title = '単語帳に追加しました';
         addBtn.classList.add('added');
