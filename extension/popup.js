@@ -490,9 +490,11 @@ async function handleScanPage() {
 3. 以下の既習語リストおよび既に抽出済みの語（およびその活用形）は絶対に除外してください。
 4. "cefr" は "B1", "B2", "C1", "C2" のいずれかを正確に判定して入れてください。
 5. "meaningJa" は日本の学習者が暗記しやすい簡潔な日本語訳（2〜3個まで・カンマ区切り、最重要義を先頭）にしてください。
-6. "nuanceJa" はコアイメージや語法・ニュアンスの超簡潔な解説（40文字以内目安）にしてください。
-7. "contextSnippet" には記事内でその単語が実際に使われている短いフレーズ（8〜16語程度）を抜粋してください。
-8. 出力は以下のJSONスキーマのみとしてください:
+6. "nuanceJa" は語法・ニュアンス・類義語との違いの超簡潔な解説（40文字以内目安）にしてください。
+7. "coreImage" は多義語でも丸暗記せず理解できる「コアイメージ（中核となる1つのイメージ）」を短く書いてください。
+8. "examples" はその単語を使った自然で短い例文を必ず2種類（異なる文脈・用法）配列で出力してください。各要素は { "en": "英文", "ja": "和訳" } です。
+9. "contextSnippet" には記事内でその単語が実際に使われている短いフレーズ（8〜16語程度）を抜粋してください。
+10. 出力は以下のJSONスキーマのみとしてください:
 {
   "items": [
     {
@@ -501,6 +503,17 @@ async function handleScanPage() {
       "cefr": "C1",
       "meaningJa": "推測, 予想, 仮説",
       "nuanceJa": "確証はないが正しいと推測される命題",
+      "coreImage": "証拠の断片をつなぎ合わせて投げかけるイメージ",
+      "examples": [
+        {
+          "en": "That is purely a matter of conjecture.",
+          "ja": "それはまったくの推測にすぎない。"
+        },
+        {
+          "en": "Scientists made several conjectures about the planet.",
+          "ja": "科学者たちはその惑星についていくつかの仮説を立てた。"
+        }
+      ],
       "contextSnippet": "Most of them are expressed as conjectures..."
     }
   ]
@@ -533,6 +546,16 @@ ${chunkText}`;
         const norm = normalizeWord(displayWord);
         if (!norm || knownSet.has(norm) || seenNormSet.has(norm)) continue;
 
+        const examples = Array.isArray(raw?.examples)
+          ? raw.examples
+              .slice(0, 2)
+              .map((ex) => ({
+                en: String(ex?.en || '').trim(),
+                ja: String(ex?.ja || '').trim(),
+              }))
+              .filter((ex) => ex.en)
+          : [];
+
         seenNormSet.add(norm);
         state.extractedItems.push({
           displayWord,
@@ -540,6 +563,8 @@ ${chunkText}`;
           cefr: sanitizeCefr(raw?.cefr) || 'B2',
           meaningJa: String(raw?.meaningJa || '').trim(),
           nuanceJa: String(raw?.nuanceJa || '').trim(),
+          coreImage: String(raw?.coreImage || '').trim(),
+          examples,
           contextSnippet: String(raw?.contextSnippet || '').trim(),
           alreadyKnown: false,
         });
@@ -737,6 +762,38 @@ function renderExtractedItems() {
       nuanceP.className = 'word-nuance';
       nuanceP.textContent = item.nuanceJa;
       card.appendChild(nuanceP);
+    }
+
+    if (item.coreImage) {
+      const coreP = document.createElement('div');
+      coreP.className = 'word-core-image';
+      coreP.textContent = `コアイメージ: ${item.coreImage}`;
+      card.appendChild(coreP);
+    }
+
+    if (Array.isArray(item.examples) && item.examples.length > 0) {
+      const exWrap = document.createElement('div');
+      exWrap.className = 'word-examples';
+      item.examples.slice(0, 2).forEach((ex) => {
+        if (!ex?.en) return;
+        const exItem = document.createElement('div');
+        exItem.className = 'word-example-item';
+
+        const enDiv = document.createElement('div');
+        enDiv.className = 'word-example-en';
+        enDiv.textContent = ex.en;
+        exItem.appendChild(enDiv);
+
+        if (ex.ja) {
+          const jaDiv = document.createElement('div');
+          jaDiv.className = 'word-example-ja';
+          jaDiv.textContent = ex.ja;
+          exItem.appendChild(jaDiv);
+        }
+
+        exWrap.appendChild(exItem);
+      });
+      card.appendChild(exWrap);
     }
 
     if (item.contextSnippet) {

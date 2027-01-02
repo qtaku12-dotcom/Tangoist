@@ -99,8 +99,8 @@
     hostEl.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
     const shadow = hostEl.attachShadow({ mode: 'open' });
 
-    const POPUP_WIDTH = 310;
-    const ESTIMATED_HEIGHT = 230;
+    const POPUP_WIDTH = 320;
+    const ESTIMATED_HEIGHT = 310;
     const MARGIN = 12;
 
     const anchorX = data.rect && data.rect.width > 0 ? data.rect.left + data.rect.width / 2 : event.clientX;
@@ -124,13 +124,13 @@
           ${posStyle}
           width: ${POPUP_WIDTH}px;
           pointer-events: auto;
-          background: rgba(30, 32, 36, 0.84);
-          -webkit-backdrop-filter: blur(26px) saturate(180%);
-          backdrop-filter: blur(26px) saturate(180%);
-          color: #f8fafc;
-          border: 1px solid rgba(255, 255, 255, 0.14);
+          background: rgba(255, 255, 255, 0.72);
+          -webkit-backdrop-filter: blur(28px) saturate(180%);
+          backdrop-filter: blur(28px) saturate(180%);
+          color: #18181b;
+          border: 1px solid rgba(255, 255, 255, 0.75);
           border-radius: 14px;
-          box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45), 0 0 0 0.5px rgba(0, 0, 0, 0.5);
+          box-shadow: 0 18px 44px rgba(15, 23, 42, 0.16), 0 0 0 0.5px rgba(15, 23, 42, 0.08);
           font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans", "Segoe UI", sans-serif;
           line-height: 1.5;
           animation: popIn 0.16s cubic-bezier(0.2, 0.9, 0.3, 1);
@@ -143,21 +143,16 @@
         .arrow {
           position: absolute;
           left: ${arrowLeft}px;
-          ${placeAbove ? 'bottom: -6px; border-right: 1px solid rgba(255,255,255,0.14); border-bottom: 1px solid rgba(255,255,255,0.14);' : 'top: -6px; border-left: 1px solid rgba(255,255,255,0.14); border-top: 1px solid rgba(255,255,255,0.14);'}
+          ${placeAbove
+            ? 'bottom: -6px; border-right: 1px solid rgba(255,255,255,0.75); border-bottom: 1px solid rgba(255,255,255,0.75);'
+            : 'top: -6px; border-left: 1px solid rgba(255,255,255,0.75); border-top: 1px solid rgba(255,255,255,0.75);'}
           width: 11px;
           height: 11px;
-          background: rgba(30, 32, 36, 0.9);
+          background: rgba(255, 255, 255, 0.78);
           transform: translateX(-50%) rotate(45deg);
         }
         .body {
           padding: 13px 15px 12px;
-        }
-        .section-label {
-          font-size: 10.5px;
-          font-weight: 600;
-          color: rgba(255, 255, 255, 0.45);
-          letter-spacing: 0.03em;
-          margin-bottom: 6px;
         }
         .header {
           display: flex;
@@ -176,7 +171,7 @@
         .word {
           font-size: 17px;
           font-weight: 700;
-          color: #ffffff;
+          color: #0f172a;
           letter-spacing: -0.01em;
           word-break: break-word;
         }
@@ -188,23 +183,24 @@
           display: none;
         }
         .badge-pos {
-          background: rgba(255, 255, 255, 0.1);
-          color: rgba(255, 255, 255, 0.8);
-          border: 1px solid rgba(255, 255, 255, 0.12);
+          background: rgba(15, 23, 42, 0.06);
+          color: rgba(15, 23, 42, 0.7);
+          border: 1px solid rgba(15, 23, 42, 0.08);
         }
         .badge-cefr {
-          background: rgba(96, 165, 250, 0.2);
-          color: #93c5fd;
-          border: 1px solid rgba(96, 165, 250, 0.3);
+          background: rgba(255, 255, 255, 0.92);
+          color: #1e293b;
+          border: 1px solid rgba(15, 23, 42, 0.14);
+          box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
         }
         .speak-btn {
           flex-shrink: 0;
           width: 28px;
           height: 28px;
           border-radius: 50%;
-          border: 1px solid rgba(255, 255, 255, 0.12);
-          background: rgba(255, 255, 255, 0.08);
-          color: rgba(255, 255, 255, 0.85);
+          border: 1px solid rgba(15, 23, 42, 0.1);
+          background: rgba(255, 255, 255, 0.65);
+          color: rgba(15, 23, 42, 0.75);
           display: flex;
           align-items: center;
           justify-content: center;
@@ -212,33 +208,79 @@
           transition: background 0.15s;
         }
         .speak-btn:hover {
-          background: rgba(255, 255, 255, 0.18);
+          background: rgba(255, 255, 255, 0.95);
         }
         .meaning {
           font-size: 13.5px;
           font-weight: 600;
-          color: rgba(255, 255, 255, 0.94);
-          margin-bottom: 5px;
+          color: #0f172a;
+          margin-bottom: 6px;
         }
         .nuance {
           font-size: 11.5px;
-          color: rgba(255, 255, 255, 0.65);
+          color: rgba(15, 23, 42, 0.68);
           line-height: 1.45;
+          margin-bottom: 8px;
           display: none;
+        }
+        .sub-section {
+          margin-top: 8px;
+          padding-top: 8px;
+          border-top: 1px solid rgba(15, 23, 42, 0.08);
+          display: none;
+        }
+        .sub-label {
+          font-size: 10px;
+          font-weight: 700;
+          color: rgba(15, 23, 42, 0.48);
+          letter-spacing: 0.04em;
+          margin-bottom: 4px;
+        }
+        .core-image-text {
+          font-size: 11.5px;
+          color: #1e293b;
+          background: rgba(255, 255, 255, 0.52);
+          border: 1px solid rgba(15, 23, 42, 0.06);
+          border-radius: 8px;
+          padding: 6px 8px;
+          line-height: 1.45;
+        }
+        .examples-list {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+        .example-item {
+          background: rgba(255, 255, 255, 0.48);
+          border: 1px solid rgba(15, 23, 42, 0.06);
+          border-radius: 8px;
+          padding: 6px 8px;
+        }
+        .example-en {
+          font-size: 11.5px;
+          font-weight: 500;
+          color: #0f172a;
+          line-height: 1.4;
+        }
+        .example-ja {
+          font-size: 11px;
+          color: rgba(15, 23, 42, 0.62);
+          line-height: 1.4;
+          margin-top: 2px;
         }
         .loading {
           display: flex;
           align-items: center;
           gap: 8px;
           font-size: 12.5px;
-          color: rgba(255, 255, 255, 0.65);
+          color: rgba(15, 23, 42, 0.62);
           padding: 4px 0;
         }
         .spinner {
           width: 13px;
           height: 13px;
-          border: 2px solid rgba(255, 255, 255, 0.2);
-          border-top-color: #93c5fd;
+          border: 2px solid rgba(15, 23, 42, 0.14);
+          border-top-color: #334155;
           border-radius: 50%;
           animation: spin 0.7s linear infinite;
         }
@@ -246,21 +288,21 @@
           to { transform: rotate(360deg); }
         }
         .footer {
-          border-top: 1px solid rgba(255, 255, 255, 0.1);
+          border-top: 1px solid rgba(15, 23, 42, 0.08);
           padding: 8px 10px;
           display: flex;
           align-items: center;
           justify-content: space-between;
           gap: 8px;
-          background: rgba(0, 0, 0, 0.14);
+          background: rgba(255, 255, 255, 0.36);
           border-radius: 0 0 14px 14px;
         }
         .add-btn {
           width: 100%;
           padding: 7px 12px;
-          border: none;
+          border: 1px solid rgba(15, 23, 42, 0.1);
           border-radius: 8px;
-          background: rgba(59, 130, 246, 0.9);
+          background: rgba(15, 23, 42, 0.86);
           color: #ffffff;
           font-size: 12px;
           font-weight: 700;
@@ -268,31 +310,31 @@
           transition: background 0.15s, transform 0.08s;
         }
         .add-btn:hover:not(:disabled) {
-          background: rgba(37, 99, 235, 1);
+          background: rgba(15, 23, 42, 0.96);
         }
         .add-btn:active:not(:disabled) {
           transform: scale(0.98);
         }
         .add-btn:disabled {
-          background: rgba(255, 255, 255, 0.1);
-          color: rgba(255, 255, 255, 0.45);
+          background: rgba(15, 23, 42, 0.08);
+          color: rgba(15, 23, 42, 0.38);
+          border-color: transparent;
           cursor: default;
         }
         .add-btn.added {
-          background: rgba(16, 185, 129, 0.24);
-          color: #6ee7b7;
-          border: 1px solid rgba(16, 185, 129, 0.35);
+          background: rgba(16, 185, 129, 0.16);
+          color: #047857;
+          border: 1px solid rgba(16, 185, 129, 0.32);
         }
         .error-text {
-          color: #fda4af;
+          color: #e11d48;
           font-size: 12px;
         }
       </style>
 
-      <div class="popup" role="dialog" aria-label="Tangoist AI辞書">
+      <div class="popup" role="dialog" aria-label="AI辞書">
         <div class="arrow"></div>
         <div class="body">
-          <div class="section-label">Tangoist AI辞書</div>
           <div class="header">
             <div class="word-wrap">
               <span id="word" class="word"></span>
@@ -311,6 +353,16 @@
             <div class="loading"><span class="spinner"></span><span>文脈から意味を検索中...</span></div>
           </div>
           <div id="nuance" class="nuance"></div>
+
+          <div id="coreImageSection" class="sub-section">
+            <div class="sub-label">コアイメージ</div>
+            <div id="coreImage" class="core-image-text"></div>
+          </div>
+
+          <div id="examplesSection" class="sub-section">
+            <div class="sub-label">例文</div>
+            <div id="examplesList" class="examples-list"></div>
+          </div>
         </div>
         <div class="footer">
           <button id="addBtn" class="add-btn" type="button" disabled>＋ 単語帳に追加</button>
@@ -326,6 +378,10 @@
     const cefrEl = shadow.querySelector('#cefr');
     const meaningEl = shadow.querySelector('#meaning');
     const nuanceEl = shadow.querySelector('#nuance');
+    const coreImageSection = shadow.querySelector('#coreImageSection');
+    const coreImageEl = shadow.querySelector('#coreImage');
+    const examplesSection = shadow.querySelector('#examplesSection');
+    const examplesListEl = shadow.querySelector('#examplesList');
     const speakBtn = shadow.querySelector('#speakBtn');
     const addBtn = shadow.querySelector('#addBtn');
 
@@ -366,6 +422,50 @@
           nuanceEl.style.display = 'block';
         }
 
+        // コアイメージ表示
+        if (currentItem.coreImage) {
+          coreImageEl.textContent = currentItem.coreImage;
+          coreImageSection.style.display = 'block';
+        }
+
+        // 例文（最大2種類）表示
+        let examples = [];
+        if (Array.isArray(currentItem.examples)) {
+          examples = currentItem.examples.slice(0, 2);
+        } else if (currentItem.exampleEn) {
+          examples.push({ en: currentItem.exampleEn, ja: currentItem.exampleJa || '' });
+        }
+
+        if (examples.length > 0) {
+          examplesListEl.innerHTML = '';
+          examples.forEach((ex) => {
+            const enText = typeof ex === 'string' ? ex : ex.en || '';
+            const jaText = typeof ex === 'string' ? '' : ex.ja || '';
+            if (!enText) return;
+
+            const itemDiv = document.createElement('div');
+            itemDiv.className = 'example-item';
+
+            const enDiv = document.createElement('div');
+            enDiv.className = 'example-en';
+            enDiv.textContent = enText;
+            itemDiv.appendChild(enDiv);
+
+            if (jaText) {
+              const jaDiv = document.createElement('div');
+              jaDiv.className = 'example-ja';
+              jaDiv.textContent = jaText;
+              itemDiv.appendChild(jaDiv);
+            }
+
+            examplesListEl.appendChild(itemDiv);
+          });
+
+          if (examplesListEl.children.length > 0) {
+            examplesSection.style.display = 'block';
+          }
+        }
+
         if (currentItem.alreadyKnown) {
           addBtn.textContent = '✓ 登録済み';
           addBtn.classList.add('added');
@@ -387,7 +487,7 @@
           addBtn.disabled = false;
           addBtn.textContent = '＋ 単語帳に追加';
           nuanceEl.textContent = res?.error || '保存に失敗しました。';
-          nuanceEl.style.color = '#fda4af';
+          nuanceEl.style.color = '#e11d48';
           nuanceEl.style.display = 'block';
           return;
         }
