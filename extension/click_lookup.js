@@ -60,21 +60,16 @@
       activePopupEl.style.top = 'auto';
       activePopupEl.style.bottom = `${vh - anchorTop + 10}px`;
       activeArrowEl.style.top = 'auto';
-      activeArrowEl.style.bottom = '-6px';
-      activeArrowEl.style.borderLeft = 'none';
-      activeArrowEl.style.borderTop = 'none';
-      activeArrowEl.style.borderRight = '1px solid rgba(255,255,255,0.14)';
-      activeArrowEl.style.borderBottom = '1px solid rgba(255,255,255,0.14)';
+      activeArrowEl.style.bottom = '-7px';
+      activeArrowEl.style.clipPath = 'polygon(100% 0, 100% 100%, 0 100%)';
     } else {
       activePopupEl.style.bottom = 'auto';
       activePopupEl.style.top = `${anchorBottom + 10}px`;
       activeArrowEl.style.bottom = 'auto';
-      activeArrowEl.style.top = '-6px';
-      activeArrowEl.style.borderRight = 'none';
-      activeArrowEl.style.borderBottom = 'none';
-      activeArrowEl.style.borderLeft = '1px solid rgba(255,255,255,0.14)';
-      activeArrowEl.style.borderTop = '1px solid rgba(255,255,255,0.14)';
+      activeArrowEl.style.top = '-7px';
+      activeArrowEl.style.clipPath = 'polygon(0 0, 100% 0, 0 100%)';
     }
+
     activeArrowEl.style.left = `${arrowLeft}px`;
   }
 
@@ -242,10 +237,12 @@
         }
         .arrow {
           position: absolute;
-          width: 11px;
-          height: 11px;
-          background: rgba(24, 24, 27, 0.9);
+          width: 14px;
+          height: 14px;
+          background: rgba(24, 24, 27, 0.86);
+          border: 1px solid rgba(255, 255, 255, 0.14);
           transform: translateX(-50%) rotate(45deg);
+          pointer-events: none;
         }
         .body {
           padding: 16px 18px 18px;
