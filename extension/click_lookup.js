@@ -124,13 +124,13 @@
           ${posStyle}
           width: ${POPUP_WIDTH}px;
           pointer-events: auto;
-          background: rgba(255, 255, 255, 0.72);
+          background: rgba(24, 24, 27, 0.84);
           -webkit-backdrop-filter: blur(28px) saturate(180%);
           backdrop-filter: blur(28px) saturate(180%);
-          color: #18181b;
-          border: 1px solid rgba(255, 255, 255, 0.75);
+          color: #f4f4f5;
+          border: 1px solid rgba(255, 255, 255, 0.14);
           border-radius: 14px;
-          box-shadow: 0 18px 44px rgba(15, 23, 42, 0.16), 0 0 0 0.5px rgba(15, 23, 42, 0.08);
+          box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
           font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans", "Segoe UI", sans-serif;
           line-height: 1.5;
           animation: popIn 0.16s cubic-bezier(0.2, 0.9, 0.3, 1);
@@ -144,22 +144,22 @@
           position: absolute;
           left: ${arrowLeft}px;
           ${placeAbove
-            ? 'bottom: -6px; border-right: 1px solid rgba(255,255,255,0.75); border-bottom: 1px solid rgba(255,255,255,0.75);'
-            : 'top: -6px; border-left: 1px solid rgba(255,255,255,0.75); border-top: 1px solid rgba(255,255,255,0.75);'}
+            ? 'bottom: -6px; border-right: 1px solid rgba(255,255,255,0.14); border-bottom: 1px solid rgba(255,255,255,0.14);'
+            : 'top: -6px; border-left: 1px solid rgba(255,255,255,0.14); border-top: 1px solid rgba(255,255,255,0.14);'}
           width: 11px;
           height: 11px;
-          background: rgba(255, 255, 255, 0.78);
+          background: rgba(24, 24, 27, 0.88);
           transform: translateX(-50%) rotate(45deg);
         }
         .body {
-          padding: 13px 15px 12px;
+          padding: 13px 15px 14px;
         }
         .header {
           display: flex;
           align-items: center;
           justify-content: space-between;
           gap: 8px;
-          margin-bottom: 6px;
+          margin-bottom: 8px;
         }
         .word-wrap {
           display: flex;
@@ -171,7 +171,7 @@
         .word {
           font-size: 17px;
           font-weight: 700;
-          color: #0f172a;
+          color: #ffffff;
           letter-spacing: -0.01em;
           word-break: break-word;
         }
@@ -181,44 +181,56 @@
           padding: 1.5px 6px;
           border-radius: 5px;
           display: none;
+          background: rgba(255, 255, 255, 0.1);
+          color: rgba(244, 244, 245, 0.82);
+          border: 1px solid rgba(255, 255, 255, 0.14);
         }
-        .badge-pos {
-          background: rgba(15, 23, 42, 0.06);
-          color: rgba(15, 23, 42, 0.7);
-          border: 1px solid rgba(15, 23, 42, 0.08);
+        .header-actions {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-shrink: 0;
         }
-        .badge-cefr {
-          background: rgba(255, 255, 255, 0.92);
-          color: #1e293b;
-          border: 1px solid rgba(15, 23, 42, 0.14);
-          box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
-        }
-        .speak-btn {
+        .icon-btn {
           flex-shrink: 0;
           width: 28px;
           height: 28px;
           border-radius: 50%;
-          border: 1px solid rgba(15, 23, 42, 0.1);
-          background: rgba(255, 255, 255, 0.65);
-          color: rgba(15, 23, 42, 0.75);
+          border: 1px solid rgba(255, 255, 255, 0.16);
+          background: rgba(255, 255, 255, 0.1);
+          color: rgba(244, 244, 245, 0.9);
           display: flex;
           align-items: center;
           justify-content: center;
           cursor: pointer;
-          transition: background 0.15s;
+          transition: background 0.15s, border-color 0.15s, transform 0.08s;
         }
-        .speak-btn:hover {
-          background: rgba(255, 255, 255, 0.95);
+        .icon-btn:hover:not(:disabled) {
+          background: rgba(255, 255, 255, 0.2);
+        }
+        .icon-btn:active:not(:disabled) {
+          transform: scale(0.94);
+        }
+        .icon-btn:disabled {
+          opacity: 0.4;
+          cursor: default;
+        }
+        .icon-btn.added {
+          opacity: 1;
+          background: rgba(16, 185, 129, 0.22);
+          border-color: rgba(52, 211, 153, 0.45);
+          color: #6ee7b7;
+          cursor: default;
         }
         .meaning {
           font-size: 13.5px;
           font-weight: 600;
-          color: #0f172a;
+          color: #fafafa;
           margin-bottom: 6px;
         }
         .nuance {
           font-size: 11.5px;
-          color: rgba(15, 23, 42, 0.68);
+          color: rgba(228, 228, 231, 0.72);
           line-height: 1.45;
           margin-bottom: 8px;
           display: none;
@@ -226,21 +238,21 @@
         .sub-section {
           margin-top: 8px;
           padding-top: 8px;
-          border-top: 1px solid rgba(15, 23, 42, 0.08);
+          border-top: 1px solid rgba(255, 255, 255, 0.1);
           display: none;
         }
         .sub-label {
           font-size: 10px;
           font-weight: 700;
-          color: rgba(15, 23, 42, 0.48);
+          color: rgba(212, 212, 216, 0.6);
           letter-spacing: 0.04em;
           margin-bottom: 4px;
         }
         .core-image-text {
           font-size: 11.5px;
-          color: #1e293b;
-          background: rgba(255, 255, 255, 0.52);
-          border: 1px solid rgba(15, 23, 42, 0.06);
+          color: #e4e4e7;
+          background: rgba(255, 255, 255, 0.06);
+          border: 1px solid rgba(255, 255, 255, 0.08);
           border-radius: 8px;
           padding: 6px 8px;
           line-height: 1.45;
@@ -251,20 +263,20 @@
           gap: 6px;
         }
         .example-item {
-          background: rgba(255, 255, 255, 0.48);
-          border: 1px solid rgba(15, 23, 42, 0.06);
+          background: rgba(255, 255, 255, 0.06);
+          border: 1px solid rgba(255, 255, 255, 0.08);
           border-radius: 8px;
           padding: 6px 8px;
         }
         .example-en {
           font-size: 11.5px;
           font-weight: 500;
-          color: #0f172a;
+          color: #f4f4f5;
           line-height: 1.4;
         }
         .example-ja {
           font-size: 11px;
-          color: rgba(15, 23, 42, 0.62);
+          color: rgba(212, 212, 216, 0.72);
           line-height: 1.4;
           margin-top: 2px;
         }
@@ -273,61 +285,22 @@
           align-items: center;
           gap: 8px;
           font-size: 12.5px;
-          color: rgba(15, 23, 42, 0.62);
+          color: rgba(212, 212, 216, 0.75);
           padding: 4px 0;
         }
         .spinner {
           width: 13px;
           height: 13px;
-          border: 2px solid rgba(15, 23, 42, 0.14);
-          border-top-color: #334155;
+          border: 2px solid rgba(255, 255, 255, 0.2);
+          border-top-color: #f4f4f5;
           border-radius: 50%;
           animation: spin 0.7s linear infinite;
         }
         @keyframes spin {
           to { transform: rotate(360deg); }
         }
-        .footer {
-          border-top: 1px solid rgba(15, 23, 42, 0.08);
-          padding: 8px 10px;
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 8px;
-          background: rgba(255, 255, 255, 0.36);
-          border-radius: 0 0 14px 14px;
-        }
-        .add-btn {
-          width: 100%;
-          padding: 7px 12px;
-          border: 1px solid rgba(15, 23, 42, 0.1);
-          border-radius: 8px;
-          background: rgba(15, 23, 42, 0.86);
-          color: #ffffff;
-          font-size: 12px;
-          font-weight: 700;
-          cursor: pointer;
-          transition: background 0.15s, transform 0.08s;
-        }
-        .add-btn:hover:not(:disabled) {
-          background: rgba(15, 23, 42, 0.96);
-        }
-        .add-btn:active:not(:disabled) {
-          transform: scale(0.98);
-        }
-        .add-btn:disabled {
-          background: rgba(15, 23, 42, 0.08);
-          color: rgba(15, 23, 42, 0.38);
-          border-color: transparent;
-          cursor: default;
-        }
-        .add-btn.added {
-          background: rgba(16, 185, 129, 0.16);
-          color: #047857;
-          border: 1px solid rgba(16, 185, 129, 0.32);
-        }
         .error-text {
-          color: #e11d48;
+          color: #fb7185;
           font-size: 12px;
         }
       </style>
@@ -338,16 +311,24 @@
           <div class="header">
             <div class="word-wrap">
               <span id="word" class="word"></span>
-              <span id="pos" class="badge badge-pos"></span>
-              <span id="cefr" class="badge badge-cefr"></span>
+              <span id="pos" class="badge"></span>
+              <span id="cefr" class="badge"></span>
             </div>
-            <button id="speakBtn" class="speak-btn" type="button" title="発音を再生" aria-label="発音を再生">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-              </svg>
-            </button>
+            <div class="header-actions">
+              <button id="speakBtn" class="icon-btn" type="button" title="発音を再生" aria-label="発音を再生">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                </svg>
+              </button>
+              <button id="addBtn" class="icon-btn" type="button" title="選択中のデッキに追加" aria-label="単語帳に追加" disabled>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="5" x2="12" y2="19"></line>
+                  <line x1="5" y1="12" x2="19" y2="12"></line>
+                </svg>
+              </button>
+            </div>
           </div>
           <div id="meaning" class="meaning">
             <div class="loading"><span class="spinner"></span><span>文脈から意味を検索中...</span></div>
@@ -363,9 +344,6 @@
             <div class="sub-label">例文</div>
             <div id="examplesList" class="examples-list"></div>
           </div>
-        </div>
-        <div class="footer">
-          <button id="addBtn" class="add-btn" type="button" disabled>＋ 単語帳に追加</button>
         </div>
       </div>
     `;
@@ -384,6 +362,17 @@
     const examplesListEl = shadow.querySelector('#examplesList');
     const speakBtn = shadow.querySelector('#speakBtn');
     const addBtn = shadow.querySelector('#addBtn');
+
+    const PLUS_ICON = `
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="12" y1="5" x2="12" y2="19"></line>
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+      </svg>`;
+
+    const CHECK_ICON = `
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="20 6 9 17 4 12"></polyline>
+      </svg>`;
 
     wordEl.textContent = data.word;
 
@@ -467,7 +456,8 @@
         }
 
         if (currentItem.alreadyKnown) {
-          addBtn.textContent = '✓ 登録済み';
+          addBtn.innerHTML = CHECK_ICON;
+          addBtn.title = '登録済み';
           addBtn.classList.add('added');
           addBtn.disabled = true;
         } else {
@@ -479,19 +469,19 @@
     addBtn.addEventListener('click', () => {
       if (!currentItem || addBtn.disabled) return;
       addBtn.disabled = true;
-      addBtn.textContent = '保存中...';
 
       chrome.runtime.sendMessage({ action: 'addWord', item: currentItem }, (res) => {
         if (!hostEl) return;
         if (chrome.runtime.lastError || !res?.ok) {
           addBtn.disabled = false;
-          addBtn.textContent = '＋ 単語帳に追加';
+          addBtn.innerHTML = PLUS_ICON;
           nuanceEl.textContent = res?.error || '保存に失敗しました。';
-          nuanceEl.style.color = '#e11d48';
+          nuanceEl.style.color = '#fb7185';
           nuanceEl.style.display = 'block';
           return;
         }
-        addBtn.textContent = '✓ 単語帳に追加しました';
+        addBtn.innerHTML = CHECK_ICON;
+        addBtn.title = '単語帳に追加しました';
         addBtn.classList.add('added');
       });
     });
