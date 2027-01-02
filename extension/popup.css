@@ -535,3 +535,46 @@ body {
 .btn-mini-danger:hover {
   background: rgba(244, 63, 94, 0.25);
 }
+/* 未知語抽出ボタン（＋追加ボタンとUIを統一） */
+.btn-scan {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #f4f4f5;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, opacity 0.15s ease;
+}
+
+.btn-scan:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.btn-scan:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+/* ボタン内の小さなローディングスピナー */
+.btn-spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-top-color: #f4f4f5;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+
+/* 旧プログレスバー・停止ボタンは廃止 */
+.chunk-progress-bar,
+.btn-mini-danger {
+  display: none !important;
+}

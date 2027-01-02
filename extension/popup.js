@@ -1,7 +1,6 @@
 // Tangoist Clipper - Side Panel Script (Manifest V3 / Vanilla JS)
 // 共通処理は shared.js を読み込み済み
 
-const FIXED_MAX_WORDS = 50;
 const NEW_DECK_OPTION_VALUE = '__new_deck__';
 
 let state = {
@@ -20,7 +19,6 @@ let state = {
 };
 
 let activeCefrFilter = 'ALL';
-let isScanCancelled = false;
 let currentScanSessionId = 0;
 
 // 途中再開用の状態
@@ -49,18 +47,28 @@ const els = {
   activeTabUrl: document.getElementById('activeTabUrl'),
   deckSelect: document.getElementById('deckSelect'),
   scanPageBtn: document.getElementById('scanPageBtn'),
-  mainErrorBox: document.getElementById('mainErrorBox'),
+  mainErrorBox:
+    document.getElementById('mainErrorBox') || document.getElementById('errorBox'),
   cefrFilterSelect: document.getElementById('cefrFilterSelect'),
   loadingBox: document.getElementById('loadingBox'),
   loadingText: document.getElementById('loadingText'),
   resultsHeader: document.getElementById('resultsHeader'),
-  resultsCountText: document.getElementById('resultsCountText'),
+  resultsCountText:
+    document.getElementById('resultsCountText') ||
+    document.getElementById('resultsCount'),
   addAllBtn: document.getElementById('addAllBtn'),
   resultsList: document.getElementById('resultsList'),
-  chunkProgressBar: document.getElementById('chunkProgressBar'),
-  chunkProgressText: document.getElementById('chunkProgressText'),
-  stopScanBtn: document.getElementById('stopScanBtn'),
 };
+
+function setScanButtonLoading(loading, label = '未知語を抽出') {
+  if (!els.scanPageBtn) return;
+  els.scanPageBtn.disabled = loading;
+  if (loading) {
+    els.scanPageBtn.innerHTML = `<span class="btn-spinner"></span><span>${label}</span>`;
+  } else {
+    els.scanPageBtn.textContent = label;
+  }
+}
 
 async function loadState() {
   const stored = await loadClipperConfig();
@@ -99,6 +107,7 @@ function renderAccountBox() {
 }
 
 function renderDecks() {
+  if (!els.deckSelect) return;
   els.deckSelect.innerHTML = '';
 
   if (state.decks && state.decks.length > 0) {
@@ -137,6 +146,7 @@ function setSyncMessage(msg, isError = false) {
 }
 
 function setMainError(msg) {
+  if (!els.mainErrorBox) return;
   if (!msg) {
     els.mainErrorBox.classList.add('hidden');
     els.mainErrorBox.textContent = '';
@@ -144,17 +154,6 @@ function setMainError(msg) {
   }
   els.mainErrorBox.textContent = msg;
   els.mainErrorBox.classList.remove('hidden');
-}
-
-function setChunkProgress(visible, text = '') {
-  if (!els.chunkProgressBar || !els.chunkProgressText) return;
-  if (!visible) {
-    els.chunkProgressBar.classList.add('hidden');
-    els.chunkProgressText.textContent = '';
-    return;
-  }
-  els.chunkProgressText.textContent = text;
-  els.chunkProgressBar.classList.remove('hidden');
 }
 
 async function autoSyncFromTangoistTab() {
@@ -351,9 +350,12 @@ function updateScanButtonLabel() {
     scanProgress.nextIndex > 0 &&
     scanProgress.nextIndex < scanProgress.chunks.length
   ) {
-    els.scanPageBtn.textContent = `▶ 続きから抽出 (${scanProgress.nextIndex + 1}/${scanProgress.chunks.length})`;
+    setScanButtonLoading(
+      false,
+      `続きから抽出 (${scanProgress.nextIndex + 1}/${scanProgress.chunks.length})`
+    );
   } else {
-    els.scanPageBtn.textContent = '✨ 未知語を抽出';
+    setScanButtonLoading(false, '未知語を抽出');
   }
 }
 
@@ -367,13 +369,11 @@ async function handleScanPage() {
   }
 
   const sessionId = ++currentScanSessionId;
-  isScanCancelled = false;
-  els.scanPageBtn.disabled = true;
+  setScanButtonLoading(true, '準備中...');
 
   try {
     if (state.knownWords.length === 0 || state.decks.length === 0) {
-      els.loadingBox.classList.remove('hidden');
-      els.loadingText.textContent = 'Tangoistの既習語を同期中...';
+      setScanButtonLoading(true, '既習語を同期中...');
       await syncSupabaseData();
     }
 
@@ -403,14 +403,11 @@ async function handleScanPage() {
       pageTitle = scanProgress.title;
       startIndex = scanProgress.nextIndex;
       seenNormSet = new Set(scanProgress.seenNorms);
-      els.loadingBox.classList.add('hidden');
-      setChunkProgress(true, `再開中: ${startIndex + 1} / ${chunks.length} セクション`);
+      setScanButtonLoading(true, `抽出中 (${startIndex + 1}/${chunks.length})`);
     } else {
       els.resultsHeader.classList.add('hidden');
       els.resultsList.innerHTML = '';
-      setChunkProgress(false);
-      els.loadingBox.classList.remove('hidden');
-      els.loadingText.textContent = 'ページ本文とTangoistの既習語を照合中...';
+      setScanButtonLoading(true, '本文を読み取り中...');
 
       const injected = await chrome.scripting.executeScript({
         target: { tabId: activeTab.id },
@@ -423,7 +420,7 @@ async function handleScanPage() {
       }
 
       if (pageData.mode === 'word') {
-        els.loadingText.textContent = `選択中の「${pageData.text}」をAI辞書で解析中...`;
+        setScanButtonLoading(true, '検索中...');
         const item = await lookupWordWithGeminiShared(
           state,
           pageData.text,
@@ -462,12 +459,8 @@ async function handleScanPage() {
     const knownSet = new Set(state.knownWords || []);
 
     for (let i = startIndex; i < chunks.length; i++) {
-      if (isScanCancelled || sessionId !== currentScanSessionId) {
-        setChunkProgress(true, `停止済み: ${i} / ${chunks.length} セクション完了`);
-        break;
-      }
+      if (sessionId !== currentScanSessionId) break;
 
-      // 連続アクセスによる429/503を避けるため少し間隔を空ける
       if (i > startIndex) {
         await new Promise((resolve) => setTimeout(resolve, 600));
       }
@@ -475,11 +468,7 @@ async function handleScanPage() {
       const chunkText = chunks[i];
       const relevantKnown = collectRelevantKnownWords(chunkText, state.knownWords);
 
-      if (i === 0) {
-        els.loadingText.textContent = `セクション 1 / ${chunks.length} を解析中...`;
-      } else {
-        setChunkProgress(true, `裏で解析中: ${i + 1} / ${chunks.length} セクション`);
-      }
+      setScanButtonLoading(true, `抽出中 (${i + 1}/${chunks.length})`);
 
       const systemPrompt = `あなたは英語語彙習得の専門家です。
 与えられた英語記事の一部（セクション）から、学習価値のある未知語・重要語彙・熟語（CEFR B1〜C2）を上限なしで漏れなくすべて抽出し、Tangoist単語帳用のJSONデータを生成してください。
@@ -533,10 +522,7 @@ async function handleScanPage() {
 ${chunkText}`;
 
       const parsed = await callGeminiJson(state, systemPrompt, userPrompt);
-      if (isScanCancelled || sessionId !== currentScanSessionId) {
-        setChunkProgress(true, `停止済み: ${i} / ${chunks.length} セクション完了`);
-        break;
-      }
+      if (sessionId !== currentScanSessionId) break;
 
       const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
       let addedInChunk = 0;
@@ -571,46 +557,34 @@ ${chunkText}`;
         addedInChunk++;
       }
 
-      // 次回再開位置を保存
       scanProgress.nextIndex = i + 1;
       scanProgress.seenNorms = Array.from(seenNormSet);
 
       if (i === 0) {
-        els.loadingBox.classList.add('hidden');
         els.resultsHeader.classList.remove('hidden');
       }
-
       if (addedInChunk > 0 || i === 0) {
         renderExtractedItems();
       }
+    }
 
-      if (i === chunks.length - 1) {
-        setChunkProgress(true, `完了: ${chunks.length} / ${chunks.length} セクション`);
-      }
+    // 全セクション完了時は進捗をリセット
+    if (scanProgress.nextIndex >= chunks.length) {
+      scanProgress = { url: '', title: '', chunks: [], nextIndex: 0, seenNorms: [] };
     }
   } catch (err) {
     if (sessionId === currentScanSessionId) {
       setMainError(err.message || '抽出中にエラーが発生しました。');
-      if (scanProgress.nextIndex > 0 && scanProgress.nextIndex < scanProgress.chunks.length) {
-        setChunkProgress(
-          true,
-          `一時停止: ${scanProgress.nextIndex} / ${scanProgress.chunks.length} 完了（抽出済み ${state.extractedItems.length}語）`
-        );
-      } else {
-        setChunkProgress(false);
-      }
     }
   } finally {
     if (sessionId === currentScanSessionId) {
-      els.loadingBox.classList.add('hidden');
-      els.scanPageBtn.disabled = false;
       updateScanButtonLabel();
     }
   }
 }
 
 async function ensureTargetDeckId() {
-  const selected = els.deckSelect.value;
+  const selected = els.deckSelect?.value;
   if (
     selected &&
     selected !== '__auto_create__' &&
@@ -686,7 +660,9 @@ function renderExtractedItems() {
   els.resultsHeader.classList.remove('hidden');
 
   const remainingCount = visibleItems.filter((i) => !i.alreadyKnown).length;
-  els.resultsCountText.textContent = `${visibleItems.length}語`;
+  if (els.resultsCountText) {
+    els.resultsCountText.textContent = `${visibleItems.length}語`;
+  }
   els.addAllBtn.disabled = remainingCount === 0;
   els.addAllBtn.textContent =
     remainingCount === 0 ? '追加済み ✓' : `${remainingCount}語を一括追加`;
@@ -872,37 +848,28 @@ els.saveSettingsBtn.addEventListener('click', async () => {
   }
 });
 
-els.deckSelect.addEventListener('change', async () => {
-  if (els.deckSelect.value === NEW_DECK_OPTION_VALUE) {
-    const name = prompt('新しく作成するデッキ名を入力してください:', 'OpenStax / Web多読');
-    if (name && name.trim()) {
-      try {
-        await createNewDeck(name.trim(), 'Chrome拡張機能から追加');
-      } catch (err) {
-        setMainError(err.message);
+if (els.deckSelect) {
+  els.deckSelect.addEventListener('change', async () => {
+    if (els.deckSelect.value === NEW_DECK_OPTION_VALUE) {
+      const name = prompt('新しく作成するデッキ名を入力してください:', 'OpenStax / Web多読');
+      if (name && name.trim()) {
+        try {
+          await createNewDeck(name.trim(), 'Chrome拡張機能から追加');
+        } catch (err) {
+          setMainError(err.message);
+          renderDecks();
+        }
+      } else {
         renderDecks();
       }
-    } else {
-      renderDecks();
+      return;
     }
-    return;
-  }
-  state.selectedDeckId = els.deckSelect.value;
-  await saveState();
-});
-
-els.scanPageBtn.addEventListener('click', handleScanPage);
-
-if (els.stopScanBtn) {
-  els.stopScanBtn.addEventListener('click', () => {
-    isScanCancelled = true;
-    els.stopScanBtn.disabled = true;
-    els.chunkProgressText.textContent = '停止しています...';
-    setTimeout(() => {
-      els.stopScanBtn.disabled = false;
-    }, 800);
+    state.selectedDeckId = els.deckSelect.value;
+    await saveState();
   });
 }
+
+els.scanPageBtn.addEventListener('click', handleScanPage);
 
 els.addAllBtn.addEventListener('click', async () => {
   const targets = getFilteredItems().filter((i) => !i.alreadyKnown);
@@ -947,8 +914,7 @@ async function lookupSingleWord(rawWord, contextSentence = '') {
   }
 
   isLookingUpSingleWord = true;
-  els.loadingBox.classList.remove('hidden');
-  els.loadingText.textContent = `「${rawWord}」をAI辞書で解析中...`;
+  setScanButtonLoading(true, `検索中...`);
 
   try {
     if (state.knownWords.length === 0 || state.decks.length === 0) {
@@ -969,7 +935,7 @@ async function lookupSingleWord(rawWord, contextSentence = '') {
   } catch (err) {
     setMainError(err.message || '単語の解析に失敗しました。');
   } finally {
-    els.loadingBox.classList.add('hidden');
+    updateScanButtonLabel();
     isLookingUpSingleWord = false;
   }
 }
