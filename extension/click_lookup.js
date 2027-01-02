@@ -99,8 +99,8 @@
     hostEl.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
     const shadow = hostEl.attachShadow({ mode: 'open' });
 
-    const POPUP_WIDTH = 320;
-    const ESTIMATED_HEIGHT = 310;
+    const POPUP_WIDTH = 380;
+    const ESTIMATED_HEIGHT = 360;
     const MARGIN = 12;
 
     const anchorX = data.rect && data.rect.width > 0 ? data.rect.left + data.rect.width / 2 : event.clientX;
@@ -124,15 +124,15 @@
           ${posStyle}
           width: ${POPUP_WIDTH}px;
           pointer-events: auto;
-          background: rgba(24, 24, 27, 0.84);
+          background: rgba(24, 24, 27, 0.86);
           -webkit-backdrop-filter: blur(28px) saturate(180%);
           backdrop-filter: blur(28px) saturate(180%);
           color: #f4f4f5;
           border: 1px solid rgba(255, 255, 255, 0.14);
-          border-radius: 14px;
-          box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+          border-radius: 16px;
+          box-shadow: 0 20px 48px rgba(0, 0, 0, 0.48), 0 0 0 0.5px rgba(255, 255, 255, 0.08);
           font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans", "Segoe UI", sans-serif;
-          line-height: 1.5;
+          line-height: 1.55;
           animation: popIn 0.16s cubic-bezier(0.2, 0.9, 0.3, 1);
           user-select: text;
         }
@@ -148,18 +148,18 @@
             : 'top: -6px; border-left: 1px solid rgba(255,255,255,0.14); border-top: 1px solid rgba(255,255,255,0.14);'}
           width: 11px;
           height: 11px;
-          background: rgba(24, 24, 27, 0.88);
+          background: rgba(24, 24, 27, 0.9);
           transform: translateX(-50%) rotate(45deg);
         }
         .body {
-          padding: 13px 15px 14px;
+          padding: 16px 18px 18px;
         }
         .header {
           display: flex;
           align-items: center;
           justify-content: space-between;
-          gap: 8px;
-          margin-bottom: 8px;
+          gap: 10px;
+          margin-bottom: 10px;
         }
         .word-wrap {
           display: flex;
@@ -169,36 +169,36 @@
           min-width: 0;
         }
         .word {
-          font-size: 17px;
+          font-size: 20px;
           font-weight: 700;
           color: #ffffff;
-          letter-spacing: -0.01em;
+          letter-spacing: -0.015em;
           word-break: break-word;
         }
         .badge {
-          font-size: 10px;
+          font-size: 10.5px;
           font-weight: 600;
           padding: 1.5px 6px;
           border-radius: 5px;
           display: none;
           background: rgba(255, 255, 255, 0.1);
-          color: rgba(244, 244, 245, 0.82);
+          color: rgba(244, 244, 245, 0.85);
           border: 1px solid rgba(255, 255, 255, 0.14);
         }
         .header-actions {
           display: flex;
           align-items: center;
-          gap: 6px;
+          gap: 7px;
           flex-shrink: 0;
         }
         .icon-btn {
           flex-shrink: 0;
-          width: 28px;
-          height: 28px;
+          width: 30px;
+          height: 30px;
           border-radius: 50%;
           border: 1px solid rgba(255, 255, 255, 0.16);
           background: rgba(255, 255, 255, 0.1);
-          color: rgba(244, 244, 245, 0.9);
+          color: rgba(244, 244, 245, 0.92);
           display: flex;
           align-items: center;
           justify-content: center;
@@ -206,7 +206,7 @@
           transition: background 0.15s, border-color 0.15s, transform 0.08s;
         }
         .icon-btn:hover:not(:disabled) {
-          background: rgba(255, 255, 255, 0.2);
+          background: rgba(255, 255, 255, 0.22);
         }
         .icon-btn:active:not(:disabled) {
           transform: scale(0.94);
@@ -223,74 +223,75 @@
           cursor: default;
         }
         .meaning {
-          font-size: 13.5px;
+          font-size: 15px;
           font-weight: 600;
           color: #fafafa;
           margin-bottom: 6px;
         }
         .nuance {
-          font-size: 11.5px;
-          color: rgba(228, 228, 231, 0.72);
-          line-height: 1.45;
-          margin-bottom: 8px;
+          font-size: 12.5px;
+          color: rgba(228, 228, 231, 0.78);
+          line-height: 1.5;
+          margin-bottom: 4px;
           display: none;
         }
         .sub-section {
-          margin-top: 8px;
-          padding-top: 8px;
-          border-top: 1px solid rgba(255, 255, 255, 0.1);
+          margin-top: 14px;
           display: none;
         }
         .sub-label {
-          font-size: 10px;
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          font-size: 11px;
           font-weight: 700;
-          color: rgba(212, 212, 216, 0.6);
+          color: rgba(212, 212, 216, 0.65);
           letter-spacing: 0.04em;
-          margin-bottom: 4px;
+          margin-bottom: 6px;
+        }
+        .sub-label::after {
+          content: "";
+          flex: 1;
+          height: 1px;
+          background: rgba(255, 255, 255, 0.14);
         }
         .core-image-text {
-          font-size: 11.5px;
+          font-size: 12.5px;
           color: #e4e4e7;
-          background: rgba(255, 255, 255, 0.06);
-          border: 1px solid rgba(255, 255, 255, 0.08);
-          border-radius: 8px;
-          padding: 6px 8px;
-          line-height: 1.45;
+          line-height: 1.55;
         }
         .examples-list {
           display: flex;
           flex-direction: column;
-          gap: 6px;
+          gap: 9px;
         }
         .example-item {
-          background: rgba(255, 255, 255, 0.06);
-          border: 1px solid rgba(255, 255, 255, 0.08);
-          border-radius: 8px;
-          padding: 6px 8px;
+          padding-left: 10px;
+          border-left: 2px solid rgba(255, 255, 255, 0.18);
         }
         .example-en {
-          font-size: 11.5px;
+          font-size: 12.5px;
           font-weight: 500;
           color: #f4f4f5;
-          line-height: 1.4;
+          line-height: 1.45;
         }
         .example-ja {
-          font-size: 11px;
+          font-size: 11.5px;
           color: rgba(212, 212, 216, 0.72);
-          line-height: 1.4;
+          line-height: 1.45;
           margin-top: 2px;
         }
         .loading {
           display: flex;
           align-items: center;
           gap: 8px;
-          font-size: 12.5px;
+          font-size: 13px;
           color: rgba(212, 212, 216, 0.75);
           padding: 4px 0;
         }
         .spinner {
-          width: 13px;
-          height: 13px;
+          width: 14px;
+          height: 14px;
           border: 2px solid rgba(255, 255, 255, 0.2);
           border-top-color: #f4f4f5;
           border-radius: 50%;
@@ -301,7 +302,7 @@
         }
         .error-text {
           color: #fb7185;
-          font-size: 12px;
+          font-size: 12.5px;
         }
       </style>
 
@@ -316,14 +317,14 @@
             </div>
             <div class="header-actions">
               <button id="speakBtn" class="icon-btn" type="button" title="発音を再生" aria-label="発音を再生">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                   <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
                   <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
                   <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
                 </svg>
               </button>
               <button id="addBtn" class="icon-btn" type="button" title="選択中のデッキに追加" aria-label="単語帳に追加" disabled>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                   <line x1="12" y1="5" x2="12" y2="19"></line>
                   <line x1="5" y1="12" x2="19" y2="12"></line>
                 </svg>
@@ -364,13 +365,13 @@
     const addBtn = shadow.querySelector('#addBtn');
 
     const PLUS_ICON = `
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
         <line x1="12" y1="5" x2="12" y2="19"></line>
         <line x1="5" y1="12" x2="19" y2="12"></line>
       </svg>`;
 
     const CHECK_ICON = `
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="20 6 9 17 4 12"></polyline>
       </svg>`;
 
